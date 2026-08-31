@@ -2,11 +2,13 @@ import { BaseSource } from "./base.js"
 import { parseTopicId } from "../topic.js"
 
 export class TokenBucket {
-	constructor(maxTokens = 30, refillIntervalMs = 60000) {
+	constructor(maxTokens = 30, refillIntervalMs = 60000, minIntervalMs = 250) {
 		this.maxTokens = maxTokens
 		this.tokens = maxTokens
 		this.refillIntervalMs = refillIntervalMs
+		this.minIntervalMs = minIntervalMs
 		this.lastRefill = Date.now()
+		this.lastConsume = 0
 	}
 
 	refill() {
@@ -19,6 +21,11 @@ export class TokenBucket {
 	}
 
 	async consume() {
+		const now = Date.now()
+		const elapsedSinceLast = now - this.lastConsume
+		if (elapsedSinceLast < this.minIntervalMs) {
+			await new Promise(function(resolve) { setTimeout(resolve, this.minIntervalMs - elapsedSinceLast) }.bind(this))
+		}
 		this.refill()
 		if (this.tokens <= 0) {
 			const waitMs = this.refillIntervalMs - (Date.now() - this.lastRefill)
@@ -28,6 +35,7 @@ export class TokenBucket {
 			this.refill()
 		}
 		this.tokens--
+		this.lastConsume = Date.now()
 	}
 }
 
@@ -35,7 +43,7 @@ export class FinnhubSource extends BaseSource {
 	constructor(apiKey = process.env.FINNHUB_API_KEY) {
 		super("Finnhub")
 		this.apiKey = apiKey
-		this.bucket = new TokenBucket(30, 60000)
+		this.bucket = new TokenBucket(30, 60000, 250)
 		this.lastMinId = 0
 		this.lastCompanyFetchTimes = new Map() // ticker -> timestamp
 	}
@@ -97,6 +105,9 @@ export class FinnhubSource extends BaseSource {
 						if (store) store.setKV("finnhub_lastMinId", this.lastMinId)
 					}
 				}
+			} else if (res && !res.ok) {
+				const errBody = await res.text().catch(function() { return "" })
+				console.error(`[FinnhubSource] General news fetch error: HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
 			}
 		} catch (err) {
 			console.error("[FinnhubSource] General news fetch error:", err.message)
@@ -162,7 +173,8 @@ export class FinnhubSource extends BaseSource {
 					console.warn(`[FinnhubSource] Rate limit reached while fetching company news for ${ticker}.`)
 					break
 				} else if (res && !res.ok) {
-					console.error(`[FinnhubSource] Company news fetch error for ${ticker}: HTTP ${res.status}`)
+					const errBody = await res.text().catch(function() { return "" })
+					console.error(`[FinnhubSource] Company news fetch error for ${ticker}: HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
 				}
 			} catch (err) {
 				console.error(`[FinnhubSource] Company news fetch error for ${ticker}:`, err.message)
