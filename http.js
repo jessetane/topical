@@ -65,14 +65,12 @@ export function createHttpHandler (options = {}) {
 	function sendJson (res, statusCode, data) {
 		res.statusCode = statusCode
 		res.setHeader("content-type", "application/json; charset=utf-8")
-		res.setHeader("access-control-allow-origin", "*")
 		res.end(JSON.stringify(data))
 	}
 
 	function sendText (res, statusCode, text, contentType = "text/plain; charset=utf-8") {
 		res.statusCode = statusCode
 		res.setHeader("content-type", contentType)
-		res.setHeader("access-control-allow-origin", "*")
 		res.end(text)
 	}
 
@@ -80,17 +78,6 @@ export function createHttpHandler (options = {}) {
 		const parsedUrl = new URL(req.url, "http://localhost")
 		const pathname = parsedUrl.pathname.replace(/(.+)\/$/, "$1")
 		const method = req.method.toUpperCase()
-
-		if (method === "OPTIONS") {
-			res.setHeader("access-control-allow-origin", "*")
-			res.setHeader("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS")
-			res.setHeader("access-control-allow-headers", "Authorization, Content-Type, Accept, X-API-Key")
-			res.statusCode = 204
-			res.end()
-			return
-		}
-
-		res.setHeader("access-control-allow-origin", "*")
 
 		try {
 			// 1. Static & Agentic Skill endpoints
