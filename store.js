@@ -1,7 +1,7 @@
 import { createDb } from "./db/index.js"
 
 export class Store {
-	constructor(dbPath = "var/sentinel/sentinel.db") {
+	constructor(dbPath = process.env.DB_PATH || "var/data.db") {
 		this.dbPath = dbPath
 		this.bundle = createDb(dbPath)
 		this.db = this.bundle.sqlite

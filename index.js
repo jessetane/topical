@@ -20,7 +20,7 @@ const engineConfig = loadEngineConfig()
 export class SentinelEngine extends EventTarget {
 	constructor(options = {}) {
 		super()
-		this.dbPath = options.dbPath || "var/sentinel/sentinel.db"
+		this.dbPath = options.dbPath || process.env.DB_PATH || "var/data.db"
 		this.pollIntervalMs = options.pollIntervalMs || engineConfig.poll_interval_ms || 60000
 
 		this.store = new Store(this.dbPath)

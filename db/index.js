@@ -14,7 +14,7 @@ import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
 
-export function createDb (dbPath = process.env.DB_PATH || "var/sentinel/sentinel.db") {
+export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	if (dbPath !== ":memory:") {
 		mkdirSync(dirname(dbPath), { recursive: true })
 	}

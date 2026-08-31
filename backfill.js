@@ -43,7 +43,7 @@ export async function backfillHistoricalArticles(options = {}) {
 	const windowStr = options.windowStr || options.duration || options.window || "3d"
 	const lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
 	const shouldCloseStore = !options.store
-	const store = options.store || new Store(options.dbPath || "var/sentinel/sentinel.db")
+	const store = options.store || new Store(options.dbPath || process.env.DB_PATH || "var/data.db")
 	const dagResolver = options.dagResolver || new DAGResolver()
 	const onProgress = typeof options.onProgress === "function" ? options.onProgress : function() {}
 
