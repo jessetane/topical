@@ -12,6 +12,7 @@ import * as shiftsModule from "./shifts.js"
 import * as routingModule from "./routing.js"
 import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
+import * as watchlistsModule from "./watchlists.js"
 
 export function createDb (dbPath = process.env.DB_PATH || "var/sentinel/sentinel.db") {
 	if (dbPath !== ":memory:") {
@@ -32,6 +33,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/sentinel/sentinel
 	const routing = routingModule.createRouting(sqlite)
 	const cache = cacheModule.createCache(sqlite)
 	const kv = kvModule.createKV(sqlite)
+	const watchlists = watchlistsModule.createWatchlists(sqlite)
 
 	runMigrations(sqlite)
 	topics.seedStandardTopics()
@@ -52,6 +54,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/sentinel/sentinel
 		routing,
 		cache,
 		kv,
+		watchlists,
 		close
 	}
 }
@@ -100,5 +103,6 @@ export const shifts = defaultBundle.shifts
 export const routing = defaultBundle.routing
 export const cache = defaultBundle.cache
 export const kv = defaultBundle.kv
+export const watchlists = defaultBundle.watchlists
 export const close = defaultBundle.close
 export const openDb = createDb

@@ -248,7 +248,130 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// 4. Topics API
+			// 4. Watchlists API
+			if (pathname === "/api/watchlists" && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				const lists = db.watchlists.listForUser(user.id)
+				const allTheses = db.theses.list()
+				const thesesMap = new Map()
+				for (const th of allTheses) {
+					thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
+				}
+
+				const enriched = lists.map(function(list) {
+					const enrichedTopics = list.topics.map(function(item) {
+						const normalized = db.watchlists.normalizeTopicItem(item, list.min_delta)
+						if (!normalized) return item
+						const thesis = thesesMap.get(normalized.topic)
+						return {
+							...normalized,
+							score: thesis ? thesis.score : 0.0,
+							confidence: thesis ? thesis.confidence : 0.0,
+							thesis_summary: thesis ? thesis.thesis_summary : null
+						}
+					})
+					return {
+						...list,
+						topics: enrichedTopics
+					}
+				})
+				sendJson(res, 200, enriched)
+				return
+			}
+
+			if (pathname === "/api/watchlists" && method === "POST") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				const bodyStr = await getBody(req)
+				let body = {}
+				try { body = JSON.parse(bodyStr) } catch (e) {
+					sendJson(res, 400, { error: "Invalid JSON body" })
+					return
+				}
+				if (!body.name || !body.name.trim()) {
+					sendJson(res, 400, { error: "Watchlist name is required" })
+					return
+				}
+				const emails = Array.isArray(body.emails) && body.emails.length > 0 ? body.emails : (user.email ? [user.email] : [])
+				const created = db.watchlists.create({
+					user_id: user.id,
+					name: body.name,
+					topics: body.topics || [],
+					emails: emails,
+					channels: body.channels || ["email"],
+					webhook_url: body.webhook_url || null,
+					min_delta: body.min_delta !== undefined ? body.min_delta : 0.05,
+					debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
+					is_active: body.is_active !== undefined ? body.is_active : true
+				})
+				sendJson(res, 201, created)
+				return
+			}
+
+			if (pathname.startsWith("/api/watchlists/") && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				const listId = pathname.slice(16)
+				const list = db.watchlists.get(listId)
+				if (!list || list.user_id !== user.id) {
+					sendJson(res, 404, { error: "Watchlist not found" })
+					return
+				}
+				sendJson(res, 200, list)
+				return
+			}
+
+			if (pathname.startsWith("/api/watchlists/") && method === "PUT") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				const listId = pathname.slice(16)
+				const existing = db.watchlists.get(listId)
+				if (!existing || existing.user_id !== user.id) {
+					sendJson(res, 404, { error: "Watchlist not found" })
+					return
+				}
+				const bodyStr = await getBody(req)
+				let body = {}
+				try { body = JSON.parse(bodyStr) } catch (e) {
+					sendJson(res, 400, { error: "Invalid JSON body" })
+					return
+				}
+				const updated = db.watchlists.update(listId, body)
+				sendJson(res, 200, updated)
+				return
+			}
+
+			if (pathname.startsWith("/api/watchlists/") && method === "DELETE") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				const listId = pathname.slice(16)
+				const existing = db.watchlists.get(listId)
+				if (!existing || existing.user_id !== user.id) {
+					sendJson(res, 404, { error: "Watchlist not found" })
+					return
+				}
+				db.watchlists.delete(listId)
+				sendJson(res, 200, { ok: true, deleted: listId })
+				return
+			}
+
+			// 5. Topics API
 			if (pathname === "/api/topics" && method === "GET") {
 				const allTopics = db.topics.list()
 				const allTheses = db.theses.list()

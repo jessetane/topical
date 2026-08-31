@@ -15,6 +15,7 @@ export class Store {
 		this.kv = this.bundle.kv
 		this.users = this.bundle.users
 		this.sessions = this.bundle.sessions
+		this.watchlists = this.bundle.watchlists
 
 		this.prepareStatements()
 	}

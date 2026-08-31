@@ -1,32 +1,16 @@
 import { sendMail } from "./util.js"
-import { formatTopicDisplay, parseTopicId } from "./topic.js"
+import { parseTopicId } from "./topic.js"
+import * as dbModule from "./db/index.js"
 
 export function createNotifier (options = {}) {
-	const minDelta = options.minDelta !== undefined ? options.minDelta : 0.05
-	const defaultDebounceMs = options.debounceMs || 5000
-	const targets = options.targets || []
+	const db = options.db || dbModule
+	const defaultMinDelta = options.minDelta !== undefined ? options.minDelta : 0.05
+	const defaultDebounceMs = options.debounceMs || 15000
+	const staticTargets = options.targets || []
 	const appName = options.appName || process.env.APP_NAME || "Sentinel"
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 
 	const debouncers = new Map()
-
-	function isShiftRelevant (target, shift) {
-		const targetDelta = target.minDelta !== undefined ? target.minDelta : minDelta
-		if (Math.abs(shift.score_delta) < targetDelta) {
-			return false
-		}
-		if (target.topics && target.topics.length > 0) {
-			const shiftTopic = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
-			const bareTopic = shift.topic_id || shift.symbol
-			const matches = target.topics.some(function(t) {
-				const parsed = parseTopicId(t)
-				const targetQualified = `${parsed.owner_id}/${parsed.id}`
-				return targetQualified === shiftTopic || parsed.id === bareTopic || t === "*"
-			})
-			if (!matches) return false
-		}
-		return true
-	}
 
 	async function dispatchEmail (email, shift) {
 		const topicLabel = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
@@ -61,12 +45,103 @@ ${appUrl}/api/topic/${topicLabel}
 		}
 	}
 
+	async function dispatchWebhook (webhookUrl, shift) {
+		const topicLabel = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
+		try {
+			const res = await fetch(webhookUrl, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					event: "shift",
+					topic: topicLabel,
+					score_delta: shift.score_delta,
+					old_score: shift.old_score,
+					new_score: shift.new_score,
+					significance: shift.significance,
+					summary: shift.summary,
+					timestamp: shift.created_at || Date.now()
+				})
+			})
+			if (!res.ok) {
+				console.error(`[Notifier] Webhook response ${res.status} for ${webhookUrl}`)
+			}
+		} catch (err) {
+			console.error(`[Notifier] Failed to POST webhook to ${webhookUrl}:`, err.message)
+		}
+	}
+
 	function handleShift (shift) {
-		for (const target of targets) {
-			if (!isShiftRelevant(target, shift)) continue
+		const shiftQualified = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
+		const shiftBare = shift.topic_id || shift.symbol
+		const absDelta = Math.abs(shift.score_delta || 0)
+
+		// 1. Evaluate Dynamic DB Watchlists
+		let activeWatchlists = []
+		try {
+			if (db && db.watchlists && typeof db.watchlists.listActive === "function") {
+				activeWatchlists = db.watchlists.listActive()
+			}
+		} catch (err) {
+			console.error("[Notifier] Failed to query active watchlists:", err.message)
+		}
+
+		for (const list of activeWatchlists) {
+			const normalizedTopics = list.normalized_topics || []
+			const match = normalizedTopics.find(function(t) {
+				return t.topic === shiftQualified || t.id === shiftBare || t.topic === "*" || t.id === "*"
+			})
+			if (!match) continue
+
+			const effectiveMinDelta = match.min_delta !== undefined ? match.min_delta : list.min_delta
+			if (absDelta < effectiveMinDelta) continue
+
+			const debounceTime = list.debounce_ms || defaultDebounceMs
+
+			// Fan out to emails
+			if (list.channels.includes("email") && Array.isArray(list.emails)) {
+				for (const email of list.emails) {
+					const key = `email:${list.id}:${email}:${shiftQualified}`
+					if (debouncers.has(key)) {
+						clearTimeout(debouncers.get(key))
+					}
+					const timer = setTimeout(function() {
+						debouncers.delete(key)
+						dispatchEmail(email, shift)
+					}, debounceTime)
+					debouncers.set(key, timer)
+				}
+			}
+
+			// Fan out to webhook
+			if (list.channels.includes("webhook") && list.webhook_url) {
+				const key = `webhook:${list.id}:${list.webhook_url}:${shiftQualified}`
+				if (debouncers.has(key)) {
+					clearTimeout(debouncers.get(key))
+				}
+				const timer = setTimeout(function() {
+					debouncers.delete(key)
+					dispatchWebhook(list.webhook_url, shift)
+				}, debounceTime)
+				debouncers.set(key, timer)
+			}
+		}
+
+		// 2. Evaluate Static Config Targets (legacy/fallback)
+		for (const target of staticTargets) {
+			const targetTopics = target.symbols || target.topics || []
+			const matches = targetTopics.length === 0 || targetTopics.some(function(t) {
+				const parsed = parseTopicId(t)
+				const targetQualified = `${parsed.owner_id}/${parsed.id}`
+				return targetQualified === shiftQualified || parsed.id === shiftBare || t === "*"
+			})
+			if (!matches) continue
+
+			const targetDelta = target.minDelta !== undefined ? target.minDelta : defaultMinDelta
+			if (absDelta < targetDelta) continue
+
 			const emails = target.emails || (target.email ? [target.email] : [])
 			for (const email of emails) {
-				const key = `${email}:${shift.topic_id || shift.symbol}`
+				const key = `static:${email}:${shiftQualified}`
 				if (debouncers.has(key)) {
 					clearTimeout(debouncers.get(key))
 				}
@@ -89,6 +164,6 @@ ${appUrl}/api/topic/${topicLabel}
 	return {
 		handleShift,
 		attachToEngine,
-		targets
+		staticTargets
 	}
 }

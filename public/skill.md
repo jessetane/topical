@@ -1,6 +1,6 @@
 ---
 name: {{APP_SLUG_LOWER}}
-description: {{APP_NAME}} agent interface for quantitative topic monitoring, narrative theses, brand surveillance, and real-time sentiment streams.
+description: {{APP_NAME}} agent interface for quantitative topic monitoring, narrative theses, brand surveillance, watchlists, and real-time sentiment streams.
 ---
 
 # {{APP_NAME}} API Skill
@@ -36,6 +36,37 @@ Before calling authenticated endpoints:
    - Call `GET /api/sessions` with `Authorization: Bearer <token>` to verify active credentials.
 
 ## REST Endpoints
+
+### Watchlists & Notifications
+
+- **List User Watchlists**:  
+  - `GET /api/watchlists`  
+  - Headers: `Authorization: Bearer <token>`  
+  - Response: JSON array of watchlists with current topic score summaries.
+
+- **Create Watchlist**:  
+  - `POST /api/watchlists`  
+  - Headers: `Authorization: Bearer <token>`, `Content-Type: application/json`  
+  - Body:
+    ```json
+    {
+      "name": "Core Portfolio",
+      "topics": ["SPX", "ACI", { "topic": "NVDA", "min_delta": 0.20 }],
+      "emails": ["analyst@example.com"],
+      "channels": ["email", "websocket"],
+      "webhook_url": "https://api.example.com/alerts",
+      "min_delta": 0.05,
+      "debounce_ms": 15000
+    }
+    ```
+
+- **Update Watchlist**:  
+  - `PUT /api/watchlists/<id>`  
+  - Headers: `Authorization: Bearer <token>`, `Content-Type: application/json`
+
+- **Delete Watchlist**:  
+  - `DELETE /api/watchlists/<id>`  
+  - Headers: `Authorization: Bearer <token>`
 
 ### Topics & Theses
 
