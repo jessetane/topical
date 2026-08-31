@@ -111,7 +111,7 @@ function parseArgs() {
 		const arg = args[i]
 		if (arg === "--help" || arg === "-h") {
 			flags.help = true
-		} else if (arg === "--serve" || arg === "-s") {
+		} else if (arg === "--serve" || arg === "--server" || arg === "--all-in-one" || arg === "-s") {
 			flags.serve = true
 		} else if (arg === "--server-only") {
 			flags.serverOnly = true
