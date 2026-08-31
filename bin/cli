@@ -200,10 +200,25 @@ function parseArgs() {
 		} else if (arg === "--name" && args[i + 1]) {
 			flags.name = args[i + 1].trim()
 			i++
+		} else if (arg.startsWith("--user=") || arg.startsWith("--owner=")) {
+			flags.ownerUser = arg.split("=")[1].trim()
+		} else if ((arg === "--user" || arg === "--owner") && args[i + 1]) {
+			flags.ownerUser = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--emails=")) {
+			flags.emails = arg.split("=")[1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+		} else if (arg === "--emails" && args[i + 1]) {
+			flags.emails = args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+			i++
 		} else if (arg.startsWith("--email=")) {
 			flags.email = arg.split("=")[1].trim()
 		} else if (arg === "--email" && args[i + 1]) {
 			flags.email = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--webhook=") || arg.startsWith("--webhook-url=")) {
+			flags.webhookUrl = arg.split("=")[1].trim()
+		} else if ((arg === "--webhook" || arg === "--webhook-url") && args[i + 1]) {
+			flags.webhookUrl = args[i + 1].trim()
 			i++
 		} else if (arg.startsWith("--min-delta=")) {
 			flags.minDelta = parseFloat(arg.split("=")[1])
@@ -294,21 +309,30 @@ if (flags.setWatchlistJson || flags.addWatchlist) {
 			console.error("[CLI Error] --name is required for --add-watchlist")
 			process.exit(1)
 		}
-		if (!flags.email) {
-			console.error("[CLI Error] --email is required for --add-watchlist")
+		const alertEmails = flags.emails || (flags.email ? [flags.email] : [])
+		const ownerIdentifier = flags.ownerUser || (alertEmails.length > 0 ? alertEmails[0] : null)
+		if (!ownerIdentifier) {
+			console.error("[CLI Error] An owner user (--user or --owner) or notification email (--email or --emails) is required for --add-watchlist")
 			process.exit(1)
 		}
 		payload = {
 			name: flags.name,
-			emails: [flags.email],
+			emails: alertEmails.length > 0 ? alertEmails : [ownerIdentifier],
+			webhook_url: flags.webhookUrl || null,
 			topics: flags.watchList || (flags.topicRef ? [flags.topicRef] : []),
 			min_delta: flags.minDelta !== null && flags.minDelta !== undefined ? flags.minDelta : 0.05,
 			debounce_ms: flags.debounce !== null && flags.debounce !== undefined ? flags.debounce : 15000
 		}
+		if (flags.ownerUser) {
+			payload.owner = flags.ownerUser
+		}
 	}
 
-	const email = payload.email || (payload.emails && payload.emails[0]) || "admin@localhost"
-	const user = store.users.findOrCreateByEmail(email)
+	const ownerRef = payload.owner || payload.user_id || payload.email || (payload.emails && payload.emails[0]) || "admin@localhost"
+	let user = store.users.get(ownerRef) || store.users.getByEmail(ownerRef)
+	if (!user) {
+		user = store.users.findOrCreateByEmail(ownerRef.includes("@") ? ownerRef : `${ownerRef}@localhost`)
+	}
 	payload.user_id = user.id
 
 	let res
@@ -321,7 +345,7 @@ if (flags.setWatchlistJson || flags.addWatchlist) {
 	if (flags.json) {
 		console.log(JSON.stringify(res, null, 2))
 	} else {
-		console.log(`[CLI] Watchlist saved: "${res.name}" (ID: ${res.id}, Topics: ${res.topics.length}, Email: ${res.emails.join(", ")})`)
+		console.log(`[CLI] Watchlist saved: "${res.name}" (ID: ${res.id}, Owner: ${user.email}, Topics: ${res.topics.length}, Alerts to: ${res.emails.join(", ") || "-"})`)
 	}
 	store.close()
 	process.exit(0)
