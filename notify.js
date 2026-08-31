@@ -81,7 +81,9 @@ ${appUrl}/api/topic/${topicLabel}
 
 	function attachToEngine (engine) {
 		if (!engine) return
-		engine.on("shift", handleShift)
+		engine.addEventListener("shift", function(event) {
+			handleShift(event.detail || event)
+		})
 	}
 
 	return {

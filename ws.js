@@ -138,27 +138,29 @@ export function createWsServer (options = {}) {
 
 	function attachToEngine (engine) {
 		if (!engine) return
-		engine.on("shift", function(event) {
-			broadcast(event.topic_id || event.symbol, {
+		engine.addEventListener("shift", function(event) {
+			const e = event.detail || event
+			broadcast(e.topic_id || e.symbol, {
 				event: "shift",
-				topic: `${event.owner_id || "global"}/${event.topic_id || event.symbol}`,
-				old_score: event.old_score,
-				new_score: event.new_score,
-				delta: event.score_delta,
-				significance: event.significance,
-				summary: event.summary,
-				created_at: event.created_at || Date.now()
+				topic: `${e.owner_id || "global"}/${e.topic_id || e.symbol}`,
+				old_score: e.old_score,
+				new_score: e.new_score,
+				delta: e.score_delta,
+				significance: e.significance,
+				summary: e.summary,
+				created_at: e.created_at || Date.now()
 			})
 		})
 
-		engine.on("thesis_update", function(update) {
-			broadcast(update.topic_id, {
+		engine.addEventListener("thesis_update", function(event) {
+			const u = event.detail || event
+			broadcast(u.topic_id, {
 				event: "thesis_update",
-				topic: `${update.owner_id || "global"}/${update.topic_id}`,
-				score: update.score,
-				confidence: update.confidence,
-				summary: update.thesis_summary,
-				updated_at: update.updated_at || Date.now()
+				topic: `${u.owner_id || "global"}/${u.topic_id}`,
+				score: u.score,
+				confidence: u.confidence,
+				summary: u.thesis_summary,
+				updated_at: u.updated_at || Date.now()
 			})
 		})
 	}

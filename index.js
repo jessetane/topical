@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events"
 import { Store } from "./store.js"
 import { Router } from "./router.js"
 import { Scorer } from "./scorer.js"
@@ -18,7 +17,7 @@ import Queue from "queue"
 
 const engineConfig = loadEngineConfig()
 
-export class SentinelEngine extends EventEmitter {
+export class SentinelEngine extends EventTarget {
 	constructor(options = {}) {
 		super()
 		this.dbPath = options.dbPath || "var/sentinel/sentinel.db"
@@ -58,6 +57,22 @@ export class SentinelEngine extends EventEmitter {
 		this.cycleCounter = 0
 	}
 
+	on(type, listener) {
+		const wrapper = function(e) {
+			listener(e.detail !== undefined ? e.detail : e, e)
+		}
+		this.addEventListener(type, wrapper)
+		return wrapper
+	}
+
+	off(type, wrapper) {
+		this.removeEventListener(type, wrapper)
+	}
+
+	emit(type, detail) {
+		this.dispatchEvent(new CustomEvent(type, { detail: detail }))
+	}
+
 	broadcastEvent(type, payload, mode = "live") {
 		const envelope = {
 			type: type,
@@ -65,13 +80,13 @@ export class SentinelEngine extends EventEmitter {
 			timestamp: Date.now(),
 			payload: payload
 		}
-		this.emit(type, payload)
+		this.dispatchEvent(new CustomEvent(type, { detail: payload }))
 		if (type === "shift_event") {
-			this.emit("shift", payload)
+			this.dispatchEvent(new CustomEvent("shift", { detail: payload }))
 		} else if (type === "thesis_updated") {
-			this.emit("thesis_update", payload)
+			this.dispatchEvent(new CustomEvent("thesis_update", { detail: payload }))
 		}
-		this.emit("event", envelope)
+		this.dispatchEvent(new CustomEvent("event", { detail: envelope }))
 	}
 
 	async resolveTopicDefinition(topicRef) {
