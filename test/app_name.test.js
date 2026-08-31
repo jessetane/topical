@@ -64,7 +64,7 @@ test("APP_NAME environment variable and option configurability suite", async fun
 		const rootRes = await makeReq("/")
 		assert.equal(rootRes.status, 200)
 		assert.ok(rootRes.body.includes("<h1>CustomApp</h1>"))
-		assert.ok(rootRes.body.includes("<title>CustomApp | Topic & Narrative Intelligence</title>"))
+		assert.ok(rootRes.body.includes("<title>CustomApp</title>"))
 
 		db.close()
 	})

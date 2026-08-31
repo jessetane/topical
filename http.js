@@ -159,7 +159,7 @@ export function createHttpHandler (options = {}) {
 					await sendMail({
 						to: email,
 						subject: `Sign in to ${appName}`,
-						text: `Click the link below to authenticate your session with ${appName}:\n\n${appUrl}/api/verify/${session.id}\n\nIf you did not request this, you can ignore this email.`
+						text: `Click here to finish signing in: ${appUrl}/api/verify/${session.id}`
 					})
 				} catch (mailErr) {
 					// In local dev/testing where Mailgun is unconfigured, log banner
@@ -234,7 +234,7 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 200, { token: session.token, user: user })
 					return
 				}
-				sendText(res, 200, `<html><body style="font-family:sans-serif;padding:2rem;text-align:center;"><h2>Authenticated successfully!</h2><p>You can close this tab and return to your application.</p><p>Token: <code>${session.token}</code></p></body></html>`, "text/html; charset=utf-8")
+				sendText(res, 200, `Signed in successfully as ${user.email}, you may close this window at any time.`)
 				return
 			}
 
@@ -482,15 +482,6 @@ export function createHttpHandler (options = {}) {
 
 			// Fallback to ecstatic static files
 			statics(req, res, function() {
-				// If not found in statics and request is text/html (SPA routing fallback)
-				if (req.headers.accept && req.headers.accept.includes("text/html")) {
-					const indexPath = join(publicDir, "index.html")
-					if (existsSync(indexPath)) {
-						const html = readFileSync(indexPath, "utf8")
-						sendText(res, 200, renderTemplate(html), "text/html; charset=utf-8")
-						return
-					}
-				}
 				sendJson(res, 404, { error: "Not Found" })
 			})
 		} catch (err) {
