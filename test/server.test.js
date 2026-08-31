@@ -28,6 +28,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(res.status, 200)
 		const data = await res.json()
 		assert.equal(data.status, "ok")
+		assert.equal(data.service, "sentinel-test")
 	})
 
 	await t.test("GET /skill and /llms.txt renders with app variables", async function () {

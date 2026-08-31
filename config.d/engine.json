@@ -1,19 +1,26 @@
 {
 	"router": {
-		"provider": "vector",
+		"provider": "gemini",
+		"model": "gemini-3.1-flash-lite",
 		"quantized": true,
 		"relevance_threshold": 0.38,
 		"max_words": 250,
 		"batch_size": 15
 	},
+	"vector": {
+		"model": "Xenova/all-MiniLM-L6-v2",
+		"quantized": true
+	},
 	"scorer": {
-		"provider": "native",
+		"provider": "gemini",
+		"model": "gemini-3.1-flash-lite",
 		"endpoint": "http://127.0.0.1:5347/v1/chat/completions",
 		"max_words": 600,
 		"batch_size": 10
 	},
 	"synthesizer": {
-		"provider": "native",
+		"provider": "gemini",
+		"model": "gemini-3.1-flash-lite",
 		"endpoint": "http://127.0.0.1:5347/v1/chat/completions",
 		"drift_threshold": 0.10,
 		"ttl_ms": 86400000

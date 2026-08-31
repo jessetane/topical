@@ -133,7 +133,7 @@ export class NativeScorer extends BaseScorer {
 			messages: [
 				{
 					role: "system",
-					content: "You are SENTINEL, an expert quantitative intelligence engine and stateful sentiment analyst. Respond ONLY with valid JSON matching the requested schema."
+					content: `You are ${process.env.APP_NAME || "SENTINEL"}, an expert quantitative intelligence engine and stateful sentiment analyst. Respond ONLY with valid JSON matching the requested schema.`
 				},
 				{
 					role: "user",

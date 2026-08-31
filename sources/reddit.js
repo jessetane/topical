@@ -2,11 +2,14 @@ import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 
 const socialConfig = loadSourceConfig("social")
-
+const appName = process.env.APP_NAME || "Sentinel"
+const appSlug = appName.toLowerCase().replace(/\s+/g, "_")
 export class RedditSource extends BaseSource {
-	constructor(userAgent = (socialConfig.reddit && socialConfig.reddit.user_agent) || "SentinelBot/1.0 (by /u/sentinel_bot)") {
+	constructor(userAgent = null) {
 		super("Reddit")
-		this.userAgent = userAgent
+		const currentAppName = process.env.APP_NAME || "Sentinel"
+		const currentAppSlug = currentAppName.toLowerCase().replace(/\s+/g, "_")
+		this.userAgent = userAgent || process.env.REDDIT_USER_AGENT || (socialConfig.reddit && socialConfig.reddit.user_agent) || `${currentAppName}Bot/1.0 (by /u/${currentAppSlug}_bot)`
 		this.subreddits = (socialConfig.reddit && socialConfig.reddit.subreddits) || ["wallstreetbets", "stocks", "investing"]
 		this.lastSubredditPost = new Map() // sub -> newest fullname (e.g. t3_...)
 	}

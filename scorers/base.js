@@ -76,7 +76,7 @@ export class BaseScorer {
 				.replaceAll("{{active_catalysts}}", driversBlock)
 				.replaceAll("{{formatted_article}}", formattedArticle)
 				.replaceAll("{{predate_note}}", predateNote)
-			: `You are SENTINEL, an expert quantitative intelligence engine and stateful sentiment analyst.\nEvaluate incoming article for Topic "${topicLabel}".`
+			: `You are ${process.env.APP_NAME || "SENTINEL"}, an expert quantitative intelligence engine and stateful sentiment analyst.\nEvaluate incoming article for Topic "${topicLabel}".`
 
 		return {
 			prompt,

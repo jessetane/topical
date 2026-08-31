@@ -2,12 +2,11 @@ import { BaseSource, BoundedCache } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 
 const secConfig = loadSourceConfig("sec")
-const defaultUserAgent = `${process.env.APP_NAME || "App"}Bot admin@localhost`
-
 export class SecSource extends BaseSource {
-	constructor(userAgent = process.env.SEC_USER_AGENT || secConfig.user_agent || defaultUserAgent) {
+	constructor(userAgent = null) {
 		super("SEC_EDGAR")
-		this.userAgent = userAgent
+		const currentAppName = process.env.APP_NAME || "App"
+		this.userAgent = userAgent || process.env.SEC_USER_AGENT || secConfig.user_agent || `${currentAppName}Bot admin@localhost`
 		this.lastFetchTime = 0
 		this.minIntervalMs = 10000
 		this.watchedForms = secConfig.watched_forms || ["8-K", "10-Q", "10-K", "SC 13D", "6-K"]

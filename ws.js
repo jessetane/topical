@@ -4,7 +4,10 @@ import { parseTopicId } from "./topic.js"
 
 export function createWsServer (options = {}) {
 	const db = options.db || dbModule
-	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY
+	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
+	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
+	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
 	const wss = new WebSocketServer({ noServer: true })
 
 	const clients = new Map()
@@ -12,7 +15,7 @@ export function createWsServer (options = {}) {
 	function authenticateToken (token) {
 		if (!token) return null
 		if (adminKey && token === adminKey) {
-			return { id: "admin", email: "admin@example.com", role: "admin" }
+			return { id: "admin", email: `admin@${appSlugLower}.local`, role: "admin" }
 		}
 		const session = db.sessions.getByToken(token)
 		if (session && session.verified) {
@@ -41,7 +44,6 @@ export function createWsServer (options = {}) {
 			}
 		}
 
-		const appName = options.appName || process.env.APP_NAME || "Sentinel"
 		send(ws, { event: "connected", message: `Connected to ${appName} WebSocket stream`, time: Date.now() })
 
 		ws.on("message", function(messageData) {

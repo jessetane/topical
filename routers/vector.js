@@ -87,8 +87,8 @@ export async function getSharedExtractor(model = "Xenova/all-MiniLM-L6-v2", quan
 export class VectorRouter extends BaseRouter {
 	constructor(options = {}) {
 		super("VectorRouter")
-		this.model = options.model || (engineConfig.router && engineConfig.router.model) || "Xenova/all-MiniLM-L6-v2"
-		this.quantized = options.quantized !== undefined ? options.quantized : ((engineConfig.router && engineConfig.router.quantized) !== undefined ? engineConfig.router.quantized : true)
+		this.model = options.model || (engineConfig.vector && engineConfig.vector.model) || "Xenova/all-MiniLM-L6-v2"
+		this.quantized = options.quantized !== undefined ? options.quantized : ((engineConfig.vector && engineConfig.vector.quantized) !== undefined ? engineConfig.vector.quantized : true)
 		this.engineConfig = options.engineConfig || engineConfig
 		this.maxWords = options.maxWords || (this.engineConfig.router && this.engineConfig.router.max_words) || 250
 		this.topK = options.topK !== undefined ? options.topK : (this.engineConfig.router && this.engineConfig.router.top_k !== undefined ? this.engineConfig.router.top_k : null)

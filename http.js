@@ -15,7 +15,7 @@ export function createHttpHandler (options = {}) {
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
-	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY
+	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
 
 	const statics = ecstatic(publicDir, {
 		cache: "no-cache",
@@ -53,7 +53,7 @@ export function createHttpHandler (options = {}) {
 		}
 		if (!token) return null
 		if (adminKey && token === adminKey) {
-			return { id: "admin", email: "admin@example.com", role: "admin" }
+			return { id: "admin", email: `admin@${appSlugLower}.local`, role: "admin" }
 		}
 		const session = db.sessions.getByToken(token)
 		if (session && session.verified) {
@@ -116,7 +116,7 @@ export function createHttpHandler (options = {}) {
 
 			// 2. Health check
 			if (pathname === "/api/health") {
-				sendJson(res, 200, { status: "ok", service: "sentinel", time: Date.now() })
+				sendJson(res, 200, { status: "ok", service: appSlugLower, time: Date.now() })
 				return
 			}
 

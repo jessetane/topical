@@ -2,12 +2,11 @@ import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 
 const socialConfig = loadSourceConfig("social")
-const defaultUserAgent = `${process.env.APP_NAME || "App"}Bot/1.0`
-
 export class StockTwitsSource extends BaseSource {
-	constructor(userAgent = defaultUserAgent) {
+	constructor(userAgent = null) {
 		super("StockTwits")
-		this.userAgent = userAgent
+		const currentAppName = process.env.APP_NAME || "App"
+		this.userAgent = userAgent || `${currentAppName}Bot/1.0`
 		this.history = new Map() // symbol -> array of timestamp counts
 		this.windowMs = 24 * 60 * 60 * 1000 // 24hr rolling baseline
 		this.defaultSymbols = (socialConfig.stocktwits && socialConfig.stocktwits.symbols) || ["SPY", "QQQ", "AAPL", "NVDA", "TSLA"]

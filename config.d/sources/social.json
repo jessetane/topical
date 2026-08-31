@@ -1,7 +1,6 @@
 {
 	"reddit": {
 		"subreddits": ["stocks", "wallstreetbets", "investing"],
-		"user_agent": "Sentinel-News-Bot/1.0",
 		"max_scorer_words": 300
 	},
 	"stocktwits": {

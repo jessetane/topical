@@ -582,8 +582,8 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 test("Drop-in configurations: loads type archetypes and topic definitions from disk", function() {
 	const engine = loadEngineConfig()
 	assert.equal(engine.router.batch_size, 15)
-	assert.equal(engine.scorer.provider, "native")
-	assert.equal(engine.synthesizer.provider, "native")
+	assert.equal(engine.scorer.provider, "gemini")
+	assert.equal(engine.synthesizer.provider, "gemini")
 
 	const routerPrompt = loadPromptTemplate("router")
 	assert.ok(routerPrompt.includes("high-precision financial intelligence news router"))

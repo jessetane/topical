@@ -32,7 +32,7 @@ export function getEffectiveDedupLookback(topic, engineCfg = loadEngineConfig())
 export class SemanticDeduplicator {
 	constructor(options = {}) {
 		this.engineConfig = options.engineConfig || loadEngineConfig()
-		this.model = options.model || (this.engineConfig.router && this.engineConfig.router.model) || "Xenova/all-MiniLM-L6-v2"
+		this.model = options.model || (this.engineConfig.vector && this.engineConfig.vector.model) || "Xenova/all-MiniLM-L6-v2"
 		this.quantized = options.quantized !== undefined ? options.quantized : true
 		this.threshold = options.threshold !== undefined ? options.threshold : null
 		this.lookbackMs = options.lookbackMs !== undefined ? options.lookbackMs : null

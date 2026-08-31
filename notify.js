@@ -19,7 +19,7 @@ export function createNotifier (options = {}) {
 		const newScore = Number(shift.new_score || 0).toFixed(2)
 		const subject = `[${appName}] ${topicLabel} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${shift.significance || "INFO"}]`
 		const body = `
-Sentinel Intelligence Alert
+${appName} Intelligence Alert
 
 Topic:        ${topicLabel}
 Score Shift:  ${deltaFormatted} (${oldScore} → ${newScore})
@@ -29,7 +29,7 @@ Timestamp:    ${new Date(shift.created_at || Date.now()).toISOString()}
 Summary of Narrative Shift:
 ${shift.summary || "No summary provided."}
 
-View Topic in Sentinel:
+View Topic in ${appName}:
 ${appUrl}/api/topic/${topicLabel}
 `.trim()
 

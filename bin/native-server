@@ -38,7 +38,7 @@ if [ "${LLAMA_DEBUG:-0}" != "1" ] && [ "${LLAMA_DEBUG:-false}" != "true" ]; then
 	extra_args+=("--log-disable")
 fi
 
-echo "Starting Sentinel Native Inference Server on http://${host}:${port}..."
+echo "Starting ${APP_NAME:-Sentinel} Native Inference Server on http://${host}:${port}..."
 echo "Binary: ${server_bin}"
 echo "Model:  ${model_path}"
 echo "Flags:  ${extra_args[*]} -c ${context_size} --parallel ${parallel_slots}"

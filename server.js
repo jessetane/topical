@@ -13,8 +13,8 @@ export function createSentinelServer (options = {}) {
 
 	const httpServer = http.createServer()
 	const httpHandler = createHttpHandler({ db, appName, appUrl })
-	const wsServer = createWsServer({ db })
-	const notifier = createNotifier(options.notifier || {})
+	const wsServer = createWsServer({ db, appName })
+	const notifier = createNotifier(Object.assign({ db, appName, appUrl }, options.notifier))
 
 	httpServer.on("request", httpHandler)
 
@@ -39,7 +39,7 @@ export function createSentinelServer (options = {}) {
 				httpServer.removeListener("error", reject)
 				const addr = httpServer.address()
 				const actualPort = typeof addr === "object" ? addr.port : p
-				console.log(`[SentinelServer] HTTP & WebSocket server listening on http://${h}:${actualPort}`)
+				console.log(`[${appName}Server] HTTP & WebSocket server listening on http://${h}:${actualPort}`)
 				resolve({ port: actualPort, host: h })
 			})
 		})

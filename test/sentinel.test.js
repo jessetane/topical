@@ -6,8 +6,10 @@ import { resolveSymbolMetadata, isArticleRelevantToSymbol, buildSearchQuery, for
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 import { SentinelEngine } from "../index.js"
+import { Router } from "../router.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { NativeScorer } from "../scorers/native.js"
+import { VectorRouter } from "../routers/vector.js"
 import { getScorerMaxWords, getSourceConfig } from "../config.js"
 
 test("symbol_metadata lazily creates DB records and stores company names", async function() {
@@ -120,6 +122,7 @@ test("SentinelEngine backfill skips non-relevant articles without scoring", asyn
 	const dbPath = "tmp/test_sentinel_backfill.db"
 	rmSync(dbPath, { force: true })
 	const engine = new SentinelEngine({ dbPath: dbPath, symbols: ["WU"] })
+	engine.router = new Router(new VectorRouter())
 
 	engine.store.upsertSymbolMetadata({
 		symbol: "WU",
