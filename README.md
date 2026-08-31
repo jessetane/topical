@@ -55,7 +55,7 @@ flowchart TD
         Stage2 --> Stage3
     end
 
-    subgraph Storage ["5. SQLite Storage (sentinel.db in WAL mode)"]
+    subgraph Storage ["5. SQLite Storage (data.db in WAL mode)"]
         DB_Topics[("topics (owner_id, id)")]
         DB_Theses[("theses (owner_id, topic_id)")]
         DB_Logs[("evaluation_logs & shift_events")]
@@ -93,7 +93,7 @@ flowchart TD
 
 ## 3. Database Schema
 
-Sentinel operates on `var/sentinel/sentinel.db` in SQLite WAL mode:
+Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
 
 * **`topics`**: Registry of unified topic definitions:
   * `(owner_id, id)` Primary Key

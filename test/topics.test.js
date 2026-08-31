@@ -750,7 +750,7 @@ test("Provider concurrency defaults: Native uses 1, Gemini uses 3, with override
 })
 
 test("SentinelEngine configures scoring and synthesis queues from provider defaults", function() {
-	const testDb = "var/test_engine_concurrency.db"
+	const testDb = "tmp/test_engine_concurrency.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
 	const engineNative = new SentinelEngine({
@@ -771,7 +771,7 @@ test("SentinelEngine configures scoring and synthesis queues from provider defau
 })
 
 test("SentinelEngine: cumulative composite shift tracking guarantees continuity with zero open/close gaps", async function() {
-	const testDb = "var/test_engine_cumulative_shifts.db"
+	const testDb = "tmp/test_engine_cumulative_shifts.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
 	const mockScorerBackend = {

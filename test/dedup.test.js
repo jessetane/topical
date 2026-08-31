@@ -6,7 +6,7 @@ import { SemanticDeduplicator } from "../dedup.js"
 import { unlinkSync, existsSync } from "node:fs"
 
 test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring", async function() {
-	const dbPath = "var/sentinel/test_dedup.db"
+	const dbPath = "tmp/test_dedup.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
 	const store = new Store(dbPath)
@@ -92,7 +92,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 })
 
 test("Semantic Deduplication - Per-topic threshold override hierarchy", async function() {
-	const dbPath = "var/sentinel/test_dedup_topic.db"
+	const dbPath = "tmp/test_dedup_topic.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
 	const store = new Store(dbPath)
@@ -189,7 +189,7 @@ test("Semantic Deduplication - Batch intra-deduplication collapses raw feeds bef
 })
 
 test("Semantic Deduplication - In-memory queue deduplication suppresses duplicate in backfill batch", async function() {
-	const dbPath = "var/sentinel/test_dedup_queue.db"
+	const dbPath = "tmp/test_dedup_queue.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
 	const store = new Store(dbPath)
@@ -258,7 +258,7 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 })
 
 test("Semantic Deduplication - In-flight queued articles suppress incoming duplicates before evaluation completes", async function() {
-	const dbPath = "var/sentinel/test_dedup_inflight.db"
+	const dbPath = "tmp/test_dedup_inflight.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
 	const store = new Store(dbPath)
@@ -342,7 +342,7 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 })
 
 test("Semantic Deduplication - Handles high article volume (>20 articles) in lookback window", async function() {
-	const dbPath = "var/sentinel/test_dedup_high_vol.db"
+	const dbPath = "tmp/test_dedup_high_vol.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
 	const store = new Store(dbPath)
