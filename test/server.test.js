@@ -57,9 +57,9 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const signinData = await signinRes.json()
 		assert.equal(signinData.status, "pending")
 		assert.ok(signinData.pollUrl)
-		assert.ok(signinData.verifyUrl)
+		assert.equal(signinData.verifyUrl, undefined)
 
-		sessionId = signinData.verifyUrl.split("/api/verify/")[1]
+		sessionId = signinData.pollUrl.split("/api/signin/")[1]
 
 		const verifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`, {
 			headers: { "accept": "application/json" }

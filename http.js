@@ -169,7 +169,6 @@ export function createHttpHandler (options = {}) {
 				sendJson(res, 200, {
 					status: "pending",
 					pollUrl: `${appUrl}/api/signin/${session.id}`,
-					verifyUrl: `${appUrl}/api/verify/${session.id}`,
 					message: `Verification link sent to: ${email}`
 				})
 				return
