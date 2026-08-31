@@ -74,10 +74,9 @@ export function createHttpHandler (options = {}) {
 		res.end(text)
 	}
 
-	// --- HTTP Request Logger (Non-static API / Agent endpoints) ---
+	// --- HTTP Request Logger (API endpoints only) ---
 	function logRequest (req, res, startTime, pathname) {
-		const isNonStatic = pathname.startsWith("/api/") || pathname === "/skill" || pathname === "/llms.txt"
-		if (!isNonStatic) return
+		if (!pathname.startsWith("/api/")) return
 		function printLog () {
 			const duration = (performance.now() - startTime).toFixed(1)
 			const status = res.statusCode || 200
