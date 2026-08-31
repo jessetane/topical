@@ -111,7 +111,7 @@ function parseArgs() {
 		const arg = args[i]
 		if (arg === "--help" || arg === "-h") {
 			flags.help = true
-		} else if (arg === "--serve" || arg === "--server" || arg === "--all-in-one" || arg === "-s") {
+		} else if (arg === "--serve" || arg === "-s") {
 			flags.serve = true
 		} else if (arg === "--server-only") {
 			flags.serverOnly = true
@@ -236,6 +236,9 @@ function parseArgs() {
 		} else if (arg === "--debounce" && args[i + 1]) {
 			flags.debounce = parseInt(args[i + 1], 10)
 			i++
+		} else if (arg.startsWith("-")) {
+			console.error(`[CLI Error] Unknown option: ${arg}. Run with --help for usage.`)
+			process.exit(1)
 		}
 	}
 	return flags
