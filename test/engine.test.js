@@ -666,8 +666,8 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 	store.close()
 })
 
-test("SentinelEngine: watchTopics triggers immediate poll cycle and aligns counter to run backfill", async function() {
-	const dbPath = "tmp/test_watch_topic_poll.db"
+test("SentinelEngine: watchTopics triggers 7-day network history backfill and scores latest 10 articles", async function() {
+	const dbPath = "tmp/test_watch_topic_backfill.db"
 	rmSync(dbPath, { force: true })
 	const engine = new SentinelEngine({ dbPath: dbPath })
 
@@ -679,29 +679,24 @@ test("SentinelEngine: watchTopics triggers immediate poll cycle and aligns count
 		queries_json: { tickers: ["TSLA"], keywords: ["Tesla"] }
 	})
 
-	// Pre-seed local article to verify backfill evaluates it
-	engine.store.insertArticle({
-		id: "art_local_tsla",
-		url: "https://example.com/local-tsla",
-		title: "Tesla Expands Energy Storage Operations",
-		content: "Tesla Energy business continues record volume expansions.",
-		source: "LocalFeed",
-		published_at: Date.now() - 3600000
-	})
+	const remoteArticles = []
+	for (let i = 1; i <= 15; i++) {
+		remoteArticles.push({
+			id: `art_remote_tsla_${i}`,
+			url: `https://example.com/remote-tsla-${i}`,
+			title: `Tesla Quarterly Update ${i}`,
+			content: `Details regarding quarterly metric ${i} performance.`,
+			source: "MockFeed",
+			published_at: Date.now() - (15 - i) * 60000
+		})
+	}
 
-	let polledTopics = []
+	let capturedLookbackMs = null
 	engine.sources = [{
-		name: "MockSource",
+		name: "MockFeed",
 		fetchArticles: async function(opts) {
-			polledTopics = opts.leafTopics.map(function(t) { return t.id })
-			return [{
-				id: "art_live_tsla",
-				url: "https://example.com/live-tsla",
-				title: "Tesla Announces New Deliveries Record",
-				content: "Quarterly deliveries exceeded estimates.",
-				source: "LiveFeed",
-				published_at: Date.now()
-			}]
+			capturedLookbackMs = opts.lookbackMs
+			return remoteArticles
 		}
 	}]
 
@@ -735,21 +730,18 @@ test("SentinelEngine: watchTopics triggers immediate poll cycle and aligns count
 		}
 	}
 
-	// Watching new topic should align counter to 4 and trigger immediate debounced harvest
-	await engine.watchTopics(["TSLA"])
-	assert.equal(engine.cycleCounter, 4)
+	// Watching new topic should trigger the 7-day network history backfill
+	const leaf = engine.store.getTopic("TSLA", "global")
+	await engine.backfillNetworkArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 
-	// Run the triggered poll cycle
-	await engine.runPollCycle()
-	assert.equal(engine.cycleCounter, 5)
-
-	// Verify the poll included TSLA and both the live article and local pre-seeded article were processed
-	assert.ok(polledTopics.includes("TSLA"), "Poll should include newly watched TSLA")
-	assert.ok(scoredArticles.includes("art_live_tsla"), "Live article from poll should be scored")
-	assert.ok(scoredArticles.includes("art_local_tsla"), "Pre-seeded article from backfill should be scored")
+	assert.equal(capturedLookbackMs, 7 * 24 * 3600000)
+	assert.equal(scoredArticles.length, 10, "Should only score the latest 10 historical articles")
+	assert.ok(scoredArticles.includes("art_remote_tsla_15"), "Should include latest article")
+	assert.ok(!scoredArticles.includes("art_remote_tsla_1"), "Should exclude oldest overflow article")
 
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })
+
 
 

@@ -151,15 +151,16 @@ export class SentinelEngine extends EventTarget {
 	}
 
 	async watchTopics(topics = []) {
-		let hasNewTopic = false
+		const newLeavesToBackfill = []
 		for (const ref of topics) {
 			const qualified = toQualifiedTopicId(ref)
 			if (!this.watchedTopics.has(qualified)) {
 				this.watchedTopics.add(qualified)
-				hasNewTopic = true
 				const topic = await resolveTopic(qualified, this.store)
 				if (topic && topic.type === TopicType.COMPOSITE) {
 					await this.hydrateCompositeMath(topic)
+				} else if (topic) {
+					newLeavesToBackfill.push(topic)
 				}
 			}
 		}
@@ -167,9 +168,10 @@ export class SentinelEngine extends EventTarget {
 		const current = Array.from(this.watchedTopics)
 		this.broadcastEvent("watched_topics_updated", { watched: current })
 
-		if (hasNewTopic) {
-			this.cycleCounter = 4
-			this.scheduleDebouncedHarvest(100)
+		if (newLeavesToBackfill.length > 0) {
+			this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 }).catch(function(err) {
+				console.error("[Engine] Network backfill error:", err.message)
+			})
 		}
 
 		return { watched: current }
@@ -280,10 +282,6 @@ export class SentinelEngine extends EventTarget {
 		}
 
 		this.cycleCounter++
-		if (this.cycleCounter % 5 === 0) {
-			console.log(`[Engine] Poll cycle ${this.cycleCounter}: Running periodic backfill check...`)
-			await this.backfillUnevaluatedArticles()
-		}
 	}
 
 	async processIngestedArticles(articles, activeLeafTopics) {
@@ -555,6 +553,54 @@ export class SentinelEngine extends EventTarget {
 		}
 	}
 
+	async backfillNetworkArticles(newLeaves, options = {}) {
+		if (!newLeaves || newLeaves.length === 0) return
+		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
+		const maxArticles = options.maxArticles || 10
+		const topicRefs = newLeaves.map(function(t) { return `${t.owner_id || "global"}/${t.id}` }).join(", ")
+		console.log(`[Engine] Starting 7-day historical backfill from feeds for [${topicRefs}] (max ${maxArticles} articles)...`)
+
+		const newlyIngested = []
+		for (const source of this.sources) {
+			try {
+				const articles = await source.fetchArticles({
+					store: this.store,
+					leafTopics: newLeaves,
+					symbols: newLeaves.map(function(t) { return t.id }),
+					lookbackMs: lookbackMs,
+					maxTickers: newLeaves.length
+				})
+				let srcCount = 0
+				for (const art of articles) {
+					if (!art || (!art.title && !art.url && !art.id)) continue
+					const res = this.store.insertArticle(art)
+					if (res.inserted) {
+						art.id = res.id
+						newlyIngested.push(art)
+						srcCount++
+						this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
+					}
+				}
+				if (srcCount > 0) {
+					console.log(`[Engine] [${source.name}] Ingested ${srcCount} historical article(s) for [${topicRefs}]`)
+				}
+			} catch (err) {
+				console.error(`[Engine] Error running network backfill for ${source.name}:`, err.message)
+			}
+		}
+
+		if (newlyIngested.length > 0) {
+			newlyIngested.sort(function(a, b) {
+				return ((b && b.published_at) || 0) - ((a && a.published_at) || 0)
+			})
+			const articlesToProcess = newlyIngested.slice(0, maxArticles)
+			console.log(`[Engine] Scoring latest ${articlesToProcess.length} historical article(s) for [${topicRefs}]...`)
+			await this.processIngestedArticles(articlesToProcess, newLeaves)
+		} else {
+			console.log(`[Engine] Historical backfill complete for [${topicRefs}]: 0 new articles found in past 7 days.`)
+		}
+	}
+
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return
@@ -645,11 +691,6 @@ export class SentinelEngine extends EventTarget {
 			}
 		} catch (err) {
 			console.error("[Engine] Scorer initialization error:", err.message)
-		}
-		try {
-			await this.backfillUnevaluatedArticles()
-		} catch (err) {
-			console.error("[Engine] Startup backfill error:", err.message)
 		}
 		this.runPollCycle()
 		this.timer = setInterval(function() {
