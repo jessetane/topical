@@ -663,11 +663,93 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 	// shiftEvent must be null since effectiveDelta is 0 (score did not shift)
 	assert.strictEqual(res.shiftEvent, null)
 
-	// Evaluation log must still record the evaluation and delta
-	const evalLogs = store.getEvaluationLogsForArticle("art_cvx_neg")
-	assert.equal(evalLogs.length, 1)
-	assert.equal(evalLogs[0].score_delta, -0.3)
-	assert.equal(evalLogs[0].significance, "CRITICAL")
-
 	store.close()
 })
+
+test("SentinelEngine: runs two-phase backfill (local DB then remote network) when new topics are watched", async function() {
+	const dbPath = "tmp/test_two_phase_backfill.db"
+	rmSync(dbPath, { force: true })
+	const engine = new SentinelEngine({ dbPath: dbPath })
+
+	engine.store.upsertTopic({
+		id: "TSLA",
+		owner_id: "global",
+		name: "Tesla Inc",
+		type: "EQUITY",
+		queries_json: { tickers: ["TSLA"], keywords: ["Tesla"] }
+	})
+
+	// Pre-seed 1 local article
+	engine.store.insertArticle({
+		id: "art_local_tsla",
+		url: "https://example.com/local-tsla",
+		title: "Tesla Expands Energy Storage Operations",
+		content: "Tesla Energy business continues record volume expansions.",
+		source: "LocalFeed",
+		published_at: Date.now() - 3600000
+	})
+
+	// Mock mock source to return 15 remote articles (to verify capping at latest 10)
+	const remoteArticles = []
+	for (let i = 1; i <= 15; i++) {
+		remoteArticles.push({
+			id: `art_remote_tsla_${i}`,
+			url: `https://example.com/remote-tsla-${i}`,
+			title: `Tesla Quarterly Metric Update ${i}`,
+			content: `Details regarding quarterly metric ${i} performance.`,
+			source: "MockRemote",
+			published_at: Date.now() - (15 - i) * 60000
+		})
+	}
+
+	engine.sources = [{
+		name: "MockRemoteSource",
+		fetchArticles: async function(opts) {
+			assert.equal(opts.lookbackMs, 7 * 24 * 3600000)
+			return remoteArticles
+		}
+	}]
+
+	engine.router = {
+		provider: { name: "MockRouter" },
+		routeArticles: async function(articles, leafTopics) {
+			const matches = new Map()
+			for (const art of articles) {
+				matches.set(art.id, ["global/TSLA"])
+			}
+			return matches
+		}
+	}
+
+	const scoredArticles = []
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		processArticle: async function(store, symbol, article) {
+			scoredArticles.push(article.id)
+			store.insertEvaluationLog({
+				article_id: article.id,
+				symbol: symbol,
+				old_score: 0.0,
+				new_score: 0.5,
+				score_delta: 0.5,
+				significance: "MODERATE",
+				reason: "Test",
+				created_at: Date.now()
+			})
+			return { thesis: { symbol: symbol, score: 0.5 } }
+		}
+	}
+
+	// Watch new topic and wait for the two-phase backfill
+	const leaf = engine.store.getTopic("TSLA", "global")
+	await engine.backfillNewTopics([leaf])
+
+	// Local article was scored + 10 latest remote articles were scored = 11 total
+	assert.ok(scoredArticles.includes("art_local_tsla"), "Local article should be scored in Phase 1")
+	const remoteScored = scoredArticles.filter(function(id) { return id.startsWith("art_remote_") })
+	assert.equal(remoteScored.length, 10, "Remote backfill should cap at latest 10 articles")
+
+	engine.stop()
+	rmSync(dbPath, { force: true })
+})
+

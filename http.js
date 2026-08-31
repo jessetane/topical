@@ -11,6 +11,7 @@ const publicDir = join(__dirname, "public")
 
 export function createHttpHandler (options = {}) {
 	const db = options.db || dbModule
+	const engine = options.engine || null
 	const appName = options.appName || process.env.APP_NAME || "Sentinel"
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
@@ -323,6 +324,16 @@ export function createHttpHandler (options = {}) {
 					debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
 					is_active: body.is_active !== undefined ? body.is_active : true
 				})
+				if (engine && Array.isArray(created.topics) && typeof engine.watchTopics === "function") {
+					const rawRefs = created.topics.map(function(item) {
+						return typeof item === "string" ? item : (item && item.topic)
+					}).filter(Boolean)
+					if (rawRefs.length > 0) {
+						engine.watchTopics(rawRefs).catch(function(err) {
+							console.error("[HTTP] Engine watchTopics error:", err.message)
+						})
+					}
+				}
 				sendJson(res, 201, created)
 				return
 			}
@@ -362,6 +373,16 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const updated = db.watchlists.update(listId, body)
+				if (engine && Array.isArray(updated.topics) && typeof engine.watchTopics === "function") {
+					const rawRefs = updated.topics.map(function(item) {
+						return typeof item === "string" ? item : (item && item.topic)
+					}).filter(Boolean)
+					if (rawRefs.length > 0) {
+						engine.watchTopics(rawRefs).catch(function(err) {
+							console.error("[HTTP] Engine watchTopics error:", err.message)
+						})
+					}
+				}
 				sendJson(res, 200, updated)
 				return
 			}

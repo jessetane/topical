@@ -169,7 +169,7 @@ export class SentinelEngine extends EventTarget {
 		this.broadcastEvent("watched_topics_updated", { watched: current })
 
 		if (newLeavesToBackfill.length > 0) {
-			this.backfillUnevaluatedArticles(newLeavesToBackfill).catch(function(err) {
+			this.backfillNewTopics(newLeavesToBackfill).catch(function(err) {
 				console.error(`[Engine] Async backfill error:`, err.message)
 			}.bind(this))
 		}
@@ -558,9 +558,60 @@ export class SentinelEngine extends EventTarget {
 		}
 	}
 
-	async backfillUnevaluatedArticles(targetTopics = []) {
+	async backfillNewTopics(newLeaves, options = {}) {
+		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
+		const maxArticles = options.maxArticles || 10
+
+		// Phase 1: Local DB backfill first (immediate feedback from existing stored articles)
+		await this.backfillUnevaluatedArticles(newLeaves, { maxArticles: maxArticles, lookbackMs: lookbackMs })
+
+		// Phase 2: Remote network backfill (fetch up to 7d from external feeds, score latest 10)
+		await this.backfillNetworkArticles(newLeaves, { maxArticles: maxArticles, lookbackMs: lookbackMs })
+	}
+
+	async backfillNetworkArticles(newLeaves, options = {}) {
+		if (!newLeaves || newLeaves.length === 0) return
+		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
+		const maxArticles = options.maxArticles || 10
+		const newlyIngested = []
+
+		for (const source of this.sources) {
+			try {
+				const articles = await source.fetchArticles({
+					store: this.store,
+					leafTopics: newLeaves,
+					symbols: newLeaves.map(function(t) { return t.id }),
+					lookbackMs: lookbackMs,
+					maxTickers: newLeaves.length
+				})
+				for (const art of articles) {
+					if (!art || (!art.title && !art.url && !art.id)) continue
+					const res = this.store.insertArticle(art)
+					if (res.inserted) {
+						art.id = res.id
+						newlyIngested.push(art)
+						this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
+					}
+				}
+			} catch (err) {
+				console.error(`[Engine] Error running network backfill for ${source.name}:`, err.message)
+			}
+		}
+
+		if (newlyIngested.length > 0) {
+			newlyIngested.sort(function(a, b) {
+				return ((b && b.published_at) || 0) - ((a && a.published_at) || 0)
+			})
+			const articlesToProcess = newlyIngested.slice(0, maxArticles)
+			await this.processIngestedArticles(articlesToProcess, newLeaves)
+		}
+	}
+
+	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return
+		const maxArticles = options.maxArticles || 10
+		const lookbackCutoff = Date.now() - (options.lookbackMs || (7 * 24 * 3600000))
 
 		const topicsToCheck = []
 		for (const t of rawTopics) {
@@ -584,7 +635,7 @@ export class SentinelEngine extends EventTarget {
 			const allUnroutedArticlesMap = new Map()
 
 			for (const topic of leafTopics) {
-				const unroutedArticles = this.store.getUnroutedArticlesForTopic(topic, 15)
+				const unroutedArticles = this.store.getUnroutedArticlesForTopic(topic, maxArticles, lookbackCutoff)
 				if (unroutedArticles.length > 0) {
 					topicUnroutedMap.set(toQualifiedTopicId(topic), { topic: topic, articles: unroutedArticles })
 					for (const art of unroutedArticles) {
@@ -627,7 +678,7 @@ export class SentinelEngine extends EventTarget {
 
 		for (const topic of leafTopics) {
 			const qualified = `${topic.owner_id || "global"}/${topic.id}`
-			const verifiedArticles = this.store.getMatchedUnscoredArticlesForTopic(topic, 15)
+			const verifiedArticles = this.store.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
 			if (verifiedArticles.length === 0) continue
 
 			console.log(`[Engine] Backfilling ${verifiedArticles.length} candidate article(s) for topic ${qualified}...`)

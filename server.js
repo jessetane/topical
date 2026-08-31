@@ -12,7 +12,7 @@ export function createSentinelServer (options = {}) {
 	const port = options.port || parseInt(process.env.PORT || "8080", 10)
 
 	const httpServer = http.createServer()
-	const httpHandler = createHttpHandler({ db, appName, appUrl })
+	const httpHandler = createHttpHandler({ db, appName, appUrl, engine: options.engine })
 	const wsServer = createWsServer({ db, appName })
 	const notifier = createNotifier(Object.assign({ db, appName, appUrl }, options.notifier))
 
