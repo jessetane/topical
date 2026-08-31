@@ -97,14 +97,26 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			thesis_summary: "Bullish trend supported by earnings."
 		})
 
-		const listRes = await fetch(`${baseUrl}/api/topics`)
+		// Unauthenticated requests MUST return 401
+		const unauthList = await fetch(`${baseUrl}/api/topics`)
+		assert.equal(unauthList.status, 401)
+
+		const unauthDetail = await fetch(`${baseUrl}/api/topic/SPY`)
+		assert.equal(unauthDetail.status, 401)
+
+		// Authenticated requests return 200
+		const listRes = await fetch(`${baseUrl}/api/topics`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
 		assert.equal(listRes.status, 200)
 		const listData = await listRes.json()
 		const spyTopic = listData.find(function(t) { return t.id === "SPY" })
 		assert.ok(spyTopic)
 		assert.equal(spyTopic.score, 0.35)
 
-		const detailRes = await fetch(`${baseUrl}/api/topic/SPY`)
+		const detailRes = await fetch(`${baseUrl}/api/topic/SPY`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
 		assert.equal(detailRes.status, 200)
 		const detailData = await detailRes.json()
 		assert.equal(detailData.topic.id, "SPY")

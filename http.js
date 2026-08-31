@@ -371,9 +371,16 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// 5. Topics API
+			// 5. Topics API (Authenticated & Access Controlled)
 			if (pathname === "/api/topics" && method === "GET") {
-				const allTopics = db.topics.list()
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				const allTopics = db.topics.list().filter(function(t) {
+					return t.owner_id === "global" || t.owner_id === user.id || user.role === "admin"
+				})
 				const allTheses = db.theses.list()
 				const thesesMap = new Map()
 				for (const th of allTheses) {
@@ -393,8 +400,17 @@ export function createHttpHandler (options = {}) {
 			}
 
 			if (pathname.startsWith("/api/topic/") && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
 				const topicRef = pathname.slice(11)
 				const parsed = parseTopicId(topicRef)
+				if (parsed.owner_id !== "global" && parsed.owner_id !== user.id && user.role !== "admin") {
+					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+					return
+				}
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
 				const thesis = db.theses.get(parsed.id, parsed.owner_id)
 				if (!topic && !thesis) {
@@ -406,11 +422,20 @@ export function createHttpHandler (options = {}) {
 			}
 
 			if (pathname === "/api/shifts" && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
 				const topicRef = parsedUrl.searchParams.get("topic")
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
 				let shifts = []
 				if (topicRef) {
 					const parsed = parseTopicId(topicRef)
+					if (parsed.owner_id !== "global" && parsed.owner_id !== user.id && user.role !== "admin") {
+						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+						return
+					}
 					shifts = db.shifts.getRecent(parsed.id, parsed.owner_id, limit)
 				} else {
 					shifts = db.shifts.getRecent(null, null, limit)
@@ -420,11 +445,20 @@ export function createHttpHandler (options = {}) {
 			}
 
 			if (pathname === "/api/articles" && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
 				const topicRef = parsedUrl.searchParams.get("topic")
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
 				let articles = []
 				if (topicRef) {
 					const parsed = parseTopicId(topicRef)
+					if (parsed.owner_id !== "global" && parsed.owner_id !== user.id && user.role !== "admin") {
+						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+						return
+					}
 					articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
 				} else {
 					articles = db.articles.getArticlesForTopic("SPY", "global", limit)
