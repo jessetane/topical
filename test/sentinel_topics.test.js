@@ -8,7 +8,6 @@ import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir } from "../topic.js
 import { TopicType, Significance, loadTopicTypes } from "../types.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { SentinelEngine } from "../index.js"
-import { SentinelBridge } from "../bridge.js"
 import { Router } from "../router.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
@@ -499,7 +498,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	engine.stop()
 })
 
-test("SentinelBridge: retrieves unified theses, factor attribution, and shift events", async function() {
+test("Store: retrieves unified theses, factor attribution, and shift events", async function() {
 	const dbPath = "tmp/test_sentinel_bridge.db"
 	rmSync(dbPath, { force: true })
 
@@ -537,16 +536,14 @@ test("SentinelBridge: retrieves unified theses, factor attribution, and shift ev
 		created_at: Date.now()
 	})
 
-	const bridge = new SentinelBridge({ dbPath: dbPath })
-
-	const spyThesis = bridge.getLatestThesis("global/SPY")
+	const spyThesis = store.getThesis("SPY", "global")
 	assert.ok(spyThesis)
 	assert.equal(spyThesis.score, 0.35)
 	assert.equal(spyThesis.confidence, 0.88)
 	assert.equal(spyThesis.top_drivers[0], "NVDA earnings beat (+0.25 contribution)")
 	assert.equal(spyThesis.factor_attribution["global/NVDA"].norm_weight, 0.6)
 
-	const shifts = bridge.getShiftHistory("global/SPY")
+	const shifts = store.getRecentShiftEvents("SPY", "global")
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].score_delta, 0.15)
 	assert.equal(shifts[0].significance, "MAJOR")
@@ -576,13 +573,9 @@ test("SentinelBridge: retrieves unified theses, factor attribution, and shift ev
 		created_at: Date.now()
 	})
 
-	const allArticles = bridge.getArticles("global/SPY", 10, { changedOnly: false })
+	const allArticles = store.getArticlesForTopic("SPY", "global", 10)
 	assert.equal(allArticles.length, 2)
-	const changedArticles = bridge.getArticles("global/SPY", 10, { changedOnly: true })
-	assert.equal(changedArticles.length, 1)
-	assert.equal(changedArticles[0].id, "art_changed")
 
-	bridge.close()
 	store.close()
 })
 

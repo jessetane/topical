@@ -1,4 +1,4 @@
-import { UnixPeer } from "./peer/unix.js"
+import { EventEmitter } from "node:events"
 import { Store } from "./store.js"
 import { Router } from "./router.js"
 import { Scorer } from "./scorer.js"
@@ -18,10 +18,10 @@ import Queue from "queue"
 
 const engineConfig = loadEngineConfig()
 
-export class SentinelEngine {
+export class SentinelEngine extends EventEmitter {
 	constructor(options = {}) {
+		super()
 		this.dbPath = options.dbPath || "var/sentinel/sentinel.db"
-		this.socketPath = options.socketPath || "var/sentinel/sentinel.sock"
 		this.pollIntervalMs = options.pollIntervalMs || engineConfig.poll_interval_ms || 60000
 
 		this.store = new Store(this.dbPath)
@@ -53,74 +53,9 @@ export class SentinelEngine {
 			new RssSource()
 		]
 
-		this.peer = null
 		this.timer = null
 		this.debounceTimer = null
 		this.cycleCounter = 0
-	}
-
-	initSocketServer() {
-		this.peer = new UnixPeer({
-			path: this.socketPath,
-			methods: {
-				watchTopics: async function(topics = []) {
-					return this.watchTopics(topics)
-				}.bind(this),
-
-				unwatchTopics: async function(topics = []) {
-					return this.unwatchTopics(topics)
-				}.bind(this),
-
-				getWatchedTopics: async function() {
-					return Array.from(this.watchedTopics)
-				}.bind(this),
-
-				getThesis: async function(topicRef) {
-					const parsed = parseTopicId(topicRef)
-					return this.store.getThesis(parsed.id, parsed.owner_id)
-				}.bind(this),
-
-				getRecentShifts: async function(topicRef = null, limit = 20) {
-					if (topicRef) {
-						const parsed = parseTopicId(topicRef)
-						return this.store.getRecentShiftEvents(parsed.id, parsed.owner_id, limit)
-					}
-					return this.store.getRecentShiftEvents(null, null, limit)
-				}.bind(this),
-
-				registerTopic: async function(topicData) {
-					return this.registerTopic(topicData)
-				}.bind(this),
-
-				deleteTopic: async function(topicRef) {
-					return this.deleteTopic(topicRef)
-				}.bind(this),
-
-				resetTopic: async function(topicRef) {
-					return this.resetTopic(topicRef)
-				}.bind(this),
-
-				listTopics: async function(filter = {}) {
-					return this.store.listTopics(filter)
-				}.bind(this),
-
-				// Legacy compatibility methods
-				watchSymbols: async function(symbols = []) {
-					return this.watchTopics(symbols)
-				}.bind(this),
-
-				unwatchSymbols: async function(symbols = []) {
-					return this.unwatchTopics(symbols)
-				}.bind(this),
-
-				getWatchedSymbols: async function() {
-					return Array.from(this.watchedTopics).map(function(t) { return parseTopicId(t).id })
-				}.bind(this)
-			}
-		})
-
-		this.peer.listen()
-		console.log(`[SentinelEngine] Unix RPC Peer listening on ${this.socketPath}`)
 	}
 
 	broadcastEvent(type, payload, mode = "live") {
@@ -130,14 +65,13 @@ export class SentinelEngine {
 			timestamp: Date.now(),
 			payload: payload
 		}
-
-		if (this.peer) {
-			for (const conn of this.peer.connections) {
-				try {
-					conn.rpc.notify("event", envelope)
-				} catch (err) {}
-			}
+		this.emit(type, payload)
+		if (type === "shift_event") {
+			this.emit("shift", payload)
+		} else if (type === "thesis_updated") {
+			this.emit("thesis_update", payload)
 		}
+		this.emit("event", envelope)
 	}
 
 	async resolveTopicDefinition(topicRef) {
@@ -671,7 +605,6 @@ export class SentinelEngine {
 	}
 
 	async start() {
-		this.initSocketServer()
 		try {
 			if (this.scorer && typeof this.scorer.init === "function") {
 				await this.scorer.init()
@@ -693,7 +626,6 @@ export class SentinelEngine {
 	stop() {
 		if (this.timer) clearInterval(this.timer)
 		if (this.debounceTimer) clearTimeout(this.debounceTimer)
-		if (this.peer) this.peer.close()
 		if (this.scorer && typeof this.scorer.shutdown === "function") {
 			this.scorer.shutdown()
 		}

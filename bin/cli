@@ -2,7 +2,6 @@
 process.loadEnvFile()
 
 import { SentinelEngine } from "../index.js"
-import { SentinelBridge } from "../bridge.js"
 import { Store } from "../store.js"
 import { createSentinelServer } from "../server.js"
 import { TopicType, DefaultPrompts, DefaultTypeConfigs } from "../types.js"
@@ -44,9 +43,9 @@ Options:
   --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)
   --config               Dump fully normalized topic configuration, effective prompts, and thresholds
   --window DURATION      Lookback window for mover attribution (e.g. 24h, 12h, 48h, 7d, default 24h)
-  --watch TOPICS         Send RPC request to active Sentinel daemon to watch topic(s)
-  --unwatch TOPICS       Send RPC request to active Sentinel daemon to unwatch topic(s)
-  --set-topic JSON       Register or update a topic definition JSON
+  --watch TOPICS         Register topic(s) in SQLite database for monitoring
+  --unwatch TOPICS       Remove topic(s) from SQLite database
+  --set-topic JSON       Register or update a topic definition JSON directly in SQLite
   --types                Show built-in base topic types and prompt templates
   --articles             List article timeline for a topic (or all ingested articles)
   -a, --all              Include zero-impact / unchanged score articles in --topic and --articles listing
@@ -208,34 +207,41 @@ if (flags.setTopicJson) {
 		console.error("[CLI Error] Invalid JSON in --set-topic argument:", err.message)
 		process.exit(1)
 	}
-	const bridge = new SentinelBridge()
-	try {
-		const res = await bridge.registerTopic(parsed)
-		console.log(`[CLI] Topic registered successfully: ${JSON.stringify(res)}`)
-	} catch (err) {
-		console.log(`[CLI] Direct SQLite registration fallback...`)
-		const store = new Store()
-		const res = store.upsertTopic(parsed)
+	const store = new Store()
+	const res = store.upsertTopic(parsed)
+	if (flags.json) {
+		console.log(JSON.stringify(res))
+	} else {
 		console.log(`[CLI] Topic registered in local DB: ${res.owner_id}/${res.id}`)
-		store.close()
 	}
-	bridge.close()
+	store.close()
 	process.exit(0)
 }
 
 if (flags.watchList || flags.unwatchList) {
-	const bridge = new SentinelBridge()
+	const store = new Store()
 	if (flags.watchList) {
-		const res = await bridge.watchTopics(flags.watchList)
-		if (flags.json) console.log(JSON.stringify(res))
-		else console.log(`[CLI] Sent RPC watch request. Active watched topics: [${(res.watched || []).join(", ")}]`)
+		const resolved = []
+		for (const ref of flags.watchList) {
+			const topic = await resolveTopic(ref, store)
+			if (topic) resolved.push(`${topic.owner_id}/${topic.id}`)
+		}
+		if (flags.json) console.log(JSON.stringify({ watched: resolved }))
+		else console.log(`[CLI] Monitored topics in DB: [${resolved.join(", ")}]`)
 	}
 	if (flags.unwatchList) {
-		const res = await bridge.unwatchTopics(flags.unwatchList)
-		if (flags.json) console.log(JSON.stringify(res))
-		else console.log(`[CLI] Sent RPC unwatch request. Active watched topics: [${(res.watched || []).join(", ")}]`)
+		const removed = []
+		for (const ref of flags.unwatchList) {
+			const parsed = parseTopicId(ref)
+			try {
+				store.deleteTopic(parsed.id, parsed.owner_id)
+				removed.push(`${parsed.owner_id}/${parsed.id}`)
+			} catch (e) {}
+		}
+		if (flags.json) console.log(JSON.stringify({ removed: removed }))
+		else console.log(`[CLI] Removed topics from DB: [${removed.join(", ")}]`)
 	}
-	bridge.close()
+	store.close()
 	process.exit(0)
 }
 
@@ -315,7 +321,7 @@ if (flags.serve) {
 			console.log(`Total Articles Fetched: ${res.totalFetched}`)
 			console.log(`New Articles Inserted:  ${res.totalInserted}`)
 			console.log(`Duplicates Skipped:     ${res.totalDuplicates}`)
-			console.log(`Articles are saved in local DB. Sentinel daemon's internal backfill will automatically route and score them.`)
+			console.log(`Articles are saved in local DB. Sentinel daemon will automatically route and score them.`)
 		}
 	} catch (err) {
 		console.error("[CLI Error] Backfill failed:", err.message)
@@ -325,42 +331,26 @@ if (flags.serve) {
 } else if (flags.resetTopic) {
 	const parsed = parseTopicId(flags.resetTopic)
 	const qualified = `${parsed.owner_id}/${parsed.id}`
-	const bridge = new SentinelBridge()
-	let res
-	try {
-		res = await bridge.resetTopic(qualified)
-		if (flags.json) {
-			console.log(JSON.stringify(res))
-		} else {
-			console.log(`\n[Sentinel] Reset topic ${qualified} via active daemon RPC:`)
-			console.log(`  Evaluations deleted:  ${res.evaluations_deleted || 0}`)
-			console.log(`  Shifts deleted:       ${res.shifts_deleted || 0}`)
-			console.log(`  Theses deleted:       ${res.theses_deleted || 0}`)
-			console.log(`  Routing logs deleted: ${res.routing_logs_deleted || 0}`)
-			console.log(`  Raw articles:         Retained in database. Rebuild scheduled on daemon.`)
-		}
-	} catch (err) {
-		const store = new Store()
-		const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
-		store.close()
-		if (flags.json) {
-			console.log(JSON.stringify({ success: true, topic: qualified, direct_db: true, ...resetData }))
-		} else {
-			console.log(`\n[Sentinel] Reset topic ${qualified} directly in SQLite database:`)
-			console.log(`  Evaluations deleted:  ${resetData.evaluations_deleted || 0}`)
-			console.log(`  Shifts deleted:       ${resetData.shifts_deleted || 0}`)
-			console.log(`  Theses deleted:       ${resetData.theses_deleted || 0}`)
-			console.log(`  Routing logs deleted: ${resetData.routing_logs_deleted || 0}`)
-			console.log(`  Raw articles:         Retained in database. Will rebuild on next backfill/start.`)
-		}
+	const store = new Store()
+	const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
+	store.close()
+	if (flags.json) {
+		console.log(JSON.stringify({ success: true, topic: qualified, direct_db: true, ...resetData }))
+	} else {
+		console.log(`\n[Sentinel] Reset topic ${qualified} directly in SQLite database:`)
+		console.log(`  Evaluations deleted:  ${resetData.evaluations_deleted || 0}`)
+		console.log(`  Shifts deleted:       ${resetData.shifts_deleted || 0}`)
+		console.log(`  Theses deleted:       ${resetData.theses_deleted || 0}`)
+		console.log(`  Routing logs deleted: ${resetData.routing_logs_deleted || 0}`)
+		console.log(`  Raw articles:         Retained in database. Will rebuild on next backfill/start.`)
 	}
-	bridge.close()
 	process.exit(0)
 } else {
-	const bridge = new SentinelBridge()
+	const store = new Store()
 
 	if (flags.articles) {
-		const articles = bridge.getArticles(flags.topicRef, 20, { changedOnly: !flags.all })
+		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
+		const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, 20) : store.getArticlesForTopic("SPY", "global", 20)
 		if (flags.json) {
 			console.log(JSON.stringify(articles))
 		} else {
@@ -374,19 +364,17 @@ if (flags.serve) {
 					console.log(`\n[${timeStr}] ${a.title || "No title"}`)
 					console.log(`  ID: ${a.id} | Source: ${a.source}`)
 					if (a.url) console.log(`  URL: ${a.url}`)
-					if (a.evaluations && a.evaluations.length > 0) {
-						const evals = flags.all ? a.evaluations : a.evaluations.filter(function(e) { return e.score_delta !== 0 })
-						for (const e of evals) {
-							const deltaStr = e.score_delta > 0 ? `+${e.score_delta}` : `${e.score_delta}`
-							console.log(`  Impact: ${e.topic_id || e.symbol}: ${deltaStr} (${e.old_score} -> ${e.new_score}) [${e.significance}] - ${e.reason || ""}`)
-						}
+					if (a.score_delta !== undefined) {
+						const deltaStr = a.score_delta > 0 ? `+${a.score_delta}` : `${a.score_delta}`
+						console.log(`  Impact: ${deltaStr} [${a.significance || "INFO"}] - ${a.reason || ""}`)
 					}
 				}
 			}
 		}
-		bridge.close()
+		store.close()
 	} else if (flags.shifts) {
-		const shifts = bridge.getShiftHistory(flags.topicRef, 20)
+		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
+		const shifts = parsed ? store.getRecentShiftEvents(parsed.id, parsed.owner_id, 20) : store.getRecentShiftEvents(null, null, 20)
 		if (flags.json) {
 			console.log(JSON.stringify(shifts))
 		} else {
@@ -399,20 +387,13 @@ if (flags.serve) {
 					console.log(`\n[${new Date(s.created_at).toLocaleTimeString()}] ${topicKey} (Event ID: ${s.id || "N/A"})`)
 					console.log(`  Delta: ${s.score_delta > 0 ? "+" : ""}${s.score_delta} (${s.old_score} -> ${s.new_score}) | Significance: ${s.significance}`)
 					console.log(`  Summary: ${s.summary}`)
-					if (s.trigger_articles && s.trigger_articles.length > 0) {
-						console.log("  Trigger Articles:")
-						for (const a of s.trigger_articles) {
-							console.log(`    - [${a.id}] ${a.title || "No title"}${a.url ? ` (${a.url})` : ""}`)
-						}
-					}
 				}
 			}
 		}
-		bridge.close()
+		store.close()
 	} else if (flags.topicRef) {
 		const parsed = parseTopicId(flags.topicRef)
 		const qualified = `${parsed.owner_id}/${parsed.id}`
-		const store = new Store()
 		let topic = store.getTopic(parsed.id, parsed.owner_id)
 		if (!topic) {
 			topic = await resolveTopic(qualified, store)
@@ -422,7 +403,6 @@ if (flags.serve) {
 			if (!topic) {
 				console.log(`\nTopic "${flags.topicRef}" could not be found or resolved.`)
 				store.close()
-				bridge.close()
 				process.exit(0)
 			}
 			const engineCfg = loadEngineConfig()
@@ -525,23 +505,20 @@ if (flags.serve) {
 			}
 
 			store.close()
-			bridge.close()
 			process.exit(0)
 		}
 
-		const thesis = bridge.getLatestThesis(qualified)
+		const thesis = store.getThesis(parsed.id, parsed.owner_id)
 
 		if (flags.json) {
 			console.log(JSON.stringify({ topic: topic, thesis: thesis }))
 			store.close()
-			bridge.close()
 			process.exit(0)
 		}
 
 		if (!topic && !thesis) {
 			console.log(`\nNo topic or thesis record found for "${flags.topicRef}".`)
 			store.close()
-			bridge.close()
 			process.exit(0)
 		}
 
@@ -602,69 +579,11 @@ if (flags.serve) {
 			console.log(`  Composite Score:    ${scoreStr}`)
 		}
 
-		console.log(`\nLatest Update:`)
-		const recentArticles = bridge.getArticles(qualified, 1, { changedOnly: !flags.all })
-		const recentShifts = bridge.getShiftHistory(qualified, 1)
-		const latestArt = recentArticles.length > 0 ? recentArticles[0] : null
-		const latestShift = recentShifts.length > 0 ? recentShifts[0] : null
-
-		let eventTime = thesis ? thesis.updated_at : null
-		let deltaStr = null
-		let triggerTitle = null
-		let triggerUrl = null
-		let reason = null
-
-		const shiftTime = latestShift ? (latestShift.created_at || 0) : 0
-		const artTime = latestArt ? (latestArt.evaluated_at || latestArt.published_at || 0) : 0
-		const useShift = latestShift && (!latestArt || shiftTime >= artTime)
-
-		if (useShift) {
-			eventTime = latestShift.created_at || eventTime
-			const d = latestShift.score_delta
-			deltaStr = `${d > 0 ? "+" : ""}${Number(d).toFixed(2)} (${Number(latestShift.old_score).toFixed(2)} → ${Number(latestShift.new_score).toFixed(2)})${latestShift.significance ? ` [${latestShift.significance}]` : ""}`
-			reason = latestShift.summary
-			if (latestShift.trigger_articles && latestShift.trigger_articles.length > 0) {
-				triggerTitle = latestShift.trigger_articles[0].title
-				triggerUrl = latestShift.trigger_articles[0].url
-			}
-		} else if (latestArt) {
-			eventTime = latestArt.evaluated_at || latestArt.published_at || eventTime
-			const ev = latestArt.evaluations ? latestArt.evaluations.find(function(e) { return e.topic_id === parsed.id || e.topic_id === qualified }) : null
-			if (ev) {
-				const d = ev.score_delta
-				deltaStr = `${d > 0 ? "+" : ""}${Number(d).toFixed(2)} (${Number(ev.old_score).toFixed(2)} → ${Number(ev.new_score).toFixed(2)})${ev.significance ? ` [${ev.significance}]` : ""}`
-				reason = ev.reason
-			}
-			triggerTitle = latestArt.title
-			triggerUrl = latestArt.url
-		}
-
-		if (eventTime) {
-			console.log(`  • Timestamp:    ${new Date(eventTime).toLocaleString()}`)
-		}
-		if (deltaStr) {
-			console.log(`  • Delta:        ${deltaStr}`)
-		}
-		if (triggerTitle) {
-			console.log(`  • Trigger:      ${triggerTitle}`)
-			if (triggerUrl) {
-				console.log(`    URL:          ${triggerUrl}`)
-			}
-		}
-		if (reason && reason !== triggerTitle) {
-			console.log(`  • Rationale:    ${reason}`)
-		}
-		if (!eventTime && !triggerTitle) {
-			console.log(`  • None registered`)
-		}
-
 		store.close()
-		bridge.close()
 	} else {
 		// Default / --topics: Tabular listing
-		const store = new Store()
 		const allTopics = store.listTopics()
-		const allTheses = bridge.getAllTheses()
+		const allTheses = store.listTheses()
 		const thesesMap = new Map()
 		for (const th of allTheses) {
 			thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
@@ -686,6 +605,5 @@ if (flags.serve) {
 			}
 		}
 		store.close()
-		bridge.close()
 	}
 }

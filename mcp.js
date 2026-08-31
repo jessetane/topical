@@ -2,7 +2,6 @@ import { parseTopicId, formatTopicDisplay } from "./topic.js"
 import { calculateNetImpact } from "./composite.js"
 import { TopicType } from "./types.js"
 import { Store } from "./store.js"
-import { SentinelBridge } from "./bridge.js"
 
 function parseWindowMs(windowStr = "24h") {
 	if (!windowStr) return 86400000
@@ -39,13 +38,12 @@ export const tools = [
 				}
 			}
 		},
-		handler: async function({ owner_id }, context) {
+		handler: async function({ owner_id }, context = {}) {
 			const store = new Store(context.dbPath || "var/sentinel/sentinel.db")
-			const bridge = new SentinelBridge({ dbPath: context.dbPath || "var/sentinel/sentinel.db" })
 			try {
 				const filter = owner_id ? { owner_id } : {}
 				const topics = store.listTopics(filter)
-				const theses = bridge.getAllTheses()
+				const theses = store.listTheses()
 				const thesisMap = new Map()
 				for (const t of theses) {
 					thesisMap.set(`${t.owner_id}/${t.topic_id}`, t)
@@ -68,7 +66,6 @@ export const tools = [
 				return { count: payload.length, topics: payload }
 			} finally {
 				store.close()
-				bridge.close()
 			}
 		}
 	},
@@ -93,14 +90,13 @@ export const tools = [
 			},
 			required: ["id"]
 		},
-		handler: async function({ id, window = "24h", detail = false }, context) {
+		handler: async function({ id, window = "24h", detail = false }, context = {}) {
 			const store = new Store(context.dbPath || "var/sentinel/sentinel.db")
-			const bridge = new SentinelBridge({ dbPath: context.dbPath || "var/sentinel/sentinel.db" })
 			try {
 				const parsed = parseTopicId(id)
 				const qualified = `${parsed.owner_id}/${parsed.id}`
 				const topic = store.getTopic(parsed.id, parsed.owner_id)
-				const thesis = bridge.getLatestThesis(qualified)
+				const thesis = store.getThesis(parsed.id, parsed.owner_id)
 				if (!topic && !thesis) {
 					return { error: `Topic "${id}" not found` }
 				}
@@ -157,8 +153,6 @@ export const tools = [
 						thesis_summary: thesis.thesis_summary,
 						top_drivers: thesis.top_drivers || [],
 						last_article_id: thesis.last_article_id,
-						last_article_title: thesis.last_article_title,
-						last_article_url: thesis.last_article_url,
 						updated_at: thesis.updated_at
 					} : null,
 					factor_attribution: factorAttribution,
@@ -167,7 +161,6 @@ export const tools = [
 				}
 			} finally {
 				store.close()
-				bridge.close()
 			}
 		}
 	},
@@ -187,13 +180,14 @@ export const tools = [
 				}
 			}
 		},
-		handler: async function({ topic, limit = 20 }, context) {
-			const bridge = new SentinelBridge({ dbPath: context.dbPath || "var/sentinel/sentinel.db" })
+		handler: async function({ topic, limit = 20 }, context = {}) {
+			const store = new Store(context.dbPath || "var/sentinel/sentinel.db")
 			try {
-				const shifts = bridge.getShiftHistory(topic || null, Math.min(limit, 100))
+				const parsed = topic ? parseTopicId(topic) : null
+				const shifts = parsed ? store.getRecentShiftEvents(parsed.id, parsed.owner_id, Math.min(limit, 100)) : store.getRecentShiftEvents(null, null, Math.min(limit, 100))
 				return { count: shifts.length, shifts: shifts }
 			} finally {
-				bridge.close()
+				store.close()
 			}
 		}
 	},
@@ -213,13 +207,14 @@ export const tools = [
 				}
 			}
 		},
-		handler: async function({ topic, limit = 20 }, context) {
-			const bridge = new SentinelBridge({ dbPath: context.dbPath || "var/sentinel/sentinel.db" })
+		handler: async function({ topic, limit = 20 }, context = {}) {
+			const store = new Store(context.dbPath || "var/sentinel/sentinel.db")
 			try {
-				const articles = bridge.getArticles(topic || null, Math.min(limit, 100))
+				const parsed = topic ? parseTopicId(topic) : null
+				const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, Math.min(limit, 100)) : store.getArticlesForTopic("SPY", "global", Math.min(limit, 100))
 				return { count: articles.length, articles: articles }
 			} finally {
-				bridge.close()
+				store.close()
 			}
 		}
 	},
@@ -236,22 +231,14 @@ export const tools = [
 			},
 			required: ["topic"]
 		},
-		handler: async function({ topic }, context) {
+		handler: async function({ topic }, context = {}) {
 			const store = new Store(context.dbPath || "var/sentinel/sentinel.db")
-			const bridge = new SentinelBridge({ dbPath: context.dbPath || "var/sentinel/sentinel.db", socketPath: context.socketPath || "var/sentinel/sentinel.sock" })
 			try {
 				const parsed = parseTopicId(topic)
-				let result
-				try {
-					result = await bridge.resetTopic(`${parsed.owner_id}/${parsed.id}`)
-				} catch (rpcErr) {
-					const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
-					result = { success: true, topic: `${parsed.owner_id}/${parsed.id}`, direct_db: true, ...resetData }
-				}
-				return result
+				const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
+				return { success: true, topic: `${parsed.owner_id}/${parsed.id}`, direct_db: true, ...resetData }
 			} finally {
 				store.close()
-				bridge.close()
 			}
 		}
 	}
