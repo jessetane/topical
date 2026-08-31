@@ -8,7 +8,7 @@ export function createSentinelServer (options = {}) {
 	const db = options.db || dbModule
 	const appName = options.appName || process.env.APP_NAME || "Sentinel"
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
-	const host = options.host || process.env.HOST || "0.0.0.0"
+	const host = options.host || process.env.HOST || "::"
 	const port = options.port || parseInt(process.env.PORT || "8080", 10)
 
 	const httpServer = http.createServer()
@@ -39,7 +39,8 @@ export function createSentinelServer (options = {}) {
 				httpServer.removeListener("error", reject)
 				const addr = httpServer.address()
 				const actualPort = typeof addr === "object" ? addr.port : p
-				console.log(`[${appName}Server] HTTP & WebSocket server listening on http://${h}:${actualPort}`)
+				const displayHost = h.includes(":") ? `[${h}]` : h
+				console.log(`[${appName}Server] HTTP & WebSocket server listening on http://${displayHost}:${actualPort}`)
 				resolve({ port: actualPort, host: h })
 			})
 		})

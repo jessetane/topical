@@ -40,7 +40,7 @@ Options:
   -d, --daemon           Run ${appName} background orchestrator and feed poll loop only
   --server-only          Run HTTP & WebSocket API server only (reading shared SQLite DB)
   -p, --port NUM         Port for HTTP & WebSocket server (default: 8080 or process.env.PORT)
-  --host ADDR            Host address to bind HTTP & WebSocket server (default: 0.0.0.0)
+  --host ADDR            Host address to bind HTTP & WebSocket server (default: :: or process.env.HOST)
   --topics               List all registered topics with score, confidence, and owner
   --topic ID             Inspect detailed narrative thesis and constituent factor attribution
   -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)
