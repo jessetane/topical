@@ -26,7 +26,10 @@ Usage:
   bin/cli --backfill [DURATION] --topic ID [--json]
   bin/cli --watch SPY,NVDA
   bin/cli --unwatch SPY
-  bin/cli --set-topic '<JSON>'
+  bin/cli --watchlists [--json]
+  bin/cli --set-watchlist '<JSON>'
+  bin/cli --add-watchlist --name "Name" --email "user@domain.com" --watch T1,T2 [--min-delta 0.05]
+  bin/cli --delete-watchlist ID
   bin/cli --types
   bin/cli --articles [--topic NVDA] [--all]
   bin/cli --shifts [--topic SPY] [--json]
@@ -178,6 +181,40 @@ function parseArgs() {
 		} else if ((arg === "--topic" || arg === "--symbol") && args[i + 1]) {
 			flags.topicRef = args[i + 1].trim()
 			i++
+		} else if (arg === "--watchlists") {
+			flags.watchlists = true
+		} else if (arg === "--add-watchlist") {
+			flags.addWatchlist = true
+		} else if (arg.startsWith("--set-watchlist=")) {
+			flags.setWatchlistJson = arg.split("=")[1]
+		} else if (arg === "--set-watchlist" && args[i + 1]) {
+			flags.setWatchlistJson = args[i + 1]
+			i++
+		} else if (arg.startsWith("--delete-watchlist=")) {
+			flags.deleteWatchlist = arg.split("=")[1].trim()
+		} else if (arg === "--delete-watchlist" && args[i + 1]) {
+			flags.deleteWatchlist = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--name=")) {
+			flags.name = arg.split("=")[1].trim()
+		} else if (arg === "--name" && args[i + 1]) {
+			flags.name = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--email=")) {
+			flags.email = arg.split("=")[1].trim()
+		} else if (arg === "--email" && args[i + 1]) {
+			flags.email = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--min-delta=")) {
+			flags.minDelta = parseFloat(arg.split("=")[1])
+		} else if (arg === "--min-delta" && args[i + 1]) {
+			flags.minDelta = parseFloat(args[i + 1])
+			i++
+		} else if (arg.startsWith("--debounce=")) {
+			flags.debounce = parseInt(arg.split("=")[1], 10)
+		} else if (arg === "--debounce" && args[i + 1]) {
+			flags.debounce = parseInt(args[i + 1], 10)
+			i++
 		}
 	}
 	return flags
@@ -215,6 +252,88 @@ if (flags.setTopicJson) {
 		console.log(JSON.stringify(res))
 	} else {
 		console.log(`[CLI] Topic registered in local DB: ${res.owner_id}/${res.id}`)
+	}
+	store.close()
+	process.exit(0)
+}
+
+if (flags.watchlists) {
+	const store = new Store()
+	const lists = store.watchlists.listActive()
+	if (flags.json) {
+		console.log(JSON.stringify(lists, null, 2))
+	} else {
+		console.log(`\n=== REGISTERED WATCHLISTS (${lists.length}) ===`)
+		console.log("ID                                     Name                            Emails                          Topics  MinDelta  Active")
+		console.log("-".repeat(115))
+		for (const l of lists) {
+			const emailsStr = l.emails.join(", ") || "-"
+			const topicsCount = `${l.topics.length} topics`
+			const minDeltaStr = `±${Number(l.min_delta).toFixed(2)}`
+			console.log(`${l.id.padEnd(38)} ${l.name.padEnd(31)} ${emailsStr.padEnd(31)} ${topicsCount.padEnd(7)} ${minDeltaStr.padEnd(9)} ${l.is_active ? "YES" : "NO"}`)
+			console.log(`   Topics: [${l.topics.map(t => typeof t === "object" ? `${t.topic}(±${t.min_delta})` : t).join(", ")}]`)
+		}
+		console.log("")
+	}
+	store.close()
+	process.exit(0)
+}
+
+if (flags.setWatchlistJson || flags.addWatchlist) {
+	const store = new Store()
+	let payload = {}
+	if (flags.setWatchlistJson) {
+		try {
+			payload = JSON.parse(flags.setWatchlistJson)
+		} catch (err) {
+			console.error("[CLI Error] Invalid JSON in --set-watchlist:", err.message)
+			process.exit(1)
+		}
+	} else {
+		if (!flags.name) {
+			console.error("[CLI Error] --name is required for --add-watchlist")
+			process.exit(1)
+		}
+		if (!flags.email) {
+			console.error("[CLI Error] --email is required for --add-watchlist")
+			process.exit(1)
+		}
+		payload = {
+			name: flags.name,
+			emails: [flags.email],
+			topics: flags.watchList || (flags.topicRef ? [flags.topicRef] : []),
+			min_delta: flags.minDelta !== null && flags.minDelta !== undefined ? flags.minDelta : 0.05,
+			debounce_ms: flags.debounce !== null && flags.debounce !== undefined ? flags.debounce : 15000
+		}
+	}
+
+	const email = payload.email || (payload.emails && payload.emails[0]) || "admin@localhost"
+	const user = store.users.findOrCreateByEmail(email)
+	payload.user_id = user.id
+
+	let res
+	if (payload.id && store.watchlists.get(payload.id)) {
+		res = store.watchlists.update(payload.id, payload)
+	} else {
+		res = store.watchlists.create(payload)
+	}
+
+	if (flags.json) {
+		console.log(JSON.stringify(res, null, 2))
+	} else {
+		console.log(`[CLI] Watchlist saved: "${res.name}" (ID: ${res.id}, Topics: ${res.topics.length}, Email: ${res.emails.join(", ")})`)
+	}
+	store.close()
+	process.exit(0)
+}
+
+if (flags.deleteWatchlist) {
+	const store = new Store()
+	const ok = store.watchlists.delete(flags.deleteWatchlist)
+	if (flags.json) {
+		console.log(JSON.stringify({ deleted: flags.deleteWatchlist, success: ok }))
+	} else {
+		console.log(ok ? `[CLI] Deleted watchlist: ${flags.deleteWatchlist}` : `[CLI] Watchlist not found: ${flags.deleteWatchlist}`)
 	}
 	store.close()
 	process.exit(0)
