@@ -441,7 +441,7 @@ const appName = process.env.APP_NAME || "Sentinel"
 
 if (flags.serve) {
 	const initTopics = flags.topicRef ? [flags.topicRef] : []
-	if (!flags.quiet) console.log(`[CLI] Launching ${appName} All-in-One Service (initial topics: [${initTopics.join(", ")}])...`)
+	if (!flags.quiet) console.log(`[CLI] Launching All-in-One Service (initial topics: [${initTopics.join(", ")}])...`)
 	const engine = new SentinelEngine({ topics: initTopics })
 	engine.start()
 
@@ -453,7 +453,7 @@ if (flags.serve) {
 	await server.listen()
 
 	async function shutdown() {
-		if (!flags.quiet) console.log(`\n[CLI] Shutting down ${appName} Service...`)
+		if (!flags.quiet) console.log("\n[CLI] Shutting down Service...")
 		engine.stop()
 		await server.close()
 		process.exit(0)
@@ -462,7 +462,7 @@ if (flags.serve) {
 	process.on("SIGINT", shutdown)
 	process.on("SIGTERM", shutdown)
 } else if (flags.serverOnly) {
-	if (!flags.quiet) console.log(`[CLI] Launching ${appName} HTTP & WebSocket Server...`)
+	if (!flags.quiet) console.log("[CLI] Launching HTTP & WebSocket Server...")
 	const server = createSentinelServer({
 		port: flags.port,
 		host: flags.host
@@ -470,7 +470,7 @@ if (flags.serve) {
 	await server.listen()
 
 	async function shutdown() {
-		if (!flags.quiet) console.log(`\n[CLI] Shutting down ${appName} Server...`)
+		if (!flags.quiet) console.log("\n[CLI] Shutting down Server...")
 		await server.close()
 		process.exit(0)
 	}
@@ -479,12 +479,12 @@ if (flags.serve) {
 	process.on("SIGTERM", shutdown)
 } else if (flags.daemon) {
 	const initTopics = flags.topicRef ? [flags.topicRef] : []
-	if (!flags.quiet) console.log(`[CLI] Launching ${appName} Daemon (initial topics: [${initTopics.join(", ")}])...`)
+	if (!flags.quiet) console.log(`[CLI] Launching Background Daemon (initial topics: [${initTopics.join(", ")}])...`)
 	const engine = new SentinelEngine({ topics: initTopics })
 	engine.start()
 
 	function shutdown() {
-		if (!flags.quiet) console.log(`\n[CLI] Shutting down ${appName} Daemon...`)
+		if (!flags.quiet) console.log("\n[CLI] Shutting down Daemon...")
 		engine.stop()
 		process.exit(0)
 	}

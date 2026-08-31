@@ -40,7 +40,7 @@ export function createSentinelServer (options = {}) {
 				const addr = httpServer.address()
 				const actualPort = typeof addr === "object" ? addr.port : p
 				const displayHost = h.includes(":") ? `[${h}]` : h
-				console.log(`[${appName}Server] HTTP & WebSocket server listening on http://${displayHost}:${actualPort}`)
+				console.log(`[Server] HTTP & WebSocket server listening on http://${displayHost}:${actualPort}`)
 				resolve({ port: actualPort, host: h })
 			})
 		})

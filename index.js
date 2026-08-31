@@ -170,7 +170,7 @@ export class SentinelEngine extends EventTarget {
 
 		if (newLeavesToBackfill.length > 0) {
 			this.backfillUnevaluatedArticles(newLeavesToBackfill).catch(function(err) {
-				console.error(`[${this.appName}Engine] Async backfill error:`, err.message)
+				console.error(`[Engine] Async backfill error:`, err.message)
 			}.bind(this))
 		}
 
@@ -192,7 +192,7 @@ export class SentinelEngine extends EventTarget {
 		if (this.debounceTimer) clearTimeout(this.debounceTimer)
 		this.debounceTimer = setTimeout(function() {
 			this.runPollCycle().catch(function(err) {
-				console.error(`[${this.appName}Engine] Debounced harvest error:`, err.message)
+				console.error(`[Engine] Debounced harvest error:`, err.message)
 			}.bind(this))
 		}.bind(this), delayMs)
 	}
@@ -249,10 +249,10 @@ export class SentinelEngine extends EventTarget {
 
 	async runPollCycle() {
 		const activeLeafTopics = await this.getActiveLeafTopics()
-		console.log(`[${this.appName}Engine] Poll cycle started (${this.watchedTopics.size} watched topics, ${activeLeafTopics.length} active leaf topics)...`)
+		console.log(`[Engine] Poll cycle started (${this.watchedTopics.size} watched topics, ${activeLeafTopics.length} active leaf topics)...`)
 
 		if (activeLeafTopics.length === 0) {
-			console.log("[${this.appName}Engine] No active leaf topics. Polling deferred.")
+			console.log("[Engine] No active leaf topics. Polling deferred.")
 			return
 		}
 
@@ -274,7 +274,7 @@ export class SentinelEngine extends EventTarget {
 					}
 				}
 			} catch (err) {
-				console.error(`[${this.appName}Engine] Error running feed ${source.name}:`, err.message)
+				console.error(`[Engine] Error running feed ${source.name}:`, err.message)
 			}
 		}
 
@@ -284,7 +284,7 @@ export class SentinelEngine extends EventTarget {
 
 		this.cycleCounter++
 		if (this.cycleCounter % 5 === 0) {
-			console.log(`[${this.appName}Engine] Poll cycle ${this.cycleCounter}: Running periodic backfill check...`)
+			console.log(`[Engine] Poll cycle ${this.cycleCounter}: Running periodic backfill check...`)
 			await this.backfillUnevaluatedArticles()
 		}
 	}
@@ -299,11 +299,11 @@ export class SentinelEngine extends EventTarget {
 			const batchDedup = await this.scorer.deduplicator.deduplicateArticleBatch(articles)
 			articlesToRoute = batchDedup.uniqueArticles
 			if (batchDedup.duplicates && batchDedup.duplicates.length > 0) {
-				console.log(`[${this.appName}Engine] Suppressed ${batchDedup.duplicates.length} raw ingest near-duplicates [0 LLM tokens]`)
+				console.log(`[Engine] Suppressed ${batchDedup.duplicates.length} raw ingest near-duplicates [0 LLM tokens]`)
 			}
 		}
 
-		console.log(`[${this.appName}Engine] Ingested ${articles.length} new article(s) (${articlesToRoute.length} unique). Running Router...`)
+		console.log(`[Engine] Ingested ${articles.length} new article(s) (${articlesToRoute.length} unique). Running Router...`)
 		const routingResults = await this.router.routeArticles(articlesToRoute, activeLeafTopics, this.store)
 
 		const providerName = this.router?.provider?.name || "Router"
@@ -369,23 +369,23 @@ export class SentinelEngine extends EventTarget {
 				const pendingCount = this.scoringQueue.length
 				const inMemoryProcessed = []
 				for (const article of sortedArticles) {
-					console.log(`[${this.appName}Engine] ${logPrefix} "${article.title || article.id}" for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${this.scoringConcurrency}]`)
+					console.log(`[Engine] ${logPrefix} "${article.title || article.id}" for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${this.scoringConcurrency}]`)
 					try {
 						const res = await this.scorer.processArticle(this.store, topicQualified, article, inMemoryProcessed)
 						inMemoryProcessed.push(article)
 						if (res) {
 							if (modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
 							if (res.thesis) {
-								console.log(`[${this.appName}Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
+								console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
 							}
 							if (res.shiftEvent) {
-								console.log(`[${this.appName}Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
+								console.log(`[Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
 								this.broadcastEvent("shift_event", res.shiftEvent)
 							}
 						}
 					} catch (err) {
 						const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
-						console.error(`[${this.appName}Engine] Error scoring article "${article.title || article.id}" for ${topicQualified}:`, `${err.message}${causeMsg}`)
+						console.error(`[Engine] Error scoring article "${article.title || article.id}" for ${topicQualified}:`, `${err.message}${causeMsg}`)
 					} finally {
 						if (this.scorer?.deduplicator?.untrackInFlightArticle) {
 							this.scorer.deduplicator.untrackInFlightArticle(topicQualified, article)
@@ -393,7 +393,7 @@ export class SentinelEngine extends EventTarget {
 					}
 				}
 				const remaining = Math.max(0, this.scoringQueue.length - 1)
-				console.log(`[${this.appName}Engine] Finished scoring for topic ${topicQualified}. [Queue: ${remaining} remaining]`)
+				console.log(`[Engine] Finished scoring for topic ${topicQualified}. [Queue: ${remaining} remaining]`)
 				resolveTopic()
 			}.bind(this))
 		}.bind(this))
@@ -421,7 +421,7 @@ export class SentinelEngine extends EventTarget {
 						leafThesis.top_drivers = synthRes.top_drivers
 						leafThesis.score_at_last_synthesis = leafThesis.score
 						this.store.upsertThesis(leafThesis)
-						console.log(`[${this.appName}Engine] Updated thesis narrative for ${leafRef}`)
+						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
 						this.broadcastEvent("thesis_updated", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, thesis: leafThesis })
 					}
 				}
@@ -517,7 +517,7 @@ export class SentinelEngine extends EventTarget {
 			const sortedRanks = Array.from(waves.keys()).sort(function(a, b) { return a - b })
 			for (const rank of sortedRanks) {
 				const waveItems = waves.get(rank)
-				console.log(`[${this.appName}Engine] Executing Tier 2 Wave Synthesis for Rank ${rank} (${waveItems.length} composite(s))...`)
+				console.log(`[Engine] Executing Tier 2 Wave Synthesis for Rank ${rank} (${waveItems.length} composite(s))...`)
 
 				const synthConcurrency = this.synthesizer?.concurrency || (this.synthesizer?.provider === "native" ? 1 : 3)
 				const waveQueue = new Queue({
@@ -530,7 +530,7 @@ export class SentinelEngine extends EventTarget {
 						const compThesis = item.thesis
 						const compQualified = `${compTopic.owner_id || "global"}/${compTopic.id}`
 						const pendingCount = waveQueue.length
-						console.log(`[${this.appName}Engine] Synthesizing composite ${compQualified} (Rank ${rank})... [Queue: ${pendingCount} pending | Concurrency: ${synthConcurrency}]`)
+						console.log(`[Engine] Synthesizing composite ${compQualified} (Rank ${rank})... [Queue: ${pendingCount} pending | Concurrency: ${synthConcurrency}]`)
 						const baselineCutoff = Date.now() - 86400000
 						const baselineScoresMap = new Map()
 						const rawDeps = compTopic.dependencies_json || {}
@@ -550,7 +550,7 @@ export class SentinelEngine extends EventTarget {
 							this.store.upsertThesis(compThesis)
 						}
 						const remaining = Math.max(0, waveQueue.length - 1)
-						console.log(`[${this.appName}Engine] Finished synthesis for composite ${compQualified} (Rank ${rank}). [Queue: ${remaining} remaining]`)
+						console.log(`[Engine] Finished synthesis for composite ${compQualified} (Rank ${rank}). [Queue: ${remaining} remaining]`)
 					}.bind(this))
 				}
 				await waveQueue.start()
@@ -630,7 +630,7 @@ export class SentinelEngine extends EventTarget {
 			const verifiedArticles = this.store.getMatchedUnscoredArticlesForTopic(topic, 15)
 			if (verifiedArticles.length === 0) continue
 
-			console.log(`[${this.appName}Engine] Backfilling ${verifiedArticles.length} candidate article(s) for topic ${qualified}...`)
+			console.log(`[Engine] Backfilling ${verifiedArticles.length} candidate article(s) for topic ${qualified}...`)
 			await this.enqueueTopicScoring(qualified, verifiedArticles, modifiedLeaves, "Scoring backfill article")
 		}
 
@@ -645,12 +645,12 @@ export class SentinelEngine extends EventTarget {
 				await this.scorer.init()
 			}
 		} catch (err) {
-			console.error("[${this.appName}Engine] Scorer initialization error:", err.message)
+			console.error("[Engine] Scorer initialization error:", err.message)
 		}
 		try {
 			await this.backfillUnevaluatedArticles()
 		} catch (err) {
-			console.error("[${this.appName}Engine] Startup backfill error:", err.message)
+			console.error("[Engine] Startup backfill error:", err.message)
 		}
 		this.runPollCycle()
 		this.timer = setInterval(function() {
