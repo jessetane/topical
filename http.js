@@ -74,10 +74,37 @@ export function createHttpHandler (options = {}) {
 		res.end(text)
 	}
 
+	// --- HTTP Request Logger (Non-static API / Agent endpoints) ---
+	function logRequest (req, res, startTime, pathname) {
+		const isNonStatic = pathname.startsWith("/api/") || pathname === "/skill" || pathname === "/llms.txt"
+		if (!isNonStatic) return
+		function printLog () {
+			const duration = (performance.now() - startTime).toFixed(1)
+			const status = res.statusCode || 200
+			const method = req.method || "GET"
+			const url = req.url || pathname
+			console.log(`[HTTP] ${method} ${url} ${status} - ${duration}ms`)
+		}
+		if (typeof res.on === "function") {
+			res.on("finish", printLog)
+		} else if (typeof res.end === "function") {
+			const originalEnd = res.end
+			res.end = function (...args) {
+				const result = originalEnd.apply(this, args)
+				printLog()
+				return result
+			}
+		}
+	}
+
 	return async function handleHttpRequest (req, res) {
+		const startTime = performance.now()
 		const parsedUrl = new URL(req.url, "http://localhost")
 		const pathname = parsedUrl.pathname.replace(/(.+)\/$/, "$1")
 		const method = req.method.toUpperCase()
+
+		// Request logger: comment out this line to disable
+		logRequest(req, res, startTime, pathname)
 
 		try {
 			// 1. Static & Agentic Skill endpoints
