@@ -3,3 +3,5 @@ node_modules/
 var/
 tmp/
 .DS_Store
+*.swp
+*.swo
