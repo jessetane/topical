@@ -25,7 +25,7 @@
 		"drift_threshold": 0.10,
 		"ttl_ms": 86400000
 	},
-	"poll_interval_ms": 120000,
+	"poll_interval_ms": 60000,
 	"max_backfill_articles": 15,
 	"significance_thresholds": {
 		"critical": 0.25,
