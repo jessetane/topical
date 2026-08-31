@@ -666,8 +666,8 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 	store.close()
 })
 
-test("SentinelEngine: runs two-phase backfill (local DB then remote network) when new topics are watched", async function() {
-	const dbPath = "tmp/test_two_phase_backfill.db"
+test("SentinelEngine: watchTopics triggers immediate poll cycle and aligns counter to run backfill", async function() {
+	const dbPath = "tmp/test_watch_topic_poll.db"
 	rmSync(dbPath, { force: true })
 	const engine = new SentinelEngine({ dbPath: dbPath })
 
@@ -679,7 +679,7 @@ test("SentinelEngine: runs two-phase backfill (local DB then remote network) whe
 		queries_json: { tickers: ["TSLA"], keywords: ["Tesla"] }
 	})
 
-	// Pre-seed 1 local article
+	// Pre-seed local article to verify backfill evaluates it
 	engine.store.insertArticle({
 		id: "art_local_tsla",
 		url: "https://example.com/local-tsla",
@@ -689,24 +689,19 @@ test("SentinelEngine: runs two-phase backfill (local DB then remote network) whe
 		published_at: Date.now() - 3600000
 	})
 
-	// Mock mock source to return 15 remote articles (to verify capping at latest 10)
-	const remoteArticles = []
-	for (let i = 1; i <= 15; i++) {
-		remoteArticles.push({
-			id: `art_remote_tsla_${i}`,
-			url: `https://example.com/remote-tsla-${i}`,
-			title: `Tesla Quarterly Metric Update ${i}`,
-			content: `Details regarding quarterly metric ${i} performance.`,
-			source: "MockRemote",
-			published_at: Date.now() - (15 - i) * 60000
-		})
-	}
-
+	let polledTopics = []
 	engine.sources = [{
-		name: "MockRemoteSource",
+		name: "MockSource",
 		fetchArticles: async function(opts) {
-			assert.equal(opts.lookbackMs, 7 * 24 * 3600000)
-			return remoteArticles
+			polledTopics = opts.leafTopics.map(function(t) { return t.id })
+			return [{
+				id: "art_live_tsla",
+				url: "https://example.com/live-tsla",
+				title: "Tesla Announces New Deliveries Record",
+				content: "Quarterly deliveries exceeded estimates.",
+				source: "LiveFeed",
+				published_at: Date.now()
+			}]
 		}
 	}]
 
@@ -740,16 +735,21 @@ test("SentinelEngine: runs two-phase backfill (local DB then remote network) whe
 		}
 	}
 
-	// Watch new topic and wait for the two-phase backfill
-	const leaf = engine.store.getTopic("TSLA", "global")
-	await engine.backfillNewTopics([leaf])
+	// Watching new topic should align counter to 4 and trigger immediate debounced harvest
+	await engine.watchTopics(["TSLA"])
+	assert.equal(engine.cycleCounter, 4)
 
-	// Local article was scored + 10 latest remote articles were scored = 11 total
-	assert.ok(scoredArticles.includes("art_local_tsla"), "Local article should be scored in Phase 1")
-	const remoteScored = scoredArticles.filter(function(id) { return id.startsWith("art_remote_") })
-	assert.equal(remoteScored.length, 10, "Remote backfill should cap at latest 10 articles")
+	// Run the triggered poll cycle
+	await engine.runPollCycle()
+	assert.equal(engine.cycleCounter, 5)
+
+	// Verify the poll included TSLA and both the live article and local pre-seeded article were processed
+	assert.ok(polledTopics.includes("TSLA"), "Poll should include newly watched TSLA")
+	assert.ok(scoredArticles.includes("art_live_tsla"), "Live article from poll should be scored")
+	assert.ok(scoredArticles.includes("art_local_tsla"), "Pre-seeded article from backfill should be scored")
 
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })
+
 
