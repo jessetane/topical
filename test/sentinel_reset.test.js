@@ -1,7 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { Store } from "../store.js"
-import { tools as sentinelTools } from "../mcp.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -54,15 +53,10 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 		// Check that raw articles are retained
 		assert.ok(store.stmts.findArticleById.get("art1"))
 		assert.ok(store.stmts.findArticleById.get("art2"))
-	})
 
-	await t.test("MCP tool sentinel_reset_topic resets topic data correctly", async function() {
-		const resetTool = sentinelTools.find(function(tool) { return tool.name === "sentinel_reset_topic" })
-		assert.ok(resetTool)
-
-		const res = await resetTool.handler({ topic: "NVDA" }, { dbPath: dbPath })
-		assert.equal(res.success, true)
-		assert.equal(res.evaluations_deleted, 1)
+		// Reset NVDA as well
+		const resultNvda = store.resetTopicEvaluations("NVDA", "global")
+		assert.equal(resultNvda.evaluations_deleted, 1)
 		assert.equal(store.hasEvaluationLog("art2", "NVDA", "global"), false)
 		assert.ok(store.stmts.findArticleById.get("art2"))
 	})

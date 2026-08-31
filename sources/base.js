@@ -83,13 +83,16 @@ export class BaseSource {
 	// unnecessary insertArticle calls and downstream router/scorer token usage
 	isKnownArticle(store, article) {
 		if (!store || !article) return false
-		if (article.id && store.stmts && store.stmts.findArticleById && store.stmts.findArticleById.get(article.id)) return true
-		if (article.url) {
-			const urlHash = store.computeUrlHash(article.url)
-			if (urlHash && store.stmts.findArticleByUrlHash.get(urlHash)) return true
+		if (article.id && store.stmts?.findArticleById?.get(article.id)) return true
+		const articlesDb = store.articles || store
+		if (article.url && typeof articlesDb.computeUrlHash === "function") {
+			const urlHash = articlesDb.computeUrlHash(article.url)
+			if (urlHash && store.stmts?.findArticleByUrlHash?.get(urlHash)) return true
 		}
-		const fp = store.computeFingerprint(article.title, article.content)
-		if (fp && store.stmts.findArticleByFingerprint.get(fp)) return true
+		if (typeof articlesDb.computeFingerprint === "function") {
+			const fp = articlesDb.computeFingerprint(article.title, article.content)
+			if (fp && store.stmts?.findArticleByFingerprint?.get(fp)) return true
+		}
 		return false
 	}
 

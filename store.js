@@ -27,6 +27,8 @@ export class Store {
 	prepareStatements() {
 		this.stmts = {
 			findArticleById: this.db.prepare("SELECT id FROM articles WHERE id = ?"),
+			findArticleByUrlHash: this.db.prepare("SELECT id FROM articles WHERE url_hash = ?"),
+			findArticleByFingerprint: this.db.prepare("SELECT id FROM articles WHERE fingerprint = ?"),
 			getRoutingLog: this.db.prepare("SELECT * FROM routing_logs WHERE owner_id = ? AND topic_id = ? AND article_id = ?"),
 			insertRoutingLog: this.db.prepare(`
 				INSERT INTO routing_logs (article_id, topic_id, owner_id, matched, meta_json, created_at)
@@ -37,6 +39,14 @@ export class Store {
 					created_at = excluded.created_at
 			`)
 		}
+	}
+
+	computeUrlHash(url) {
+		return this.articles.computeUrlHash(url)
+	}
+
+	computeFingerprint(title, content) {
+		return this.articles.computeFingerprint(title, content)
 	}
 
 	// Article methods
