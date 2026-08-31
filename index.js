@@ -56,6 +56,8 @@ export class SentinelEngine extends EventTarget {
 
 		this.timer = null
 		this.debounceTimer = null
+		this.isPolling = false
+		this.running = false
 		this.cycleCounter = 0
 	}
 
@@ -192,8 +194,18 @@ export class SentinelEngine extends EventTarget {
 		this.debounceTimer = setTimeout(function() {
 			this.runPollCycle().catch(function(err) {
 				console.error(`[Engine] Debounced harvest error:`, err.message)
-			}.bind(this))
+			})
 		}.bind(this), delayMs)
+	}
+
+	scheduleNextPoll() {
+		if (this.timer) clearTimeout(this.timer)
+		if (!this.running) return
+		this.timer = setTimeout(function() {
+			this.runPollCycle().catch(function(err) {
+				console.error("[Engine] Poll cycle error:", err.message)
+			})
+		}.bind(this), this.pollIntervalMs)
 	}
 
 	async hydrateCompositeMath(compositeTopic) {
@@ -247,41 +259,56 @@ export class SentinelEngine extends EventTarget {
 	}
 
 	async runPollCycle() {
-		const activeLeafTopics = await this.getActiveLeafTopics()
-		console.log(`[Engine] Poll cycle started (${this.watchedTopics.size} watched topics, ${activeLeafTopics.length} active leaf topics)...`)
-
-		if (activeLeafTopics.length === 0) {
-			console.log("[Engine] No active leaf topics. Polling deferred.")
+		if (this.isPolling) {
+			console.log("[Engine] Previous poll cycle still running. Skipping concurrent run.")
 			return
 		}
+		this.isPolling = true
+		const startMs = Date.now()
+		try {
+			const activeLeafTopics = await this.getActiveLeafTopics()
+			console.log(`[Engine] Poll cycle ${this.cycleCounter + 1} started (${this.watchedTopics.size} watched topics, ${activeLeafTopics.length} active leaf topics)...`)
 
-		const newlyIngested = []
-		for (const source of this.sources) {
-			try {
-				const articles = await source.fetchArticles({
-					store: this.store,
-					leafTopics: activeLeafTopics,
-					symbols: activeLeafTopics.map(function(t) { return t.id })
-				})
-				for (const art of articles) {
-					if (!art || (!art.title && !art.url && !art.id)) continue
-					const res = this.store.insertArticle(art)
-					if (res.inserted) {
-						art.id = res.id
-						newlyIngested.push(art)
-						this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
+			if (activeLeafTopics.length === 0) {
+				console.log("[Engine] No active leaf topics. Polling deferred.")
+				return
+			}
+
+			const newlyIngested = []
+			for (const source of this.sources) {
+				try {
+					const articles = await source.fetchArticles({
+						store: this.store,
+						leafTopics: activeLeafTopics,
+						symbols: activeLeafTopics.map(function(t) { return t.id })
+					})
+					for (const art of articles) {
+						if (!art || (!art.title && !art.url && !art.id)) continue
+						const res = this.store.insertArticle(art)
+						if (res.inserted) {
+							art.id = res.id
+							newlyIngested.push(art)
+							this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
+						}
 					}
+				} catch (err) {
+					console.error(`[Engine] Error running feed ${source.name}:`, err.message)
 				}
-			} catch (err) {
-				console.error(`[Engine] Error running feed ${source.name}:`, err.message)
+			}
+
+			if (newlyIngested.length > 0) {
+				await this.processIngestedArticles(newlyIngested, activeLeafTopics)
+			}
+
+			this.cycleCounter++
+			const elapsedMs = Date.now() - startMs
+			console.log(`[Engine] Poll cycle ${this.cycleCounter} completed in ${elapsedMs}ms (${newlyIngested.length} new article(s) ingested).`)
+		} finally {
+			this.isPolling = false
+			if (this.running) {
+				this.scheduleNextPoll()
 			}
 		}
-
-		if (newlyIngested.length > 0) {
-			await this.processIngestedArticles(newlyIngested, activeLeafTopics)
-		}
-
-		this.cycleCounter++
 	}
 
 	async processIngestedArticles(articles, activeLeafTopics) {
@@ -555,6 +582,7 @@ export class SentinelEngine extends EventTarget {
 
 	async backfillNetworkArticles(newLeaves, options = {}) {
 		if (!newLeaves || newLeaves.length === 0) return
+		const startMs = Date.now()
 		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
 		const maxArticles = options.maxArticles || 10
 		const topicRefs = newLeaves.map(function(t) { return `${t.owner_id || "global"}/${t.id}` }).join(", ")
@@ -596,8 +624,11 @@ export class SentinelEngine extends EventTarget {
 			const articlesToProcess = newlyIngested.slice(0, maxArticles)
 			console.log(`[Engine] Scoring latest ${articlesToProcess.length} historical article(s) for [${topicRefs}]...`)
 			await this.processIngestedArticles(articlesToProcess, newLeaves)
+			const elapsedMs = Date.now() - startMs
+			console.log(`[Engine] 7-day historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${newlyIngested.length} fetched, ${articlesToProcess.length} scored).`)
 		} else {
-			console.log(`[Engine] Historical backfill complete for [${topicRefs}]: 0 new articles found in past 7 days.`)
+			const elapsedMs = Date.now() - startMs
+			console.log(`[Engine] 7-day historical backfill completed for [${topicRefs}] in ${elapsedMs}ms: 0 new articles found in past 7 days.`)
 		}
 	}
 
@@ -685,6 +716,7 @@ export class SentinelEngine extends EventTarget {
 	}
 
 	async start() {
+		this.running = true
 		try {
 			if (this.scorer && typeof this.scorer.init === "function") {
 				await this.scorer.init()
@@ -692,14 +724,14 @@ export class SentinelEngine extends EventTarget {
 		} catch (err) {
 			console.error("[Engine] Scorer initialization error:", err.message)
 		}
-		this.runPollCycle()
-		this.timer = setInterval(function() {
-			this.runPollCycle()
-		}.bind(this), this.pollIntervalMs)
+		this.runPollCycle().catch(function(err) {
+			console.error("[Engine] Initial poll error:", err.message)
+		})
 	}
 
 	stop() {
-		if (this.timer) clearInterval(this.timer)
+		this.running = false
+		if (this.timer) clearTimeout(this.timer)
 		if (this.debounceTimer) clearTimeout(this.debounceTimer)
 		if (this.scorer && typeof this.scorer.shutdown === "function") {
 			this.scorer.shutdown()
