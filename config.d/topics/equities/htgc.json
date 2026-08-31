@@ -1,0 +1,25 @@
+{
+	"id": "HTGC",
+	"owner_id": "global",
+	"name": "Hercules Capital",
+	"type": "EQUITY",
+	"description": "Business development company (BDC) and specialty venture debt finance firm providing senior secured venture loans, growth capital, and equity financing to venture-backed technology and life sciences companies.",
+	"is_public": 1,
+	"queries_json": {
+		"tickers": [
+			"HTGC"
+		],
+		"keywords": [
+			"Hercules Capital",
+			"Scott Bluestein",
+			"venture debt",
+			"BDC",
+			"business development company",
+			"venture lending",
+			"net investment income"
+		]
+	},
+	"prompts_json": {},
+	"dependencies_json": {},
+	"config_json": {}
+}

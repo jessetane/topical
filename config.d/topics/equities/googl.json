@@ -1,0 +1,27 @@
+{
+	"id": "GOOGL",
+	"owner_id": "global",
+	"name": "Alphabet Inc.",
+	"type": "EQUITY",
+	"description": "Online search advertising (Google Search), digital video streaming (YouTube), Google Cloud enterprise infrastructure, Android mobile OS, Gemini generative AI foundation models, and autonomous driving technology (Waymo).",
+	"is_public": 1,
+	"queries_json": {
+		"tickers": [
+			"GOOGL",
+			"GOOG"
+		],
+		"keywords": [
+			"Alphabet",
+			"Google",
+			"Sundar Pichai",
+			"Google Cloud",
+			"Search",
+			"YouTube",
+			"Gemini",
+			"Waymo"
+		]
+	},
+	"prompts_json": {},
+	"dependencies_json": {},
+	"config_json": {}
+}

@@ -1,0 +1,194 @@
+import { BaseSource, BoundedCache } from "./base.js"
+import { loadSourceConfig } from "../config.js"
+
+const secConfig = loadSourceConfig("sec")
+
+export class SecSource extends BaseSource {
+	constructor(userAgent = process.env.SEC_USER_AGENT || secConfig.user_agent || "SentinelBot admin@example.com") {
+		super("SEC_EDGAR")
+		this.userAgent = userAgent
+		this.lastFetchTime = 0
+		this.minIntervalMs = 10000
+		this.watchedForms = secConfig.watched_forms || ["8-K", "10-Q", "10-K", "SC 13D", "6-K"]
+	}
+
+	async getTickerMap(store = null) {
+		if (this.tickerMapCache) return this.tickerMapCache
+		if (globalThis.__secTickerMapCache) {
+			this.tickerMapCache = globalThis.__secTickerMapCache
+			return this.tickerMapCache
+		}
+		try {
+			const { notModified, status, response: res } = await this.fetchWithConditionalCache("https://www.sec.gov/files/company_tickers.json", {
+				headers: { "User-Agent": this.userAgent }
+			})
+			if (notModified && this.tickerMapCache) return this.tickerMapCache
+			if (!res || !res.ok) return null
+			const data = await res.json()
+			const lruMap = new BoundedCache(500)
+			const batchMappings = []
+			for (const key of Object.keys(data)) {
+				const item = data[key]
+				if (item && item.ticker && item.cik_str) {
+					const cik = String(item.cik_str).padStart(10, "0")
+					const ticker = String(item.ticker).toUpperCase()
+					const title = item.title || ""
+					batchMappings.push({ cik, ticker, title })
+				}
+			}
+			if (store && typeof store.upsertCikMappingsBatch === "function") {
+				store.upsertCikMappingsBatch(batchMappings)
+			}
+			for (const m of batchMappings.slice(0, 500)) {
+				lruMap.set(m.ticker, { cik: m.cik, title: m.title })
+			}
+			this.tickerMapCache = lruMap
+			globalThis.__secTickerMapCache = lruMap
+			return lruMap
+		} catch (err) {
+			console.error("[SecSource] Failed to fetch company tickers JSON:", err.message)
+			return null
+		}
+	}
+
+	async lazyLookupCikForTicker(store, ticker) {
+		let cik = store ? store.getCikForTicker(ticker) : null
+		if (cik) return cik
+
+		const map = await this.getTickerMap(store)
+		if (map && map.get(ticker)) {
+			const entry = map.get(ticker)
+			if (store) store.upsertCikMapping(entry.cik, ticker, entry.title)
+			return entry.cik
+		}
+		return store ? store.getCikForTicker(ticker) : null
+	}
+
+	async ensureWatchedCikMappings(store, targetTickers = []) {
+		for (const ticker of targetTickers) {
+			if (!store.getCikForTicker(ticker)) {
+				await this.lazyLookupCikForTicker(store, ticker)
+			}
+		}
+	}
+
+	parseAtomFeed(atomXml, store, batch = null, cutoff = 0, ticker = null) {
+		const items = []
+		const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi
+		let match
+
+		while ((match = entryRegex.exec(atomXml)) !== null) {
+			const entryBlock = match[1]
+			const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(entryBlock)
+			const linkMatch = /<link[^>]+href=["']([^"']+)["']/i.exec(entryBlock)
+			const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(entryBlock)
+			const updatedMatch = /<updated>([\s\S]*?)<\/updated>/i.exec(entryBlock)
+
+			const rawTitle = titleMatch ? titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
+			const url = linkMatch ? linkMatch[1].trim() : ""
+			const summary = summaryMatch ? summaryMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").replace(/<[^>]+>/g, "").trim() : ""
+			const updatedStr = updatedMatch ? updatedMatch[1].trim() : ""
+			const publishedAt = updatedStr ? new Date(updatedStr).getTime() : Date.now()
+
+			if (cutoff > 0 && publishedAt < cutoff) continue
+
+			if (rawTitle || url) {
+				const finalTitle = ticker && rawTitle ? `[SEC: ${ticker}] ${rawTitle}` : rawTitle
+				const item = {
+					id: `sec_${url || rawTitle}`,
+					url: url,
+					title: finalTitle,
+					content: summary || finalTitle,
+					source: "SEC_EDGAR",
+					published_at: isNaN(publishedAt) ? Date.now() : publishedAt,
+					is_sec_filing: true,
+					raw_json: { title: rawTitle, url, summary, updatedStr }
+				}
+				if (!this.isDuplicate(item, store, batch)) items.push(item)
+			}
+		}
+		return items
+	}
+
+	async fetchArticles(options = {}) {
+		const { store = null, leafTopics = [], symbols = [] } = options
+		const lookbackMs = options.lookbackMs || options.windowMs || 0
+		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
+		const batch = this.createBatchContext()
+		const articles = []
+
+		const tickersToEnsure = []
+		for (const topic of leafTopics) {
+			const queries = topic.queries_json || {}
+			for (const t of queries.tickers || []) {
+				if (!tickersToEnsure.includes(t.toUpperCase())) tickersToEnsure.push(t.toUpperCase())
+			}
+		}
+		for (const sym of symbols) {
+			if (!tickersToEnsure.includes(sym.toUpperCase())) tickersToEnsure.push(sym.toUpperCase())
+		}
+
+		if (store && tickersToEnsure.length > 0) {
+			await this.ensureWatchedCikMappings(store, tickersToEnsure)
+		}
+
+		const now = Date.now()
+		const timeSinceLast = now - this.lastFetchTime
+		if (timeSinceLast < this.minIntervalMs) {
+			await new Promise(function(resolve) {
+				setTimeout(resolve, this.minIntervalMs - timeSinceLast)
+			}.bind(this))
+		}
+		this.lastFetchTime = Date.now()
+
+		// 1. Ticker-specific company filings
+		if (tickersToEnsure.length > 0 && store) {
+			for (const ticker of tickersToEnsure) {
+				const cik = store.getCikForTicker(ticker)
+				if (!cik) continue
+				const companyUrl = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${encodeURIComponent(cik)}&type=8-K&count=40&output=atom`
+				try {
+					const { notModified, status, response: res } = await this.fetchWithConditionalCache(companyUrl, {
+						headers: {
+							"User-Agent": this.userAgent,
+							"Accept": "application/atom+xml, application/xml, text/xml"
+						}
+					})
+					if (notModified || !res || !res.ok) {
+						if (res && !res.ok && res.status !== 304) {
+							console.error(`[SecSource] HTTP error fetching company filings for CIK ${cik}: ${res.statusText}`)
+						}
+						continue
+					}
+					const xmlText = await res.text()
+					const parsed = this.parseAtomFeed(xmlText, store, batch, cutoff, ticker)
+					for (const art of parsed) articles.push(art)
+				} catch (err) {
+					console.error(`[SecSource] Fetch error for CIK ${cik} (${ticker}):`, err.message)
+				}
+			}
+		} else {
+			// 2. General 8-K stream (only if no tickers to watch)
+			const url = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&company=&datea=&dateb=&owner=include&start=0&count=40&output=atom"
+			try {
+				const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
+					headers: {
+						"User-Agent": this.userAgent,
+						"Accept": "application/atom+xml, application/xml, text/xml"
+					}
+				})
+				if (!notModified && res && res.ok) {
+					const xmlText = await res.text()
+					const generalArticles = this.parseAtomFeed(xmlText, store, batch, cutoff)
+					for (const art of generalArticles) articles.push(art)
+				} else if (res && !res.ok && res.status !== 304) {
+					console.error(`[SecSource] HTTP error ${res.status}: ${res.statusText}`)
+				}
+			} catch (err) {
+				console.error("[SecSource] Fetch error:", err.message)
+			}
+		}
+
+		return articles
+	}
+}

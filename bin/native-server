@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+
+base_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+vendor_dir="${base_dir}/var/vendor"
+llama_dir="${vendor_dir}/llama.cpp"
+server_bin="$(find "${llama_dir}/build" -name "llama-server" -type f 2>/dev/null | head -n 1)"
+model_path="${base_dir}/var/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+port="${PORT:-5347}"
+host="${HOST:-127.0.0.1}"
+
+if [ ! -f "${server_bin}" ]; then
+	echo "Error: llama-server binary not found. Please run ./bin/setup-native-model first."
+	exit 1
+fi
+
+if [ ! -f "${model_path}" ]; then
+	echo "Error: Model file not found at ${model_path}. Please run ./bin/setup-native-model first."
+	exit 1
+fi
+
+context_size="${CONTEXT_SIZE:-8192}"
+parallel_slots="${PARALLEL_SLOTS:-${SCORING_CONCURRENCY:-${SENTINEL_SCORING_CONCURRENCY:-1}}}"
+
+os_type="$(uname -s)"
+arch_type="$(uname -m)"
+
+extra_args=("--flash-attn" "on")
+if [ "${os_type}" = "Darwin" ] && [ "${arch_type}" = "arm64" ]; then
+	extra_args+=("-ngl" "99" "-t" "4" "-tb" "4")
+elif [ "${os_type}" = "Linux" ] && [ "${arch_type}" = "aarch64" ]; then
+	# Raspberry Pi 5 (8GB): lock model in RAM to prevent swap paging, quantize KV cache to q8_0, and run 4 compute + batch threads
+	extra_args+=("-ngl" "0" "-t" "4" "-tb" "4" "--load-mode" "mlock" "--cache-type-k" "q8_0" "--cache-type-v" "q8_0")
+else
+	extra_args+=("-t" "4" "-tb" "4" "--load-mode" "mlock" "--cache-type-k" "q8_0" "--cache-type-v" "q8_0")
+fi
+
+if [ "${LLAMA_DEBUG:-0}" != "1" ] && [ "${LLAMA_DEBUG:-false}" != "true" ]; then
+	extra_args+=("--log-disable")
+fi
+
+echo "Starting Sentinel Native Inference Server on http://${host}:${port}..."
+echo "Binary: ${server_bin}"
+echo "Model:  ${model_path}"
+echo "Flags:  ${extra_args[*]} -c ${context_size} --parallel ${parallel_slots}"
+
+if command -v nice &> /dev/null; then
+	exec nice -n 5 "${server_bin}" \
+		-m "${model_path}" \
+		--host "${host}" \
+		--port "${port}" \
+		-c "${context_size}" \
+		--parallel "${parallel_slots}" \
+		"${extra_args[@]}"
+else
+	exec "${server_bin}" \
+		-m "${model_path}" \
+		--host "${host}" \
+		--port "${port}" \
+		-c "${context_size}" \
+		--parallel "${parallel_slots}" \
+		"${extra_args[@]}"
+fi

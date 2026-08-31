@@ -1,0 +1,331 @@
+import ecstatic from "ecstatic"
+import { readFileSync, existsSync } from "node:fs"
+import { join, dirname } from "node:path"
+import { fileURLToPath } from "node:url"
+import * as dbModule from "./db/index.js"
+import { getBody, normalizeEmail, sendMail } from "./util.js"
+import { parseTopicId } from "./topic.js"
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const publicDir = join(__dirname, "public")
+
+export function createHttpHandler (options = {}) {
+	const db = options.db || dbModule
+	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
+	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
+	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
+	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY
+
+	const statics = ecstatic(publicDir, {
+		cache: "no-cache",
+		handleError: false,
+		mime: {
+			"application/javascript": ["js", "mjs"]
+		}
+	})
+
+	const signinWaiters = new Map()
+
+	function renderTemplate (str) {
+		return str
+			.replaceAll("{{APP_NAME}}", appName)
+			.replaceAll("{{APP_SLUG_LOWER}}", appSlugLower)
+			.replaceAll("{{APP_SLUG_UPPER}}", appSlugUpper)
+			.replaceAll("{{APP_URL}}", appUrl)
+	}
+
+	async function getAuth (req) {
+		const authHeader = req.headers.authorization || req.headers["x-api-key"] || ""
+		let token = ""
+		if (authHeader.startsWith("Bearer ")) {
+			token = authHeader.slice(7).trim()
+		} else if (authHeader) {
+			token = authHeader.trim()
+		}
+		if (!token && req.headers.cookie) {
+			const cookies = Object.fromEntries(req.headers.cookie.split(";").map(function(c) { return c.trim().split("=") }))
+			token = cookies.session || cookies.token || ""
+		}
+		if (!token && req.url.includes("?")) {
+			const q = new URLSearchParams(req.url.split("?")[1])
+			token = q.get("authorization") || q.get("token") || ""
+		}
+		if (!token) return null
+		if (adminKey && token === adminKey) {
+			return { id: "admin", email: "admin@example.com", role: "admin" }
+		}
+		const session = db.sessions.getByToken(token)
+		if (session && session.verified) {
+			return { id: session.userId, email: session.email, sessionToken: session.token, role: "user" }
+		}
+		return null
+	}
+
+	function sendJson (res, statusCode, data) {
+		res.statusCode = statusCode
+		res.setHeader("content-type", "application/json; charset=utf-8")
+		res.setHeader("access-control-allow-origin", "*")
+		res.end(JSON.stringify(data))
+	}
+
+	function sendText (res, statusCode, text, contentType = "text/plain; charset=utf-8") {
+		res.statusCode = statusCode
+		res.setHeader("content-type", contentType)
+		res.setHeader("access-control-allow-origin", "*")
+		res.end(text)
+	}
+
+	return async function handleHttpRequest (req, res) {
+		const parsedUrl = new URL(req.url, "http://localhost")
+		const pathname = parsedUrl.pathname.replace(/(.+)\/$/, "$1")
+		const method = req.method.toUpperCase()
+
+		if (method === "OPTIONS") {
+			res.setHeader("access-control-allow-origin", "*")
+			res.setHeader("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS")
+			res.setHeader("access-control-allow-headers", "Authorization, Content-Type, Accept, X-API-Key")
+			res.statusCode = 204
+			res.end()
+			return
+		}
+
+		res.setHeader("access-control-allow-origin", "*")
+
+		try {
+			// 1. Static & Agentic Skill endpoints
+			if (pathname === "" || pathname === "/") {
+				const indexPath = join(publicDir, "index.html")
+				if (existsSync(indexPath)) {
+					const html = readFileSync(indexPath, "utf8")
+					sendText(res, 200, renderTemplate(html), "text/html; charset=utf-8")
+					return
+				}
+			}
+
+			if (pathname === "/skill" || pathname === "/llms.txt") {
+				const skillPath = join(publicDir, "skill.md")
+				if (existsSync(skillPath)) {
+					const md = readFileSync(skillPath, "utf8")
+					sendText(res, 200, renderTemplate(md), "text/markdown; charset=utf-8")
+					return
+				}
+				sendText(res, 404, "Skill file not found")
+				return
+			}
+
+			// 2. Health check
+			if (pathname === "/api/health") {
+				sendJson(res, 200, { status: "ok", service: "sentinel", time: Date.now() })
+				return
+			}
+
+			// 3. Magic link signin flow
+			if (pathname === "/api/signin" && method === "POST") {
+				const bodyStr = await getBody(req)
+				let body = {}
+				try { body = JSON.parse(bodyStr) } catch (e) {
+					sendJson(res, 400, { error: "Invalid JSON body" })
+					return
+				}
+				const email = normalizeEmail(body.email)
+				if (!email) {
+					sendJson(res, 400, { error: "Valid email address is required" })
+					return
+				}
+				const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress || null
+				const ua = req.headers["user-agent"] || null
+				const session = db.sessions.create({
+					identifier: email,
+					channel: "email",
+					ip: ip,
+					ua: ua
+				})
+
+				try {
+					await sendMail({
+						to: email,
+						subject: `Sign in to ${appName}`,
+						text: `Click the link below to authenticate your session with ${appName}:\n\n${appUrl}/api/verify/${session.id}\n\nIf you did not request this, you can ignore this email.`
+					})
+				} catch (mailErr) {
+					// In local dev/testing where Mailgun is unconfigured, log banner
+					console.log(`[Auth] Verification link for ${email}: ${appUrl}/api/verify/${session.id}`)
+				}
+
+				sendJson(res, 200, {
+					status: "pending",
+					pollUrl: `${appUrl}/api/signin/${session.id}`,
+					verifyUrl: `${appUrl}/api/verify/${session.id}`,
+					message: `Verification link sent to: ${email}`
+				})
+				return
+			}
+
+			// Polling endpoint for signin
+			if (pathname.startsWith("/api/signin/") && method === "GET") {
+				const sessionId = pathname.slice(12)
+				const session = db.sessions.get(sessionId)
+				if (!session) {
+					sendJson(res, 404, { error: "Session not found" })
+					return
+				}
+				if (session.verified) {
+					sendJson(res, 200, { token: session.token, email: session.email || session.identifier })
+					return
+				}
+
+				// Long-poll wait for up to 15 seconds
+				await new Promise(function(resolve) {
+					const timer = setTimeout(function() {
+						signinWaiters.delete(sessionId)
+						resolve()
+					}, 15000)
+					signinWaiters.set(sessionId, function() {
+						clearTimeout(timer)
+						resolve()
+					})
+				})
+
+				const fresh = db.sessions.get(sessionId)
+				if (fresh && fresh.verified) {
+					sendJson(res, 200, { token: fresh.token, email: fresh.email || fresh.identifier })
+				} else {
+					sendJson(res, 202, { status: "pending" })
+				}
+				return
+			}
+
+			// Magic link verification endpoint
+			if (pathname.startsWith("/api/verify/") && method === "GET") {
+				const sessionId = pathname.slice(12)
+				const session = db.sessions.get(sessionId)
+				if (!session) {
+					sendText(res, 404, "Invalid or expired verification link.")
+					return
+				}
+				let user = db.users.getByEmail(session.identifier)
+				if (!user) {
+					user = db.users.findOrCreateByEmail(session.identifier)
+				}
+				db.sessions.verify({ id: session.id, userId: user.id })
+
+				// Notify any long-poll waiter
+				const waiter = signinWaiters.get(session.id)
+				if (waiter) {
+					waiter()
+					signinWaiters.delete(session.id)
+				}
+
+				if (req.headers.accept && req.headers.accept.includes("application/json")) {
+					sendJson(res, 200, { token: session.token, user: user })
+					return
+				}
+				sendText(res, 200, `<html><body style="font-family:sans-serif;padding:2rem;text-align:center;"><h2>Authenticated successfully!</h2><p>You can close this tab and return to your application.</p><p>Token: <code>${session.token}</code></p></body></html>`, "text/html; charset=utf-8")
+				return
+			}
+
+			// Session verification & listing
+			if (pathname === "/api/sessions" && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				const activeSessions = db.sessions.listVerifiedByUserId(user.id)
+				sendJson(res, 200, { user: user, sessions: activeSessions })
+				return
+			}
+
+			if (pathname === "/api/sessions" && method === "DELETE") {
+				const user = await getAuth(req)
+				if (!user || !user.sessionToken) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				db.sessions.deleteByToken(user.sessionToken)
+				sendJson(res, 200, { ok: true, deleted: user.sessionToken })
+				return
+			}
+
+			// 4. Topics API
+			if (pathname === "/api/topics" && method === "GET") {
+				const allTopics = db.topics.list()
+				const allTheses = db.theses.list()
+				const thesesMap = new Map()
+				for (const th of allTheses) {
+					thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
+				}
+				const results = allTopics.map(function(t) {
+					const th = thesesMap.get(`${t.owner_id}/${t.id}`)
+					return {
+						...t,
+						score: th ? th.score : 0.0,
+						confidence: th ? th.confidence : 0.0,
+						updated_at: th ? th.updated_at : t.updated_at
+					}
+				})
+				sendJson(res, 200, results)
+				return
+			}
+
+			if (pathname.startsWith("/api/topic/") && method === "GET") {
+				const topicRef = pathname.slice(11)
+				const parsed = parseTopicId(topicRef)
+				const topic = db.topics.get(parsed.id, parsed.owner_id)
+				const thesis = db.theses.get(parsed.id, parsed.owner_id)
+				if (!topic && !thesis) {
+					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
+					return
+				}
+				sendJson(res, 200, { topic: topic, thesis: thesis })
+				return
+			}
+
+			if (pathname === "/api/shifts" && method === "GET") {
+				const topicRef = parsedUrl.searchParams.get("topic")
+				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
+				let shifts = []
+				if (topicRef) {
+					const parsed = parseTopicId(topicRef)
+					shifts = db.shifts.getRecent(parsed.id, parsed.owner_id, limit)
+				} else {
+					shifts = db.shifts.getRecent(null, null, limit)
+				}
+				sendJson(res, 200, shifts)
+				return
+			}
+
+			if (pathname === "/api/articles" && method === "GET") {
+				const topicRef = parsedUrl.searchParams.get("topic")
+				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
+				let articles = []
+				if (topicRef) {
+					const parsed = parseTopicId(topicRef)
+					articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
+				} else {
+					articles = db.articles.getArticlesForTopic("SPY", "global", limit)
+				}
+				sendJson(res, 200, articles)
+				return
+			}
+
+			// Fallback to ecstatic static files
+			statics(req, res, function() {
+				// If not found in statics and request is text/html (SPA routing fallback)
+				if (req.headers.accept && req.headers.accept.includes("text/html")) {
+					const indexPath = join(publicDir, "index.html")
+					if (existsSync(indexPath)) {
+						const html = readFileSync(indexPath, "utf8")
+						sendText(res, 200, renderTemplate(html), "text/html; charset=utf-8")
+						return
+					}
+				}
+				sendJson(res, 404, { error: "Not Found" })
+			})
+		} catch (err) {
+			console.error("[HTTP Error]", err)
+			sendJson(res, 500, { error: err.message })
+		}
+	}
+}

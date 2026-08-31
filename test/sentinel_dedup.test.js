@@ -1,0 +1,414 @@
+import test from "node:test"
+import assert from "node:assert"
+import { Store } from "../store.js"
+import { Scorer } from "../scorer.js"
+import { SemanticDeduplicator } from "../dedup.js"
+import { unlinkSync, existsSync } from "node:fs"
+
+test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring", async function() {
+	const dbPath = "var/sentinel/test_dedup.db"
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "MSFT",
+		owner_id: "global",
+		name: "Microsoft Corporation",
+		type: "EQUITY"
+	})
+
+	let llmCallCount = 0
+	const mockProvider = {
+		evaluateThesis: async function(topicRef, currentThesis, article) {
+			llmCallCount++
+			return {
+				score: 0.50,
+				confidence: 0.85,
+				score_delta: 0.50,
+				significance: "MODERATE",
+				thesis_summary: "Initial thesis updated based on acquisition talk",
+				top_drivers: ["Enterprise M&A"],
+				reason: "Strategic acquisition rumors"
+			}
+		}
+	}
+
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.80, lookbackMs: 86400000 })
+	const scorer = new Scorer(mockProvider, deduplicator)
+
+	// 1. First article on Darwinbox acquisition
+	const art1 = {
+		id: "art_1",
+		title: "Microsoft and Salesforce Reportedly Considering Darwinbox Acquisition",
+		content: "Microsoft is exploring potential acquisition targets in HR software including Darwinbox to expand its cloud footprint.",
+		source: "TradingView",
+		published_at: Date.now() - 3600000
+	}
+	store.insertArticle(art1)
+
+	const res1 = await scorer.processArticle(store, "global/MSFT", art1)
+	assert.strictEqual(llmCallCount, 1, "LLM should be called for first novel article")
+	assert.strictEqual(res1.duplicate, undefined)
+	assert.strictEqual(res1.thesis.score, 0.50)
+
+	// 2. Syndicated duplicate from another source with slightly different phrasing
+	const art2 = {
+		id: "art_2",
+		title: "Microsoft and Salesforce Reportedly Evaluating Potential Darwinbox Acquisition",
+		content: "Reports indicate Microsoft and Salesforce are in talks considering acquisition of Darwinbox human resources platform.",
+		source: "Investing.com",
+		published_at: Date.now() - 1800000
+	}
+	store.insertArticle(art2)
+
+	const res2 = await scorer.processArticle(store, "global/MSFT", art2)
+	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
+	assert.strictEqual(res2.duplicate, true)
+	assert.strictEqual(res2.shiftEvent, null)
+	assert.strictEqual(res2.thesis.score, 0.50)
+
+	// Verify evaluation log exists for duplicate
+	const evalLogs = store.getEvaluationLogsForArticle("art_2")
+	assert.strictEqual(evalLogs.length, 1)
+	assert.strictEqual(evalLogs[0].score_delta, 0)
+	assert.ok(evalLogs[0].reason.includes("Duplicate coverage of"))
+
+	// 3. Genuinely distinct new story arrives -> LLM should be called
+	const art3 = {
+		id: "art_3",
+		title: "Nvidia, OpenAI, and SB Energy Announce 8 GW AI Compute Campus in Ohio",
+		content: "Massive 8 GW compute data center campus announced in Ohio to scale AI cloud infrastructure.",
+		source: "StockTwits",
+		published_at: Date.now()
+	}
+	store.insertArticle(art3)
+
+	const res3 = await scorer.processArticle(store, "global/MSFT", art3)
+	assert.strictEqual(llmCallCount, 2, "LLM must be called for distinct new story")
+	assert.strictEqual(res3.duplicate, undefined)
+
+	store.close()
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+
+test("Semantic Deduplication - Per-topic threshold override hierarchy", async function() {
+	const dbPath = "var/sentinel/test_dedup_topic.db"
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "STRICT_TOPIC",
+		owner_id: "global",
+		name: "Strict Deduplication Topic",
+		type: "EQUITY",
+		config_json: {
+			semantic_dedup_threshold: 0.95
+		}
+	})
+
+	let llmCallCount = 0
+	const mockProvider = {
+		evaluateThesis: async function(topicRef, currentThesis, article) {
+			llmCallCount++
+			return {
+				score: 0.10,
+				confidence: 0.80,
+				score_delta: 0.10,
+				significance: "LOW",
+				thesis_summary: "Evaluated",
+				top_drivers: []
+			}
+		}
+	}
+
+	const deduplicator = new SemanticDeduplicator()
+	const scorer = new Scorer(mockProvider, deduplicator)
+
+	const art1 = {
+		id: "art_s1",
+		title: "Tech giant considers minor software acquisition",
+		content: "Company is evaluating small software acquisitions to boost growth.",
+		source: "News",
+		published_at: Date.now() - 3600000
+	}
+	store.insertArticle(art1)
+	await scorer.processArticle(store, "global/STRICT_TOPIC", art1)
+	assert.strictEqual(llmCallCount, 1)
+
+	// Article with moderate similarity (~0.85) will pass strict 0.95 threshold and be evaluated
+	const art2 = {
+		id: "art_s2",
+		title: "Tech conglomerate in talks to purchase boutique software maker",
+		content: "Company executives are in preliminary discussions to buy a small software studio.",
+		source: "News",
+		published_at: Date.now()
+	}
+	store.insertArticle(art2)
+	const res2 = await scorer.processArticle(store, "global/STRICT_TOPIC", art2)
+	assert.strictEqual(llmCallCount, 2, "Strict 0.95 threshold on topic should allow ~0.85 similarity article through")
+	assert.strictEqual(res2.duplicate, undefined)
+
+	store.close()
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+
+test("Semantic Deduplication - Batch intra-deduplication collapses raw feeds before routing", async function() {
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
+	const batch = [
+		{
+			id: "batch_1",
+			title: "Trump pauses 50% tariffs on goods from Canada, says two sides have a deal - The Detroit News",
+			content: "President Trump announced a pause on planned 50% tariffs on Canadian imports citing ongoing negotiations.",
+			source: "The Detroit News"
+		},
+		{
+			id: "batch_2",
+			title: "Trump says US and Canada strike deal, temporarily pauses tariffs - The Lufkin Daily News",
+			content: "President Trump announced a pause on planned 50% tariffs on Canadian goods as trade talks continue.",
+			source: "The Lufkin Daily News"
+		},
+		{
+			id: "batch_3",
+			title: "Nvidia H200 chips reach China in small shipments, FT reports",
+			content: "Shipments of Nvidia advanced H200 chips are arriving in China through specialized distribution channels.",
+			source: "Reuters"
+		},
+		{
+			id: "batch_4",
+			title: "US pauses 50% tariffs on Canadian imports after last-minute deal - livenowfox.com",
+			content: "Tariffs on Canadian goods have been delayed by 50% following high-level bilateral discussions.",
+			source: "LiveNowFox"
+		}
+	]
+
+	const result = await deduplicator.deduplicateArticleBatch(batch)
+	assert.strictEqual(result.uniqueArticles.length, 2, "4 raw articles should collapse to 2 unique stories")
+	assert.strictEqual(result.duplicates.length, 2, "2 syndicated duplicates should be identified")
+	assert.strictEqual(result.uniqueArticles[0].id, "batch_1")
+	assert.strictEqual(result.uniqueArticles[1].id, "batch_3")
+})
+
+test("Semantic Deduplication - In-memory queue deduplication suppresses duplicate in backfill batch", async function() {
+	const dbPath = "var/sentinel/test_dedup_queue.db"
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "GEOPOLITICS",
+		owner_id: "global",
+		name: "Global Geopolitics",
+		type: "MACRO"
+	})
+
+	let llmCallCount = 0
+	const mockProvider = {
+		evaluateThesis: async function(topicRef, currentThesis, article) {
+			llmCallCount++
+			return {
+				score: 0.85,
+				confidence: 0.90,
+				score_delta: 0.85,
+				significance: "HIGH",
+				thesis_summary: "Tariff pause announced",
+				top_drivers: ["Trade Policy"]
+			}
+		}
+	}
+
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
+	const scorer = new Scorer(mockProvider, deduplicator)
+
+	const candidateArticles = [
+		{
+			id: "bf_1",
+			title: "Trump pauses 50% tariffs on goods from Canada, says two sides have a deal",
+			content: "Trump announced a pause on planned 50% tariffs on Canadian imports citing trade agreement negotiations.",
+			published_at: Date.now() - 5000
+		},
+		{
+			id: "bf_2",
+			title: "Trump says US and Canada strike deal, temporarily pauses tariffs",
+			content: "Trump announced a pause on planned 50% tariffs on Canadian imports citing trade agreement negotiations.",
+			published_at: Date.now() - 4000
+		},
+		{
+			id: "bf_3",
+			title: "US pauses 50% tariffs on Canadian imports after deal reached",
+			content: "Trump announced a pause on planned 50% tariffs on Canadian imports citing trade agreement negotiations.",
+			published_at: Date.now() - 3000
+		}
+	]
+
+	for (const art of candidateArticles) {
+		store.insertArticle(art)
+	}
+
+	const inMemory = []
+	for (const art of candidateArticles) {
+		await scorer.processArticle(store, "global/GEOPOLITICS", art, inMemory)
+		inMemory.push(art)
+	}
+
+	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
+	const evalLogs = store.getRecentEvaluationLogsForTopic("GEOPOLITICS", "global", 10)
+	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
+
+	store.close()
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+
+test("Semantic Deduplication - In-flight queued articles suppress incoming duplicates before evaluation completes", async function() {
+	const dbPath = "var/sentinel/test_dedup_inflight.db"
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "GE",
+		owner_id: "global",
+		name: "General Electric",
+		type: "EQUITY"
+	})
+
+	let llmCallCount = 0
+	const mockProvider = {
+		evaluateThesis: async function(topicRef, currentThesis, article) {
+			llmCallCount++
+			return {
+				score: 0.10,
+				confidence: 0.85,
+				score_delta: 0.10,
+				significance: "LOW",
+				thesis_summary: "Defense contracts awarded",
+				top_drivers: ["Defense Aerospace"]
+			}
+		}
+	}
+
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
+	const scorer = new Scorer(mockProvider, deduplicator)
+
+	const art1 = {
+		id: "art_q1",
+		title: "[StockTwits: GE] US Air Force plans Mach 1.6 target drones to test weapons against simulated enemy jets",
+		content: "US Air Force contracts GE Aerospace for advanced target drone engines.",
+		published_at: Date.now() - 10000
+	}
+	store.insertArticle(art1)
+
+	const art2 = {
+		id: "art_q2",
+		title: "US Air Force plans Mach 1.6 target drones to test weapons against simulated enemy jets - NewsBreak",
+		content: "Air Force plans Mach 1.6 target drones using GE propulsion systems.",
+		published_at: Date.now() - 5000
+	}
+	store.insertArticle(art2)
+
+	// Process art1: first novel article -> evaluated by LLM
+	const res1 = await scorer.processArticle(store, "global/GE", art1)
+	assert.strictEqual(llmCallCount, 1, "LLM must be called for first novel article")
+	assert.strictEqual(res1.duplicate, undefined)
+
+	// Now art2 (duplicate) arrives -> suppressed as duplicate without calling LLM
+	const res2 = await scorer.processArticle(store, "global/GE", art2)
+	assert.strictEqual(res2.duplicate, true, "art2 must be flagged as duplicate")
+	assert.strictEqual(llmCallCount, 1, "LLM must not be called for duplicate art2")
+
+	// Verify in-flight tracking on art3
+	const art3 = {
+		id: "art_q3",
+		title: "Boeing and GE Aerospace ink multi-year defense supplier partnership",
+		content: "Boeing and GE expand collaboration for advanced jet turbine components.",
+		published_at: Date.now()
+	}
+	store.insertArticle(art3)
+	deduplicator.trackInFlightArticle("global/GE", art3)
+
+	// art4 (duplicate of queued art3) arrives before art3 is scored -> suppressed against queued art3
+	const art4 = {
+		id: "art_q4",
+		title: "Boeing and GE Aerospace announce multi-year defense supplier agreement",
+		content: "Boeing and GE expand partnership on jet turbine parts.",
+		published_at: Date.now()
+	}
+	store.insertArticle(art4)
+
+	const res4 = await scorer.processArticle(store, "global/GE", art4)
+	assert.strictEqual(res4.duplicate, true, "art4 must be suppressed against queued art3")
+	assert.strictEqual(llmCallCount, 1, "LLM must still not be called")
+
+	deduplicator.untrackInFlightArticle("global/GE", art3)
+	store.close()
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+
+test("Semantic Deduplication - Handles high article volume (>20 articles) in lookback window", async function() {
+	const dbPath = "var/sentinel/test_dedup_high_vol.db"
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "NVDA",
+		owner_id: "global",
+		name: "NVIDIA Corp",
+		type: "EQUITY"
+	})
+
+	let llmCallCount = 0
+	const mockProvider = {
+		evaluateThesis: async function(topicRef, currentThesis, article) {
+			llmCallCount++
+			return {
+				score: 0.70,
+				confidence: 0.90,
+				score_delta: 0.05,
+				significance: "LOW",
+				thesis_summary: "High volume news",
+				top_drivers: ["Semiconductors"]
+			}
+		}
+	}
+
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.80, lookbackMs: 86400000 })
+	const scorer = new Scorer(mockProvider, deduplicator)
+
+	// Seed 25 distinct older articles within the 24h lookback window
+	const now = Date.now()
+	const targetDuplicate = {
+		id: "nvda_target",
+		title: "Nvidia announces new AI supercomputing cluster Blackwell Ultra NVL72",
+		content: "Nvidia officially reveals the Blackwell Ultra NVL72 system for hyperscale datacenter AI training.",
+		published_at: now - 3600000 * 20
+	}
+	store.insertArticle(targetDuplicate)
+	await scorer.processArticle(store, "global/NVDA", targetDuplicate)
+
+	for (let i = 1; i <= 25; i++) {
+		const art = {
+			id: `nvda_filler_${i}`,
+			title: `Nvidia daily financial analyst digest part ${i} on datacenter market trends`,
+			content: `General market summary digest number ${i} discussing broader semiconductor macroeconomic environment.`,
+			published_at: now - 3600000 * (20 - (i * 0.5))
+		}
+		store.insertArticle(art)
+		await scorer.processArticle(store, "global/NVDA", art)
+	}
+
+	const beforeCount = llmCallCount
+
+	// Incoming syndicated duplicate of targetDuplicate after 25 filler articles
+	const incomingDuplicate = {
+		id: "nvda_reprint",
+		title: "Nvidia announces Blackwell Ultra NVL72 AI supercomputing cluster",
+		content: "Nvidia reveals Blackwell Ultra NVL72 system designed for hyperscalers and generative AI training.",
+		published_at: now - 1000
+	}
+	store.insertArticle(incomingDuplicate)
+
+	const res = await scorer.processArticle(store, "global/NVDA", incomingDuplicate)
+	assert.strictEqual(res.duplicate, true, "Duplicate must be detected even after >20 intermediate articles")
+	assert.strictEqual(llmCallCount, beforeCount, "LLM must not be invoked for the duplicate")
+
+	store.close()
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+

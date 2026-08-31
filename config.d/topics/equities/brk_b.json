@@ -1,0 +1,27 @@
+{
+	"id": "BRK_B",
+	"owner_id": "global",
+	"name": "Berkshire Hathaway Inc.",
+	"type": "EQUITY",
+	"description": "Diversified holding conglomerate operating property and casualty insurance (GEICO, Berkshire Reinsurance), freight rail transportation (BNSF), energy utilities (BHE), manufacturing, and substantial equity investment portfolios.",
+	"is_public": 1,
+	"queries_json": {
+		"tickers": [
+			"BRK.B",
+			"BRK-B",
+			"BRK.A",
+			"BRK-A"
+		],
+		"keywords": [
+			"Berkshire Hathaway",
+			"Warren Buffett",
+			"insurance float",
+			"GEICO",
+			"BNSF",
+			"operating earnings"
+		]
+	},
+	"prompts_json": {},
+	"dependencies_json": {},
+	"config_json": {}
+}

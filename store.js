@@ -1,0 +1,267 @@
+import { createDb } from "./db/index.js"
+
+export class Store {
+	constructor(dbPath = "var/sentinel/sentinel.db") {
+		this.dbPath = dbPath
+		this.bundle = createDb(dbPath)
+		this.db = this.bundle.sqlite
+		this.topics = this.bundle.topics
+		this.theses = this.bundle.theses
+		this.articles = this.bundle.articles
+		this.evaluations = this.bundle.evaluations
+		this.shifts = this.bundle.shifts
+		this.routing = this.bundle.routing
+		this.cache = this.bundle.cache
+		this.kv = this.bundle.kv
+		this.users = this.bundle.users
+		this.sessions = this.bundle.sessions
+
+		this.prepareStatements()
+	}
+
+	runMigrations() {
+		return true
+	}
+
+	prepareStatements() {
+		this.stmts = {
+			findArticleById: this.db.prepare("SELECT id FROM articles WHERE id = ?"),
+			getRoutingLog: this.db.prepare("SELECT * FROM routing_logs WHERE owner_id = ? AND topic_id = ? AND article_id = ?"),
+			insertRoutingLog: this.db.prepare(`
+				INSERT INTO routing_logs (article_id, topic_id, owner_id, matched, meta_json, created_at)
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT(owner_id, topic_id, article_id) DO UPDATE SET
+					matched = excluded.matched,
+					meta_json = excluded.meta_json,
+					created_at = excluded.created_at
+			`)
+		}
+	}
+
+	// Article methods
+	insertArticle(article) {
+		return this.articles.insert(article)
+	}
+
+	getLatestPublishedAt(source = null) {
+		return this.articles.getLatestPublishedAt(source)
+	}
+
+	updateArticleSymbols(id, symbols) {
+		return this.articles.updateSymbols(id, symbols)
+	}
+
+	getUnevaluatedArticlesForSymbol(symbol, limit = 50) {
+		return this.articles.getUnevaluatedArticlesForSymbol(symbol, limit)
+	}
+
+	getArticlesForTopic(topicId, ownerId = "global", limit = 50, since = null) {
+		return this.articles.getArticlesForTopic(topicId, ownerId, limit, since)
+	}
+
+	// Topic methods
+	upsertTopic(topic) {
+		return this.topics.upsert(topic)
+	}
+
+	getTopic(id, ownerId = "global") {
+		return this.topics.get(id, ownerId)
+	}
+
+	listTopics(filter = {}) {
+		return this.topics.list(filter)
+	}
+
+	deleteTopic(id, ownerId = "global") {
+		return this.topics.deleteTopic(id, ownerId)
+	}
+
+	seedStandardTopics(topicsDir = undefined) {
+		return this.topics.seedStandardTopics(topicsDir)
+	}
+
+	// Thesis methods
+	upsertThesis(thesis) {
+		return this.theses.upsert(thesis)
+	}
+
+	updateScoreAtLastSynthesis(topicId, ownerId = "global", score) {
+		return this.theses.updateScoreAtLastSynthesis(topicId, ownerId, score)
+	}
+
+	updateScoreAtLastShift(topicId, ownerId = "global", score) {
+		return this.theses.updateScoreAtLastShift(topicId, ownerId, score)
+	}
+
+	getThesis(topicId, ownerId = "global") {
+		return this.theses.get(topicId, ownerId)
+	}
+
+	listTheses() {
+		return this.theses.list()
+	}
+
+	deleteThesis(topicId, ownerId = "global") {
+		return this.theses.deleteThesis(topicId, ownerId)
+	}
+
+	// Shift methods
+	insertShiftEvent(event) {
+		return this.shifts.insert(event)
+	}
+
+	getRecentShiftEvents(topicId = null, ownerId = null, limit = 20) {
+		return this.shifts.getRecent(topicId, ownerId, limit)
+	}
+
+	getBaselineScore(topicId, ownerId = "global", cutoffMs = 0) {
+		return this.shifts.getBaselineScore(topicId, ownerId, cutoffMs)
+	}
+
+	// Evaluation methods
+	insertEvaluationLog(log) {
+		return this.evaluations.insert(log)
+	}
+
+	getEvaluationLogsForArticle(articleId) {
+		return this.evaluations.getForArticle(articleId)
+	}
+
+	getRecentEvaluationLogsForTopic(topicId, ownerId = "global", limit = 3) {
+		return this.evaluations.getRecentForTopic(topicId, ownerId, limit)
+	}
+
+	getMaterialEvaluationLogsForTopic(topicId, ownerId = "global", lookbackMs = 1209600000, limit = 20) {
+		return this.evaluations.getMaterialForTopic(topicId, ownerId, lookbackMs, limit)
+	}
+
+	hasEvaluationLog(articleId, topicId, ownerId = "global") {
+		return this.evaluations.hasLog(articleId, topicId, ownerId)
+	}
+
+	getScoreHistory(topicId, ownerId = "global", sinceTimestamp = 0, limit = 500) {
+		return this.evaluations.getScoreHistory(topicId, ownerId, sinceTimestamp, limit)
+	}
+
+	resetTopicEvaluations(topicId, ownerId = "global") {
+		const parsed = this.topics.normalizeKey(topicId, ownerId)
+		const evalsRes = this.evaluations.deleteForTopic(parsed.id, parsed.owner_id)
+		const shiftsRes = this.shifts.deleteForTopic(parsed.id, parsed.owner_id)
+		const thesisRes = this.db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+		const routingRes = this.routing.deleteForTopic(parsed.id, parsed.owner_id)
+		return {
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			evaluations_deleted: evalsRes.changes,
+			shifts_deleted: shiftsRes.changes,
+			theses_deleted: thesisRes.changes,
+			routing_logs_deleted: routingRes.changes
+		}
+	}
+
+	// Routing methods
+	insertRoutingLog(log) {
+		return this.routing.insert(log)
+	}
+
+	insertRoutingLogsBatch(logs) {
+		return this.routing.insertBatch(logs)
+	}
+
+	getRoutingLog(articleId, topicId, ownerId = "global") {
+		return this.routing.get(articleId, topicId, ownerId)
+	}
+
+	getUnroutedArticlesForTopic(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
+		return this.routing.getUnroutedArticlesForTopic(topic, maxArticles, lookbackCutoff)
+	}
+
+	getMatchedUnscoredArticlesForTopic(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
+		return this.routing.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
+	}
+
+	getCandidateBackfillArticles(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
+		return this.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
+	}
+
+	// Cache / CIK methods
+	getCikForTicker(ticker) {
+		return this.cache.getCikForTicker(ticker)
+	}
+
+	getCikRowByTicker(ticker) {
+		return this.cache.getCikRowByTicker(ticker)
+	}
+
+	getTickerForCik(cik) {
+		return this.cache.getTickerForCik(cik)
+	}
+
+	upsertCikMapping(cik, ticker, title = "") {
+		return this.cache.upsertCikMapping(cik, ticker, title)
+	}
+
+	upsertCikMappingsBatch(mappings) {
+		return this.cache.upsertCikMappingsBatch(mappings)
+	}
+
+	// KV methods
+	getKV(key, defaultValue = null) {
+		return this.kv.get(key, defaultValue)
+	}
+
+	setKV(key, value) {
+		return this.kv.set(key, value)
+	}
+
+	// Legacy aliases
+	getSymbolMetadata(symbol) {
+		const topic = this.getTopic(symbol, "global")
+		if (!topic) return null
+		return {
+			symbol: topic.id,
+			company_name: topic.name,
+			keywords: topic.queries_json ? topic.queries_json.keywords : []
+		}
+	}
+
+	upsertSymbolMetadata(meta) {
+		this.upsertTopic({
+			id: meta.symbol,
+			owner_id: "global",
+			name: meta.company_name || meta.symbol,
+			type: "EQUITY",
+			is_public: 1,
+			queries_json: {
+				tickers: [meta.symbol],
+				keywords: meta.keywords || [meta.company_name || meta.symbol]
+			},
+			config_json: meta.config_json || {}
+		})
+	}
+
+	getSymbolThesis(symbol) {
+		const thesis = this.getThesis(symbol, "global")
+		if (!thesis) return null
+		return {
+			...thesis,
+			symbol: thesis.topic_id
+		}
+	}
+
+	upsertSymbolThesis(thesis) {
+		this.upsertThesis({
+			...thesis,
+			topic_id: thesis.symbol || thesis.topic_id,
+			owner_id: thesis.owner_id || "global"
+		})
+	}
+
+	getRecentEvaluationLogsForSymbol(symbol, limit = 3) {
+		return this.getRecentEvaluationLogsForTopic(symbol, "global", limit)
+	}
+
+	close() {
+		this.bundle.close()
+	}
+}

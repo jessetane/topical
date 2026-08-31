@@ -1,0 +1,163 @@
+import { parseTopicId, loadTopicsFromDir } from "../topic.js"
+
+export function normalizeKey (id, ownerId) {
+	if (!id) throw new Error("Topic ID is required")
+	if (ownerId && !String(id).includes("/")) {
+		return parseTopicId(`${ownerId}/${id}`)
+	}
+	return parseTopicId(String(id))
+}
+
+export function init (db) {
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS topics (
+			id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT 'global',
+			name TEXT,
+			description TEXT,
+			type TEXT NOT NULL,
+			is_public INTEGER NOT NULL DEFAULT 1,
+			queries_json TEXT,
+			prompts_json TEXT,
+			dependencies_json TEXT,
+			config_json TEXT,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (owner_id, id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_topics_owner ON topics(owner_id, is_public);
+	`)
+}
+
+export function hydrate (row) {
+	if (!row) return null
+	const out = { ...row }
+	try { out.queries_json = JSON.parse(row.queries_json || "{}") } catch (e) { out.queries_json = {} }
+	try { out.prompts_json = JSON.parse(row.prompts_json || "{}") } catch (e) { out.prompts_json = {} }
+	try { out.dependencies_json = JSON.parse(row.dependencies_json || "{}") } catch (e) { out.dependencies_json = {} }
+	try { out.config_json = JSON.parse(row.config_json || "{}") } catch (e) { out.config_json = {} }
+	return out
+}
+
+export function createTopics (db) {
+	init(db)
+	return {
+		normalizeKey: normalizeKey,
+		hydrate: hydrate,
+		upsert: function(topic) { return upsert(db, topic) },
+		get: function(id, ownerId) { return get(db, id, ownerId) },
+		list: function(filter) { return list(db, filter) },
+		deleteTopic: function(id, ownerId) { return deleteTopic(db, id, ownerId) },
+		seedStandardTopics: function(topicsDir) { return seedStandardTopics(db, topicsDir) }
+	}
+}
+
+export function upsert (db, topic) {
+	const parsed = normalizeKey(topic.id, topic.owner_id)
+	const queriesStr = typeof topic.queries_json === "string" ? topic.queries_json : JSON.stringify(topic.queries_json || {})
+	const promptsStr = typeof topic.prompts_json === "string" ? topic.prompts_json : JSON.stringify(topic.prompts_json || {})
+	const depsStr = typeof topic.dependencies_json === "string" ? topic.dependencies_json : JSON.stringify(topic.dependencies_json || {})
+	const configStr = typeof topic.config_json === "string" ? topic.config_json : JSON.stringify(topic.config_json || {})
+	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : 1
+	const now = topic.updated_at || Date.now()
+	db.prepare(`
+		INSERT INTO topics (id, owner_id, name, description, type, is_public, queries_json, prompts_json, dependencies_json, config_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(owner_id, id) DO UPDATE SET
+			name = excluded.name,
+			description = excluded.description,
+			type = excluded.type,
+			is_public = excluded.is_public,
+			queries_json = excluded.queries_json,
+			prompts_json = excluded.prompts_json,
+			dependencies_json = excluded.dependencies_json,
+			config_json = excluded.config_json,
+			updated_at = excluded.updated_at
+	`).run(
+		parsed.id,
+		parsed.owner_id,
+		topic.name || parsed.id,
+		topic.description || "",
+		topic.type,
+		isPublic,
+		queriesStr,
+		promptsStr,
+		depsStr,
+		configStr,
+		now
+	)
+	return get(db, parsed.id, parsed.owner_id)
+}
+
+export function get (db, id, ownerId = "global") {
+	const parsed = normalizeKey(id, ownerId)
+	const row = db.prepare("SELECT * FROM topics WHERE owner_id = ? AND id = ?").get(parsed.owner_id, parsed.id)
+	return hydrate(row)
+}
+
+export function list (db, filter = {}) {
+	let rows
+	if (filter.owner_id) {
+		rows = db.prepare("SELECT * FROM topics WHERE owner_id = ? OR is_public = 1 ORDER BY owner_id ASC, id ASC").all(filter.owner_id)
+	} else {
+		rows = db.prepare("SELECT * FROM topics ORDER BY owner_id ASC, id ASC").all()
+	}
+	return rows.map(hydrate)
+}
+
+export function deleteTopic (db, id, ownerId = "global") {
+	const parsed = normalizeKey(id, ownerId)
+	const qualified = `${parsed.owner_id}/${parsed.id}`
+	const allTopics = list(db)
+	for (const t of allTopics) {
+		if (t.dependencies_json && typeof t.dependencies_json === "object") {
+			const depKeys = Object.keys(t.dependencies_json).map(function(k) {
+				const p = parseTopicId(k)
+				return `${p.owner_id}/${p.id}`
+			})
+			if (depKeys.includes(qualified)) {
+				throw new Error(`Cannot delete topic "${qualified}": referenced as dependency by topic "${t.owner_id}/${t.id}"`)
+			}
+		}
+	}
+	db.prepare("DELETE FROM topics WHERE owner_id = ? AND id = ?").run(parsed.owner_id, parsed.id)
+	db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+	return true
+}
+
+export function seedStandardTopics (db, topicsDir = undefined) {
+	const topics = topicsDir ? loadTopicsFromDir(topicsDir) : loadTopicsFromDir()
+	const insertStmt = db.prepare(`
+		INSERT INTO topics (id, owner_id, name, description, type, is_public, queries_json, prompts_json, dependencies_json, config_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(owner_id, id) DO UPDATE SET
+			name = excluded.name,
+			description = excluded.description,
+			type = excluded.type,
+			is_public = excluded.is_public,
+			queries_json = excluded.queries_json,
+			prompts_json = excluded.prompts_json,
+			dependencies_json = excluded.dependencies_json,
+			config_json = excluded.config_json,
+			updated_at = excluded.updated_at
+	`)
+	const now = Date.now()
+	for (const topic of topics) {
+		const queriesStr = typeof topic.queries_json === "string" ? topic.queries_json : JSON.stringify(topic.queries_json || {})
+		const promptsStr = typeof topic.prompts_json === "string" ? topic.prompts_json : JSON.stringify(topic.prompts_json || {})
+		const depsStr = typeof topic.dependencies_json === "string" ? topic.dependencies_json : JSON.stringify(topic.dependencies_json || {})
+		const configStr = typeof topic.config_json === "string" ? topic.config_json : JSON.stringify(topic.config_json || {})
+		insertStmt.run(
+			topic.id,
+			topic.owner_id || "global",
+			topic.name || topic.id,
+			topic.description || "",
+			topic.type,
+			topic.is_public !== undefined ? topic.is_public : 1,
+			queriesStr,
+			promptsStr,
+			depsStr,
+			configStr,
+			now
+		)
+	}
+}

@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -e
+
+base_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+vendor_dir="${base_dir}/var/vendor"
+models_dir="${base_dir}/var/models"
+llama_dir="${vendor_dir}/llama.cpp"
+model_name="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+model_path="${models_dir}/${model_name}"
+model_url="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+
+mkdir -p "${vendor_dir}"
+mkdir -p "${models_dir}"
+
+echo "=== Sentinel Native Model Setup ==="
+os_type="$(uname -s)"
+arch_type="$(uname -m)"
+echo "Detected platform: ${os_type} (${arch_type})"
+
+# Check build tools
+if ! command -v cmake &> /dev/null; then
+	echo "Error: cmake is required. Please install cmake (e.g. 'brew install cmake' or 'sudo apt-get install cmake build-essential')."
+	exit 1
+fi
+
+if ! command -v git &> /dev/null; then
+	echo "Error: git is required."
+	exit 1
+fi
+
+if ! command -v curl &> /dev/null; then
+	echo "Error: curl is required."
+	exit 1
+fi
+
+# Clone or update llama.cpp
+if [ ! -d "${llama_dir}" ]; then
+	echo "Cloning llama.cpp into ${llama_dir}..."
+	git clone --depth 1 https://github.com/ggerganov/llama.cpp.git "${llama_dir}"
+else
+	echo "llama.cpp repository found at ${llama_dir}."
+fi
+
+# Build llama-server
+echo "Configuring and compiling llama-server..."
+cd "${llama_dir}"
+
+cmake_flags=(
+	"-DCMAKE_BUILD_TYPE=Release"
+	"-DGGML_BUILD_TESTS=OFF"
+	"-DGGML_BUILD_EXAMPLES=OFF"
+	"-DLLAMA_BUILD_TESTS=OFF"
+	"-DLLAMA_BUILD_EXAMPLES=OFF"
+	"-DLLAMA_BUILD_SERVER=ON"
+	"-DGGML_NATIVE=ON"
+	"-DGGML_LTO=ON"
+)
+
+extra_c_flags=("-O3")
+extra_cxx_flags=("-O3")
+
+if [ "${os_type}" = "Darwin" ] && [ "${arch_type}" = "arm64" ]; then
+	echo "Enabling Apple Silicon Metal GPU acceleration..."
+	cmake_flags+=("-DGGML_METAL=ON")
+	num_jobs="$(sysctl -n hw.logicalcpu 2>/dev/null || echo 4)"
+elif [ "${os_type}" = "Linux" ] && [ "${arch_type}" = "aarch64" ]; then
+	echo "Configuring optimized ARM build for Linux (aarch64)..."
+	cmake_flags+=("-DGGML_CPU_ARM=ON")
+	rpi_model=""
+	if [ -f /proc/device-tree/model ]; then
+		rpi_model="$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || true)"
+	fi
+	has_dotprod=false
+	has_fp16=false
+	if [ -f /proc/cpuinfo ]; then
+		if grep -qE "(asimddp|dotprod)" /proc/cpuinfo 2>/dev/null; then
+			has_dotprod=true
+		fi
+		if grep -qE "(fphp|fp16)" /proc/cpuinfo 2>/dev/null; then
+			has_fp16=true
+		fi
+	fi
+	if echo "${rpi_model}" | grep -qi "Raspberry Pi 5"; then
+		echo "Detected Raspberry Pi 5 (Cortex-A76 with ARMv8.2-A dotprod & fp16)."
+		cmake_flags+=("-DGGML_CPU_ARM_DOTPROD=ON" "-DGGML_CPU_ARM_FP16=ON")
+		extra_c_flags+=("-mcpu=cortex-a76+dotprod+fp16")
+		extra_cxx_flags+=("-mcpu=cortex-a76+dotprod+fp16")
+	elif echo "${rpi_model}" | grep -qi "Raspberry Pi 4"; then
+		echo "Detected Raspberry Pi 4 (Cortex-A72 with ARMv8-A NEON)."
+		extra_c_flags+=("-mcpu=cortex-a72")
+		extra_cxx_flags+=("-mcpu=cortex-a72")
+	else
+		echo "Detected generic aarch64 platform."
+		if [ "${has_dotprod}" = true ]; then
+			echo "Enabling ARM NEON Dot Product support (asimddp/dotprod detected)..."
+			cmake_flags+=("-DGGML_CPU_ARM_DOTPROD=ON")
+		fi
+		if [ "${has_fp16}" = true ]; then
+			echo "Enabling ARM fp16 arithmetic support (fphp/fp16 detected)..."
+			cmake_flags+=("-DGGML_CPU_ARM_FP16=ON")
+		fi
+		extra_c_flags+=("-march=native")
+		extra_cxx_flags+=("-march=native")
+	fi
+	num_jobs="$(nproc 2>/dev/null || echo 4)"
+	# If system has limited RAM (< 3GB), limit parallel compilation jobs to avoid OOM killer
+	if [ -f /proc/meminfo ]; then
+		total_mem_kb="$(grep MemTotal /proc/meminfo | awk '{print $2}')"
+		if [ -n "${total_mem_kb}" ] && [ "${total_mem_kb}" -lt 3000000 ]; then
+			if [ "${num_jobs}" -gt 2 ]; then
+				echo "Low RAM system detected (${total_mem_kb} kB). Limiting build concurrency to 2 jobs to prevent OOM."
+				num_jobs=2
+			fi
+		fi
+	fi
+else
+	echo "Standard CPU build configuration with native microarchitecture optimizations..."
+	extra_c_flags+=("-march=native")
+	extra_cxx_flags+=("-march=native")
+	num_jobs="$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4)"
+fi
+
+cmake_flags+=(
+	"-DCMAKE_C_FLAGS=${extra_c_flags[*]}"
+	"-DCMAKE_CXX_FLAGS=${extra_cxx_flags[*]}"
+)
+
+rm -rf build
+cmake -B build "${cmake_flags[@]}"
+cmake --build build --config Release -j "${num_jobs}" --target llama-server
+
+server_bin="${llama_dir}/build/bin/llama-server"
+if [ ! -f "${server_bin}" ]; then
+	server_bin="$(find "${llama_dir}/build" -name "llama-server" -type f | head -n 1)"
+fi
+
+if [ -z "${server_bin}" ] || [ ! -x "${server_bin}" ]; then
+	echo "Error: Failed to build llama-server binary."
+	exit 1
+fi
+
+echo "Successfully built llama-server at: ${server_bin}"
+
+# Download model weights
+if [ -f "${model_path}" ]; then
+	echo "Model weights already present: ${model_path}"
+else
+	echo "Downloading ${model_name} from Hugging Face..."
+	curl -L -C - --progress-bar -o "${model_path}" "${model_url}"
+	echo "Model successfully downloaded: ${model_path}"
+fi
+
+echo "=== Setup complete! ==="
+echo "You can launch the native inference server anytime with:"
+echo "  ./bin/native-server"

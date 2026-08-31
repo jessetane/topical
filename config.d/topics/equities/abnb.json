@@ -1,0 +1,25 @@
+{
+	"id": "ABNB",
+	"owner_id": "global",
+	"name": "Airbnb Inc.",
+	"type": "EQUITY",
+	"description": "Online travel and short-term vacation rental marketplace platform connecting property hosts with guests, providing booking processing, host management tools, experiential travel services, and travel lodging accommodations.",
+	"is_public": 1,
+	"queries_json": {
+		"tickers": [
+			"ABNB"
+		],
+		"keywords": [
+			"Airbnb",
+			"Brian Chesky",
+			"vacation rentals",
+			"short-term rentals",
+			"travel booking",
+			"nights booked",
+			"gross booking value"
+		]
+	},
+	"prompts_json": {},
+	"dependencies_json": {},
+	"config_json": {}
+}

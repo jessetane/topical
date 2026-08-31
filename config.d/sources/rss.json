@@ -1,0 +1,8 @@
+{
+	"user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+	"max_age_ms": 86400000,
+	"ticker_feed_template": "https://feeds.finance.yahoo.com/rss/2.0/headline?s={ticker}&region=US&lang=en-US",
+	"keyword_feed_template": "https://news.google.com/rss/search?q={query}",
+	"max_scorer_words": 600,
+	"min_words": 25
+}

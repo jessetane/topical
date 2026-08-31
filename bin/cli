@@ -1,0 +1,691 @@
+#!/usr/bin/env node
+process.loadEnvFile()
+
+import { SentinelEngine } from "../index.js"
+import { SentinelBridge } from "../bridge.js"
+import { Store } from "../store.js"
+import { createSentinelServer } from "../server.js"
+import { TopicType, DefaultPrompts, DefaultTypeConfigs } from "../types.js"
+import { parseTopicId, formatTopicDisplay, toQualifiedTopicId } from "../topic.js"
+import { calculateNetImpact, normalizeWeights } from "../composite.js"
+import { getEffectiveThreshold } from "../routers/vector.js"
+import { loadEngineConfig } from "../config.js"
+import { resolveTopic } from "../resolver.js"
+import { backfillHistoricalArticles } from "../backfill.js"
+
+function printHelp() {
+	console.log(`
+Sentinel Unified Topic & Composite Intelligence Engine CLI
+
+Usage:
+  bin/cli --serve [--port 8080] [--topics SPY,NVDA]
+  bin/cli --daemon [--topics SPY,NVDA,FED_RATES]
+  bin/cli --server-only [--port 8080]
+  bin/cli --topics [--json]
+  bin/cli --topic SPY [--config] [--window 24h] [--json]
+  bin/cli --backfill [DURATION] --topic ID [--json]
+  bin/cli --watch SPY,NVDA
+  bin/cli --unwatch SPY
+  bin/cli --set-topic '<JSON>'
+  bin/cli --types
+  bin/cli --articles [--topic NVDA] [--all]
+  bin/cli --shifts [--topic SPY] [--json]
+  bin/cli --reset ID [--json]
+
+Options:
+  -s, --serve            Run all-in-one daemon (SentinelEngine + HTTP & WebSocket server)
+  -d, --daemon           Run Sentinel background orchestrator and feed poll loop only
+  --server-only          Run HTTP & WebSocket API server only (reading shared SQLite DB)
+  -p, --port NUM         Port for HTTP & WebSocket server (default: 8080 or process.env.PORT)
+  --host ADDR            Host address to bind HTTP & WebSocket server (default: 0.0.0.0)
+  --topics               List all registered topics with score, confidence, and owner
+  --topic ID             Inspect detailed narrative thesis and constituent factor attribution
+  -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)
+  --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)
+  --config               Dump fully normalized topic configuration, effective prompts, and thresholds
+  --window DURATION      Lookback window for mover attribution (e.g. 24h, 12h, 48h, 7d, default 24h)
+  --watch TOPICS         Send RPC request to active Sentinel daemon to watch topic(s)
+  --unwatch TOPICS       Send RPC request to active Sentinel daemon to unwatch topic(s)
+  --set-topic JSON       Register or update a topic definition JSON
+  --types                Show built-in base topic types and prompt templates
+  --articles             List article timeline for a topic (or all ingested articles)
+  -a, --all              Include zero-impact / unchanged score articles in --topic and --articles listing
+  --shifts               Show recent shift events
+  --json                 Output structured JSON
+  -q, --quiet            Quiet mode (suppress log banners)
+  -h, --help             Show this help message
+`)
+}
+
+function parseWindowMs(windowStr = "24h") {
+	if (!windowStr) return 86400000
+	const str = String(windowStr).trim().toLowerCase()
+	if (str.endsWith("h")) {
+		const hours = parseFloat(str.slice(0, -1)) || 24
+		return hours * 3600000
+	}
+	if (str.endsWith("d")) {
+		const days = parseFloat(str.slice(0, -1)) || 1
+		return days * 86400000
+	}
+	if (str.endsWith("m")) {
+		const mins = parseFloat(str.slice(0, -1)) || 60
+		return mins * 60000
+	}
+	const num = parseFloat(str)
+	return !isNaN(num) ? num : 86400000
+}
+
+function parseArgs() {
+	const args = process.argv.slice(2)
+	const flags = {
+		serve: false,
+		daemon: false,
+		serverOnly: false,
+		port: null,
+		host: null,
+		topics: false,
+		topicRef: null,
+		config: false,
+		windowStr: "24h",
+		watchList: null,
+		unwatchList: null,
+		setTopicJson: null,
+		showTypes: false,
+		articles: false,
+		backfill: false,
+		backfillWindow: null,
+		resetTopic: null,
+		all: false,
+		shifts: false,
+		json: false,
+		quiet: false,
+		help: args.length === 0
+	}
+
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i]
+		if (arg === "--help" || arg === "-h") {
+			flags.help = true
+		} else if (arg === "--serve" || arg === "-s") {
+			flags.serve = true
+		} else if (arg === "--server-only") {
+			flags.serverOnly = true
+		} else if (arg === "--daemon" || arg === "-d") {
+			flags.daemon = true
+		} else if (arg.startsWith("--port=") || arg.startsWith("-p=")) {
+			flags.port = parseInt(arg.split("=")[1], 10)
+		} else if ((arg === "--port" || arg === "-p") && args[i + 1]) {
+			flags.port = parseInt(args[i + 1], 10)
+			i++
+		} else if (arg.startsWith("--host=")) {
+			flags.host = arg.split("=")[1].trim()
+		} else if (arg === "--host" && args[i + 1]) {
+			flags.host = args[i + 1].trim()
+			i++
+		} else if (arg === "--topics" || arg === "--symbols") {
+			flags.topics = true
+		} else if (arg === "--config" || arg === "--dump-config") {
+			flags.config = true
+		} else if (arg === "--articles") {
+			flags.articles = true
+		} else if (arg.startsWith("--reset=")) {
+			flags.resetTopic = arg.split("=")[1].trim()
+		} else if ((arg === "--reset" || arg === "--reset-topic") && args[i + 1]) {
+			flags.resetTopic = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--backfill=")) {
+			flags.backfill = true
+			flags.backfillWindow = arg.split("=")[1]
+		} else if (arg === "--backfill" || arg === "-b") {
+			flags.backfill = true
+			if (args[i + 1] && !args[i + 1].startsWith("-")) {
+				flags.backfillWindow = args[i + 1]
+				i++
+			}
+		} else if (arg === "--all" || arg === "-a") {
+			flags.all = true
+		} else if (arg === "--shifts") {
+			flags.shifts = true
+		} else if (arg === "--types") {
+			flags.showTypes = true
+		} else if (arg === "--json") {
+			flags.json = true
+		} else if (arg === "--quiet" || arg === "-q") {
+			flags.quiet = true
+		} else if (arg.startsWith("--window=")) {
+			flags.windowStr = arg.split("=")[1]
+		} else if (arg === "--window" && args[i + 1]) {
+			flags.windowStr = args[i + 1]
+			i++
+		} else if (arg.startsWith("--set-topic=")) {
+			flags.setTopicJson = arg.split("=")[1]
+		} else if (arg === "--set-topic" && args[i + 1]) {
+			flags.setTopicJson = args[i + 1]
+			i++
+		} else if (arg.startsWith("--watch=")) {
+			flags.watchList = arg.split("=")[1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+		} else if (arg === "--watch" && args[i + 1]) {
+			flags.watchList = args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+			i++
+		} else if (arg.startsWith("--unwatch=")) {
+			flags.unwatchList = arg.split("=")[1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+		} else if (arg === "--unwatch" && args[i + 1]) {
+			flags.unwatchList = args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+			i++
+		} else if (arg.startsWith("--topic=") || arg.startsWith("--symbol=")) {
+			flags.topicRef = arg.split("=")[1].trim()
+		} else if ((arg === "--topic" || arg === "--symbol") && args[i + 1]) {
+			flags.topicRef = args[i + 1].trim()
+			i++
+		}
+	}
+	return flags
+}
+
+const flags = parseArgs()
+
+if (flags.help) {
+	printHelp()
+	process.exit(0)
+}
+
+if (flags.showTypes) {
+	console.log("\n=== SENTINEL TOPIC TYPES & DEFAULT PROMPTS ===")
+	for (const [type, prompts] of Object.entries(DefaultPrompts)) {
+		console.log(`\n[Type: ${type}]`)
+		console.log(`  Routing Rules: ${prompts.routing_rules}`)
+		console.log(`  Scoring Rules: ${prompts.scoring_rules}`)
+	}
+	process.exit(0)
+}
+
+if (flags.setTopicJson) {
+	let parsed
+	try {
+		parsed = JSON.parse(flags.setTopicJson)
+	} catch (err) {
+		console.error("[CLI Error] Invalid JSON in --set-topic argument:", err.message)
+		process.exit(1)
+	}
+	const bridge = new SentinelBridge()
+	try {
+		const res = await bridge.registerTopic(parsed)
+		console.log(`[CLI] Topic registered successfully: ${JSON.stringify(res)}`)
+	} catch (err) {
+		console.log(`[CLI] Direct SQLite registration fallback...`)
+		const store = new Store()
+		const res = store.upsertTopic(parsed)
+		console.log(`[CLI] Topic registered in local DB: ${res.owner_id}/${res.id}`)
+		store.close()
+	}
+	bridge.close()
+	process.exit(0)
+}
+
+if (flags.watchList || flags.unwatchList) {
+	const bridge = new SentinelBridge()
+	if (flags.watchList) {
+		const res = await bridge.watchTopics(flags.watchList)
+		if (flags.json) console.log(JSON.stringify(res))
+		else console.log(`[CLI] Sent RPC watch request. Active watched topics: [${(res.watched || []).join(", ")}]`)
+	}
+	if (flags.unwatchList) {
+		const res = await bridge.unwatchTopics(flags.unwatchList)
+		if (flags.json) console.log(JSON.stringify(res))
+		else console.log(`[CLI] Sent RPC unwatch request. Active watched topics: [${(res.watched || []).join(", ")}]`)
+	}
+	bridge.close()
+	process.exit(0)
+}
+
+if (flags.serve) {
+	const initTopics = flags.topicRef ? [flags.topicRef] : []
+	if (!flags.quiet) console.log(`[CLI] Launching Sentinel All-in-One Service (initial topics: [${initTopics.join(", ")}])...`)
+	const engine = new SentinelEngine({ topics: initTopics })
+	engine.start()
+
+	const server = createSentinelServer({
+		engine: engine,
+		port: flags.port,
+		host: flags.host
+	})
+	await server.listen()
+
+	async function shutdown() {
+		if (!flags.quiet) console.log("\n[CLI] Shutting down Sentinel Service...")
+		engine.stop()
+		await server.close()
+		process.exit(0)
+	}
+
+	process.on("SIGINT", shutdown)
+	process.on("SIGTERM", shutdown)
+} else if (flags.serverOnly) {
+	if (!flags.quiet) console.log("[CLI] Launching Sentinel HTTP & WebSocket Server...")
+	const server = createSentinelServer({
+		port: flags.port,
+		host: flags.host
+	})
+	await server.listen()
+
+	async function shutdown() {
+		if (!flags.quiet) console.log("\n[CLI] Shutting down Sentinel Server...")
+		await server.close()
+		process.exit(0)
+	}
+
+	process.on("SIGINT", shutdown)
+	process.on("SIGTERM", shutdown)
+} else if (flags.daemon) {
+	const initTopics = flags.topicRef ? [flags.topicRef] : []
+	if (!flags.quiet) console.log(`[CLI] Launching Sentinel Daemon (initial topics: [${initTopics.join(", ")}])...`)
+	const engine = new SentinelEngine({ topics: initTopics })
+	engine.start()
+
+	function shutdown() {
+		if (!flags.quiet) console.log("\n[CLI] Shutting down Sentinel Daemon...")
+		engine.stop()
+		process.exit(0)
+	}
+
+	process.on("SIGINT", shutdown)
+	process.on("SIGTERM", shutdown)
+} else if (flags.backfill) {
+	const targetTopicRefs = []
+	if (flags.topicRef) targetTopicRefs.push(flags.topicRef)
+	if (flags.watchList) targetTopicRefs.push(...flags.watchList)
+	if (targetTopicRefs.length === 0) {
+		console.error("[CLI Error] --backfill requires specifying target topic(s) via --topic ID or --watch ID1,ID2...")
+		process.exit(1)
+	}
+	const windowStr = flags.backfillWindow || flags.windowStr || "3d"
+	try {
+		const res = await backfillHistoricalArticles({
+			targetTopics: targetTopicRefs,
+			windowStr: windowStr,
+			onProgress: function(msg) {
+				if (!flags.quiet && !flags.json) console.log(msg)
+			}
+		})
+		if (flags.json) {
+			console.log(JSON.stringify(res))
+		} else {
+			console.log(`\n=== INGEST SUMMARY ===`)
+			console.log(`Total Articles Fetched: ${res.totalFetched}`)
+			console.log(`New Articles Inserted:  ${res.totalInserted}`)
+			console.log(`Duplicates Skipped:     ${res.totalDuplicates}`)
+			console.log(`Articles are saved in local DB. Sentinel daemon's internal backfill will automatically route and score them.`)
+		}
+	} catch (err) {
+		console.error("[CLI Error] Backfill failed:", err.message)
+		process.exit(1)
+	}
+	process.exit(0)
+} else if (flags.resetTopic) {
+	const parsed = parseTopicId(flags.resetTopic)
+	const qualified = `${parsed.owner_id}/${parsed.id}`
+	const bridge = new SentinelBridge()
+	let res
+	try {
+		res = await bridge.resetTopic(qualified)
+		if (flags.json) {
+			console.log(JSON.stringify(res))
+		} else {
+			console.log(`\n[Sentinel] Reset topic ${qualified} via active daemon RPC:`)
+			console.log(`  Evaluations deleted:  ${res.evaluations_deleted || 0}`)
+			console.log(`  Shifts deleted:       ${res.shifts_deleted || 0}`)
+			console.log(`  Theses deleted:       ${res.theses_deleted || 0}`)
+			console.log(`  Routing logs deleted: ${res.routing_logs_deleted || 0}`)
+			console.log(`  Raw articles:         Retained in database. Rebuild scheduled on daemon.`)
+		}
+	} catch (err) {
+		const store = new Store()
+		const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
+		store.close()
+		if (flags.json) {
+			console.log(JSON.stringify({ success: true, topic: qualified, direct_db: true, ...resetData }))
+		} else {
+			console.log(`\n[Sentinel] Reset topic ${qualified} directly in SQLite database:`)
+			console.log(`  Evaluations deleted:  ${resetData.evaluations_deleted || 0}`)
+			console.log(`  Shifts deleted:       ${resetData.shifts_deleted || 0}`)
+			console.log(`  Theses deleted:       ${resetData.theses_deleted || 0}`)
+			console.log(`  Routing logs deleted: ${resetData.routing_logs_deleted || 0}`)
+			console.log(`  Raw articles:         Retained in database. Will rebuild on next backfill/start.`)
+		}
+	}
+	bridge.close()
+	process.exit(0)
+} else {
+	const bridge = new SentinelBridge()
+
+	if (flags.articles) {
+		const articles = bridge.getArticles(flags.topicRef, 20, { changedOnly: !flags.all })
+		if (flags.json) {
+			console.log(JSON.stringify(articles))
+		} else {
+			const label = flags.topicRef ? `ARTICLE TIMELINE FOR ${flags.topicRef}` : "RECENT INGESTED ARTICLES"
+			console.log(`\n=== ${label} ===`)
+			if (articles.length === 0) {
+				console.log("No articles found.")
+			} else {
+				for (const a of articles) {
+					const timeStr = a.published_at ? new Date(a.published_at).toLocaleString() : "Unknown time"
+					console.log(`\n[${timeStr}] ${a.title || "No title"}`)
+					console.log(`  ID: ${a.id} | Source: ${a.source}`)
+					if (a.url) console.log(`  URL: ${a.url}`)
+					if (a.evaluations && a.evaluations.length > 0) {
+						const evals = flags.all ? a.evaluations : a.evaluations.filter(function(e) { return e.score_delta !== 0 })
+						for (const e of evals) {
+							const deltaStr = e.score_delta > 0 ? `+${e.score_delta}` : `${e.score_delta}`
+							console.log(`  Impact: ${e.topic_id || e.symbol}: ${deltaStr} (${e.old_score} -> ${e.new_score}) [${e.significance}] - ${e.reason || ""}`)
+						}
+					}
+				}
+			}
+		}
+		bridge.close()
+	} else if (flags.shifts) {
+		const shifts = bridge.getShiftHistory(flags.topicRef, 20)
+		if (flags.json) {
+			console.log(JSON.stringify(shifts))
+		} else {
+			console.log("\n=== RECENT SENTINEL SHIFT EVENTS ===")
+			if (shifts.length === 0) {
+				console.log("No recent shift events recorded.")
+			} else {
+				for (const s of shifts) {
+					const topicKey = s.topic_id || s.symbol
+					console.log(`\n[${new Date(s.created_at).toLocaleTimeString()}] ${topicKey} (Event ID: ${s.id || "N/A"})`)
+					console.log(`  Delta: ${s.score_delta > 0 ? "+" : ""}${s.score_delta} (${s.old_score} -> ${s.new_score}) | Significance: ${s.significance}`)
+					console.log(`  Summary: ${s.summary}`)
+					if (s.trigger_articles && s.trigger_articles.length > 0) {
+						console.log("  Trigger Articles:")
+						for (const a of s.trigger_articles) {
+							console.log(`    - [${a.id}] ${a.title || "No title"}${a.url ? ` (${a.url})` : ""}`)
+						}
+					}
+				}
+			}
+		}
+		bridge.close()
+	} else if (flags.topicRef) {
+		const parsed = parseTopicId(flags.topicRef)
+		const qualified = `${parsed.owner_id}/${parsed.id}`
+		const store = new Store()
+		let topic = store.getTopic(parsed.id, parsed.owner_id)
+		if (!topic) {
+			topic = await resolveTopic(qualified, store)
+		}
+
+		if (flags.config) {
+			if (!topic) {
+				console.log(`\nTopic "${flags.topicRef}" could not be found or resolved.`)
+				store.close()
+				bridge.close()
+				process.exit(0)
+			}
+			const engineCfg = loadEngineConfig()
+			const typePrompts = (DefaultPrompts && DefaultPrompts[topic.type]) || {}
+			const typeCfg = (DefaultTypeConfigs && DefaultTypeConfigs[topic.type]) || {}
+			const topicPrompts = typeof topic.prompts_json === "string" ? JSON.parse(topic.prompts_json || "{}") : (topic.prompts_json || {})
+			const topicCfg = typeof topic.config_json === "string" ? JSON.parse(topic.config_json || "{}") : (topic.config_json || {})
+			const topicQueries = typeof topic.queries_json === "string" ? JSON.parse(topic.queries_json || "{}") : (topic.queries_json || {})
+			const topicDeps = typeof topic.dependencies_json === "string" ? JSON.parse(topic.dependencies_json || "{}") : (topic.dependencies_json || {})
+
+			const effectiveThreshold = getEffectiveThreshold(topic, engineCfg, DefaultTypeConfigs)
+			const effectivePrompts = {
+				routing_rules: topicPrompts.routing_rules || typePrompts.routing_rules || "",
+				scoring_rules: topicPrompts.scoring_rules || typePrompts.scoring_rules || ""
+			}
+			const isComposite = topic.type === TopicType.COMPOSITE
+			const effectiveConfig = isComposite ? {
+				normalize_weights: topicCfg.normalize_weights ?? typeCfg.normalize_weights ?? true,
+				llm_drift_threshold: topicCfg.llm_drift_threshold ?? typeCfg.llm_drift_threshold ?? engineCfg.llm_drift_threshold ?? 0.10,
+				synthesis_ttl_ms: topicCfg.synthesis_ttl_ms ?? typeCfg.synthesis_ttl_ms ?? engineCfg.synthesis_ttl_ms ?? 86400000
+			} : {
+				relevance_threshold: effectiveThreshold,
+				max_backfill_articles: topicCfg.max_backfill_articles ?? typeCfg.max_backfill_articles ?? engineCfg.max_backfill_articles ?? 15,
+				llm_drift_threshold: topicCfg.llm_drift_threshold ?? typeCfg.llm_drift_threshold ?? engineCfg.llm_drift_threshold ?? 0.10,
+				synthesis_ttl_ms: topicCfg.synthesis_ttl_ms ?? typeCfg.synthesis_ttl_ms ?? engineCfg.synthesis_ttl_ms ?? 86400000
+			}
+
+			const normalized = {
+				id: topic.id,
+				owner_id: topic.owner_id,
+				name: topic.name,
+				type: topic.type,
+				is_public: topic.is_public !== undefined ? topic.is_public : 1,
+				queries: topicQueries,
+				prompts: effectivePrompts,
+				dependencies: topicDeps,
+				config: effectiveConfig,
+				overrides: topicCfg,
+				prompt_overrides: topicPrompts
+			}
+
+			if (flags.json) {
+				console.log(JSON.stringify(normalized, null, 2))
+			} else {
+				console.log(`\n${"=".repeat(80)}`)
+				console.log(`TOPIC CONFIGURATION: ${topic.owner_id}/${topic.id} (${topic.name || topic.id})`)
+				console.log(`${"=".repeat(80)}`)
+				console.log(`Type:                  ${topic.type}`)
+				console.log(`Public:                ${topic.is_public ? "yes" : "no"}`)
+				if (topicQueries.tickers && topicQueries.tickers.length > 0) {
+					console.log(`Tickers:               ${topicQueries.tickers.join(", ")}`)
+				}
+				if (topicQueries.keywords && topicQueries.keywords.length > 0) {
+					console.log(`Keywords:              ${topicQueries.keywords.join(", ")}`)
+				}
+				const depEntries = Object.entries(topicDeps)
+				if (depEntries.length > 0) {
+					const normMap = normalizeWeights(topicDeps)
+					console.log(`\n[Constituent Dependencies] (${depEntries.length} items)`)
+					console.log(`  ${"Constituent".padEnd(28)} ${"Raw Weight".padEnd(12)} ${"Normalized".padEnd(12)}`)
+					console.log(`  ${"-".repeat(52)}`)
+					for (const [depRef, rawW] of depEntries) {
+						const qualifiedDep = toQualifiedTopicId(depRef)
+						const rawNum = Number(rawW) || 0
+						const rawStr = `${rawNum > 0 ? "+" : ""}${rawNum.toFixed(2)}`.padEnd(12)
+						const normNum = (normMap[qualifiedDep] !== undefined ? normMap[qualifiedDep] : rawNum) * 100
+						const normStr = `${normNum > 0 ? "+" : ""}${normNum.toFixed(1)}%`.padEnd(12)
+						console.log(`  ${qualifiedDep.padEnd(28)} ${rawStr} ${normStr}`)
+					}
+				}
+
+				console.log(`\n[Effective Config]`)
+				if (isComposite) {
+					console.log(`  Normalize Weights:     ${effectiveConfig.normalize_weights}`)
+					console.log(`  LLM Drift Threshold:   ${effectiveConfig.llm_drift_threshold}${topicCfg.llm_drift_threshold !== undefined ? " (topic override)" : (typeCfg.llm_drift_threshold !== undefined ? ` (from ${topic.type} type)` : " (engine default)")}`)
+					console.log(`  Synthesis TTL:         ${effectiveConfig.synthesis_ttl_ms}ms (${(effectiveConfig.synthesis_ttl_ms / 3600000).toFixed(0)}h)`)
+				} else {
+					console.log(`  Relevance Threshold:   ${effectiveConfig.relevance_threshold}${topicCfg.relevance_threshold !== undefined ? " (topic override)" : (typeCfg.relevance_threshold !== undefined ? ` (from ${topic.type} type)` : " (engine default)")}`)
+					console.log(`  Max Backfill Articles: ${effectiveConfig.max_backfill_articles}`)
+					console.log(`  LLM Drift Threshold:   ${effectiveConfig.llm_drift_threshold}${topicCfg.llm_drift_threshold !== undefined ? " (topic override)" : (typeCfg.llm_drift_threshold !== undefined ? ` (from ${topic.type} type)` : " (engine default)")}`)
+					console.log(`  Synthesis TTL:         ${effectiveConfig.synthesis_ttl_ms}ms (${(effectiveConfig.synthesis_ttl_ms / 3600000).toFixed(0)}h)`)
+				}
+
+				console.log(`\n[Effective Prompts]`)
+				console.log(`  Routing Rules:`)
+				console.log(`    ${effectivePrompts.routing_rules || "None"}`)
+				console.log(`  Scoring Rules:`)
+				console.log(`    ${effectivePrompts.scoring_rules || "None"}`)
+
+				const overrideKeys = Object.keys(topicCfg)
+				console.log(`\n[Explicit Overrides in DB]`)
+				if (overrideKeys.length === 0) {
+					console.log(`  None (inheriting all defaults from ${topic.type} type archetype)`)
+				} else {
+					for (const k of overrideKeys) {
+						console.log(`  ${k}: ${JSON.stringify(topicCfg[k])}`)
+					}
+				}
+				console.log("")
+			}
+
+			store.close()
+			bridge.close()
+			process.exit(0)
+		}
+
+		const thesis = bridge.getLatestThesis(qualified)
+
+		if (flags.json) {
+			console.log(JSON.stringify({ topic: topic, thesis: thesis }))
+			store.close()
+			bridge.close()
+			process.exit(0)
+		}
+
+		if (!topic && !thesis) {
+			console.log(`\nNo topic or thesis record found for "${flags.topicRef}".`)
+			store.close()
+			bridge.close()
+			process.exit(0)
+		}
+
+		const type = topic ? topic.type : "UNKNOWN"
+		const score = thesis ? thesis.score : 0.0
+		const scoreStr = score > 0 ? `+${score.toFixed(2)}` : score.toFixed(2)
+		const confStr = thesis ? `${(thesis.confidence * 100).toFixed(0)}%` : "0%"
+
+		console.log(`\n${"=".repeat(80)}`)
+		console.log(`TOPIC: ${qualified} (${type}) | Score: ${scoreStr} (Confidence: ${confStr})`)
+		console.log(`${"=".repeat(80)}`)
+
+		console.log(`Thesis Summary:`)
+		console.log(`  ${thesis && thesis.thesis_summary ? thesis.thesis_summary : "No thesis summary available."}`)
+
+		const topDrivers = thesis && Array.isArray(thesis.top_drivers) ? thesis.top_drivers : []
+		console.log(`\nTop Narrative Catalysts:`)
+		if (topDrivers.length === 0) {
+			console.log(`  • None registered`)
+		} else {
+			for (const d of topDrivers) {
+				console.log(`  • ${d}`)
+			}
+		}
+
+		if (type === TopicType.COMPOSITE && thesis && thesis.factor_attribution) {
+			const rows = []
+			for (const [constituentId, attr] of Object.entries(thesis.factor_attribution)) {
+				const normWeight = attr.norm_weight || 0.0
+				const currentScore = attr.score || 0.0
+				const contrib = attr.contribution !== undefined ? attr.contribution : (normWeight * currentScore)
+				rows.push({
+					constituent: constituentId,
+					norm_weight: normWeight,
+					score: currentScore,
+					contribution: contrib
+				})
+			}
+			rows.sort(function(a, b) {
+				return b.contribution - a.contribution
+			})
+			console.log(`\nConstituent Factor Attribution:`)
+			console.log(`  ${"Constituent".padEnd(20)} ${"Weight".padEnd(9)} ${"Score".padEnd(8)} ${"Contribution".padEnd(14)} ${"Posture"}`)
+			console.log(`  ${"-".repeat(66)}`)
+			for (const r of rows) {
+				const wStr = `${(r.norm_weight * 100 > 0 ? "+" : "")}${(r.norm_weight * 100).toFixed(1)}%`.padEnd(9)
+				const sStr = `${r.score > 0 ? "+" : ""}${r.score.toFixed(2)}`.padEnd(8)
+				const cStr = `${r.contribution > 0 ? "+" : ""}${r.contribution.toFixed(3)}`.padEnd(14)
+				let posture = "— NEUTRAL"
+				if (r.contribution > 0.0005) {
+					posture = "▲ BULLISH"
+				} else if (r.contribution < -0.0005) {
+					posture = "▼ BEARISH"
+				}
+				console.log(`  ${r.constituent.padEnd(20)} ${wStr} ${sStr} ${cStr} ${posture}`)
+			}
+			console.log(`  ${"-".repeat(66)}`)
+			console.log(`  Composite Score:    ${scoreStr}`)
+		}
+
+		console.log(`\nLatest Update:`)
+		const recentArticles = bridge.getArticles(qualified, 1, { changedOnly: !flags.all })
+		const recentShifts = bridge.getShiftHistory(qualified, 1)
+		const latestArt = recentArticles.length > 0 ? recentArticles[0] : null
+		const latestShift = recentShifts.length > 0 ? recentShifts[0] : null
+
+		let eventTime = thesis ? thesis.updated_at : null
+		let deltaStr = null
+		let triggerTitle = null
+		let triggerUrl = null
+		let reason = null
+
+		const shiftTime = latestShift ? (latestShift.created_at || 0) : 0
+		const artTime = latestArt ? (latestArt.evaluated_at || latestArt.published_at || 0) : 0
+		const useShift = latestShift && (!latestArt || shiftTime >= artTime)
+
+		if (useShift) {
+			eventTime = latestShift.created_at || eventTime
+			const d = latestShift.score_delta
+			deltaStr = `${d > 0 ? "+" : ""}${Number(d).toFixed(2)} (${Number(latestShift.old_score).toFixed(2)} → ${Number(latestShift.new_score).toFixed(2)})${latestShift.significance ? ` [${latestShift.significance}]` : ""}`
+			reason = latestShift.summary
+			if (latestShift.trigger_articles && latestShift.trigger_articles.length > 0) {
+				triggerTitle = latestShift.trigger_articles[0].title
+				triggerUrl = latestShift.trigger_articles[0].url
+			}
+		} else if (latestArt) {
+			eventTime = latestArt.evaluated_at || latestArt.published_at || eventTime
+			const ev = latestArt.evaluations ? latestArt.evaluations.find(function(e) { return e.topic_id === parsed.id || e.topic_id === qualified }) : null
+			if (ev) {
+				const d = ev.score_delta
+				deltaStr = `${d > 0 ? "+" : ""}${Number(d).toFixed(2)} (${Number(ev.old_score).toFixed(2)} → ${Number(ev.new_score).toFixed(2)})${ev.significance ? ` [${ev.significance}]` : ""}`
+				reason = ev.reason
+			}
+			triggerTitle = latestArt.title
+			triggerUrl = latestArt.url
+		}
+
+		if (eventTime) {
+			console.log(`  • Timestamp:    ${new Date(eventTime).toLocaleString()}`)
+		}
+		if (deltaStr) {
+			console.log(`  • Delta:        ${deltaStr}`)
+		}
+		if (triggerTitle) {
+			console.log(`  • Trigger:      ${triggerTitle}`)
+			if (triggerUrl) {
+				console.log(`    URL:          ${triggerUrl}`)
+			}
+		}
+		if (reason && reason !== triggerTitle) {
+			console.log(`  • Rationale:    ${reason}`)
+		}
+		if (!eventTime && !triggerTitle) {
+			console.log(`  • None registered`)
+		}
+
+		store.close()
+		bridge.close()
+	} else {
+		// Default / --topics: Tabular listing
+		const store = new Store()
+		const allTopics = store.listTopics()
+		const allTheses = bridge.getAllTheses()
+		const thesesMap = new Map()
+		for (const th of allTheses) {
+			thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
+		}
+
+		if (flags.json) {
+			console.log(JSON.stringify(allTopics))
+		} else {
+			console.log(`\n=== REGISTERED SENTINEL TOPICS (${allTopics.length}) ===`)
+			console.log(`${"Topic Key".padEnd(24)} ${"Type".padEnd(12)} ${"Score".padEnd(8)} ${"Conf".padEnd(8)} ${"Owner".padEnd(10)} ${"Name / Description"}`)
+			console.log("-".repeat(88))
+			for (const t of allTopics) {
+				const qualified = `${t.owner_id}/${t.id}`
+				const thesis = thesesMap.get(qualified)
+				const scoreNum = thesis ? thesis.score : 0.0
+				const scoreStr = thesis ? (scoreNum > 0 ? `+${scoreNum.toFixed(2)}` : scoreNum.toFixed(2)) : " 0.00"
+				const confStr = thesis ? `${(thesis.confidence * 100).toFixed(0)}%` : "  0%"
+				console.log(`${qualified.padEnd(24)} ${t.type.padEnd(12)} ${scoreStr.padEnd(8)} ${confStr.padEnd(8)} ${t.owner_id.padEnd(10)} ${t.name || t.id}`)
+			}
+		}
+		store.close()
+		bridge.close()
+	}
+}

@@ -1,0 +1,31 @@
+{
+	"router": {
+		"provider": "vector",
+		"quantized": true,
+		"relevance_threshold": 0.38,
+		"max_words": 250,
+		"batch_size": 15
+	},
+	"scorer": {
+		"provider": "native",
+		"endpoint": "http://127.0.0.1:5347/v1/chat/completions",
+		"max_words": 600,
+		"batch_size": 10
+	},
+	"synthesizer": {
+		"provider": "native",
+		"endpoint": "http://127.0.0.1:5347/v1/chat/completions",
+		"drift_threshold": 0.10,
+		"ttl_ms": 86400000
+	},
+	"poll_interval_ms": 120000,
+	"max_backfill_articles": 15,
+	"significance_thresholds": {
+		"critical": 0.25,
+		"major": 0.15,
+		"moderate": 0.08,
+		"low": 0.03
+	},
+	"semantic_dedup_threshold": 0.82,
+	"semantic_dedup_lookback_ms": 86400000
+}
