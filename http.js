@@ -324,14 +324,13 @@ export function createHttpHandler (options = {}) {
 					debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
 					is_active: body.is_active !== undefined ? body.is_active : true
 				})
-				if (engine && Array.isArray(created.topics) && typeof engine.watchTopics === "function") {
-					const rawRefs = created.topics.map(function(item) {
-						return typeof item === "string" ? item : (item && item.topic)
-					}).filter(Boolean)
-					if (rawRefs.length > 0) {
-						engine.watchTopics(rawRefs).catch(function(err) {
-							console.error("[HTTP] Engine watchTopics error:", err.message)
+				if (engine) {
+					if (typeof engine.reloadWatchlists === "function") {
+						engine.reloadWatchlists().catch(function(err) {
+							console.error("[HTTP] Engine reloadWatchlists error:", err.message)
 						})
+					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
+						engine.loadActiveWatchlistTopics()
 					}
 				}
 				sendJson(res, 201, created)
@@ -373,14 +372,13 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const updated = db.watchlists.update(listId, body)
-				if (engine && Array.isArray(updated.topics) && typeof engine.watchTopics === "function") {
-					const rawRefs = updated.topics.map(function(item) {
-						return typeof item === "string" ? item : (item && item.topic)
-					}).filter(Boolean)
-					if (rawRefs.length > 0) {
-						engine.watchTopics(rawRefs).catch(function(err) {
-							console.error("[HTTP] Engine watchTopics error:", err.message)
+				if (engine) {
+					if (typeof engine.reloadWatchlists === "function") {
+						engine.reloadWatchlists().catch(function(err) {
+							console.error("[HTTP] Engine reloadWatchlists error:", err.message)
 						})
+					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
+						engine.loadActiveWatchlistTopics()
 					}
 				}
 				sendJson(res, 200, updated)
@@ -400,6 +398,15 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				db.watchlists.delete(listId)
+				if (engine) {
+					if (typeof engine.reloadWatchlists === "function") {
+						engine.reloadWatchlists().catch(function(err) {
+							console.error("[HTTP] Engine reloadWatchlists error:", err.message)
+						})
+					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
+						engine.loadActiveWatchlistTopics()
+					}
+				}
 				sendJson(res, 200, { ok: true, deleted: listId })
 				return
 			}

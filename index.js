@@ -37,11 +37,12 @@ export class SentinelEngine extends EventTarget {
 		})
 
 		this.appName = options.appName || process.env.APP_NAME || "Sentinel"
+		this.explicitTopics = new Set()
 		this.watchedTopics = new Set()
 		const initialTopics = options.topics || options.symbols || []
 		for (const t of initialTopics) {
 			try {
-				this.watchedTopics.add(toQualifiedTopicId(t))
+				this.explicitTopics.add(toQualifiedTopicId(t))
 			} catch (e) {}
 		}
 		this.loadActiveWatchlistTopics()
@@ -62,6 +63,7 @@ export class SentinelEngine extends EventTarget {
 	}
 
 	loadActiveWatchlistTopics() {
+		const next = new Set(this.explicitTopics)
 		try {
 			if (this.store && this.store.watchlists && typeof this.store.watchlists.listActive === "function") {
 				const activeLists = this.store.watchlists.listActive()
@@ -69,13 +71,15 @@ export class SentinelEngine extends EventTarget {
 					if (Array.isArray(list.topics)) {
 						for (const item of list.topics) {
 							try {
-								this.watchedTopics.add(toQualifiedTopicId(item))
+								next.add(toQualifiedTopicId(item))
 							} catch (e) {}
 						}
 					}
 				}
 			}
 		} catch (e) {}
+		this.watchedTopics = next
+		return this.watchedTopics
 	}
 
 	on(type, listener) {
@@ -136,6 +140,7 @@ export class SentinelEngine extends EventTarget {
 		const parsed = parseTopicId(topicRef)
 		const qualified = `${parsed.owner_id}/${parsed.id}`
 		this.store.deleteTopic(parsed.id, parsed.owner_id)
+		this.explicitTopics.delete(qualified)
 		this.watchedTopics.delete(qualified)
 		this.dagResolver.clearCache()
 		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
@@ -156,6 +161,7 @@ export class SentinelEngine extends EventTarget {
 		const newLeavesToBackfill = []
 		for (const ref of topics) {
 			const qualified = toQualifiedTopicId(ref)
+			this.explicitTopics.add(qualified)
 			if (!this.watchedTopics.has(qualified)) {
 				this.watchedTopics.add(qualified)
 				const topic = await resolveTopic(qualified, this.store)
@@ -171,9 +177,11 @@ export class SentinelEngine extends EventTarget {
 		this.broadcastEvent("watched_topics_updated", { watched: current })
 
 		if (newLeavesToBackfill.length > 0) {
-			this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 }).catch(function(err) {
+			try {
+				await this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+			} catch (err) {
 				console.error("[Engine] Network backfill error:", err.message)
-			})
+			}
 		}
 
 		return { watched: current }
@@ -182,7 +190,40 @@ export class SentinelEngine extends EventTarget {
 	async unwatchTopics(topics = []) {
 		for (const ref of topics) {
 			const qualified = toQualifiedTopicId(ref)
-			this.watchedTopics.delete(qualified)
+			this.explicitTopics.delete(qualified)
+		}
+		this.loadActiveWatchlistTopics()
+		const current = Array.from(this.watchedTopics)
+		this.broadcastEvent("watched_topics_updated", { watched: current })
+		return { watched: current }
+	}
+
+	async reloadWatchlists() {
+		const prev = new Set(this.watchedTopics)
+		this.loadActiveWatchlistTopics()
+		const newlyAdded = []
+		for (const topicId of this.watchedTopics) {
+			if (!prev.has(topicId)) {
+				newlyAdded.push(topicId)
+			}
+		}
+		if (newlyAdded.length > 0) {
+			const newLeavesToBackfill = []
+			for (const qualified of newlyAdded) {
+				const topic = await resolveTopic(qualified, this.store)
+				if (topic && topic.type === TopicType.COMPOSITE) {
+					await this.hydrateCompositeMath(topic)
+				} else if (topic) {
+					newLeavesToBackfill.push(topic)
+				}
+			}
+			if (newLeavesToBackfill.length > 0) {
+				try {
+					await this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+				} catch (err) {
+					console.error("[Engine] Network backfill error:", err.message)
+				}
+			}
 		}
 		const current = Array.from(this.watchedTopics)
 		this.broadcastEvent("watched_topics_updated", { watched: current })

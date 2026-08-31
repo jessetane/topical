@@ -187,4 +187,56 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(deleteRes.status, 200)
 		assert.equal(deleteRes.json().ok, true)
 	})
+
+	await t.test("Engine dynamically updates and recomputes watched topics when watchlists change", async function () {
+		const { SentinelEngine } = await import("../index.js")
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("analyst@example.com")
+		const engine = new SentinelEngine({
+			topics: ["global/SPX"],
+			dbPath: ":memory:"
+		})
+		engine.store.bundle = testDb
+		engine.store.watchlists = testDb.watchlists
+
+		// Initial: SPX (explicit)
+		engine.loadActiveWatchlistTopics()
+		assert.ok(engine.watchedTopics.has("global/SPX"))
+		assert.equal(engine.watchedTopics.size, 1)
+
+		// Create watchlist with NVDA and AAPL
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Growth",
+			topics: ["NVDA", "AAPL"],
+			emails: ["analyst@example.com"],
+			channels: ["email"]
+		})
+
+		await engine.reloadWatchlists()
+		assert.ok(engine.watchedTopics.has("global/SPX"))
+		assert.ok(engine.watchedTopics.has("global/NVDA"))
+		assert.ok(engine.watchedTopics.has("global/AAPL"))
+		assert.equal(engine.watchedTopics.size, 3)
+
+		// Update watchlist: remove NVDA, keep AAPL
+		testDb.watchlists.update(list.id, {
+			topics: ["AAPL"]
+		})
+
+		await engine.reloadWatchlists()
+		assert.ok(engine.watchedTopics.has("global/SPX"))
+		assert.ok(engine.watchedTopics.has("global/AAPL"))
+		assert.ok(!engine.watchedTopics.has("global/NVDA"), "NVDA should be removed from watched topics after watchlist update")
+		assert.equal(engine.watchedTopics.size, 2)
+
+		// Calling getActiveLeafTopics also syncs/recomputes before poll
+		testDb.watchlists.delete(list.id)
+		await engine.getActiveLeafTopics()
+		assert.ok(engine.watchedTopics.has("global/SPX"))
+		assert.ok(!engine.watchedTopics.has("global/AAPL"), "AAPL should be removed after watchlist deletion")
+		assert.equal(engine.watchedTopics.size, 1)
+
+		testDb.close()
+	})
 })
