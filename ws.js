@@ -41,7 +41,8 @@ export function createWsServer (options = {}) {
 			}
 		}
 
-		send(ws, { event: "connected", message: "Connected to Sentinel WebSocket stream", time: Date.now() })
+		const appName = options.appName || process.env.APP_NAME || "Sentinel"
+		send(ws, { event: "connected", message: `Connected to ${appName} WebSocket stream`, time: Date.now() })
 
 		ws.on("message", function(messageData) {
 			let data

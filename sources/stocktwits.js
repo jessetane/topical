@@ -2,9 +2,10 @@ import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 
 const socialConfig = loadSourceConfig("social")
+const defaultUserAgent = `${process.env.APP_NAME || "App"}Bot/1.0`
 
 export class StockTwitsSource extends BaseSource {
-	constructor(userAgent = "SentinelBot/1.0") {
+	constructor(userAgent = defaultUserAgent) {
 		super("StockTwits")
 		this.userAgent = userAgent
 		this.history = new Map() // symbol -> array of timestamp counts

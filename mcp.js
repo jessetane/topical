@@ -22,8 +22,9 @@ function parseWindowMs(windowStr = "24h") {
 	return !isNaN(num) ? num : 86400000
 }
 
-export const namespace = "sentinel"
-export const description = "Sentinel Autonomous Topic & Composite Financial Intelligence Engine"
+const appName = process.env.APP_NAME || "Sentinel"
+export const namespace = process.env.APP_SLUG_LOWER || appName.toLowerCase().replace(/\s+/g, "_")
+export const description = `${appName} Autonomous Topic & Composite Financial Intelligence Engine`
 
 export const tools = [
 	{

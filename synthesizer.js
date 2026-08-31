@@ -40,7 +40,7 @@ export class Synthesizer {
 				body: JSON.stringify({
 					model: this.model,
 					messages: [
-						{ role: "system", content: "You are SENTINEL's top-tier quantitative intelligence strategist. Respond ONLY with valid JSON matching the requested schema." },
+						{ role: "system", content: "You are a top-tier quantitative intelligence strategist. Respond ONLY with valid JSON matching the requested schema." },
 						{ role: "user", content: prompt }
 					],
 					temperature: 0.2,
@@ -126,7 +126,7 @@ export class Synthesizer {
 				.replaceAll("{{constituent_details}}", constituentDetailLines.join("\n") || "  (No constituent data)")
 				.replaceAll("{{mover_details}}", moverLines.join("\n") || "  (No mover data)")
 				.replaceAll("{{custom_rules}}", customRules)
-			: `You are SENTINEL's top-tier quantitative intelligence strategist.\nSynthesize the narrative thesis for "${topicName}".`
+			: `You are a top-tier quantitative intelligence strategist.\nSynthesize the narrative thesis for "${topicName}".`
 
 		console.log(`[Synthesizer] Synthesizing narrative for composite ${qualifiedKey} using ${this.model} (${this.provider})...`)
 
@@ -190,7 +190,7 @@ export class Synthesizer {
 				.replaceAll("{{lookback_days}}", String(lookbackDays))
 				.replaceAll("{{verified_events}}", eventLines.join("\n"))
 				.replaceAll("{{custom_rules}}", customRules)
-			: `You are SENTINEL's top-tier quantitative intelligence strategist.\nSynthesize the narrative thesis for "${topicName}" (${qualifiedKey}).`
+			: `You are a top-tier quantitative intelligence strategist.\nSynthesize the narrative thesis for "${topicName}" (${qualifiedKey}).`
 
 		console.log(`[Synthesizer] Synthesizing grounded narrative for leaf ${qualifiedKey} using ${this.model} (${this.provider})...`)
 

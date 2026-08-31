@@ -647,3 +647,5 @@ export class SentinelEngine extends EventTarget {
 		this.store.close()
 	}
 }
+
+export { SentinelEngine as Engine }

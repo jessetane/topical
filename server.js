@@ -61,3 +61,5 @@ export function createSentinelServer (options = {}) {
 		close
 	}
 }
+
+export { createSentinelServer as createServer }

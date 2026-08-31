@@ -586,7 +586,7 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	assert.equal(engine.synthesizer.provider, "native")
 
 	const routerPrompt = loadPromptTemplate("router")
-	assert.ok(routerPrompt.includes("SENTINEL's high-precision financial intelligence news router"))
+	assert.ok(routerPrompt.includes("high-precision financial intelligence news router"))
 
 	const scorerPrompt = loadPromptTemplate("scorer")
 	assert.ok(scorerPrompt.includes("expert quantitative intelligence engine"))
