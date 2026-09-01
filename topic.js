@@ -7,12 +7,12 @@ const DEFAULT_TOPICS_DIR = join(__dirname, "config.d", "topics")
 
 export const DEFAULT_OWNER = process.env.DEFAULT_OWNER ?? ""
 
-export function parseTopicId(topicRef, defaultOwner = DEFAULT_OWNER) {
+export function parseTopicId(topicRef) {
 	if (!topicRef) {
 		throw new Error(`Invalid topic reference: ${topicRef}`)
 	}
 	if (typeof topicRef === "object" && topicRef.id) {
-		const owner_id = topicRef.owner_id !== undefined && topicRef.owner_id !== null ? String(topicRef.owner_id).trim() : defaultOwner
+		const owner_id = topicRef.owner_id !== undefined && topicRef.owner_id !== null ? String(topicRef.owner_id).trim() : DEFAULT_OWNER
 		const id = String(topicRef.id).trim()
 		return {
 			owner_id: owner_id,
@@ -27,9 +27,9 @@ export function parseTopicId(topicRef, defaultOwner = DEFAULT_OWNER) {
 	const slashIndex = trimmed.indexOf("/")
 	if (slashIndex === -1) {
 		return {
-			owner_id: defaultOwner,
+			owner_id: DEFAULT_OWNER,
 			id: trimmed,
-			full_id: defaultOwner ? `${defaultOwner}/${trimmed}` : trimmed
+			full_id: DEFAULT_OWNER ? `${DEFAULT_OWNER}/${trimmed}` : trimmed
 		}
 	}
 	const owner_id = trimmed.slice(0, slashIndex).trim()
@@ -44,16 +44,16 @@ export function parseTopicId(topicRef, defaultOwner = DEFAULT_OWNER) {
 	}
 }
 
-export function toQualifiedTopicId(topicRef, defaultOwner = DEFAULT_OWNER) {
+export function toQualifiedTopicId(topicRef) {
 	if (!topicRef) return ""
-	const parsed = parseTopicId(topicRef, defaultOwner)
+	const parsed = parseTopicId(topicRef)
 	return parsed.full_id
 }
 
-export function formatTopicDisplay(topicRef, defaultOwner = DEFAULT_OWNER) {
+export function formatTopicDisplay(topicRef) {
 	if (!topicRef) return ""
-	const parsed = parseTopicId(topicRef, defaultOwner)
-	return (parsed.owner_id === defaultOwner || !parsed.owner_id) ? parsed.id : `${parsed.owner_id}/${parsed.id}`
+	const parsed = parseTopicId(topicRef)
+	return (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) ? parsed.id : `${parsed.owner_id}/${parsed.id}`
 }
 
 export function validateTopicDefinition(topic) {
@@ -90,7 +90,7 @@ function scanJsonFiles(dir) {
 	return results
 }
 
-export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR, defaultOwner = DEFAULT_OWNER) {
+export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 	const topics = []
 	const filePaths = scanJsonFiles(topicsDir)
 	for (const filePath of filePaths) {
@@ -99,7 +99,7 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR, defaultOwner =
 			if (!raw.id || !raw.type) continue
 			const topic = {
 				id: raw.id,
-				owner_id: raw.owner_id !== undefined && raw.owner_id !== null ? raw.owner_id : defaultOwner,
+				owner_id: raw.owner_id !== undefined && raw.owner_id !== null ? raw.owner_id : DEFAULT_OWNER,
 				name: raw.name || raw.id,
 				description: raw.description || "",
 				type: raw.type,

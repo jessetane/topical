@@ -170,7 +170,7 @@ test("Composite Math: net impact mover tracking calculates true window baseline 
 	assert.equal(movers[2].tag, "MOST BEARISH")
 })
 
-test("Database Store: idempotent migrations, deduplication, and referential integrity", function() {
+test("Database Store: idempotent migrations, deduplication, and referential integrity", async function() {
 	const dbPath = "tmp/test_sentinel_topics_db.db"
 	rmSync(dbPath, { force: true })
 
@@ -183,7 +183,7 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	`)
 
 	// Re-run init to verify idempotent migration
-	store.runMigrations()
+	await store.runMigrations()
 
 	const dupCount = store.db.prepare("SELECT COUNT(*) as count FROM evaluation_logs WHERE article_id = 'art_dup'").get().count
 	assert.equal(dupCount, 1)
@@ -907,12 +907,23 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 	assert.equal(formatTopicDisplay("NVDA"), "NVDA")
 	assert.equal(formatTopicDisplay("alice/MY_PORTFOLIO"), "alice/MY_PORTFOLIO")
 
-	// Custom default owner parameterization
-	const customParsed = parseTopicId("TSLA", "shared")
+	// Point-free array mapping is safe and immune to callback index injection
+	const sampleList = ["AAPL", "MSFT", "GOOGL", "HTGC"]
+	assert.deepEqual(sampleList.map(toQualifiedTopicId), ["AAPL", "MSFT", "GOOGL", "HTGC"])
+	assert.deepEqual(sampleList.map(formatTopicDisplay), ["AAPL", "MSFT", "GOOGL", "HTGC"])
+	const parsedList = sampleList.map(parseTopicId)
+	assert.deepEqual(parsedList.map(function(p) { return p.owner_id }), ["", "", "", ""])
+	assert.deepEqual(parsedList.map(function(p) { return p.full_id }), ["AAPL", "MSFT", "GOOGL", "HTGC"])
+
+	// Direct string construction for explicit owner qualification
+	const owner = "shared"
+	const symbol = "TSLA"
+	const qualifiedRef = owner ? `${owner}/${symbol}` : symbol
+	const customParsed = parseTopicId(qualifiedRef)
 	assert.equal(customParsed.owner_id, "shared")
 	assert.equal(customParsed.full_id, "shared/TSLA")
-	assert.equal(toQualifiedTopicId("TSLA", "shared"), "shared/TSLA")
-	assert.equal(formatTopicDisplay("shared/TSLA", "shared"), "TSLA")
+	assert.equal(toQualifiedTopicId(qualifiedRef), "shared/TSLA")
+	assert.equal(formatTopicDisplay(qualifiedRef), "shared/TSLA")
 
 	// DAG Resolver works seamlessly with unprefixed constituent dependency keys
 	const dag = new DAGResolver()

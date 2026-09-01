@@ -6,7 +6,8 @@ import * as dbModule from "./db/index.js"
 export function getConstituentMovers (db, topicId, ownerId) {
 	if (!db) return []
 	try {
-		const parsed = parseTopicId(topicId, ownerId)
+		const ref = (ownerId && !String(topicId).includes("/")) ? `${ownerId}/${topicId}` : topicId
+		const parsed = parseTopicId(ref)
 		const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
 		const thesis = (db.theses && typeof db.theses.get === "function") ? db.theses.get(parsed.id, parsed.owner_id) : null
 		let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
@@ -122,7 +123,9 @@ export function createNotifier (options = {}) {
 	}
 
 	async function dispatchEmail (email, shift) {
-		const topicLabel = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
+		const rawTopic = shift.topic_id || shift.symbol || shift.topic
+		const topicRef = (shift.owner_id && !String(rawTopic).includes("/")) ? `${shift.owner_id}/${rawTopic}` : rawTopic
+		const topicLabel = toQualifiedTopicId(topicRef)
 		const deltaFormatted = (shift.score_delta > 0 ? "+" : "") + Number(shift.score_delta).toFixed(2)
 		const oldScore = Number(shift.old_score || 0).toFixed(2)
 		const newScore = Number(shift.new_score || 0).toFixed(2)
@@ -199,7 +202,9 @@ ${shift.summary || "No summary provided."}${triggerSection}
 	}
 
 	async function dispatchWebhook (webhookUrl, shift) {
-		const topicLabel = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
+		const rawTopic = shift.topic_id || shift.symbol || shift.topic
+		const topicRef = (shift.owner_id && !String(rawTopic).includes("/")) ? `${shift.owner_id}/${rawTopic}` : rawTopic
+		const topicLabel = toQualifiedTopicId(topicRef)
 		const movers = Array.isArray(shift.constituent_movers) ? shift.constituent_movers : (Array.isArray(shift.movers) ? shift.movers : getConstituentMovers(db, shift.topic_id || shift.symbol || shift.topic, shift.owner_id))
 		const payload = {
 			event: "shift",
@@ -229,7 +234,9 @@ ${shift.summary || "No summary provided."}${triggerSection}
 	}
 
 	function handleShift (shift) {
-		const shiftQualified = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
+		const rawTopic = shift.topic_id || shift.symbol || shift.topic
+		const topicRef = (shift.owner_id && !String(rawTopic).includes("/")) ? `${shift.owner_id}/${rawTopic}` : rawTopic
+		const shiftQualified = toQualifiedTopicId(topicRef)
 		const shiftBare = shift.topic_id || shift.symbol
 		const absDelta = Math.abs(shift.score_delta || 0)
 

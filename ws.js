@@ -145,9 +145,11 @@ export function createWsServer (options = {}) {
 		if (!engine) return
 		engine.addEventListener("shift", function(event) {
 			const e = event.detail || event
-			broadcast(e.topic_id || e.symbol, {
+			const rawTopic = e.topic_id || e.symbol
+			const topicRef = (e.owner_id && !String(rawTopic).includes("/")) ? `${e.owner_id}/${rawTopic}` : rawTopic
+			broadcast(rawTopic, {
 				event: "shift",
-				topic: toQualifiedTopicId(e.topic_id || e.symbol, e.owner_id),
+				topic: toQualifiedTopicId(topicRef),
 				old_score: e.old_score,
 				new_score: e.new_score,
 				delta: e.score_delta,
@@ -159,9 +161,10 @@ export function createWsServer (options = {}) {
 
 		engine.addEventListener("thesis_update", function(event) {
 			const u = event.detail || event
+			const topicRef = (u.owner_id && !String(u.topic_id).includes("/")) ? `${u.owner_id}/${u.topic_id}` : u.topic_id
 			broadcast(u.topic_id, {
 				event: "thesis_update",
-				topic: toQualifiedTopicId(u.topic_id, u.owner_id),
+				topic: toQualifiedTopicId(topicRef),
 				score: u.score,
 				confidence: u.confidence,
 				summary: u.thesis_summary,
