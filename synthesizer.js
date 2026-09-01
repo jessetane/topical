@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai"
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { calculateNetImpact } from "./composite.js"
 import { loadPromptTemplate, loadEngineConfig } from "./config.js"
 
@@ -85,8 +85,8 @@ export class Synthesizer {
 	}
 
 	async synthesizeComposite(compositeTopic, compositeThesis, baselineScoresMap = new Map()) {
-		const parsed = parseTopicId(`${compositeTopic.owner_id || "global"}/${compositeTopic.id}`)
-		const qualifiedKey = `${parsed.owner_id}/${parsed.id}`
+		const parsed = parseTopicId(compositeTopic)
+		const qualifiedKey = toQualifiedTopicId(parsed)
 		const topicName = compositeTopic.name || parsed.id
 		const score = compositeThesis ? compositeThesis.score : 0.0
 		const confidence = compositeThesis ? compositeThesis.confidence : 0.0
@@ -148,8 +148,8 @@ export class Synthesizer {
 	}
 
 	async synthesizeLeafTopic(leafTopic, leafThesis, materialLogs = [], lookbackDays = 14) {
-		const parsed = parseTopicId(`${leafTopic.owner_id || "global"}/${leafTopic.id}`)
-		const qualifiedKey = `${parsed.owner_id}/${parsed.id}`
+		const parsed = parseTopicId(leafTopic)
+		const qualifiedKey = toQualifiedTopicId(parsed)
 		const topicName = leafTopic.name || parsed.id
 		const topicType = leafTopic.type || "EQUITY"
 		const score = leafThesis ? leafThesis.score : 0.0

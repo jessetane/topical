@@ -14,4 +14,4 @@ Routing Criteria & Strict Rules:
 4. Peer & Sector Events: Route to peers only for major structural or regulatory events.
 
 Task:
-Analyze each article and identify impacted topics from the active topics list using the full topic key (e.g. "global/NVDA" or "global/FED_RATES"). If no active topic meets the strict direct/material relevance threshold, return an empty array for impacted_topics. Return results using 0-based article_index matching [ARTICLE N] headers.
+Analyze each article and identify impacted topics from the active topics list using the topic identifier (e.g. "NVDA" or "FED_RATES", or "alice/MY_BASKET" for tenant topics). If no active topic meets the strict direct/material relevance threshold, return an empty array for impacted_topics. Return results using 0-based article_index matching [ARTICLE N] headers.

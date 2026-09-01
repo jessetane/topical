@@ -1,6 +1,5 @@
 {
 	"id": "MSFT",
-	"owner_id": "global",
 	"name": "Microsoft Corporation",
 	"type": "EQUITY",
 	"description": "Enterprise cloud computing infrastructure (Azure), productivity software (Office 365, Teams), Windows operating system, developer tools (GitHub), cybersecurity services, and OpenAI-partnered Copilot enterprise generative AI platforms.",

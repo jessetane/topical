@@ -1,6 +1,6 @@
 import { WebSocketServer, WebSocket } from "ws"
 import * as dbModule from "./db/index.js"
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 
 export function createWsServer (options = {}) {
 	const db = options.db || dbModule
@@ -145,7 +145,7 @@ export function createWsServer (options = {}) {
 			const e = event.detail || event
 			broadcast(e.topic_id || e.symbol, {
 				event: "shift",
-				topic: `${e.owner_id || "global"}/${e.topic_id || e.symbol}`,
+				topic: toQualifiedTopicId(e.topic_id || e.symbol, e.owner_id),
 				old_score: e.old_score,
 				new_score: e.new_score,
 				delta: e.score_delta,
@@ -159,7 +159,7 @@ export function createWsServer (options = {}) {
 			const u = event.detail || event
 			broadcast(u.topic_id, {
 				event: "thesis_update",
-				topic: `${u.owner_id || "global"}/${u.topic_id}`,
+				topic: toQualifiedTopicId(u.topic_id, u.owner_id),
 				score: u.score,
 				confidence: u.confidence,
 				summary: u.thesis_summary,

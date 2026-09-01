@@ -95,6 +95,19 @@ function runMigrations (sqlite) {
 			sqlite.exec("ALTER TABLE articles ADD COLUMN url TEXT;")
 		}
 	} catch (err) {}
+
+	try {
+		const hasLegacyGlobal = sqlite.prepare("SELECT 1 FROM topics WHERE owner_id = 'global' LIMIT 1").get()
+		if (hasLegacyGlobal) {
+			sqlite.exec(`
+				UPDATE topics SET owner_id = '' WHERE owner_id = 'global';
+				UPDATE theses SET owner_id = '' WHERE owner_id = 'global';
+				UPDATE shift_events SET owner_id = '' WHERE owner_id = 'global';
+				UPDATE evaluation_logs SET owner_id = '' WHERE owner_id = 'global';
+				UPDATE routing_logs SET owner_id = '' WHERE owner_id = 'global';
+			`)
+		}
+	} catch (err) {}
 }
 
 const defaultBundle = createDb()

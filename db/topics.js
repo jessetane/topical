@@ -1,9 +1,9 @@
-import { parseTopicId, loadTopicsFromDir } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
-	if (ownerId && !String(id).includes("/")) {
-		return parseTopicId(`${ownerId}/${id}`)
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
 	}
 	return parseTopicId(String(id))
 }
@@ -12,7 +12,7 @@ export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS topics (
 			id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT 'global',
+			owner_id TEXT NOT NULL DEFAULT '',
 			name TEXT,
 			description TEXT,
 			type TEXT NOT NULL,
@@ -88,7 +88,7 @@ export function upsert (db, topic) {
 	return get(db, parsed.id, parsed.owner_id)
 }
 
-export function get (db, id, ownerId = "global") {
+export function get (db, id, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(id, ownerId)
 	const row = db.prepare("SELECT * FROM topics WHERE owner_id = ? AND id = ?").get(parsed.owner_id, parsed.id)
 	return hydrate(row)
@@ -104,18 +104,15 @@ export function list (db, filter = {}) {
 	return rows.map(hydrate)
 }
 
-export function deleteTopic (db, id, ownerId = "global") {
+export function deleteTopic (db, id, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(id, ownerId)
-	const qualified = `${parsed.owner_id}/${parsed.id}`
+	const qualified = toQualifiedTopicId(parsed)
 	const allTopics = list(db)
 	for (const t of allTopics) {
 		if (t.dependencies_json && typeof t.dependencies_json === "object") {
-			const depKeys = Object.keys(t.dependencies_json).map(function(k) {
-				const p = parseTopicId(k)
-				return `${p.owner_id}/${p.id}`
-			})
+			const depKeys = Object.keys(t.dependencies_json).map(toQualifiedTopicId)
 			if (depKeys.includes(qualified)) {
-				throw new Error(`Cannot delete topic "${qualified}": referenced as dependency by topic "${t.owner_id}/${t.id}"`)
+				throw new Error(`Cannot delete topic "${qualified}": referenced as dependency by topic "${toQualifiedTopicId(t)}"`)
 			}
 		}
 	}
@@ -148,7 +145,7 @@ export function seedStandardTopics (db, topicsDir = undefined) {
 		const configStr = typeof topic.config_json === "string" ? topic.config_json : JSON.stringify(topic.config_json || {})
 		insertStmt.run(
 			topic.id,
-			topic.owner_id || "global",
+			topic.owner_id !== undefined && topic.owner_id !== null ? topic.owner_id : DEFAULT_OWNER,
 			topic.name || topic.id,
 			topic.description || "",
 			topic.type,

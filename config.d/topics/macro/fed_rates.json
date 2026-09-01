@@ -1,6 +1,5 @@
 {
 	"id": "FED_RATES",
-	"owner_id": "global",
 	"name": "Federal Reserve Interest Rates & Monetary Policy",
 	"type": "MACRO",
 	"description": "Federal Reserve monetary policy decisions, FOMC interest rate trajectory, federal funds benchmark rate hikes or cuts, Jerome Powell press conferences, quantitative tightening/easing, and central bank balance sheet policy.",

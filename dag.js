@@ -1,5 +1,5 @@
 import { TopicType } from "./types.js"
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 
 export class DAGResolver {
 	constructor(options = {}) {
@@ -12,13 +12,13 @@ export class DAGResolver {
 
 	async resolveTopic(topicRef, getTopicFn) {
 		const parsed = parseTopicId(topicRef)
-		const qualified = `${parsed.owner_id}/${parsed.id}`
+		const qualified = toQualifiedTopicId(parsed)
 		const topic = await getTopicFn(parsed.id, parsed.owner_id)
 		if (topic) return topic
-		if (parsed.owner_id === "global") {
+		if (parsed.owner_id === DEFAULT_OWNER) {
 			return {
 				id: parsed.id,
-				owner_id: "global",
+				owner_id: DEFAULT_OWNER,
 				type: TopicType.EQUITY,
 				is_public: 1,
 				queries_json: { tickers: [parsed.id], keywords: [parsed.id] },
@@ -42,15 +42,15 @@ export class DAGResolver {
 		return topic.dependencies_json
 	}
 
-	async validateRegistration(newTopic, getTopicFn, callerOwnerId = "global") {
-		const parsedNew = parseTopicId(`${newTopic.owner_id || callerOwnerId}/${newTopic.id}`)
-		const newQualified = `${parsedNew.owner_id}/${parsedNew.id}`
+	async validateRegistration(newTopic, getTopicFn, callerOwnerId = DEFAULT_OWNER) {
+		const parsedNew = parseTopicId(newTopic)
+		const newQualified = toQualifiedTopicId(parsedNew)
 		const deps = this.parseDependencies(newTopic)
 		const visited = new Set([newQualified])
 
 		for (const [depRef, weight] of Object.entries(deps)) {
 			const parsedDep = parseTopicId(depRef)
-			const depQualified = `${parsedDep.owner_id}/${parsedDep.id}`
+			const depQualified = toQualifiedTopicId(parsedDep)
 			if (depQualified === newQualified) {
 				throw new Error(`Self-referential dependency detected: ${newQualified} cannot depend on itself`)
 			}
@@ -71,7 +71,7 @@ export class DAGResolver {
 	async checkAcyclic(targetQualified, currentDeps, getTopicFn, path = []) {
 		for (const depRef of Object.keys(currentDeps)) {
 			const parsedDep = parseTopicId(depRef)
-			const depQualified = `${parsedDep.owner_id}/${parsedDep.id}`
+			const depQualified = toQualifiedTopicId(parsedDep)
 			if (path.includes(depQualified)) {
 				throw new Error(`Cyclic dependency detected: ${[...path, depQualified].join(" -> ")}`)
 			}
@@ -158,8 +158,7 @@ export class DAGResolver {
 		const compositeCandidates = new Set()
 		const topicList = Array.isArray(scopeTopics) ? scopeTopics : []
 		for (const item of topicList) {
-			const ref = typeof item === "string" ? item : `${item.owner_id || "global"}/${item.id}`
-			const qualified = toQualifiedTopicId(ref)
+			const qualified = toQualifiedTopicId(item)
 			const topic = await this.resolveTopic(qualified, getTopicFn)
 			if (!topic) continue
 			if (topic.type === TopicType.COMPOSITE) {

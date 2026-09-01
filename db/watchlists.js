@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 
 export const MAX_TOPICS_PER_WATCHLIST = 100
 
@@ -29,7 +29,7 @@ export function normalizeTopicItem (item, defaultMinDelta = 0.05) {
 	if (typeof item === "string") {
 		const parsed = parseTopicId(item)
 		return {
-			topic: `${parsed.owner_id}/${parsed.id}`,
+			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
 			owner_id: parsed.owner_id,
 			min_delta: defaultMinDelta
@@ -38,7 +38,7 @@ export function normalizeTopicItem (item, defaultMinDelta = 0.05) {
 	if (typeof item === "object" && item.topic) {
 		const parsed = parseTopicId(item.topic)
 		return {
-			topic: `${parsed.owner_id}/${parsed.id}`,
+			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
 			owner_id: parsed.owner_id,
 			min_delta: item.min_delta !== undefined ? Number(item.min_delta) : defaultMinDelta

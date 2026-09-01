@@ -1,5 +1,5 @@
 import { sendMail } from "./util.js"
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import * as dbModule from "./db/index.js"
 
 export function createNotifier (options = {}) {
@@ -14,7 +14,7 @@ export function createNotifier (options = {}) {
 	const debouncers = new Map()
 
 	async function dispatchEmail (email, shift) {
-		const topicLabel = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
+		const topicLabel = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
 		const deltaFormatted = (shift.score_delta > 0 ? "+" : "") + Number(shift.score_delta).toFixed(2)
 		const oldScore = Number(shift.old_score || 0).toFixed(2)
 		const newScore = Number(shift.new_score || 0).toFixed(2)
@@ -86,7 +86,7 @@ ${shift.summary || "No summary provided."}${articleSection}
 	}
 
 	async function dispatchWebhook (webhookUrl, shift) {
-		const topicLabel = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
+		const topicLabel = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
 		try {
 			const res = await fetch(webhookUrl, {
 				method: "POST",
@@ -111,7 +111,7 @@ ${shift.summary || "No summary provided."}${articleSection}
 	}
 
 	function handleShift (shift) {
-		const shiftQualified = `${shift.owner_id || "global"}/${shift.topic_id || shift.symbol}`
+		const shiftQualified = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
 		const shiftBare = shift.topic_id || shift.symbol
 		const absDelta = Math.abs(shift.score_delta || 0)
 

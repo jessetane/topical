@@ -7,11 +7,11 @@ Sentinel is an autonomous, multi-tenant, dependency-aware financial intelligence
 ## 1. Core Architectural Pillars
 
 * **Unified Topic Taxonomy:** Everything is modeled as a first-class Topic across four standardized base types: `EQUITY`, `MACRO`, `COMPOSITE`, and `CUSTOM`.
-* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. `NVDA` resolves to `global/NVDA`; tenant topics follow `alice/TECH_BASKET`). Private topics (`is_public = 0`) are restricted to their owner and cannot be referenced across tenant boundaries.
+* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared topics are simply `NVDA` or `SPX`; tenant topics follow `alice/TECH_BASKET`). Private topics (`is_public = 0`) are restricted to their owner and cannot be referenced across tenant boundaries.
 * **Edge-Native Local Vector Router:** Uses in-process quantized INT8 ONNX embeddings (`Xenova/all-MiniLM-L6-v2`) to route incoming articles against dynamic topic semantic profiles with 0 cloud LLM token cost and sub-20ms inference latency.
 * **Continuous `relevance_threshold` Hierarchy:** Resolves semantic relevance matching thresholds through a 3-tier fallback chain:
   $$\text{Topic Config} \to \text{Type Config} \to \text{Engine Default}$$
-* **Pure Relational Composites:** `COMPOSITE` topics are purely relational aggregators and never ingest raw news directly. Direct market context is represented by companion leaf topics (e.g. `global/SPX_DIRECT`).
+* **Pure Relational Composites:** `COMPOSITE` topics are purely relational aggregators and never ingest raw news directly. Direct market context is represented by companion leaf topics (e.g. `SPX_DIRECT`).
 * **Two-Tiered Hybrid Composite Engine:**
   * **Tier 1 (Instant Deterministic Math Rollup):** Recalculates numerical scores $[-1.0 \dots +1.0]$, coverage-discounted confidence $[0.0 \dots 1.0]$, and factor attribution deterministically in a single bottom-up pass with 0 LLM token cost.
   * **Tier 2 (Level-by-Level Topological Wave LLM Thesis Synthesis):** Narrative synthesis runs at the end of ingestion cycles for dirty composites partitioned by topological rank ($\text{rank} = 1 + \max(\text{rank}(v))$ for composite dependencies). Lower-rank composites commit narrative updates before higher-rank composites synthesize, guaranteeing zero stale constituent context. Triggers on initial registration (`score_at_last_synthesis IS NULL`), on score drift $\ge 0.10$, on constituent `CRITICAL`/`MAJOR` shifts, or when max staleness TTL exceeds 24h.
@@ -99,7 +99,7 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
   * `(owner_id, id)` Primary Key
   * `type`: `'EQUITY' | 'MACRO' | 'COMPOSITE' | 'CUSTOM'`
   * `queries_json`: Generic query definitions for leaves (`{"tickers": [...], "keywords": [...]}`)
-  * `dependencies_json`: Weighted map for composites (`{"global/NVDA": 0.4, "global/FED_RATES": -0.2}`)
+  * `dependencies_json`: Weighted map for composites (`{"NVDA": 0.4, "FED_RATES": -0.2}`)
   * `prompts_json`: Topic-level routing and scoring prompt overrides
   * `config_json`: Metadata (e.g. `relevance_threshold`, `normalize_weights`, `llm_drift_threshold`, `synthesis_ttl_ms`)
 * **`theses`**: Current score state, narrative synthesis, and factor attribution:
@@ -130,7 +130,7 @@ Output:
 
 ```text
 ================================================================================
-TOPIC: global/SPX (COMPOSITE) | Score: +0.34 (Confidence: 88%)
+TOPIC: SPX (COMPOSITE) | Score: +0.34 (Confidence: 88%)
 ================================================================================
 Thesis Summary:
   Broad market sentiment remains moderately bullish driven by AI semiconductor
@@ -143,10 +143,10 @@ Top Narrative Catalysts:
 Constituent Factor Attribution & 24h Movers:
   Constituent         Weight    Score    Contrib    24h Shift   24h Net Impact
   ----------------------------------------------------------------------------
-  global/NVDA         +31.3%    +0.80    +0.250     +0.15       +0.047  ▲ MOST BULLISH
-  global/SPX_DIRECT   +25.0%    +0.20    +0.050     +0.05       +0.013
-  global/MSFT         +25.0%    +0.40    +0.100      0.00        0.000
-  global/FED_RATES    -18.7%    +0.60    -0.113     +0.20       -0.038  ▼ MOST BEARISH
+  NVDA                +31.3%    +0.80    +0.250     +0.15       +0.047  ▲ MOST BULLISH
+  SPX_DIRECT          +25.0%    +0.20    +0.050     +0.05       +0.013
+  MSFT                +25.0%    +0.40    +0.100      0.00        0.000
+  FED_RATES           -18.7%    +0.60    -0.113     +0.20       -0.038  ▼ MOST BEARISH
   ----------------------------------------------------------------------------
   Composite Score:    +0.34 | Updated: 8/17/2026, 3:00:00 PM
 ================================================================================
@@ -169,12 +169,11 @@ bin/sentinel --daemon --topic SPX,NVDA,FED_RATES
 ```bash
 bin/sentinel --set-topic '{
   "id": "AI_CHIPS",
-  "owner_id": "global",
   "name": "Semiconductor AI Basket",
   "type": "COMPOSITE",
   "dependencies_json": {
-    "global/NVDA": 0.6,
-    "global/AMD": 0.4
+    "NVDA": 0.6,
+    "AMD": 0.4
   }
 }'
 ```
@@ -197,7 +196,7 @@ import { SentinelBridge } from "./intelligence/sentinel.js"
 const bridge = new SentinelBridge()
 
 // 1. Direct zero-latency SQLite query
-const thesis = bridge.getLatestThesis("global/SPX")
+const thesis = bridge.getLatestThesis("SPX")
 console.log(`SPX Score: ${thesis.score} (Confidence: ${thesis.confidence})`)
 console.log(`Attribution:`, thesis.factor_attribution)
 
@@ -206,7 +205,7 @@ bridge.connectSocket()
 
 bridge.on("connect", async function() {
 	console.log("Connected to Sentinel RPC socket")
-	const res = await bridge.watchTopics(["global/SPX", "global/NVDA"])
+	const res = await bridge.watchTopics(["SPX", "NVDA"])
 	console.log("Active Watched Topics:", res.watched)
 })
 

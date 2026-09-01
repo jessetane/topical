@@ -1,4 +1,5 @@
 import { createDb } from "./db/index.js"
+import { DEFAULT_OWNER } from "./topic.js"
 
 export class Store {
 	constructor(dbPath = process.env.DB_PATH || "var/data.db") {
@@ -66,7 +67,7 @@ export class Store {
 		return this.articles.getUnevaluatedArticlesForSymbol(symbol, limit)
 	}
 
-	getArticlesForTopic(topicId, ownerId = "global", limit = 50, since = null) {
+	getArticlesForTopic(topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {
 		return this.articles.getArticlesForTopic(topicId, ownerId, limit, since)
 	}
 
@@ -75,7 +76,7 @@ export class Store {
 		return this.topics.upsert(topic)
 	}
 
-	getTopic(id, ownerId = "global") {
+	getTopic(id, ownerId = DEFAULT_OWNER) {
 		return this.topics.get(id, ownerId)
 	}
 
@@ -83,7 +84,7 @@ export class Store {
 		return this.topics.list(filter)
 	}
 
-	deleteTopic(id, ownerId = "global") {
+	deleteTopic(id, ownerId = DEFAULT_OWNER) {
 		return this.topics.deleteTopic(id, ownerId)
 	}
 
@@ -96,15 +97,15 @@ export class Store {
 		return this.theses.upsert(thesis)
 	}
 
-	updateScoreAtLastSynthesis(topicId, ownerId = "global", score) {
+	updateScoreAtLastSynthesis(topicId, ownerId = DEFAULT_OWNER, score) {
 		return this.theses.updateScoreAtLastSynthesis(topicId, ownerId, score)
 	}
 
-	updateScoreAtLastShift(topicId, ownerId = "global", score) {
+	updateScoreAtLastShift(topicId, ownerId = DEFAULT_OWNER, score) {
 		return this.theses.updateScoreAtLastShift(topicId, ownerId, score)
 	}
 
-	getThesis(topicId, ownerId = "global") {
+	getThesis(topicId, ownerId = DEFAULT_OWNER) {
 		return this.theses.get(topicId, ownerId)
 	}
 
@@ -112,7 +113,7 @@ export class Store {
 		return this.theses.list()
 	}
 
-	deleteThesis(topicId, ownerId = "global") {
+	deleteThesis(topicId, ownerId = DEFAULT_OWNER) {
 		return this.theses.deleteThesis(topicId, ownerId)
 	}
 
@@ -125,7 +126,7 @@ export class Store {
 		return this.shifts.getRecent(topicId, ownerId, limit)
 	}
 
-	getBaselineScore(topicId, ownerId = "global", cutoffMs = 0) {
+	getBaselineScore(topicId, ownerId = DEFAULT_OWNER, cutoffMs = 0) {
 		return this.shifts.getBaselineScore(topicId, ownerId, cutoffMs)
 	}
 
@@ -138,23 +139,23 @@ export class Store {
 		return this.evaluations.getForArticle(articleId)
 	}
 
-	getRecentEvaluationLogsForTopic(topicId, ownerId = "global", limit = 3) {
+	getRecentEvaluationLogsForTopic(topicId, ownerId = DEFAULT_OWNER, limit = 3) {
 		return this.evaluations.getRecentForTopic(topicId, ownerId, limit)
 	}
 
-	getMaterialEvaluationLogsForTopic(topicId, ownerId = "global", lookbackMs = 1209600000, limit = 20) {
+	getMaterialEvaluationLogsForTopic(topicId, ownerId = DEFAULT_OWNER, lookbackMs = 1209600000, limit = 20) {
 		return this.evaluations.getMaterialForTopic(topicId, ownerId, lookbackMs, limit)
 	}
 
-	hasEvaluationLog(articleId, topicId, ownerId = "global") {
+	hasEvaluationLog(articleId, topicId, ownerId = DEFAULT_OWNER) {
 		return this.evaluations.hasLog(articleId, topicId, ownerId)
 	}
 
-	getScoreHistory(topicId, ownerId = "global", sinceTimestamp = 0, limit = 500) {
+	getScoreHistory(topicId, ownerId = DEFAULT_OWNER, sinceTimestamp = 0, limit = 500) {
 		return this.evaluations.getScoreHistory(topicId, ownerId, sinceTimestamp, limit)
 	}
 
-	resetTopicEvaluations(topicId, ownerId = "global") {
+	resetTopicEvaluations(topicId, ownerId = DEFAULT_OWNER) {
 		const parsed = this.topics.normalizeKey(topicId, ownerId)
 		const evalsRes = this.evaluations.deleteForTopic(parsed.id, parsed.owner_id)
 		const shiftsRes = this.shifts.deleteForTopic(parsed.id, parsed.owner_id)
@@ -179,7 +180,7 @@ export class Store {
 		return this.routing.insertBatch(logs)
 	}
 
-	getRoutingLog(articleId, topicId, ownerId = "global") {
+	getRoutingLog(articleId, topicId, ownerId = DEFAULT_OWNER) {
 		return this.routing.get(articleId, topicId, ownerId)
 	}
 
@@ -227,7 +228,7 @@ export class Store {
 
 	// Legacy aliases
 	getSymbolMetadata(symbol) {
-		const topic = this.getTopic(symbol, "global")
+		const topic = this.getTopic(symbol, DEFAULT_OWNER)
 		if (!topic) return null
 		return {
 			symbol: topic.id,
@@ -239,7 +240,7 @@ export class Store {
 	upsertSymbolMetadata(meta) {
 		this.upsertTopic({
 			id: meta.symbol,
-			owner_id: "global",
+			owner_id: DEFAULT_OWNER,
 			name: meta.company_name || meta.symbol,
 			type: "EQUITY",
 			is_public: 1,
@@ -252,7 +253,7 @@ export class Store {
 	}
 
 	getSymbolThesis(symbol) {
-		const thesis = this.getThesis(symbol, "global")
+		const thesis = this.getThesis(symbol, DEFAULT_OWNER)
 		if (!thesis) return null
 		return {
 			...thesis,
@@ -264,12 +265,12 @@ export class Store {
 		this.upsertThesis({
 			...thesis,
 			topic_id: thesis.symbol || thesis.topic_id,
-			owner_id: thesis.owner_id || "global"
+			owner_id: thesis.owner_id || DEFAULT_OWNER
 		})
 	}
 
 	getRecentEvaluationLogsForSymbol(symbol, limit = 3) {
-		return this.getRecentEvaluationLogsForTopic(symbol, "global", limit)
+		return this.getRecentEvaluationLogsForTopic(symbol, DEFAULT_OWNER, limit)
 	}
 
 	close() {

@@ -5,7 +5,7 @@ import { SentinelEngine } from "../index.js"
 import { Store } from "../store.js"
 import { createSentinelServer } from "../server.js"
 import { TopicType, DefaultPrompts, DefaultTypeConfigs } from "../types.js"
-import { parseTopicId, formatTopicDisplay, toQualifiedTopicId } from "../topic.js"
+import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER } from "../topic.js"
 import { calculateNetImpact, normalizeWeights } from "../composite.js"
 import { getEffectiveThreshold } from "../routers/vector.js"
 import { loadEngineConfig } from "../config.js"
@@ -549,7 +549,7 @@ if (flags.serve && !flags.noEngine) {
 
 	if (flags.articles) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, 20) : store.getArticlesForTopic("SPY", "global", 20)
+		const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, 20) : store.getArticlesForTopic("SPY", DEFAULT_OWNER, 20)
 		if (flags.json) {
 			console.log(JSON.stringify(articles))
 		} else {

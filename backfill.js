@@ -1,6 +1,6 @@
 import { Store } from "./store.js"
 import { DAGResolver } from "./dag.js"
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { resolveTopic } from "./resolver.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { SecSource } from "./sources/sec.js"
@@ -55,7 +55,7 @@ export async function backfillHistoricalArticles(options = {}) {
 		for (const ref of leafRefs) {
 			const parsed = parseTopicId(ref)
 			let topic = store.getTopic(parsed.id, parsed.owner_id)
-			if (!topic && parsed.owner_id === "global") {
+			if (!topic && parsed.owner_id === DEFAULT_OWNER) {
 				topic = await resolveTopic(parsed.id, store)
 			}
 			if (topic) leafObjects.push(topic)
@@ -113,7 +113,7 @@ export async function backfillHistoricalArticles(options = {}) {
 
 		return {
 			targetTopics: targetTopicRefs,
-			leafTopics: leafObjects.map(function(t) { return `${t.owner_id || "global"}/${t.id}` }),
+			leafTopics: leafObjects.map(toQualifiedTopicId),
 			lookbackMs: lookbackMs,
 			windowStr: windowStr,
 			totalFetched: totalFetched,

@@ -1,6 +1,5 @@
 {
 	"id": "OIL_ENERGY",
-	"owner_id": "global",
 	"name": "Crude Oil, Natural Gas & Global Energy Markets",
 	"type": "MACRO",
 	"description": "Global energy commodity markets, Brent and WTI crude oil prices, natural gas benchmark pricing, OPEC+ production quotas and spare capacity, refinery utilization, Strategic Petroleum Reserve (SPR) actions, and energy supply security.",

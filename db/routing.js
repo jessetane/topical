@@ -1,9 +1,9 @@
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
-	if (ownerId && !String(id).includes("/")) {
-		return parseTopicId(`${ownerId}/${id}`)
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
 	}
 	return parseTopicId(String(id))
 }
@@ -13,7 +13,7 @@ export function init (db) {
 		CREATE TABLE IF NOT EXISTS routing_logs (
 			article_id TEXT NOT NULL,
 			topic_id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT 'global',
+			owner_id TEXT NOT NULL DEFAULT '',
 			matched INTEGER NOT NULL,
 			meta_json TEXT,
 			created_at INTEGER NOT NULL,
@@ -70,7 +70,7 @@ export function insertBatch (db, logs) {
 	}
 }
 
-export function get (db, articleId, topicId, ownerId = "global") {
+export function get (db, articleId, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	const row = db.prepare("SELECT * FROM routing_logs WHERE owner_id = ? AND topic_id = ? AND article_id = ?").get(parsed.owner_id, parsed.id, articleId)
 	if (row && row.meta_json) {
@@ -106,7 +106,7 @@ export function getMatchedUnscoredArticlesForTopic (db, topic, maxArticles = 15,
 	return raw.reverse()
 }
 
-export function deleteForTopic (db, topicId, ownerId = "global") {
+export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare("DELETE FROM routing_logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

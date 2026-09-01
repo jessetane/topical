@@ -4,7 +4,7 @@ import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "./topic.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, "public")
@@ -419,7 +419,7 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const allTopics = db.topics.list().filter(function(t) {
-					return t.owner_id === "global" || t.owner_id === user.id || user.role === "admin"
+					return t.owner_id === DEFAULT_OWNER || t.owner_id === user.id || user.role === "admin"
 				})
 				const allTheses = db.theses.list()
 				const thesesMap = new Map()
@@ -447,7 +447,7 @@ export function createHttpHandler (options = {}) {
 				}
 				const topicRef = pathname.slice(11)
 				const parsed = parseTopicId(topicRef)
-				if (parsed.owner_id !== "global" && parsed.owner_id !== user.id && user.role !== "admin") {
+				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && user.role !== "admin") {
 					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 					return
 				}
@@ -472,7 +472,7 @@ export function createHttpHandler (options = {}) {
 				let shifts = []
 				if (topicRef) {
 					const parsed = parseTopicId(topicRef)
-					if (parsed.owner_id !== "global" && parsed.owner_id !== user.id && user.role !== "admin") {
+					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && user.role !== "admin") {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
@@ -495,13 +495,13 @@ export function createHttpHandler (options = {}) {
 				let articles = []
 				if (topicRef) {
 					const parsed = parseTopicId(topicRef)
-					if (parsed.owner_id !== "global" && parsed.owner_id !== user.id && user.role !== "admin") {
+					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && user.role !== "admin") {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
 					articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
 				} else {
-					articles = db.articles.getArticlesForTopic("SPY", "global", limit)
+					articles = db.articles.getArticlesForTopic("SPY", DEFAULT_OWNER, limit)
 				}
 				sendJson(res, 200, articles)
 				return

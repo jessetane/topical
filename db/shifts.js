@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto"
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
-	if (ownerId && !String(id).includes("/")) {
-		return parseTopicId(`${ownerId}/${id}`)
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
 	}
 	return parseTopicId(String(id))
 }
@@ -14,7 +14,7 @@ export function init (db) {
 		CREATE TABLE IF NOT EXISTS shift_events (
 			id TEXT PRIMARY KEY,
 			topic_id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT 'global',
+			owner_id TEXT NOT NULL DEFAULT '',
 			old_score REAL,
 			new_score REAL,
 			score_delta REAL,
@@ -80,7 +80,7 @@ export function getRecent (db, topicId = null, ownerId = null, limit = 20) {
 	})
 }
 
-export function getBaselineScore (db, topicId, ownerId = "global", cutoffMs = 0) {
+export function getBaselineScore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = 0) {
 	const parsed = normalizeKey(topicId, ownerId)
 	const row = db.prepare(`
 		SELECT old_score FROM shift_events
@@ -90,7 +90,7 @@ export function getBaselineScore (db, topicId, ownerId = "global", cutoffMs = 0)
 	return row ? row.old_score : null
 }
 
-export function deleteForTopic (db, topicId, ownerId = "global") {
+export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare("DELETE FROM shift_events WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

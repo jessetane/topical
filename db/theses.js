@@ -1,9 +1,9 @@
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
-	if (ownerId && !String(id).includes("/")) {
-		return parseTopicId(`${ownerId}/${id}`)
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
 	}
 	return parseTopicId(String(id))
 }
@@ -12,7 +12,7 @@ export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS theses (
 			topic_id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT 'global',
+			owner_id TEXT NOT NULL DEFAULT '',
 			score REAL NOT NULL,
 			confidence REAL NOT NULL,
 			score_at_last_synthesis REAL,
@@ -84,17 +84,17 @@ export function upsert (db, thesis) {
 	)
 }
 
-export function updateScoreAtLastSynthesis (db, topicId, ownerId = "global", score) {
+export function updateScoreAtLastSynthesis (db, topicId, ownerId = DEFAULT_OWNER, score) {
 	const parsed = normalizeKey(topicId, ownerId)
 	db.prepare("UPDATE theses SET score_at_last_synthesis = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
-export function updateScoreAtLastShift (db, topicId, ownerId = "global", score) {
+export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, score) {
 	const parsed = normalizeKey(topicId, ownerId)
 	db.prepare("UPDATE theses SET score_at_last_shift = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
-export function get (db, topicId, ownerId = "global") {
+export function get (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	const row = db.prepare("SELECT * FROM theses WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	return hydrate(row)
@@ -105,7 +105,7 @@ export function list (db) {
 	return rows.map(hydrate)
 }
 
-export function deleteThesis (db, topicId, ownerId = "global") {
+export function deleteThesis (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

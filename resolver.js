@@ -1,4 +1,4 @@
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "./topic.js"
 import { TopicType } from "./types.js"
 
 export function cleanCompanyName(rawName) {
@@ -23,8 +23,8 @@ export async function resolveTopic(topicRef, store = null) {
 		if (existing) return existing
 	}
 
-	// Auto-infer equity ticker for global namespace
-	if (parsed.owner_id === "global") {
+	// Auto-infer equity ticker for default namespace
+	if (parsed.owner_id === DEFAULT_OWNER) {
 		const cleanTicker = parsed.id.trim().toUpperCase()
 		let companyName = cleanTicker
 
@@ -65,7 +65,7 @@ export async function resolveTopic(topicRef, store = null) {
 
 		const newTopic = {
 			id: cleanTicker,
-			owner_id: "global",
+			owner_id: DEFAULT_OWNER,
 			name: companyName || cleanTicker,
 			type: TopicType.EQUITY,
 			is_public: 1,
@@ -153,12 +153,12 @@ export function isArticleRelevantToTopic(article, topic) {
 export function isArticleRelevantToSymbol(article, symbol, store = null) {
 	let topic = null
 	if (store) {
-		topic = store.getTopic(symbol, "global")
+		topic = store.getTopic(symbol, DEFAULT_OWNER)
 	}
 	if (!topic) {
 		topic = {
 			id: symbol,
-			owner_id: "global",
+			owner_id: DEFAULT_OWNER,
 			type: TopicType.EQUITY,
 			queries_json: { tickers: [symbol], keywords: [] },
 			config_json: {}

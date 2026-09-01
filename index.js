@@ -9,7 +9,7 @@ import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RedditSource } from "./sources/reddit.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopic } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup } from "./composite.js"
 import { TopicType, Significance } from "./types.js"
 import { loadEngineConfig } from "./config.js"
@@ -124,10 +124,10 @@ export class SentinelEngine extends EventTarget {
 	async registerTopic(topicData) {
 		await this.dagResolver.validateRegistration(topicData, function(id, owner) {
 			return this.store.getTopic(id, owner)
-		}.bind(this), topicData.owner_id || "global")
+		}.bind(this), topicData.owner_id !== undefined && topicData.owner_id !== null ? topicData.owner_id : DEFAULT_OWNER)
 
 		const stored = this.store.upsertTopic(topicData)
-		const qualified = `${stored.owner_id}/${stored.id}`
+		const qualified = toQualifiedTopicId(stored)
 
 		if (stored.type === TopicType.COMPOSITE) {
 			await this.hydrateCompositeMath(stored)
@@ -138,7 +138,7 @@ export class SentinelEngine extends EventTarget {
 
 	async deleteTopic(topicRef) {
 		const parsed = parseTopicId(topicRef)
-		const qualified = `${parsed.owner_id}/${parsed.id}`
+		const qualified = toQualifiedTopicId(parsed)
 		this.store.deleteTopic(parsed.id, parsed.owner_id)
 		this.explicitTopics.delete(qualified)
 		this.watchedTopics.delete(qualified)
@@ -149,7 +149,7 @@ export class SentinelEngine extends EventTarget {
 
 	async resetTopic(topicRef) {
 		const parsed = parseTopicId(topicRef)
-		const qualified = `${parsed.owner_id}/${parsed.id}`
+		const qualified = toQualifiedTopicId(parsed)
 		const result = this.store.resetTopicEvaluations(parsed.id, parsed.owner_id)
 		if (this.watchedTopics.has(qualified)) {
 			this.scheduleDebouncedHarvest(100)
@@ -250,14 +250,14 @@ export class SentinelEngine extends EventTarget {
 	}
 
 	async hydrateCompositeMath(compositeTopic) {
-		const parsed = parseTopicId(`${compositeTopic.owner_id || "global"}/${compositeTopic.id}`)
+		const parsed = parseTopicId(compositeTopic)
 		const rawDeps = typeof compositeTopic.dependencies_json === "string" ? JSON.parse(compositeTopic.dependencies_json || "{}") : (compositeTopic.dependencies_json || {})
 		const constituentThesesMap = new Map()
 
 		for (const depRef of Object.keys(rawDeps)) {
 			const depParsed = parseTopicId(depRef)
 			const depThesis = this.store.getThesis(depParsed.id, depParsed.owner_id)
-			constituentThesesMap.set(`${depParsed.owner_id}/${depParsed.id}`, depThesis)
+			constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
 		}
 
 		const rollup = calculateTier1Rollup(compositeTopic, constituentThesesMap)
@@ -291,7 +291,7 @@ export class SentinelEngine extends EventTarget {
 		for (const ref of leafRefs) {
 			const parsed = parseTopicId(ref)
 			let topic = this.store.getTopic(parsed.id, parsed.owner_id)
-			if (!topic && parsed.owner_id === "global") {
+			if (!topic && parsed.owner_id === DEFAULT_OWNER) {
 				topic = await resolveTopic(parsed.id, this.store)
 			}
 			if (topic) leafObjects.push(topic)
@@ -510,7 +510,7 @@ export class SentinelEngine extends EventTarget {
 			for (const depRef of Object.keys(rawDeps)) {
 				const depParsed = parseTopicId(depRef)
 				const depThesis = this.store.getThesis(depParsed.id, depParsed.owner_id)
-				constituentThesesMap.set(`${depParsed.owner_id}/${depParsed.id}`, depThesis)
+				constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
 			}
 
 			const previousThesis = this.store.getThesis(parsed.id, parsed.owner_id)
@@ -591,7 +591,7 @@ export class SentinelEngine extends EventTarget {
 					waveQueue.push(async function() {
 						const compTopic = item.topic
 						const compThesis = item.thesis
-						const compQualified = `${compTopic.owner_id || "global"}/${compTopic.id}`
+						const compQualified = toQualifiedTopicId(compTopic)
 						const pendingCount = waveQueue.length
 						console.log(`[Engine] Synthesizing composite ${compQualified} (Rank ${rank})... [Queue: ${pendingCount} pending | Concurrency: ${synthConcurrency}]`)
 						const baselineCutoff = Date.now() - 86400000
@@ -601,7 +601,7 @@ export class SentinelEngine extends EventTarget {
 							const depParsed = parseTopicId(depRef)
 							const baseScore = this.store.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
 							if (baseScore !== null) {
-								baselineScoresMap.set(`${depParsed.owner_id}/${depParsed.id}`, baseScore)
+								baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
 							}
 						}
 						const synthResult = await this.synthesizer.synthesizeComposite(compTopic, compThesis, baselineScoresMap)
@@ -626,7 +626,7 @@ export class SentinelEngine extends EventTarget {
 		const startMs = Date.now()
 		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
 		const maxArticles = options.maxArticles || 10
-		const topicRefs = newLeaves.map(function(t) { return `${t.owner_id || "global"}/${t.id}` }).join(", ")
+		const topicRefs = newLeaves.map(toQualifiedTopicId).join(", ")
 		console.log(`[Engine] Starting 7-day historical backfill from feeds for [${topicRefs}] (max ${maxArticles} articles)...`)
 
 		const newlyIngested = []
@@ -743,7 +743,7 @@ export class SentinelEngine extends EventTarget {
 		const modifiedLeaves = new Set()
 
 		for (const topic of leafTopics) {
-			const qualified = `${topic.owner_id || "global"}/${topic.id}`
+			const qualified = toQualifiedTopicId(topic)
 			const verifiedArticles = this.store.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
 			if (verifiedArticles.length === 0) continue
 

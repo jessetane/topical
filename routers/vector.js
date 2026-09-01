@@ -124,7 +124,7 @@ export class VectorRouter extends BaseRouter {
 	}
 
 	async getTopicVector(topic) {
-		const qualified = toQualifiedTopicId(`${topic.owner_id || "global"}/${topic.id}`)
+		const qualified = toQualifiedTopicId(topic)
 		const profileText = buildTopicSemanticProfile(topic)
 		const cached = this.topicVectorCache.get(qualified)
 		if (cached && cached.profileText === profileText) {

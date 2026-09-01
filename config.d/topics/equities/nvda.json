@@ -1,6 +1,5 @@
 {
 	"id": "NVDA",
-	"owner_id": "global",
 	"name": "NVIDIA Corporation",
 	"type": "EQUITY",
 	"description": "Semiconductor computing pioneer designing data center graphics processing units (GPUs), Hopper and Blackwell AI accelerator platforms, CUDA parallel computing software, high-speed InfiniBand networking systems, and gaming GPUs.",

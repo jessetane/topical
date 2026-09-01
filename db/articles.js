@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto"
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
-	if (ownerId && !String(id).includes("/")) {
-		return parseTopicId(`${ownerId}/${id}`)
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
 	}
 	return parseTopicId(String(id))
 }
@@ -147,7 +147,7 @@ export function getUnevaluatedArticlesForSymbol (db, symbol, limit = 50) {
 	})
 }
 
-export function getArticlesForTopic (db, topicId, ownerId = "global", limit = 50, since = null) {
+export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {
 	const parsed = normalizeKey(topicId, ownerId)
 	if (since !== null && since !== undefined) {
 		return db.prepare(`

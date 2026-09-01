@@ -215,7 +215,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("analyst@example.com")
 		const engine = new SentinelEngine({
-			topics: ["global/SPX"],
+			topics: ["SPX"],
 			dbPath: ":memory:"
 		})
 		engine.store.bundle = testDb
@@ -223,7 +223,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 
 		// Initial: SPX (explicit)
 		engine.loadActiveWatchlistTopics()
-		assert.ok(engine.watchedTopics.has("global/SPX"))
+		assert.ok(engine.watchedTopics.has("SPX"))
 		assert.equal(engine.watchedTopics.size, 1)
 
 		// Create watchlist with NVDA and AAPL
@@ -236,9 +236,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 
 		await engine.reloadWatchlists()
-		assert.ok(engine.watchedTopics.has("global/SPX"))
-		assert.ok(engine.watchedTopics.has("global/NVDA"))
-		assert.ok(engine.watchedTopics.has("global/AAPL"))
+		assert.ok(engine.watchedTopics.has("SPX"))
+		assert.ok(engine.watchedTopics.has("NVDA"))
+		assert.ok(engine.watchedTopics.has("AAPL"))
 		assert.equal(engine.watchedTopics.size, 3)
 
 		// Update watchlist: remove NVDA, keep AAPL
@@ -247,16 +247,16 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 
 		await engine.reloadWatchlists()
-		assert.ok(engine.watchedTopics.has("global/SPX"))
-		assert.ok(engine.watchedTopics.has("global/AAPL"))
-		assert.ok(!engine.watchedTopics.has("global/NVDA"), "NVDA should be removed from watched topics after watchlist update")
+		assert.ok(engine.watchedTopics.has("SPX"))
+		assert.ok(engine.watchedTopics.has("AAPL"))
+		assert.ok(!engine.watchedTopics.has("NVDA"), "NVDA should be removed from watched topics after watchlist update")
 		assert.equal(engine.watchedTopics.size, 2)
 
 		// Calling getActiveLeafTopics also syncs/recomputes before poll
 		testDb.watchlists.delete(list.id)
 		await engine.getActiveLeafTopics()
-		assert.ok(engine.watchedTopics.has("global/SPX"))
-		assert.ok(!engine.watchedTopics.has("global/AAPL"), "AAPL should be removed after watchlist deletion")
+		assert.ok(engine.watchedTopics.has("SPX"))
+		assert.ok(!engine.watchedTopics.has("AAPL"), "AAPL should be removed after watchlist deletion")
 		assert.equal(engine.watchedTopics.size, 1)
 
 		testDb.close()

@@ -2,12 +2,12 @@ import { VectorRouter } from "./routers/vector.js"
 import { GeminiRouter } from "./routers/gemini.js"
 import { NativeRouter } from "./routers/native.js"
 import { NativeHybridRouter } from "./routers/native_hybrid.js"
-import { toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
 
 export function createDefaultRouterProvider() {
 	const engineConfig = loadEngineConfig()
-	const envProvider = process.env.SENTINEL_ROUTER_PROVIDER || process.env.ROUTER_PROVIDER
+	const envProvider = process.env.ROUTER_PROVIDER || process.env.SENTINEL_ROUTER_PROVIDER
 	const providerType = (envProvider || (engineConfig && engineConfig.router && engineConfig.router.provider) || "vector").toLowerCase().trim()
 	if (providerType === "gemini") {
 		return new GeminiRouter()
@@ -35,11 +35,12 @@ export class Router {
 		for (const t of activeLeafTopics) {
 			if (typeof t === "string") {
 				const qualified = toQualifiedTopicId(t)
+				const parsed = parseTopicId(t)
 				leafTopicRefs.push(qualified)
-				const resolved = store && typeof store.getTopic === "function" ? store.getTopic(t, "global") : null
-				leafTopicsMap.set(qualified, resolved || { id: t, owner_id: "global", type: "EQUITY" })
+				const resolved = store && typeof store.getTopic === "function" ? store.getTopic(parsed.id, parsed.owner_id) : null
+				leafTopicsMap.set(qualified, resolved || { id: parsed.id, owner_id: parsed.owner_id, type: "EQUITY" })
 			} else if (t && t.id) {
-				const qualified = toQualifiedTopicId(`${t.owner_id || "global"}/${t.id}`)
+				const qualified = toQualifiedTopicId(t)
 				leafTopicRefs.push(qualified)
 				leafTopicsMap.set(qualified, t)
 			}

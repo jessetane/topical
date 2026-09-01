@@ -1,5 +1,5 @@
 import { BaseSource } from "./base.js"
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 
 export class TokenBucket {
 	constructor(maxTokens = 30, refillIntervalMs = 60000, minIntervalMs = 250) {
@@ -121,14 +121,14 @@ export class FinnhubSource extends BaseSource {
 			for (const t of tickers) {
 				const upper = t.toUpperCase()
 				if (!targetTickers.includes(upper)) targetTickers.push(upper)
-				tickerToTopicId.set(upper, `${topic.owner_id || "global"}/${topic.id}`)
+				tickerToTopicId.set(upper, toQualifiedTopicId(topic))
 			}
 		}
 		for (const sym of symbols) {
 			const upper = sym.toUpperCase()
 			if (!targetTickers.includes(upper)) {
 				targetTickers.push(upper)
-				tickerToTopicId.set(upper, `global/${upper}`)
+				tickerToTopicId.set(upper, toQualifiedTopicId(upper))
 			}
 		}
 		const todayStr = new Date().toISOString().split("T")[0]

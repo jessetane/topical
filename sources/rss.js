@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
+import { DEFAULT_OWNER } from "../topic.js"
 import Queue from "queue"
 
 const rssConfig = loadSourceConfig("rss")
@@ -106,13 +107,13 @@ export class RssSource extends BaseSource {
 			const clean = sym.trim().toUpperCase()
 			const existing = topicsToSearch.find(function(t) { return t.id === clean })
 			if (!existing) {
-				const topic = store ? store.getTopic(clean, "global") : null
+				const topic = store ? store.getTopic(clean, DEFAULT_OWNER) : null
 				if (topic) {
 					topicsToSearch.push(topic)
 				} else {
 					topicsToSearch.push({
 						id: clean,
-						owner_id: "global",
+						owner_id: DEFAULT_OWNER,
 						type: "EQUITY",
 						queries_json: { tickers: [clean], keywords: [clean] }
 					})

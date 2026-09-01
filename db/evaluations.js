@@ -1,9 +1,9 @@
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
-	if (ownerId && !String(id).includes("/")) {
-		return parseTopicId(`${ownerId}/${id}`)
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
 	}
 	return parseTopicId(String(id))
 }
@@ -14,7 +14,7 @@ export function init (db) {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			article_id TEXT NOT NULL,
 			topic_id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT 'global',
+			owner_id TEXT NOT NULL DEFAULT '',
 			old_score REAL,
 			new_score REAL,
 			score_delta REAL,
@@ -65,7 +65,7 @@ export function getForArticle (db, articleId) {
 	return db.prepare("SELECT * FROM evaluation_logs WHERE article_id = ?").all(articleId)
 }
 
-export function getRecentForTopic (db, topicId, ownerId = "global", limit = 3) {
+export function getRecentForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 3) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare(`
 		SELECT e.article_id, e.topic_id, e.owner_id, e.old_score, e.new_score, e.score_delta, e.significance, e.reason, e.created_at,
@@ -78,7 +78,7 @@ export function getRecentForTopic (db, topicId, ownerId = "global", limit = 3) {
 	`).all(parsed.owner_id, parsed.id, limit)
 }
 
-export function getMaterialForTopic (db, topicId, ownerId = "global", lookbackMs = 1209600000, limit = 20) {
+export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 1209600000, limit = 20) {
 	const parsed = normalizeKey(topicId, ownerId)
 	const cutoff = Date.now() - lookbackMs
 	return db.prepare(`
@@ -92,14 +92,14 @@ export function getMaterialForTopic (db, topicId, ownerId = "global", lookbackMs
 	`).all(parsed.owner_id, parsed.id, cutoff, limit)
 }
 
-export function hasLog (db, articleId, topicId, ownerId = "global") {
+export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER) {
 	if (!articleId || !topicId) return false
 	const parsed = normalizeKey(topicId, ownerId)
 	const row = db.prepare("SELECT 1 FROM evaluation_logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id)
 	return !!row
 }
 
-export function getScoreHistory (db, topicId, ownerId = "global", sinceTimestamp = 0, limit = 500) {
+export function getScoreHistory (db, topicId, ownerId = DEFAULT_OWNER, sinceTimestamp = 0, limit = 500) {
 	const parsed = normalizeKey(topicId, ownerId)
 	const evals = db.prepare(`
 		SELECT e.created_at, e.old_score, e.new_score, e.score_delta, e.significance, e.reason,
@@ -148,7 +148,7 @@ export function getScoreHistory (db, topicId, ownerId = "global", sinceTimestamp
 	}
 }
 
-export function deleteForTopic (db, topicId, ownerId = "global") {
+export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare("DELETE FROM evaluation_logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

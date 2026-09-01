@@ -1,6 +1,5 @@
 {
 	"id": "INFLATION",
-	"owner_id": "global",
 	"name": "US Inflation & Price Indices (CPI, PPI, PCE)",
 	"type": "MACRO",
 	"description": "Macroeconomic inflation prints, Consumer Price Index (CPI), Producer Price Index (PPI), Personal Consumption Expenditures (PCE price index), headline and core inflation trends, wage pressures, and consumer purchasing power.",

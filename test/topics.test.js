@@ -4,7 +4,7 @@ import { rmSync } from "node:fs"
 import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, loadTopicsFromDir, DEFAULT_OWNER } from "../topic.js"
 import { TopicType, Significance, loadTopicTypes } from "../types.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { SentinelEngine } from "../index.js"
@@ -17,9 +17,9 @@ import { GeminiScorer } from "../scorers/gemini.js"
 
 test("Topic parsing: handles bare, qualified, and custom tenant topics", function() {
 	const bare = parseTopicId("NVDA")
-	assert.equal(bare.owner_id, "global")
+	assert.equal(bare.owner_id, "")
 	assert.equal(bare.id, "NVDA")
-	assert.equal(bare.full_id, "global/NVDA")
+	assert.equal(bare.full_id, "NVDA")
 
 	const qualified = parseTopicId("global/SPY")
 	assert.equal(qualified.owner_id, "global")
@@ -29,7 +29,7 @@ test("Topic parsing: handles bare, qualified, and custom tenant topics", functio
 	assert.equal(tenant.owner_id, "alice")
 	assert.equal(tenant.id, "TECH_BASKET")
 
-	assert.equal(toQualifiedTopicId("FED_RATES"), "global/FED_RATES")
+	assert.equal(toQualifiedTopicId("FED_RATES"), "FED_RATES")
 	assert.equal(toQualifiedTopicId("bob/ALPHA"), "bob/ALPHA")
 })
 
@@ -615,17 +615,17 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	const spx = topics.find(function(t) { return t.id === "SPX" })
 	assert.ok(spx)
 	assert.equal(spx.type, TopicType.COMPOSITE)
-	assert.ok(spx.dependencies_json["global/SPX_DIRECT"] > 0)
-	assert.ok(spx.dependencies_json["global/NVDA"] > 0)
-	assert.ok(spx.dependencies_json["global/AAPL"] > 0)
-	assert.ok(spx.dependencies_json["global/MSFT"] > 0)
-	assert.ok(spx.dependencies_json["global/AMZN"] > 0)
-	assert.ok(spx.dependencies_json["global/GOOGL"] > 0)
-	assert.ok(spx.dependencies_json["global/META"] > 0)
-	assert.ok(spx.dependencies_json["global/TSLA"] > 0)
-	assert.ok(spx.dependencies_json["global/BRK_B"] > 0)
-	assert.ok(spx.dependencies_json["global/AVGO"] > 0)
-	assert.ok(spx.dependencies_json["global/JPM"] > 0)
+	assert.ok((spx.dependencies_json["SPX_DIRECT"] || spx.dependencies_json["global/SPX_DIRECT"]) > 0)
+	assert.ok((spx.dependencies_json["NVDA"] || spx.dependencies_json["global/NVDA"]) > 0)
+	assert.ok((spx.dependencies_json["AAPL"] || spx.dependencies_json["global/AAPL"]) > 0)
+	assert.ok((spx.dependencies_json["MSFT"] || spx.dependencies_json["global/MSFT"]) > 0)
+	assert.ok((spx.dependencies_json["AMZN"] || spx.dependencies_json["global/AMZN"]) > 0)
+	assert.ok((spx.dependencies_json["GOOGL"] || spx.dependencies_json["global/GOOGL"]) > 0)
+	assert.ok((spx.dependencies_json["META"] || spx.dependencies_json["global/META"]) > 0)
+	assert.ok((spx.dependencies_json["TSLA"] || spx.dependencies_json["global/TSLA"]) > 0)
+	assert.ok((spx.dependencies_json["BRK_B"] || spx.dependencies_json["global/BRK_B"]) > 0)
+	assert.ok((spx.dependencies_json["AVGO"] || spx.dependencies_json["global/AVGO"]) > 0)
+	assert.ok((spx.dependencies_json["JPM"] || spx.dependencies_json["global/JPM"]) > 0)
 
 	const nvda = topics.find(function(t) { return t.id === "NVDA" })
 	assert.ok(nvda)
@@ -890,6 +890,62 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 
 	engine.stop()
 	try { rmSync(testDb, { force: true }) } catch (e) {}
+})
+
+test("Decoupled default namespace and auto-expansion of unprefixed dependencies", async function() {
+	assert.equal(typeof DEFAULT_OWNER, "string")
+	assert.equal(DEFAULT_OWNER, "")
+
+	// Unprefixed topic expands to DEFAULT_OWNER ("")
+	const parsed = parseTopicId("NVDA")
+	assert.equal(parsed.owner_id, "")
+	assert.equal(parsed.id, "NVDA")
+	assert.equal(parsed.full_id, "NVDA")
+	assert.equal(toQualifiedTopicId("NVDA"), "NVDA")
+
+	// formatTopicDisplay returns clean topic id for DEFAULT_OWNER
+	assert.equal(formatTopicDisplay("NVDA"), "NVDA")
+	assert.equal(formatTopicDisplay("alice/MY_PORTFOLIO"), "alice/MY_PORTFOLIO")
+
+	// Custom default owner parameterization
+	const customParsed = parseTopicId("TSLA", "shared")
+	assert.equal(customParsed.owner_id, "shared")
+	assert.equal(customParsed.full_id, "shared/TSLA")
+	assert.equal(toQualifiedTopicId("TSLA", "shared"), "shared/TSLA")
+	assert.equal(formatTopicDisplay("shared/TSLA", "shared"), "TSLA")
+
+	// DAG Resolver works seamlessly with unprefixed constituent dependency keys
+	const dag = new DAGResolver()
+	const memoryTopics = new Map([
+		["NVDA", { id: "NVDA", owner_id: "", type: TopicType.EQUITY, dependencies_json: {} }],
+		["AAPL", { id: "AAPL", owner_id: "", type: TopicType.EQUITY, dependencies_json: {} }],
+		["TECH_COMPOSITE", {
+			id: "TECH_COMPOSITE",
+			owner_id: "",
+			type: TopicType.COMPOSITE,
+			dependencies_json: { "NVDA": 0.6, "AAPL": 0.4 }
+		}]
+	])
+	const getTopicFn = function(id, owner = "") {
+		return memoryTopics.get(owner ? `${owner}/${id}` : id) || null
+	}
+
+	const leaves = await dag.getFlatLeafDependencies("TECH_COMPOSITE", getTopicFn)
+	assert.deepEqual(leaves.sort(), ["AAPL", "NVDA"].sort())
+
+	const rank = await dag.getTopologicalRank("TECH_COMPOSITE", getTopicFn)
+	assert.equal(rank, 1)
+
+	// Composite rollup with unprefixed constituent keys
+	const constituentTheses = new Map([
+		["NVDA", { topic_id: "NVDA", owner_id: "", score: 0.8, confidence: 0.9 }],
+		["AAPL", { topic_id: "AAPL", owner_id: "", score: 0.4, confidence: 0.8 }]
+	])
+	const rollup = calculateTier1Rollup(memoryTopics.get("TECH_COMPOSITE"), constituentTheses)
+	assert.ok(Math.abs(rollup.score - 0.64) < 0.001)
+	assert.ok(rollup.confidence > 0.8)
+	assert.ok(rollup.factor_attribution["NVDA"])
+	assert.ok(rollup.factor_attribution["AAPL"])
 })
 
 
