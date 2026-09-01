@@ -84,8 +84,8 @@ export class Store {
 		return this.topics.list(filter)
 	}
 
-	deleteTopic(id, ownerId = DEFAULT_OWNER) {
-		return this.topics.deleteTopic(id, ownerId)
+	deleteTopic(id, ownerId = DEFAULT_OWNER, options = {}) {
+		return this.topics.deleteTopic(id, ownerId, options)
 	}
 
 	seedStandardTopics(topicsDir = undefined) {

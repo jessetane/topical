@@ -464,13 +464,13 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			if (pathname.startsWith("/api/topic/") && method === "GET") {
+			if ((pathname.startsWith("/api/topic/") || pathname.startsWith("/api/topics/")) && method === "GET") {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				const topicRef = pathname.slice(11)
+				const topicRef = pathname.startsWith("/api/topics/") ? pathname.slice(12) : pathname.slice(11)
 				const parsed = parseTopicId(topicRef)
 				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
 					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
@@ -483,6 +483,38 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				sendJson(res, 200, { topic: topic, thesis: thesis })
+				return
+			}
+
+			if ((pathname.startsWith("/api/topic/") || pathname.startsWith("/api/topics/")) && method === "DELETE") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				const topicRef = pathname.startsWith("/api/topics/") ? pathname.slice(12) : pathname.slice(11)
+				const parsed = parseTopicId(topicRef)
+				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: `Forbidden. Access to delete private topic denied: ${topicRef}` })
+					return
+				}
+				const existing = db.topics.get(parsed.id, parsed.owner_id)
+				if (!existing) {
+					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
+					return
+				}
+				const force = parsedUrl.searchParams.get("force") === "true" || parsedUrl.searchParams.get("force") === "1"
+				try {
+					db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: force })
+					if (engine && typeof engine.deleteTopic === "function") {
+						engine.dagResolver?.clearCache?.()
+						engine.watchedTopics?.delete?.(toQualifiedTopicId(parsed))
+						engine.explicitTopics?.delete?.(toQualifiedTopicId(parsed))
+					}
+					sendJson(res, 200, { ok: true, deleted: toQualifiedTopicId(parsed) })
+				} catch (err) {
+					sendJson(res, 400, { error: err.message })
+				}
 				return
 			}
 

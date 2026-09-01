@@ -55,6 +55,13 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		assert.equal(updated.name, "Updated Core Tech")
 		assert.equal(updated.min_delta, 0.10)
+
+		// Test removeTopicFromAll
+		const modified = db.watchlists.removeTopicFromAll("NVDA")
+		assert.equal(modified.length, 1)
+		const refreshed = db.watchlists.get(list.id)
+		assert.equal(refreshed.topics.length, 2)
+		assert.equal(refreshed.topics.some(function(t) { return (typeof t === "object" ? t.topic : t) === "NVDA" }), false)
 	})
 
 	await t.test("Notifier dynamic evaluation with per-topic threshold overrides", async function () {
@@ -310,6 +317,28 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const deleteRes = await makeReq("DELETE", `/api/watchlists/${listId}`)
 		assert.equal(deleteRes.status, 200)
 		assert.equal(deleteRes.json().ok, true)
+
+		// 7. DELETE /api/topic/:id safety checks
+		db.topics.upsert({
+			id: "CUSTOM_TO_DELETE",
+			owner_id: "global",
+			type: "EQUITY"
+		})
+		const wlWithCustom = db.watchlists.create({
+			user_id: user.id,
+			name: "Temp Watchlist",
+			topics: ["global/CUSTOM_TO_DELETE"]
+		})
+		// Blocked because in active watchlist
+		const deleteTopicBlocked = await makeReq("DELETE", "/api/topic/global/CUSTOM_TO_DELETE")
+		assert.equal(deleteTopicBlocked.status, 400)
+		assert.match(deleteTopicBlocked.json().error, /referenced in active watchlist/)
+
+		// Succeeded with force=true
+		const deleteTopicForced = await makeReq("DELETE", "/api/topic/global/CUSTOM_TO_DELETE?force=true")
+		assert.equal(deleteTopicForced.status, 200)
+		assert.equal(deleteTopicForced.json().ok, true)
+		assert.equal(deleteTopicForced.json().deleted, "global/CUSTOM_TO_DELETE")
 	})
 
 	await t.test("Engine dynamically updates and recomputes watched topics when watchlists change", async function () {

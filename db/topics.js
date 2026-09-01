@@ -46,7 +46,7 @@ export function createTopics (db) {
 		upsert: function(topic) { return upsert(db, topic) },
 		get: function(id, ownerId) { return get(db, id, ownerId) },
 		list: function(filter) { return list(db, filter) },
-		deleteTopic: function(id, ownerId) { return deleteTopic(db, id, ownerId) },
+		deleteTopic: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
 		seedStandardTopics: function(topicsDir) { return seedStandardTopics(db, topicsDir) }
 	}
 }
@@ -104,7 +104,7 @@ export function list (db, filter = {}) {
 	return rows.map(hydrate)
 }
 
-export function deleteTopic (db, id, ownerId = DEFAULT_OWNER) {
+export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 	const parsed = normalizeKey(id, ownerId)
 	const qualified = toQualifiedTopicId(parsed)
 	const allTopics = list(db)
@@ -113,6 +113,30 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER) {
 			const depKeys = Object.keys(t.dependencies_json).map(toQualifiedTopicId)
 			if (depKeys.includes(qualified)) {
 				throw new Error(`Cannot delete topic "${qualified}": referenced as dependency by topic "${toQualifiedTopicId(t)}"`)
+			}
+		}
+	}
+	if (!options.force) {
+		try {
+			const rows = db.prepare("SELECT id, name, topics FROM watchlists WHERE is_active = 1").all()
+			for (const row of rows) {
+				let topicsArr = []
+				try { topicsArr = JSON.parse(row.topics || "[]") } catch (e) {}
+				const activeKeys = topicsArr.map(function(item) {
+					try {
+						const norm = parseTopicId(typeof item === "object" ? item.topic : item)
+						return toQualifiedTopicId(norm)
+					} catch (e) {
+						return ""
+					}
+				})
+				if (activeKeys.includes(qualified) || activeKeys.includes(parsed.id)) {
+					throw new Error(`Cannot delete topic "${qualified}": referenced in active watchlist "${row.name || row.id}" (use --force to delete anyway)`)
+				}
+			}
+		} catch (err) {
+			if (err.message && err.message.startsWith("Cannot delete topic")) {
+				throw err
 			}
 		}
 	}

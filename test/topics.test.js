@@ -208,9 +208,27 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 		store.deleteTopic("LEAF_X", "global")
 	}, /referenced as dependency/)
 
-	// Deleting PARENT_COMP then LEAF_X succeeds
-	assert.equal(store.deleteTopic("PARENT_COMP", "global"), true)
-	assert.equal(store.deleteTopic("LEAF_X", "global"), true)
+	// Register topic and verify watchlist safety guard
+	store.upsertTopic({
+		id: "WATCHED_LEAF",
+		owner_id: "global",
+		type: TopicType.EQUITY,
+		queries_json: { tickers: ["WATCHED_LEAF"] }
+	})
+	const testUser = store.users.findOrCreateByEmail("watcher@example.com")
+	const wl = store.watchlists.create({
+		user_id: testUser.id,
+		name: "Guarded Watchlist",
+		topics: ["global/WATCHED_LEAF"]
+	})
+
+	// Cannot delete without force
+	assert.throws(function() {
+		store.deleteTopic("WATCHED_LEAF", "global")
+	}, /referenced in active watchlist/)
+
+	// Deleting with force succeeds
+	assert.equal(store.deleteTopic("WATCHED_LEAF", "global", { force: true }), true)
 
 	store.close()
 })

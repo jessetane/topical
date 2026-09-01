@@ -78,6 +78,11 @@ Before calling authenticated endpoints:
   - `GET /api/topic/<topic_id>` (e.g. `/api/topic/SPY` or `/api/topic/global/NVDA`)  
   - Response: Full thesis narrative, top catalysts, factor attribution breakdown, and latest delta update.
 
+- **Delete Topic**:  
+  - `DELETE /api/topic/<topic_id>[?force=true]`  
+  - Headers: `Authorization: Bearer <token>` (Admin or Topic Owner)  
+  - Response: `{"ok": true, "deleted": "<topic_id>"}` (400 if topic is referenced in an active watchlist without force).
+
 - **Recent Shift Events**:  
   - `GET /api/shifts?topic=<optional_topic>&limit=20`  
   - Response: Chronological timeline of material score shift events.

@@ -26,6 +26,10 @@ Usage:
   bin/cli --topic SPY [--config] [--window 24h] [--json]
   bin/cli --backfill [DURATION] --topic ID [--json]
   bin/cli --watch SPY,NVDA
+  bin/cli --unwatch SPY,NVDA
+  bin/cli --delete-topic ID [--force] [--json]
+  bin/cli --delete-topics ID1,ID2 [--force] [--json]
+  bin/cli --prune-topics [--dry-run] [--json]
   bin/cli --watchlists [--json]
   bin/cli --set-watchlist '<JSON>'
   bin/cli --add-watchlist --name "Name" --owner "user@domain.com" --watch T1,T2 --notify email:a@b.com,email:c@d.com [--min-delta 0.05]
@@ -52,7 +56,12 @@ Options:
   --config               Dump fully normalized topic configuration, effective prompts, and thresholds
   --window DURATION      Lookback window for mover attribution (e.g. 24h, 12h, 48h, 7d, default 24h)
   --watch TOPICS         Register topic(s) in SQLite database for monitoring
-  --unwatch TOPICS       Remove topic(s) from SQLite database
+  --unwatch TOPICS       Remove topic(s) from active watchlists
+  --delete-topic ID      Delete a topic and its thesis from SQLite database
+  --delete-topics LIST   Delete multiple topics from SQLite database
+  --prune-topics         Prune unreferenced custom topics not in active watchlists
+  -f, --force            Force deletion even if topic is referenced in an active watchlist
+  --dry-run              Preview changes without modifying database
   --set-topic JSON       Register or update a topic definition JSON directly in SQLite
   --users                List all users and their capabilities
   --grant CAP            Grant a capability (e.g. admin, tester) to a user specified with --user
@@ -101,6 +110,10 @@ function parseArgs() {
 		windowStr: "24h",
 		watchList: null,
 		unwatchList: null,
+		deleteTopics: null,
+		pruneTopics: false,
+		force: false,
+		dryRun: false,
 		setTopicJson: null,
 		showTypes: false,
 		articles: false,
@@ -191,6 +204,17 @@ function parseArgs() {
 		} else if (arg === "--unwatch" && args[i + 1]) {
 			flags.unwatchList = args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
 			i++
+		} else if (arg.startsWith("--delete-topic=") || arg.startsWith("--delete-topics=") || arg.startsWith("--rm-topic=")) {
+			flags.deleteTopics = arg.split("=")[1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+		} else if ((arg === "--delete-topic" || arg === "--delete-topics" || arg === "--rm-topic") && args[i + 1]) {
+			flags.deleteTopics = args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+			i++
+		} else if (arg === "--prune-topics") {
+			flags.pruneTopics = true
+		} else if (arg === "--force" || arg === "-f") {
+			flags.force = true
+		} else if (arg === "--dry-run") {
+			flags.dryRun = true
 		} else if (arg.startsWith("--topic=") || arg.startsWith("--symbol=")) {
 			flags.topicRef = arg.split("=")[1].trim()
 		} else if ((arg === "--topic" || arg === "--symbol") && args[i + 1]) {
@@ -497,28 +521,104 @@ if (flags.revokeCapability) {
 	process.exit(0)
 }
 
-if (flags.watchList || flags.unwatchList) {
+if (flags.watchList) {
 	const store = new Store()
-	if (flags.watchList) {
-		const resolved = []
-		for (const ref of flags.watchList) {
-			const topic = await resolveTopic(ref, store)
-			if (topic) resolved.push(toQualifiedTopicId(topic))
-		}
-		if (flags.json) console.log(JSON.stringify({ watched: resolved }))
-		else console.log(`[CLI] Monitored topics in DB: [${resolved.join(", ")}]`)
+	const resolved = []
+	for (const ref of flags.watchList) {
+		const topic = await resolveTopic(ref, store)
+		if (topic) resolved.push(toQualifiedTopicId(topic))
 	}
-	if (flags.unwatchList) {
-		const removed = []
-		for (const ref of flags.unwatchList) {
-			const parsed = parseTopicId(ref)
+	if (flags.json) console.log(JSON.stringify({ watched: resolved }))
+	else console.log(`[CLI] Monitored topics in DB: [${resolved.join(", ")}]`)
+	store.close()
+	process.exit(0)
+}
+
+if (flags.unwatchList) {
+	const store = new Store()
+	const unwatched = []
+	for (const ref of flags.unwatchList) {
+		store.watchlists.removeTopicFromAll(ref)
+		const parsed = parseTopicId(ref)
+		unwatched.push(toQualifiedTopicId(parsed))
+	}
+	if (flags.json) console.log(JSON.stringify({ unwatched: unwatched }))
+	else console.log(`[CLI] Unwatched topics from active watchlists: [${unwatched.join(", ")}]`)
+	store.close()
+	process.exit(0)
+}
+
+if (flags.deleteTopics) {
+	const store = new Store()
+	const deleted = []
+	const errors = []
+	for (const ref of flags.deleteTopics) {
+		const parsed = parseTopicId(ref)
+		const qualified = toQualifiedTopicId(parsed)
+		try {
+			store.deleteTopic(parsed.id, parsed.owner_id, { force: flags.force })
+			deleted.push(qualified)
+		} catch (err) {
+			errors.push({ topic: qualified, error: err.message })
+		}
+	}
+	if (flags.json) {
+		console.log(JSON.stringify({ deleted: deleted, errors: errors }))
+	} else {
+		if (deleted.length > 0) console.log(`[CLI] Deleted topic(s) from DB: [${deleted.join(", ")}]`)
+		for (const err of errors) {
+			console.error(`[CLI Error] ${err.error}`)
+		}
+	}
+	store.close()
+	process.exit(errors.length > 0 && deleted.length === 0 ? 1 : 0)
+}
+
+if (flags.pruneTopics) {
+	const { loadTopicsFromDir } = await import("../topic.js")
+	const store = new Store()
+	const builtInTopics = loadTopicsFromDir()
+	const builtInKeys = new Set(builtInTopics.map(toQualifiedTopicId))
+	const allTopics = store.listTopics()
+	const activeWatchlists = store.watchlists.listActive()
+	const watchedKeys = new Set()
+	for (const wl of activeWatchlists) {
+		for (const item of (wl.normalized_topics || [])) {
+			watchedKeys.add(item.topic)
+			watchedKeys.add(item.id)
+		}
+	}
+	const compositeDepKeys = new Set()
+	for (const t of allTopics) {
+		if (t.dependencies_json && typeof t.dependencies_json === "object") {
+			for (const dep of Object.keys(t.dependencies_json)) {
+				compositeDepKeys.add(toQualifiedTopicId(parseTopicId(dep)))
+			}
+		}
+	}
+	const candidates = allTopics.filter(function(t) {
+		const q = toQualifiedTopicId(t)
+		return !builtInKeys.has(q) && !watchedKeys.has(q) && !watchedKeys.has(t.id) && !compositeDepKeys.has(q)
+	})
+	if (flags.dryRun) {
+		if (flags.json) {
+			console.log(JSON.stringify({ dry_run: true, prune_candidates: candidates.map(toQualifiedTopicId) }))
+		} else {
+			console.log(`[CLI] Prune candidates (dry-run, ${candidates.length}): [${candidates.map(toQualifiedTopicId).join(", ")}]`)
+		}
+	} else {
+		const deleted = []
+		for (const c of candidates) {
 			try {
-				store.deleteTopic(parsed.id, parsed.owner_id)
-				removed.push(toQualifiedTopicId(parsed))
+				store.deleteTopic(c.id, c.owner_id, { force: true })
+				deleted.push(toQualifiedTopicId(c))
 			} catch (e) {}
 		}
-		if (flags.json) console.log(JSON.stringify({ removed: removed }))
-		else console.log(`[CLI] Removed topics from DB: [${removed.join(", ")}]`)
+		if (flags.json) {
+			console.log(JSON.stringify({ pruned: deleted }))
+		} else {
+			console.log(`[CLI] Pruned ${deleted.length} unreferenced topic(s) from DB: [${deleted.join(", ")}]`)
+		}
 	}
 	store.close()
 	process.exit(0)

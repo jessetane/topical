@@ -136,15 +136,15 @@ export class SentinelEngine extends EventTarget {
 		return { topic: stored, qualified: qualified }
 	}
 
-	async deleteTopic(topicRef) {
+	async deleteTopic(topicRef, options = {}) {
 		const parsed = parseTopicId(topicRef)
 		const qualified = toQualifiedTopicId(parsed)
-		this.store.deleteTopic(parsed.id, parsed.owner_id)
+		this.store.deleteTopic(parsed.id, parsed.owner_id, options)
 		this.explicitTopics.delete(qualified)
 		this.watchedTopics.delete(qualified)
 		this.dagResolver.clearCache()
 		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
-		return { success: true }
+		return { success: true, deleted: qualified }
 	}
 
 	async resetTopic(topicRef) {
