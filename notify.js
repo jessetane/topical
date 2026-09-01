@@ -1,6 +1,107 @@
 import { sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { calculateTier1Rollup, calculateNetImpact } from "./composite.js"
 import * as dbModule from "./db/index.js"
+
+export function getConstituentMovers (db, topicId, ownerId) {
+	if (!db) return []
+	try {
+		const parsed = parseTopicId(topicId, ownerId)
+		const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
+		const thesis = (db.theses && typeof db.theses.get === "function") ? db.theses.get(parsed.id, parsed.owner_id) : null
+		let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
+		let rawDeps = topic ? topic.dependencies_json : null
+		if (typeof rawDeps === "string") {
+			try {
+				rawDeps = JSON.parse(rawDeps)
+			} catch (e) {
+				rawDeps = null
+			}
+		}
+		if (!attribution && (!rawDeps || Object.keys(rawDeps).length === 0)) {
+			return []
+		}
+		if (!attribution && rawDeps) {
+			const constituentThesesMap = new Map()
+			for (const depRef of Object.keys(rawDeps)) {
+				const depParsed = parseTopicId(depRef)
+				const depThesis = (db.theses && typeof db.theses.get === "function") ? db.theses.get(depParsed.id, depParsed.owner_id) : null
+				constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
+			}
+			const rollup = calculateTier1Rollup(topic, constituentThesesMap)
+			attribution = rollup.factor_attribution
+		}
+		if (!attribution || Object.keys(attribution).length === 0) {
+			return []
+		}
+		const baselineCutoff = Date.now() - 86400000
+		const baselineScoresMap = new Map()
+		for (const depRef of Object.keys(attribution)) {
+			const depParsed = parseTopicId(depRef)
+			let baseScore = null
+			if (db.shifts && typeof db.shifts.getBaselineScore === "function") {
+				baseScore = db.shifts.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
+			}
+			if (baseScore !== null) {
+				baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
+			}
+		}
+		const movers = calculateNetImpact(attribution, baselineScoresMap)
+		for (const mover of movers) {
+			const depParsed = parseTopicId(mover.constituent)
+			const attr = attribution[mover.constituent] || {}
+			let summary = attr.thesis_summary || null
+			if (!summary && db.theses && typeof db.theses.get === "function") {
+				const depThesis = db.theses.get(depParsed.id, depParsed.owner_id)
+				if (depThesis && depThesis.thesis_summary) {
+					summary = depThesis.thesis_summary
+				}
+			}
+			if (!summary && db.shifts && typeof db.shifts.getRecent === "function") {
+				const recentShifts = db.shifts.getRecent(depParsed.id, depParsed.owner_id, 1)
+				if (recentShifts.length > 0 && recentShifts[0].summary) {
+					summary = recentShifts[0].summary
+				}
+			}
+			mover.summary = summary
+		}
+		return movers
+	} catch (err) {
+		return []
+	}
+}
+
+export function formatConstituentDriversSection (movers) {
+	if (!Array.isArray(movers) || movers.length === 0) return ""
+	const changed = movers.filter(function(m) {
+		return Math.abs(m.delta_score || 0) >= 0.0001 || Math.abs(m.net_impact || 0) >= 0.0001
+	})
+	const targetList = changed.length > 0 ? changed : movers.slice(0, 8)
+	if (targetList.length === 0) return ""
+	const lines = []
+	for (const m of targetList) {
+		const tagStr = m.tag ? ` [${m.tag}]` : ""
+		const weightPct = ((m.norm_weight || 0) * 100).toFixed(1)
+		let headerLine = ""
+		if (m.delta_score !== undefined && m.delta_score !== 0) {
+			const deltaFormatted = (m.delta_score > 0 ? "+" : "") + Number(m.delta_score).toFixed(2)
+			const oldScoreStr = (m.baseline_score > 0 ? "+" : "") + Number(m.baseline_score).toFixed(2)
+			const newScoreStr = (m.current_score > 0 ? "+" : "") + Number(m.current_score).toFixed(2)
+			const impactFormatted = (m.net_impact > 0 ? "+" : "") + Number(m.net_impact).toFixed(3)
+			headerLine = `  • ${m.constituent} (${deltaFormatted} | ${oldScoreStr} → ${newScoreStr}) [Weight: ${weightPct}%, Impact: ${impactFormatted}]${tagStr}`
+		} else {
+			const scoreStr = (m.current_score > 0 ? "+" : "") + Number(m.current_score || 0).toFixed(2)
+			headerLine = `  • ${m.constituent} (Score: ${scoreStr}) [Weight: ${weightPct}%]${tagStr}`
+		}
+		lines.push(headerLine)
+		if (m.summary) {
+			const trimmed = m.summary.trim()
+			const summarySnippet = trimmed.length > 120 ? `${trimmed.slice(0, 117)}...` : trimmed
+			lines.push(`    "${summarySnippet}"`)
+		}
+	}
+	return `\n\nConstituent Drivers:\n${lines.join("\n")}`
+}
 
 export function createNotifier (options = {}) {
 	const db = options.db || dbModule
@@ -12,6 +113,13 @@ export function createNotifier (options = {}) {
 	const sendMailFn = options.sendMail || sendMail
 
 	const debouncers = new Map()
+
+	function clear () {
+		for (const timer of debouncers.values()) {
+			clearTimeout(timer)
+		}
+		debouncers.clear()
+	}
 
 	async function dispatchEmail (email, shift) {
 		const topicLabel = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
@@ -39,7 +147,7 @@ export function createNotifier (options = {}) {
 			}
 		}
 
-		let articleSection = ""
+		let triggerSection = ""
 		if (article) {
 			let rawObj = null
 			if (article.raw_json) {
@@ -55,9 +163,14 @@ export function createNotifier (options = {}) {
 			}
 			const articleUrl = article.url || (rawObj ? rawObj.url : null)
 			if (articleUrl) {
-				articleSection = `\n\nTriggering Article:\n${article.title ? `${article.title}\n` : ""}${articleUrl}`
+				triggerSection = `\n\nTriggering Article:\n${article.title ? `${article.title}\n` : ""}${articleUrl}`
 			} else if (article.title) {
-				articleSection = `\n\nTriggering Article:\n${article.title}`
+				triggerSection = `\n\nTriggering Article:\n${article.title}`
+			}
+		} else {
+			const movers = Array.isArray(shift.constituent_movers) ? shift.constituent_movers : (Array.isArray(shift.movers) ? shift.movers : getConstituentMovers(db, shift.topic_id || shift.symbol || shift.topic, shift.owner_id))
+			if (movers.length > 0) {
+				triggerSection = formatConstituentDriversSection(movers)
 			}
 		}
 
@@ -70,7 +183,7 @@ Significance: ${shift.significance || "INFO"}
 Timestamp:    ${new Date(shift.created_at || Date.now()).toISOString()}
 
 Summary of Narrative Shift:
-${shift.summary || "No summary provided."}${articleSection}
+${shift.summary || "No summary provided."}${triggerSection}
 `.trim()
 
 		try {
@@ -87,20 +200,25 @@ ${shift.summary || "No summary provided."}${articleSection}
 
 	async function dispatchWebhook (webhookUrl, shift) {
 		const topicLabel = toQualifiedTopicId(shift.topic_id || shift.symbol || shift.topic, shift.owner_id)
+		const movers = Array.isArray(shift.constituent_movers) ? shift.constituent_movers : (Array.isArray(shift.movers) ? shift.movers : getConstituentMovers(db, shift.topic_id || shift.symbol || shift.topic, shift.owner_id))
+		const payload = {
+			event: "shift",
+			topic: topicLabel,
+			score_delta: shift.score_delta,
+			old_score: shift.old_score,
+			new_score: shift.new_score,
+			significance: shift.significance,
+			summary: shift.summary,
+			timestamp: shift.created_at || Date.now()
+		}
+		if (movers.length > 0) {
+			payload.constituent_drivers = movers
+		}
 		try {
 			const res = await fetch(webhookUrl, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					event: "shift",
-					topic: topicLabel,
-					score_delta: shift.score_delta,
-					old_score: shift.old_score,
-					new_score: shift.new_score,
-					significance: shift.significance,
-					summary: shift.summary,
-					timestamp: shift.created_at || Date.now()
-				})
+				body: JSON.stringify(payload)
 			})
 			if (!res.ok) {
 				console.error(`[Notifier] Webhook response ${res.status} for ${webhookUrl}`)
@@ -204,6 +322,7 @@ ${shift.summary || "No summary provided."}${articleSection}
 	return {
 		handleShift,
 		attachToEngine,
-		staticTargets
+		staticTargets,
+		clear
 	}
 }

@@ -138,6 +138,97 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(!dispatched[1].text.includes("/api/topic/"))
 	})
 
+	await t.test("Notifier formats constituent drivers for composite topic shifts", async function () {
+		const userC = db.users.findOrCreateByEmail("macro@example.com")
+		db.watchlists.create({
+			id: "wl_macro",
+			user_id: userC.id,
+			name: "Index Alerts",
+			topics: ["SPX"],
+			emails: ["macro@example.com"],
+			channels: ["email"],
+			min_delta: 0.05,
+			debounce_ms: 10
+		})
+		db.topics.upsert({
+			id: "SPX",
+			owner_id: "global",
+			name: "S&P 500 Index",
+			type: "composite",
+			dependencies_json: { "NVDA": 0.6, "ACI": 0.4 }
+		})
+		db.theses.upsert({
+			topic_id: "NVDA",
+			owner_id: "global",
+			score: 0.55,
+			confidence: 0.90,
+			thesis_summary: "Major data center compute demand"
+		})
+		db.theses.upsert({
+			topic_id: "ACI",
+			owner_id: "global",
+			score: 0.08,
+			confidence: 0.80,
+			thesis_summary: "Strong grocery sales"
+		})
+		db.shifts.insert({
+			topic_id: "NVDA",
+			owner_id: "global",
+			old_score: 0.25,
+			new_score: 0.55,
+			score_delta: 0.30,
+			significance: "MAJOR",
+			summary: "Major data center blowout earnings",
+			created_at: Date.now() - 3600000
+		})
+		db.shifts.insert({
+			topic_id: "ACI",
+			owner_id: "global",
+			old_score: 0.00,
+			new_score: 0.08,
+			score_delta: 0.08,
+			significance: "MODERATE",
+			summary: "Strong grocery sales",
+			created_at: Date.now() - 3600000
+		})
+		db.theses.upsert({
+			topic_id: "SPX",
+			owner_id: "global",
+			score: 0.362,
+			confidence: 0.86,
+			thesis_summary: "Composite index boosted by tech strength",
+			factor_attribution: {
+				"global/NVDA": { norm_weight: 0.6, score: 0.55, confidence: 0.9, contribution: 0.33, thesis_summary: "Major data center compute demand" },
+				"global/ACI": { norm_weight: 0.4, score: 0.08, confidence: 0.8, contribution: 0.032, thesis_summary: "Strong grocery sales" }
+			}
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: db,
+			debounceMs: 10,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleShift({
+			topic_id: "SPX",
+			owner_id: "global",
+			old_score: 0.18,
+			new_score: 0.362,
+			score_delta: 0.182,
+			significance: "ROLLUP",
+			summary: "Composite index boosted by tech strength"
+		})
+		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 1)
+		assert.ok(dispatched[0].text.includes("Constituent Drivers:"))
+		assert.ok(dispatched[0].text.includes("global/NVDA"))
+		assert.ok(dispatched[0].text.includes("Weight: 60.0%"))
+		assert.ok(dispatched[0].text.includes("Major data center compute demand"))
+		assert.ok(dispatched[0].text.includes("global/ACI"))
+		assert.ok(dispatched[0].text.includes("Weight: 40.0%"))
+	})
+
 	await t.test("HTTP Watchlists Endpoints (GET, POST, PUT, DELETE)", async function () {
 		const session = db.sessions.create({ identifier: "analyst@example.com" })
 		db.sessions.verify({ id: session.id, userId: user.id })
