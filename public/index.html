@@ -1,17 +1,36 @@
 <!DOCTYPE html>
 <html>
-<head>
-	<meta charset=utf-8>
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>{{APP_NAME}}</title>
-</head>
-<body>
-	<h1>{{APP_NAME}}</h1>
-	<h2>Quick Start (On-demand)</h2>
-	<p>Paste the prompt below to ChatGPT, Claude, Antigravity, Cursor, etc:</p>
-	<pre><code>Read {{APP_URL}}/skill to manage my {{APP_NAME}} account</code></pre>
-	<h2>Install Skill (Persistent)</h2>
-	<p>To persist the skill across agent sessions:</p>
-	<pre><code>Install the {{APP_NAME}} skill from {{APP_URL}}/skill into your local skills directory</code></pre>
-</body>
+	<head>
+		<meta charset=utf-8>
+		<meta name="viewport" content="width=device-width,initial-scale=1">
+		<title>{{APP_NAME}}</title>
+		<style>
+			* {
+				box-sizing: border-box;
+			}
+			html {
+				height: 100%;
+			}
+			body {
+				margin: 0;
+				height: 100%;
+				font-family: sans-serif;
+			}
+			.column {
+				display: flex;
+				flex-direction: column;
+			}
+			.view {
+				margin: auto;
+				align-items: center;
+			}
+		</style>
+	</head>
+	<body class=column>
+		<div class="view column">
+			<h1>{{APP_NAME}}</h1>
+			<p>Give your agent this link:</p>
+			<h2><code>{{APP_URL}}/skill</code></h2>
+		</div>
+	</body>
 </html>
