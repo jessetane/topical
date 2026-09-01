@@ -301,7 +301,7 @@ if (flags.setTopicJson) {
 	if (flags.json) {
 		console.log(JSON.stringify(res))
 	} else {
-		console.log(`[CLI] Topic registered in local DB: ${res.owner_id}/${res.id}`)
+		console.log(`[CLI] Topic registered in local DB: ${toQualifiedTopicId(res)}`)
 	}
 	store.close()
 	process.exit(0)
@@ -503,7 +503,7 @@ if (flags.watchList || flags.unwatchList) {
 		const resolved = []
 		for (const ref of flags.watchList) {
 			const topic = await resolveTopic(ref, store)
-			if (topic) resolved.push(`${topic.owner_id}/${topic.id}`)
+			if (topic) resolved.push(toQualifiedTopicId(topic))
 		}
 		if (flags.json) console.log(JSON.stringify({ watched: resolved }))
 		else console.log(`[CLI] Monitored topics in DB: [${resolved.join(", ")}]`)
@@ -514,7 +514,7 @@ if (flags.watchList || flags.unwatchList) {
 			const parsed = parseTopicId(ref)
 			try {
 				store.deleteTopic(parsed.id, parsed.owner_id)
-				removed.push(`${parsed.owner_id}/${parsed.id}`)
+				removed.push(toQualifiedTopicId(parsed))
 			} catch (e) {}
 		}
 		if (flags.json) console.log(JSON.stringify({ removed: removed }))
@@ -611,7 +611,7 @@ if (flags.serve && !flags.noEngine) {
 	process.exit(0)
 } else if (flags.resetTopic) {
 	const parsed = parseTopicId(flags.resetTopic)
-	const qualified = `${parsed.owner_id}/${parsed.id}`
+	const qualified = toQualifiedTopicId(parsed)
 	const store = new Store()
 	const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
 	store.close()
@@ -674,7 +674,7 @@ if (flags.serve && !flags.noEngine) {
 		store.close()
 	} else if (flags.topicRef) {
 		const parsed = parseTopicId(flags.topicRef)
-		const qualified = `${parsed.owner_id}/${parsed.id}`
+		const qualified = toQualifiedTopicId(parsed)
 		let topic = store.getTopic(parsed.id, parsed.owner_id)
 		if (!topic) {
 			topic = await resolveTopic(qualified, store)
@@ -867,7 +867,7 @@ if (flags.serve && !flags.noEngine) {
 		const allTheses = store.listTheses()
 		const thesesMap = new Map()
 		for (const th of allTheses) {
-			thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
+			thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
 		}
 
 		if (flags.json) {
@@ -877,7 +877,7 @@ if (flags.serve && !flags.noEngine) {
 			console.log(`${"Topic Key".padEnd(24)} ${"Type".padEnd(12)} ${"Score".padEnd(8)} ${"Conf".padEnd(8)} ${"Owner".padEnd(10)} ${"Name / Description"}`)
 			console.log("-".repeat(88))
 			for (const t of allTopics) {
-				const qualified = `${t.owner_id}/${t.id}`
+				const qualified = toQualifiedTopicId(t)
 				const thesis = thesesMap.get(qualified)
 				const scoreNum = thesis ? thesis.score : 0.0
 				const scoreStr = thesis ? (scoreNum > 0 ? `+${scoreNum.toFixed(2)}` : scoreNum.toFixed(2)) : " 0.00"

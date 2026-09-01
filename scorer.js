@@ -1,7 +1,7 @@
 import { GeminiScorer } from "./scorers/gemini.js"
 import { NativeScorer } from "./scorers/native.js"
 import { BaseScorer, calculateSignificance } from "./scorers/base.js"
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { SemanticDeduplicator } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
@@ -44,7 +44,7 @@ export class Scorer {
 				shiftEvent: null,
 				topicId: parsed.id,
 				ownerId: parsed.owner_id,
-				qualifiedId: `${parsed.owner_id}/${parsed.id}`,
+				qualifiedId: toQualifiedTopicId(parsed),
 				alreadyEvaluated: true
 			}
 		}
@@ -78,7 +78,7 @@ export class Scorer {
 					shiftEvent: null,
 					topicId: parsed.id,
 					ownerId: parsed.owner_id,
-					qualifiedId: `${parsed.owner_id}/${parsed.id}`,
+					qualifiedId: toQualifiedTopicId(parsed),
 					duplicate: true
 				}
 			}
@@ -161,7 +161,7 @@ export class Scorer {
 			shiftEvent: shiftEvent,
 			topicId: parsed.id,
 			ownerId: parsed.owner_id,
-			qualifiedId: `${parsed.owner_id}/${parsed.id}`
+			qualifiedId: toQualifiedTopicId(parsed)
 		}
 	}
 }

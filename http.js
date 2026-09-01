@@ -4,7 +4,7 @@ import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
-import { parseTopicId, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, "public")
@@ -285,7 +285,7 @@ export function createHttpHandler (options = {}) {
 				const allTheses = db.theses.list()
 				const thesesMap = new Map()
 				for (const th of allTheses) {
-					thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
+					thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
 				}
 
 				const enriched = lists.map(function(list) {
@@ -449,10 +449,10 @@ export function createHttpHandler (options = {}) {
 				const allTheses = db.theses.list()
 				const thesesMap = new Map()
 				for (const th of allTheses) {
-					thesesMap.set(`${th.owner_id}/${th.topic_id}`, th)
+					thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
 				}
 				const results = allTopics.map(function(t) {
-					const th = thesesMap.get(`${t.owner_id}/${t.id}`)
+					const th = thesesMap.get(toQualifiedTopicId(t))
 					return {
 						...t,
 						score: th ? th.score : 0.0,

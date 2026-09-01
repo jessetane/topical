@@ -296,7 +296,7 @@ ${shift.summary || "No summary provided."}${triggerSection}
 			const targetTopics = target.symbols || target.topics || []
 			const matches = targetTopics.length === 0 || targetTopics.some(function(t) {
 				const parsed = parseTopicId(t)
-				const targetQualified = `${parsed.owner_id}/${parsed.id}`
+				const targetQualified = toQualifiedTopicId(parsed)
 				return targetQualified === shiftQualified || parsed.id === shiftBare || t === "*"
 			})
 			if (!matches) continue

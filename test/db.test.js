@@ -171,18 +171,38 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	const list = testDb.watchlists.create({
 		user_id: user.id,
 		name: "Tech List",
-		topics: ["3/HTGC", { topic: "3/NVDA", owner_id: "3" }]
+		topics: ["3/HTGC", { topic: "3/NVDA", owner_id: "3" }, "/AAPL"]
+	})
+
+	testDb.theses.upsert({
+		topic_id: "/AAPL",
+		owner_id: "",
+		score: 0.70,
+		confidence: 0.90,
+		thesis_summary: "Leading slash thesis"
+	})
+
+	testDb.shifts.insert({
+		id: "shift-slash",
+		topic_id: "/AAPL",
+		owner_id: "",
+		old_score: 0.00,
+		new_score: 0.70,
+		score_delta: 0.70,
+		significance: "CRITICAL",
+		summary: "Slash shift event"
 	})
 
 	// Run migration system
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
 
-	// Verify migrations table has all 3 migrations recorded
+	// Verify migrations table has all 4 migrations recorded
 	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
 	const appliedIds = applied.map(function(r) { return r.id })
 	assert.ok(appliedIds.includes("001_legacy_column_backfills.js"))
 	assert.ok(appliedIds.includes("002_migrate_global_namespace.js"))
 	assert.ok(appliedIds.includes("003_reconcile_numeric_owners.js"))
+	assert.ok(appliedIds.includes("004_strip_leading_slash_topics.js"))
 
 	// Check that theses for HTGC is merged into owner_id = ''
 	const canonicalThesis = testDb.theses.get("HTGC", "")
@@ -190,10 +210,20 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.equal(canonicalThesis.thesis_summary, "Recent update from bug period")
 	assert.equal(testDb.theses.get("HTGC", "3"), null)
 
+	// Check that leading slash /AAPL was reconciled
+	const aaplThesis = testDb.theses.get("AAPL", "")
+	assert.equal(aaplThesis.score, 0.70)
+	assert.equal(aaplThesis.thesis_summary, "Leading slash thesis")
+	assert.equal(testDb.sqlite.prepare("SELECT * FROM theses WHERE topic_id = '/AAPL'").get(), undefined)
+
 	// Check shift events reconciled
 	const shiftRows = testDb.shifts.getRecent("HTGC", "", 10)
 	assert.equal(shiftRows.length, 1)
 	assert.equal(shiftRows[0].owner_id, "")
+
+	const aaplShiftRows = testDb.shifts.getRecent("AAPL", "", 10)
+	assert.equal(aaplShiftRows.length, 1)
+	assert.equal(aaplShiftRows[0].topic_id, "AAPL")
 
 	// Check evaluation and routing logs reconciled
 	const evalRows = testDb.evaluations.getRecentForTopic("HTGC", "", 10)
@@ -202,7 +232,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 
 	// Check watchlist topics cleaned
 	const updatedList = testDb.watchlists.get(list.id)
-	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }])
+	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }, "AAPL"])
 
 	// Now insert a legitimate numeric owner (e.g. user 999) AFTER migrations ran
 	testDb.theses.upsert({

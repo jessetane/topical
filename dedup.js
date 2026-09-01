@@ -1,4 +1,4 @@
-import { parseTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
 import { DefaultTypeConfigs, DefaultTopicConfig } from "./types.js"
 import { dotProduct, buildArticleSemanticText, getSharedExtractor } from "./routers/vector.js"
@@ -44,7 +44,7 @@ export class SemanticDeduplicator {
 	trackInFlightArticle(topicRef, article) {
 		if (!topicRef || !article) return
 		const parsed = parseTopicId(topicRef)
-		const key = `${parsed.owner_id}/${parsed.id}`
+		const key = toQualifiedTopicId(parsed)
 		if (!this.inFlightArticlesByTopic.has(key)) {
 			this.inFlightArticlesByTopic.set(key, new Map())
 		}
@@ -56,7 +56,7 @@ export class SemanticDeduplicator {
 	untrackInFlightArticle(topicRef, article) {
 		if (!topicRef || !article) return
 		const parsed = parseTopicId(topicRef)
-		const key = `${parsed.owner_id}/${parsed.id}`
+		const key = toQualifiedTopicId(parsed)
 		const topicMap = this.inFlightArticlesByTopic.get(key)
 		if (topicMap) {
 			const artKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
@@ -70,7 +70,7 @@ export class SemanticDeduplicator {
 	getInFlightArticles(topicRef) {
 		if (!topicRef) return []
 		const parsed = parseTopicId(topicRef)
-		const key = `${parsed.owner_id}/${parsed.id}`
+		const key = toQualifiedTopicId(parsed)
 		const topicMap = this.inFlightArticlesByTopic.get(key)
 		if (!topicMap) return []
 		return Array.from(topicMap.values())

@@ -1,5 +1,5 @@
 import { Significance, DefaultPrompts } from "../types.js"
-import { parseTopicId } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { loadPromptTemplate, loadEngineConfig, getScorerMaxWords } from "../config.js"
 
 const engineConfig = loadEngineConfig()
@@ -20,7 +20,7 @@ export class BaseScorer {
 
 	buildScoringPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
-		const qualifiedTopic = `${parsed.owner_id}/${parsed.id}`
+		const qualifiedTopic = toQualifiedTopicId(parsed)
 		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id, type: "EQUITY" }
 		const topicType = topic.type || "EQUITY"
 		const defaultScoringPrompt = DefaultPrompts[topicType] ? DefaultPrompts[topicType].scoring_rules : ""

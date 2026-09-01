@@ -77,7 +77,7 @@ export function createWsServer (options = {}) {
 						clientState.subscriptions.add("*")
 					} else {
 						const parsed = parseTopicId(t)
-						clientState.subscriptions.add(`${parsed.owner_id}/${parsed.id}`)
+						clientState.subscriptions.add(toQualifiedTopicId(parsed))
 						clientState.subscriptions.add(parsed.id)
 					}
 				}
@@ -90,7 +90,7 @@ export function createWsServer (options = {}) {
 				for (const t of list) {
 					clientState.subscriptions.delete(t)
 					const parsed = parseTopicId(t)
-					clientState.subscriptions.delete(`${parsed.owner_id}/${parsed.id}`)
+					clientState.subscriptions.delete(toQualifiedTopicId(parsed))
 					clientState.subscriptions.delete(parsed.id)
 				}
 				send(ws, { event: "unsubscribed", topics: Array.from(clientState.subscriptions) })
@@ -120,7 +120,7 @@ export function createWsServer (options = {}) {
 
 	function broadcast (topicRef, payload) {
 		const parsed = topicRef ? parseTopicId(topicRef) : null
-		const qualified = parsed ? `${parsed.owner_id}/${parsed.id}` : null
+		const qualified = parsed ? toQualifiedTopicId(parsed) : null
 		const bare = parsed ? parsed.id : null
 
 		for (const [ws, state] of clients.entries()) {
