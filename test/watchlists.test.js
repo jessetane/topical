@@ -75,7 +75,19 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const dispatched = []
 		const notifier = createNotifier({
 			db: db,
-			debounceMs: 10
+			debounceMs: 10,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+
+		// Seed a triggering article in the db for ACI
+		db.articles.insert({
+			id: "art_aci_123",
+			title: "Albertsons Reports Strong Q3 Sales",
+			url: "https://example.com/news/aci-q3-results",
+			content: "Grocery sales rose across regional stores.",
+			source: "MarketNews"
 		})
 
 		// Shift 1: NVDA delta = +0.15 (should be SKIPPED for Alex because Alex's NVDA min_delta is 0.25)
@@ -89,7 +101,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			summary: "Minor chip upgrade"
 		})
 
-		// Shift 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05)
+		// Shift 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
 		notifier.handleShift({
 			topic_id: "ACI",
 			owner_id: "global",
@@ -97,12 +109,19 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			new_score: 0.08,
 			score_delta: 0.08,
 			significance: "MODERATE",
-			summary: "Grocery sales rise"
+			summary: "Grocery sales rise",
+			trigger_article_ids: ["art_aci_123"]
 		})
 
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 1)
+		assert.ok(dispatched[0].text.includes("Triggering Article:"))
+		assert.ok(dispatched[0].text.includes("https://example.com/news/aci-q3-results"))
+		assert.ok(dispatched[0].text.includes("Albertsons Reports Strong Q3 Sales"))
+		assert.ok(!dispatched[0].text.includes("View Topic in Sentinel:"))
+		assert.ok(!dispatched[0].text.includes("/api/topic/"))
 
-		// Shift 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25)
+		// Shift 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25) without article (e.g. composite or manual)
 		notifier.handleShift({
 			topic_id: "NVDA",
 			owner_id: "global",
@@ -114,6 +133,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 2)
+		assert.ok(!dispatched[1].text.includes("Triggering Article:"))
+		assert.ok(!dispatched[1].text.includes("/api/topic/"))
 	})
 
 	await t.test("HTTP Watchlists Endpoints (GET, POST, PUT, DELETE)", async function () {

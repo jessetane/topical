@@ -88,6 +88,13 @@ function runMigrations (sqlite) {
 			`)
 		}
 	} catch (err) {}
+
+	try {
+		const articleCols = sqlite.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
+		if (!articleCols.includes("url")) {
+			sqlite.exec("ALTER TABLE articles ADD COLUMN url TEXT;")
+		}
+	} catch (err) {}
 }
 
 const defaultBundle = createDb()

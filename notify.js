@@ -9,6 +9,7 @@ export function createNotifier (options = {}) {
 	const staticTargets = options.targets || []
 	const appName = options.appName || process.env.APP_NAME || "Sentinel"
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
+	const sendMailFn = options.sendMail || sendMail
 
 	const debouncers = new Map()
 
@@ -18,6 +19,48 @@ export function createNotifier (options = {}) {
 		const oldScore = Number(shift.old_score || 0).toFixed(2)
 		const newScore = Number(shift.new_score || 0).toFixed(2)
 		const subject = `[${appName}] ${topicLabel} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${shift.significance || "INFO"}]`
+
+		let article = null
+		let triggerIds = []
+		if (Array.isArray(shift.trigger_article_ids)) {
+			triggerIds = shift.trigger_article_ids
+		} else if (typeof shift.trigger_article_ids === "string") {
+			try {
+				triggerIds = JSON.parse(shift.trigger_article_ids)
+			} catch (e) {
+				triggerIds = []
+			}
+		}
+		if (triggerIds.length > 0 && db && db.articles && typeof db.articles.get === "function") {
+			try {
+				article = db.articles.get(triggerIds[0])
+			} catch (err) {
+				console.error(`[Notifier] Failed to lookup triggering article ${triggerIds[0]}:`, err.message)
+			}
+		}
+
+		let articleSection = ""
+		if (article) {
+			let rawObj = null
+			if (article.raw_json) {
+				if (typeof article.raw_json === "object") {
+					rawObj = article.raw_json
+				} else if (typeof article.raw_json === "string") {
+					try {
+						rawObj = JSON.parse(article.raw_json)
+					} catch (e) {
+						rawObj = null
+					}
+				}
+			}
+			const articleUrl = article.url || (rawObj ? rawObj.url : null)
+			if (articleUrl) {
+				articleSection = `\n\nTriggering Article:\n${article.title ? `${article.title}\n` : ""}${articleUrl}`
+			} else if (article.title) {
+				articleSection = `\n\nTriggering Article:\n${article.title}`
+			}
+		}
+
 		const body = `
 ${appName} Intelligence Alert
 
@@ -27,14 +70,11 @@ Significance: ${shift.significance || "INFO"}
 Timestamp:    ${new Date(shift.created_at || Date.now()).toISOString()}
 
 Summary of Narrative Shift:
-${shift.summary || "No summary provided."}
-
-View Topic in ${appName}:
-${appUrl}/api/topic/${topicLabel}
+${shift.summary || "No summary provided."}${articleSection}
 `.trim()
 
 		try {
-			await sendMail({
+			await sendMailFn({
 				to: email,
 				subject: subject,
 				text: body

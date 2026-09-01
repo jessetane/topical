@@ -13,6 +13,7 @@ export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS articles (
 			id TEXT PRIMARY KEY,
+			url TEXT,
 			url_hash TEXT UNIQUE,
 			fingerprint TEXT,
 			title TEXT,
@@ -85,11 +86,12 @@ export function insert (db, article) {
 	const rawJsonStr = typeof article.raw_json === "object" ? JSON.stringify(article.raw_json) : (article.raw_json || "{}")
 
 	const res = db.prepare(`
-		INSERT INTO articles (id, url_hash, fingerprint, title, content, source, symbols, published_at, ingested_at, raw_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, symbols, published_at, ingested_at, raw_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING
 	`).run(
 		id,
+		article.url || null,
 		urlHash,
 		fingerprint,
 		article.title || "",
