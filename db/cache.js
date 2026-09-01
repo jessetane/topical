@@ -1,12 +1,32 @@
 export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS sec_cik_map (
-			cik TEXT PRIMARY KEY,
-			ticker TEXT UNIQUE,
+			ticker TEXT PRIMARY KEY,
+			cik TEXT,
 			title TEXT,
 			updated_at INTEGER
 		);
+		CREATE INDEX IF NOT EXISTS idx_sec_cik_map_cik ON sec_cik_map (cik);
 	`)
+	try {
+		const tableInfo = db.prepare("PRAGMA table_info(sec_cik_map)").all()
+		const tickerCol = tableInfo.find(function(c) { return c.name === "ticker" })
+		if (tickerCol && tickerCol.pk !== 1) {
+			db.exec(`
+				CREATE TABLE sec_cik_map_new (
+					ticker TEXT PRIMARY KEY,
+					cik TEXT,
+					title TEXT,
+					updated_at INTEGER
+				);
+				INSERT OR REPLACE INTO sec_cik_map_new (ticker, cik, title, updated_at)
+				SELECT ticker, cik, title, updated_at FROM sec_cik_map WHERE ticker IS NOT NULL AND ticker != '';
+				DROP TABLE sec_cik_map;
+				ALTER TABLE sec_cik_map_new RENAME TO sec_cik_map;
+				CREATE INDEX IF NOT EXISTS idx_sec_cik_map_cik ON sec_cik_map (cik);
+			`)
+		}
+	} catch (err) {}
 }
 
 export function createCache (db) {
@@ -36,10 +56,10 @@ export function getTickerForCik (db, cik) {
 
 export function upsertCikMapping (db, cik, ticker, title = "") {
 	db.prepare(`
-		INSERT INTO sec_cik_map (cik, ticker, title, updated_at)
+		INSERT INTO sec_cik_map (ticker, cik, title, updated_at)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT(cik) DO UPDATE SET ticker = excluded.ticker, title = excluded.title, updated_at = excluded.updated_at
-	`).run(cik, ticker, title || "", Date.now())
+		ON CONFLICT(ticker) DO UPDATE SET cik = excluded.cik, title = excluded.title, updated_at = excluded.updated_at
+	`).run(ticker, cik, title || "", Date.now())
 }
 
 export function upsertCikMappingsBatch (db, mappings) {
@@ -48,13 +68,13 @@ export function upsertCikMappingsBatch (db, mappings) {
 	db.exec("BEGIN")
 	try {
 		const stmt = db.prepare(`
-			INSERT INTO sec_cik_map (cik, ticker, title, updated_at)
+			INSERT INTO sec_cik_map (ticker, cik, title, updated_at)
 			VALUES (?, ?, ?, ?)
-			ON CONFLICT(cik) DO UPDATE SET ticker = excluded.ticker, title = excluded.title, updated_at = excluded.updated_at
+			ON CONFLICT(ticker) DO UPDATE SET cik = excluded.cik, title = excluded.title, updated_at = excluded.updated_at
 		`)
 		for (const m of mappings) {
 			if (m && m.cik && m.ticker) {
-				stmt.run(m.cik, m.ticker, m.title || "", now)
+				stmt.run(m.ticker, m.cik, m.title || "", now)
 			}
 		}
 		db.exec("COMMIT")

@@ -214,7 +214,10 @@ test("SecSource & Store: bulk saves CIK mappings avoiding repeat company_tickers
 				headers: { get: () => null },
 				json: async () => ({
 					"0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." },
-					"1": { cik_str: 1045810, ticker: "NVDA", title: "NVIDIA CORP" }
+					"1": { cik_str: 1045810, ticker: "NVDA", title: "NVIDIA CORP" },
+					"2": { cik_str: 1652044, ticker: "GOOG", title: "Alphabet Inc." },
+					"3": { cik_str: 1652044, ticker: "GOOGL", title: "Alphabet Inc." },
+					"4": { cik_str: 9999999, ticker: "AAPL", title: "Duplicate Old CIK" }
 				})
 			}
 		}
@@ -223,12 +226,14 @@ test("SecSource & Store: bulk saves CIK mappings avoiding repeat company_tickers
 
 	try {
 		const cik = await source.lazyLookupCikForTicker(store, "AAPL")
-		assert.equal(cik, "0000320193")
+		assert.equal(cik, "0009999999")
 		assert.equal(tickerJsonFetchCount, 1)
 
-		// NVDA should already be stored in SQLite via bulk upsert
+		// NVDA, GOOG, GOOGL should already be stored in SQLite via bulk upsert
 		const nvdaCik = store.getCikForTicker("NVDA")
 		assert.equal(nvdaCik, "0001045810")
+		assert.equal(store.getCikForTicker("GOOG"), "0001652044")
+		assert.equal(store.getCikForTicker("GOOGL"), "0001652044")
 
 		// Another lookup should hit SQLite without fetching over network
 		const cik2 = await source.lazyLookupCikForTicker(store, "NVDA")
