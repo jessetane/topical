@@ -42,6 +42,17 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(llmsRes.status, 200)
 		const llmsText = await llmsRes.text()
 		assert.ok(llmsText.includes("Sentinel Test"))
+
+		const openapiRes = await fetch(`${baseUrl}/openapi.json`)
+		assert.equal(openapiRes.status, 200)
+		const openapiJson = await openapiRes.json()
+		assert.equal(openapiJson.openapi, "3.1.0")
+		assert.equal(openapiJson.info.title, "Sentinel Test API")
+
+		const chatgptRes = await fetch(`${baseUrl}/chatgpt`)
+		assert.equal(chatgptRes.status, 200)
+		const chatgptHtml = await chatgptRes.text()
+		assert.ok(chatgptHtml.includes("ChatGPT Action Setup"))
 	})
 
 	let authToken = null

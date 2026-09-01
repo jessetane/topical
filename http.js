@@ -118,7 +118,6 @@ export function createHttpHandler (options = {}) {
 
 		// Request logger: comment out this line to disable
 		logRequest(req, res, startTime, pathname)
-
 		try {
 			// 1. Static & Agentic Skill endpoints
 			if (pathname === "" || pathname === "/") {
@@ -130,6 +129,17 @@ export function createHttpHandler (options = {}) {
 				}
 			}
 
+			if (pathname === "/chatgpt" || pathname === "/chatgpt.html") {
+				const chatgptPath = join(publicDir, "chatgpt.html")
+				if (existsSync(chatgptPath)) {
+					const html = readFileSync(chatgptPath, "utf8")
+					sendText(res, 200, renderTemplate(html), "text/html; charset=utf-8")
+					return
+				}
+				sendText(res, 404, "chatgpt.html not found")
+				return
+			}
+
 			if (pathname === "/skill" || pathname === "/llms.txt") {
 				const llmsPath = join(publicDir, "llms.txt")
 				if (existsSync(llmsPath)) {
@@ -138,6 +148,17 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				sendText(res, 404, "llms.txt file not found")
+				return
+			}
+
+			if (pathname === "/openapi.json" || pathname === "/api/openapi.json") {
+				const openapiPath = join(publicDir, "openapi.json")
+				if (existsSync(openapiPath)) {
+					const jsonStr = readFileSync(openapiPath, "utf8")
+					sendText(res, 200, renderTemplate(jsonStr), "application/json; charset=utf-8")
+					return
+				}
+				sendText(res, 404, "openapi.json file not found")
 				return
 			}
 
