@@ -54,13 +54,26 @@ export function createHttpHandler (options = {}) {
 		}
 		if (!token) return null
 		if (adminKey && token === adminKey) {
-			return { id: "admin", email: `admin@${appSlugLower}.local`, role: "admin" }
+			return { id: "admin", email: `admin@${appSlugLower}.local`, role: "admin", capabilities: ["admin"] }
 		}
 		const session = db.sessions.getByToken(token)
 		if (session && session.verified) {
-			return { id: session.userId, email: session.email, sessionToken: session.token, role: "user" }
+			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
+			const isAdmin = capabilities.includes("admin")
+			return {
+				id: session.userId,
+				email: session.email,
+				sessionToken: session.token,
+				role: isAdmin ? "admin" : "user",
+				capabilities: capabilities
+			}
 		}
 		return null
+	}
+
+	function hasCapability (user, cap) {
+		if (!user || !Array.isArray(user.capabilities)) return false
+		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
 	}
 
 	function sendJson (res, statusCode, data) {
@@ -302,6 +315,10 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
+				if (!hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: "Forbidden: Write operations are restricted to admin users", code: "FORBIDDEN" })
+					return
+				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
@@ -359,6 +376,10 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
+				if (!hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: "Forbidden: Write operations are restricted to admin users", code: "FORBIDDEN" })
+					return
+				}
 				const listId = pathname.slice(16)
 				const existing = db.watchlists.get(listId)
 				if (!existing || existing.user_id !== user.id) {
@@ -391,6 +412,10 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
+				if (!hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: "Forbidden: Write operations are restricted to admin users", code: "FORBIDDEN" })
+					return
+				}
 				const listId = pathname.slice(16)
 				const existing = db.watchlists.get(listId)
 				if (!existing || existing.user_id !== user.id) {
@@ -419,7 +444,7 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const allTopics = db.topics.list().filter(function(t) {
-					return t.owner_id === DEFAULT_OWNER || t.owner_id === user.id || user.role === "admin"
+					return t.owner_id === DEFAULT_OWNER || t.owner_id === user.id || hasCapability(user, "admin")
 				})
 				const allTheses = db.theses.list()
 				const thesesMap = new Map()
@@ -447,7 +472,7 @@ export function createHttpHandler (options = {}) {
 				}
 				const topicRef = pathname.slice(11)
 				const parsed = parseTopicId(topicRef)
-				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && user.role !== "admin") {
+				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
 					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 					return
 				}
@@ -472,7 +497,7 @@ export function createHttpHandler (options = {}) {
 				let shifts = []
 				if (topicRef) {
 					const parsed = parseTopicId(topicRef)
-					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && user.role !== "admin") {
+					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
@@ -495,7 +520,7 @@ export function createHttpHandler (options = {}) {
 				let articles = []
 				if (topicRef) {
 					const parsed = parseTopicId(topicRef)
-					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && user.role !== "admin") {
+					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}

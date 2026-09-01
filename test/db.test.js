@@ -6,6 +6,10 @@ test("db/users and db/sessions - user creation and magic link session flow", fun
 	const user = users.findOrCreateByEmail("trader@example.com")
 	assert.ok(user.id)
 	assert.equal(user.email, "trader@example.com")
+	assert.deepEqual(user.capabilities, [])
+
+	const updatedUser = users.grantCapability(user.id, "admin")
+	assert.deepEqual(updatedUser.capabilities, ["admin"])
 
 	const session = sessions.create({
 		identifier: user.email,
@@ -20,6 +24,7 @@ test("db/users and db/sessions - user creation and magic link session flow", fun
 	const fetchedBefore = sessions.getByToken(session.token)
 	assert.equal(fetchedBefore.identifier, "trader@example.com")
 	assert.equal(fetchedBefore.userId, null)
+	assert.deepEqual(fetchedBefore.capabilities, [])
 
 	const verified = sessions.verify({ id: session.id, userId: user.id })
 	assert.ok(verified.verified)
@@ -27,9 +32,13 @@ test("db/users and db/sessions - user creation and magic link session flow", fun
 	const fetchedAfter = sessions.getByToken(session.token)
 	assert.equal(fetchedAfter.userId, user.id)
 	assert.equal(fetchedAfter.email, "trader@example.com")
+	assert.deepEqual(fetchedAfter.capabilities, ["admin"])
 
 	const activeSessions = sessions.listVerifiedByUserId(user.id)
 	assert.equal(activeSessions.length, 1)
+
+	const revokedUser = users.revokeCapability(user.id, "admin")
+	assert.deepEqual(revokedUser.capabilities, [])
 
 	sessions.deleteByToken(session.token)
 	assert.equal(sessions.getByToken(session.token), undefined)

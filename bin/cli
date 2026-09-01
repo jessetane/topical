@@ -30,6 +30,9 @@ Usage:
   bin/cli --set-watchlist '<JSON>'
   bin/cli --add-watchlist --name "Name" --owner "user@domain.com" --watch T1,T2 --notify email:a@b.com,email:c@d.com [--min-delta 0.05]
   bin/cli --delete-watchlist ID
+  bin/cli --users [--json]
+  bin/cli --grant CAPABILITY --user "user@domain.com" [--json]
+  bin/cli --revoke CAPABILITY --user "user@domain.com" [--json]
   bin/cli --types
   bin/cli --articles [--topic NVDA] [--all]
   bin/cli --shifts [--topic SPY] [--json]
@@ -51,6 +54,9 @@ Options:
   --watch TOPICS         Register topic(s) in SQLite database for monitoring
   --unwatch TOPICS       Remove topic(s) from SQLite database
   --set-topic JSON       Register or update a topic definition JSON directly in SQLite
+  --users                List all users and their capabilities
+  --grant CAP            Grant a capability (e.g. admin, tester) to a user specified with --user
+  --revoke CAP           Revoke a capability from a user specified with --user
   --types                Show built-in base topic types and prompt templates
   --articles             List article timeline for a topic (or all ingested articles)
   -a, --all              Include zero-impact / unchanged score articles in --topic and --articles listing
@@ -107,6 +113,9 @@ function parseArgs() {
 		quiet: false,
 		ownerUser: null,
 		notify: [],
+		users: false,
+		grantCapability: null,
+		revokeCapability: null,
 		help: args.length === 0
 	}
 
@@ -240,6 +249,18 @@ function parseArgs() {
 			flags.debounce = parseInt(arg.split("=")[1], 10)
 		} else if (arg === "--debounce" && args[i + 1]) {
 			flags.debounce = parseInt(args[i + 1], 10)
+			i++
+		} else if (arg === "--users") {
+			flags.users = true
+		} else if (arg.startsWith("--grant=")) {
+			flags.grantCapability = arg.split("=")[1].trim()
+		} else if (arg === "--grant" && args[i + 1]) {
+			flags.grantCapability = args[i + 1].trim()
+			i++
+		} else if (arg.startsWith("--revoke=")) {
+			flags.revokeCapability = arg.split("=")[1].trim()
+		} else if (arg === "--revoke" && args[i + 1]) {
+			flags.revokeCapability = args[i + 1].trim()
 			i++
 		} else if (arg.startsWith("-")) {
 			console.error(`[CLI Error] Unknown option: ${arg}. Run with --help for usage.`)
@@ -410,6 +431,67 @@ if (flags.deleteWatchlist) {
 		console.log(JSON.stringify({ deleted: flags.deleteWatchlist, success: ok }))
 	} else {
 		console.log(ok ? `[CLI] Deleted watchlist: ${flags.deleteWatchlist}` : `[CLI] Watchlist not found: ${flags.deleteWatchlist}`)
+	}
+	store.close()
+	process.exit(0)
+}
+
+if (flags.users) {
+	const store = new Store()
+	const allUsers = store.users.list()
+	if (flags.json) {
+		console.log(JSON.stringify(allUsers, null, 2))
+	} else {
+		console.log(`\n=== USERS (${allUsers.length}) ===`)
+		console.log("ID                                     Email                           Capabilities          Created")
+		console.log("-".repeat(100))
+		for (const u of allUsers) {
+			const caps = (u.capabilities && u.capabilities.length > 0) ? u.capabilities.join(", ") : "-"
+			console.log(`${u.id.padEnd(38)} ${u.email.padEnd(31)} ${caps.padEnd(21)} ${u.created.slice(0, 19)}`)
+		}
+		console.log("")
+	}
+	store.close()
+	process.exit(0)
+}
+
+if (flags.grantCapability) {
+	if (!flags.ownerUser) {
+		console.error("[CLI Error] --user <email_or_id> is required for --grant")
+		process.exit(1)
+	}
+	const store = new Store()
+	const updated = store.users.grantCapability(flags.ownerUser, flags.grantCapability)
+	if (!updated) {
+		console.error(`[CLI Error] User not found: ${flags.ownerUser}`)
+		store.close()
+		process.exit(1)
+	}
+	if (flags.json) {
+		console.log(JSON.stringify(updated, null, 2))
+	} else {
+		console.log(`[CLI] Granted capability "${flags.grantCapability}" to ${updated.email} (${updated.id}). Capabilities: [${updated.capabilities.join(", ")}]`)
+	}
+	store.close()
+	process.exit(0)
+}
+
+if (flags.revokeCapability) {
+	if (!flags.ownerUser) {
+		console.error("[CLI Error] --user <email_or_id> is required for --revoke")
+		process.exit(1)
+	}
+	const store = new Store()
+	const updated = store.users.revokeCapability(flags.ownerUser, flags.revokeCapability)
+	if (!updated) {
+		console.error(`[CLI Error] User not found: ${flags.ownerUser}`)
+		store.close()
+		process.exit(1)
+	}
+	if (flags.json) {
+		console.log(JSON.stringify(updated, null, 2))
+	} else {
+		console.log(`[CLI] Revoked capability "${flags.revokeCapability}" from ${updated.email} (${updated.id}). Capabilities: [${updated.capabilities.join(", ")}]`)
 	}
 	store.close()
 	process.exit(0)

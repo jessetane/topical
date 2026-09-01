@@ -40,22 +40,45 @@ export function create (db, { id = randomUUID(), token = randomUUID(), user_id =
 	return { id, user_id, token, channel, identifier, ip, ua, created, verified: null }
 }
 
+function parseCapabilities (val) {
+	if (Array.isArray(val)) return val
+	if (typeof val === "string") {
+		try {
+			const parsed = JSON.parse(val)
+			if (Array.isArray(parsed)) return parsed
+		} catch (e) {
+			return []
+		}
+	}
+	return []
+}
+
+function normalizeSession (row) {
+	if (!row) return row
+	return {
+		...row,
+		capabilities: parseCapabilities(row.capabilities)
+	}
+}
+
 export function get (db, id) {
-	return db.prepare(`
-		SELECT sessions.id, sessions.user_id AS userId, sessions.token, sessions.channel, sessions.identifier, sessions.ip, sessions.ua, sessions.created, sessions.verified, users.email
+	const row = db.prepare(`
+		SELECT sessions.id, sessions.user_id AS userId, sessions.token, sessions.channel, sessions.identifier, sessions.ip, sessions.ua, sessions.created, sessions.verified, users.email, users.capabilities
 		FROM sessions
 		LEFT JOIN users ON sessions.user_id = users.id
 		WHERE sessions.id = ?
 	`).get(id)
+	return normalizeSession(row)
 }
 
 export function getByToken (db, token) {
-	return db.prepare(`
-		SELECT sessions.id, sessions.user_id AS userId, sessions.token, sessions.channel, sessions.identifier, sessions.ip, sessions.ua, sessions.created, sessions.verified, users.email
+	const row = db.prepare(`
+		SELECT sessions.id, sessions.user_id AS userId, sessions.token, sessions.channel, sessions.identifier, sessions.ip, sessions.ua, sessions.created, sessions.verified, users.email, users.capabilities
 		FROM sessions
 		LEFT JOIN users ON sessions.user_id = users.id
 		WHERE sessions.token = ?
 	`).get(token)
+	return normalizeSession(row)
 }
 
 export function verify (db, { id, userId }) {

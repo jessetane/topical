@@ -61,6 +61,13 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 
 function runMigrations (sqlite) {
 	try {
+		const userCols = sqlite.prepare("PRAGMA table_info(users)").all().map(function(c) { return c.name })
+		if (!userCols.includes("capabilities")) {
+			sqlite.exec("ALTER TABLE users ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]';")
+		}
+	} catch (err) {}
+
+	try {
 		const cikCols = sqlite.prepare("PRAGMA table_info(sec_cik_map)").all().map(function(c) { return c.name })
 		if (!cikCols.includes("title")) {
 			sqlite.exec("ALTER TABLE sec_cik_map ADD COLUMN title TEXT;")

@@ -269,7 +269,18 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			})
 		}
 
-		// 1. POST /api/watchlists
+		// 1. Non-admin user attempts POST /api/watchlists -> 403 Forbidden
+		const forbiddenRes = await makeReq("POST", "/api/watchlists", {
+			name: "Tech Giants",
+			topics: ["NVDA", "MSFT"]
+		})
+		assert.equal(forbiddenRes.status, 403)
+		assert.equal(forbiddenRes.json().code, "FORBIDDEN")
+
+		// 2. Grant admin capability to user
+		db.users.grantCapability(user.id, "admin")
+
+		// 3. POST /api/watchlists with admin capability -> 201 Created
 		const createRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
 			topics: ["NVDA", "MSFT", { topic: "AAPL", min_delta: 0.12 }],
@@ -280,7 +291,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(createdData.name, "Tech Giants")
 		const listId = createdData.id
 
-		// 2. GET /api/watchlists (enriched)
+		// 4. GET /api/watchlists (enriched)
 		const listRes = await makeReq("GET", "/api/watchlists")
 		assert.equal(listRes.status, 200)
 		const listData = listRes.json()
@@ -288,14 +299,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(found)
 		assert.equal(found.topics.length, 3)
 
-		// 3. PUT /api/watchlists/:id
+		// 5. PUT /api/watchlists/:id
 		const updateRes = await makeReq("PUT", `/api/watchlists/${listId}`, {
 			name: "Tech Giants & Chips"
 		})
 		assert.equal(updateRes.status, 200)
 		assert.equal(updateRes.json().name, "Tech Giants & Chips")
 
-		// 4. DELETE /api/watchlists/:id
+		// 6. DELETE /api/watchlists/:id
 		const deleteRes = await makeReq("DELETE", `/api/watchlists/${listId}`)
 		assert.equal(deleteRes.status, 200)
 		assert.equal(deleteRes.json().ok, true)
