@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { openDb, users, sessions, topics, theses, articles, evaluations, shifts, routing, cache, kv } from "../db/index.js"
+import { openDb, users, sessions, topics, theses, articles, evaluations, shifts, routing, cache, kv, runMigrations } from "../db/index.js"
 import { init as initCache } from "../db/cache.js"
 
 test("db/users and db/sessions - user creation and magic link session flow", function () {
@@ -113,5 +113,112 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 	testDb.cache.upsertCikMapping("0001652044", "GOOGL", "Alphabet Inc.")
 	assert.equal(testDb.cache.getCikForTicker("GOOG"), "0001652044")
 	assert.equal(testDb.cache.getCikForTicker("GOOGL"), "0001652044")
+	testDb.close()
+})
+
+test("db/migrations - migration system runs migrations in sequence and tracks applied state", async function () {
+	const testDb = openDb(":memory:")
+
+	// Insert corrupted/legacy state before running migrations
+	testDb.theses.upsert({
+		topic_id: "HTGC",
+		owner_id: "3",
+		score: 0.45,
+		confidence: 0.85,
+		thesis_summary: "Recent update from bug period",
+		top_drivers: ["Driver 1"]
+	})
+
+	testDb.theses.upsert({
+		topic_id: "HTGC",
+		owner_id: "",
+		score: 0.00,
+		confidence: 0.50,
+		thesis_summary: "Older baseline",
+		top_drivers: []
+	})
+
+	testDb.shifts.insert({
+		id: "shift-123",
+		topic_id: "HTGC",
+		owner_id: "3",
+		old_score: 0.00,
+		new_score: 0.45,
+		score_delta: 0.45,
+		significance: "CRITICAL",
+		summary: "Shift event"
+	})
+
+	testDb.routing.insert({
+		article_id: "art-1",
+		topic_id: "HTGC",
+		owner_id: "3",
+		matched: 1
+	})
+
+	testDb.evaluations.insert({
+		article_id: "art-1",
+		topic_id: "HTGC",
+		owner_id: "3",
+		old_score: 0.00,
+		new_score: 0.45,
+		score_delta: 0.45,
+		significance: "CRITICAL",
+		reason: "Critical rally"
+	})
+
+	const user = testDb.users.create({ email: "user1@example.com" })
+	const list = testDb.watchlists.create({
+		user_id: user.id,
+		name: "Tech List",
+		topics: ["3/HTGC", { topic: "3/NVDA", owner_id: "3" }]
+	})
+
+	// Run migration system
+	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
+
+	// Verify migrations table has all 3 migrations recorded
+	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
+	const appliedIds = applied.map(function(r) { return r.id })
+	assert.ok(appliedIds.includes("001_legacy_column_backfills.js"))
+	assert.ok(appliedIds.includes("002_migrate_global_namespace.js"))
+	assert.ok(appliedIds.includes("003_reconcile_numeric_owners.js"))
+
+	// Check that theses for HTGC is merged into owner_id = ''
+	const canonicalThesis = testDb.theses.get("HTGC", "")
+	assert.equal(canonicalThesis.score, 0.45)
+	assert.equal(canonicalThesis.thesis_summary, "Recent update from bug period")
+	assert.equal(testDb.theses.get("HTGC", "3"), null)
+
+	// Check shift events reconciled
+	const shiftRows = testDb.shifts.getRecent("HTGC", "", 10)
+	assert.equal(shiftRows.length, 1)
+	assert.equal(shiftRows[0].owner_id, "")
+
+	// Check evaluation and routing logs reconciled
+	const evalRows = testDb.evaluations.getRecentForTopic("HTGC", "", 10)
+	assert.equal(evalRows.length, 1)
+	assert.equal(evalRows[0].owner_id, "")
+
+	// Check watchlist topics cleaned
+	const updatedList = testDb.watchlists.get(list.id)
+	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }])
+
+	// Now insert a legitimate numeric owner (e.g. user 999) AFTER migrations ran
+	testDb.theses.upsert({
+		topic_id: "FUTURE_NUMERIC",
+		owner_id: "999",
+		score: 0.99,
+		confidence: 0.99,
+		thesis_summary: "Future legitimate numeric tenant"
+	})
+
+	// Run migrations again to verify idempotency (no-op)
+	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
+
+	// Verify owner 999 is preserved and not touched
+	assert.equal(testDb.theses.get("FUTURE_NUMERIC", "999").score, 0.99)
+	assert.equal(testDb.theses.get("FUTURE_NUMERIC", ""), null)
+
 	testDb.close()
 })

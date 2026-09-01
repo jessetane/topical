@@ -13,6 +13,7 @@ import * as routingModule from "./routing.js"
 import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
+import { runMigrations } from "./migrate.js"
 
 export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	if (dbPath !== ":memory:") {
@@ -35,7 +36,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
 
-	runMigrations(sqlite)
 	topics.seedStandardTopics()
 
 	function close () {
@@ -59,65 +59,8 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	}
 }
 
-function runMigrations (sqlite) {
-	try {
-		const userCols = sqlite.prepare("PRAGMA table_info(users)").all().map(function(c) { return c.name })
-		if (!userCols.includes("capabilities")) {
-			sqlite.exec("ALTER TABLE users ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]';")
-		}
-	} catch (err) {}
-
-	try {
-		const cikCols = sqlite.prepare("PRAGMA table_info(sec_cik_map)").all().map(function(c) { return c.name })
-		if (!cikCols.includes("title")) {
-			sqlite.exec("ALTER TABLE sec_cik_map ADD COLUMN title TEXT;")
-		}
-	} catch (err) {}
-
-	try {
-		const topicCols = sqlite.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
-		if (!topicCols.includes("description")) {
-			sqlite.exec("ALTER TABLE topics ADD COLUMN description TEXT;")
-		}
-	} catch (err) {}
-
-	try {
-		const thesisCols = sqlite.prepare("PRAGMA table_info(theses)").all().map(function(c) { return c.name })
-		if (!thesisCols.includes("score_at_last_shift")) {
-			sqlite.exec("ALTER TABLE theses ADD COLUMN score_at_last_shift REAL;")
-			sqlite.exec(`
-				UPDATE theses
-				SET score_at_last_shift = coalesce(
-					(SELECT new_score FROM shift_events WHERE shift_events.owner_id = theses.owner_id AND shift_events.topic_id = theses.topic_id ORDER BY created_at DESC LIMIT 1),
-					theses.score
-				)
-				WHERE score_at_last_shift IS NULL;
-			`)
-		}
-	} catch (err) {}
-
-	try {
-		const articleCols = sqlite.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
-		if (!articleCols.includes("url")) {
-			sqlite.exec("ALTER TABLE articles ADD COLUMN url TEXT;")
-		}
-	} catch (err) {}
-
-	try {
-		const hasLegacyGlobal = sqlite.prepare("SELECT 1 FROM topics WHERE owner_id = 'global' LIMIT 1").get()
-		if (hasLegacyGlobal) {
-			sqlite.exec(`
-				UPDATE topics SET owner_id = '' WHERE owner_id = 'global';
-				UPDATE theses SET owner_id = '' WHERE owner_id = 'global';
-				UPDATE shift_events SET owner_id = '' WHERE owner_id = 'global';
-				UPDATE evaluation_logs SET owner_id = '' WHERE owner_id = 'global';
-				UPDATE routing_logs SET owner_id = '' WHERE owner_id = 'global';
-			`)
-		}
-	} catch (err) {}
-}
-
 const defaultBundle = createDb()
+await runMigrations({ sqlite: defaultBundle.sqlite, db: defaultBundle })
 
 export const sqlite = defaultBundle.sqlite
 export const users = defaultBundle.users
@@ -133,3 +76,4 @@ export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists
 export const close = defaultBundle.close
 export const openDb = createDb
+export { runMigrations }

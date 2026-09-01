@@ -1,4 +1,4 @@
-import { createDb } from "./db/index.js"
+import { createDb, runMigrations } from "./db/index.js"
 import { DEFAULT_OWNER } from "./topic.js"
 
 export class Store {
@@ -21,8 +21,8 @@ export class Store {
 		this.prepareStatements()
 	}
 
-	runMigrations() {
-		return true
+	async runMigrations() {
+		return runMigrations({ sqlite: this.db, db: this.bundle })
 	}
 
 	prepareStatements() {
