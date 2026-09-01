@@ -3,7 +3,7 @@ name: {{APP_SLUG_LOWER}}
 description: {{APP_NAME}} agent interface for quantitative topic monitoring, narrative theses, brand surveillance, watchlists, and real-time sentiment streams.
 ---
 
-# {{APP_NAME}} API Skill
+# {{APP_NAME}} API Reference
 
 Base URL: {{APP_URL}}
 

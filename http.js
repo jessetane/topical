@@ -118,13 +118,13 @@ export function createHttpHandler (options = {}) {
 			}
 
 			if (pathname === "/skill" || pathname === "/llms.txt") {
-				const skillPath = join(publicDir, "skill.md")
-				if (existsSync(skillPath)) {
-					const md = readFileSync(skillPath, "utf8")
+				const llmsPath = join(publicDir, "llms.txt")
+				if (existsSync(llmsPath)) {
+					const md = readFileSync(llmsPath, "utf8")
 					sendText(res, 200, renderTemplate(md), "text/markdown; charset=utf-8")
 					return
 				}
-				sendText(res, 404, "Skill file not found")
+				sendText(res, 404, "llms.txt file not found")
 				return
 			}
 
