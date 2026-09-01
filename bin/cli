@@ -21,6 +21,7 @@ Usage:
   bin/cli --serve [--port 8080] [--topics SPY,NVDA]
   bin/cli --daemon [--topics SPY,NVDA,FED_RATES]
   bin/cli --server-only [--port 8080]
+  bin/cli --serve --no-engine [--port 8080]
   bin/cli --topics [--json]
   bin/cli --topic SPY [--config] [--window 24h] [--json]
   bin/cli --backfill [DURATION] --topic ID [--json]
@@ -38,6 +39,7 @@ Options:
   -s, --serve            Run all-in-one daemon (${appName}Engine + HTTP & WebSocket server)
   -d, --daemon           Run ${appName} background orchestrator and feed poll loop only
   --server-only          Run HTTP & WebSocket API server only (reading shared SQLite DB)
+  --no-engine            Run server without starting background polling/ingestion engine
   -p, --port NUM         Port for HTTP & WebSocket server (default: 8080 or process.env.PORT)
   --host ADDR            Host address to bind HTTP & WebSocket server (default: :: or process.env.HOST)
   --topics               List all registered topics with score, confidence, and owner
@@ -84,6 +86,7 @@ function parseArgs() {
 		serve: false,
 		daemon: false,
 		serverOnly: false,
+		noEngine: false,
 		port: null,
 		host: null,
 		topics: false,
@@ -115,6 +118,8 @@ function parseArgs() {
 			flags.serve = true
 		} else if (arg === "--server-only") {
 			flags.serverOnly = true
+		} else if (arg === "--no-engine") {
+			flags.noEngine = true
 		} else if (arg === "--daemon" || arg === "-d") {
 			flags.daemon = true
 		} else if (arg.startsWith("--port=") || arg.startsWith("-p=")) {
@@ -439,7 +444,7 @@ if (flags.watchList || flags.unwatchList) {
 
 const appName = process.env.APP_NAME || "Sentinel"
 
-if (flags.serve) {
+if (flags.serve && !flags.noEngine) {
 	const initTopics = flags.topicRef ? [flags.topicRef] : []
 	if (!flags.quiet) console.log(`[CLI] Launching All-in-One Service (initial topics: [${initTopics.join(", ")}])...`)
 	const engine = new SentinelEngine({ topics: initTopics })
@@ -461,8 +466,8 @@ if (flags.serve) {
 
 	process.on("SIGINT", shutdown)
 	process.on("SIGTERM", shutdown)
-} else if (flags.serverOnly) {
-	if (!flags.quiet) console.log("[CLI] Launching HTTP & WebSocket Server...")
+} else if (flags.serverOnly || (flags.serve && flags.noEngine)) {
+	if (!flags.quiet) console.log("[CLI] Launching HTTP & WebSocket Server (standalone, engine disabled)...")
 	const server = createSentinelServer({
 		port: flags.port,
 		host: flags.host
