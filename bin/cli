@@ -930,11 +930,13 @@ if (flags.serve && !flags.noEngine) {
 			for (const [constituentId, attr] of Object.entries(thesis.factor_attribution)) {
 				const normWeight = attr.norm_weight || 0.0
 				const currentScore = attr.score || 0.0
-				const contrib = attr.contribution !== undefined ? attr.contribution : (normWeight * currentScore)
+				const dampingFactor = attr.damping_factor !== undefined ? attr.damping_factor : 1.0
+				const contrib = attr.contribution !== undefined ? attr.contribution : (normWeight * currentScore * dampingFactor)
 				rows.push({
 					constituent: constituentId,
 					norm_weight: normWeight,
 					score: currentScore,
+					damping_factor: dampingFactor,
 					contribution: contrib
 				})
 			}
@@ -942,11 +944,12 @@ if (flags.serve && !flags.noEngine) {
 				return b.contribution - a.contribution
 			})
 			console.log(`\nConstituent Factor Attribution:`)
-			console.log(`  ${"Constituent".padEnd(20)} ${"Weight".padEnd(9)} ${"Score".padEnd(8)} ${"Contribution".padEnd(14)} ${"Posture"}`)
-			console.log(`  ${"-".repeat(66)}`)
+			console.log(`  ${"Constituent".padEnd(20)} ${"Weight".padEnd(9)} ${"Score".padEnd(8)} ${"Damp".padEnd(8)} ${"Contribution".padEnd(14)} ${"Posture"}`)
+			console.log(`  ${"-".repeat(75)}`)
 			for (const r of rows) {
 				const wStr = `${(r.norm_weight * 100 > 0 ? "+" : "")}${(r.norm_weight * 100).toFixed(1)}%`.padEnd(9)
 				const sStr = `${r.score > 0 ? "+" : ""}${r.score.toFixed(2)}`.padEnd(8)
+				const dStr = `${r.damping_factor !== undefined ? Number(r.damping_factor).toFixed(2) + "x" : "1.00x"}`.padEnd(8)
 				const cStr = `${r.contribution > 0 ? "+" : ""}${r.contribution.toFixed(3)}`.padEnd(14)
 				let posture = "— NEUTRAL"
 				if (r.contribution > 0.0005) {
@@ -954,9 +957,9 @@ if (flags.serve && !flags.noEngine) {
 				} else if (r.contribution < -0.0005) {
 					posture = "▼ BEARISH"
 				}
-				console.log(`  ${r.constituent.padEnd(20)} ${wStr} ${sStr} ${cStr} ${posture}`)
+				console.log(`  ${r.constituent.padEnd(20)} ${wStr} ${sStr} ${dStr} ${cStr} ${posture}`)
 			}
-			console.log(`  ${"-".repeat(66)}`)
+			console.log(`  ${"-".repeat(75)}`)
 			console.log(`  Composite Score:    ${scoreStr}`)
 		}
 

@@ -17,7 +17,7 @@ export function normalizeWeights(dependencies) {
 	return normalized
 }
 
-export function calculateTier1Rollup(topic, constituentThesesMap = new Map()) {
+export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), options = {}) {
 	let rawDeps = topic.dependencies_json
 	if (typeof rawDeps === "string") {
 		try {
@@ -36,7 +36,6 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map()) {
 			factor_attribution: {}
 		}
 	}
-
 	let totalAbsWeight = 0
 	let evaluatedAbsWeight = 0
 	for (const [_, rawWeight] of depEntries) {
@@ -50,11 +49,32 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map()) {
 			factor_attribution: {}
 		}
 	}
-
+	const articleCounts = new Map()
+	for (const [depRef, _] of depEntries) {
+		const qualified = toQualifiedTopicId(depRef)
+		const thesis = constituentThesesMap.get(qualified)
+		if (thesis && thesis.last_article_id) {
+			const artId = String(thesis.last_article_id).trim()
+			if (artId) {
+				articleCounts.set(artId, (articleCounts.get(artId) || 0) + 1)
+			}
+		}
+	}
+	function getArticleTouchCount(artId) {
+		if (!artId) return 1
+		if (options.articleCounts) {
+			const val = options.articleCounts instanceof Map ? options.articleCounts.get(artId) : options.articleCounts[artId]
+			if (typeof val === "number" && val >= 1) return val
+		}
+		if (options.articleConstituentCounts) {
+			const val = options.articleConstituentCounts instanceof Map ? options.articleConstituentCounts.get(artId) : options.articleConstituentCounts[artId]
+			if (typeof val === "number" && val >= 1) return val
+		}
+		return articleCounts.get(artId) || 1
+	}
 	let compositeScore = 0.0
 	let rawConfidence = 0.0
 	const attribution = {}
-
 	for (const [depRef, rawWeight] of depEntries) {
 		const qualified = toQualifiedTopicId(depRef)
 		const weightNum = Number(rawWeight) || 0
@@ -66,7 +86,10 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map()) {
 		if (evaluated) {
 			evaluatedAbsWeight += Math.abs(weightNum)
 		}
-		const contribution = normWeight * constituentScore
+		const articleId = (evaluated && thesis && thesis.last_article_id) ? String(thesis.last_article_id).trim() : null
+		const touchCount = articleId ? getArticleTouchCount(articleId) : 1
+		const dampingFactor = touchCount > 1 ? Number((1 / touchCount).toFixed(4)) : 1.0
+		const contribution = normWeight * constituentScore * dampingFactor
 		compositeScore += contribution
 		rawConfidence += Math.abs(normWeight) * constituentConfidence
 		attribution[qualified] = {
@@ -74,16 +97,17 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map()) {
 			norm_weight: Number(normWeight.toFixed(4)),
 			score: Number(constituentScore.toFixed(4)),
 			confidence: Number(constituentConfidence.toFixed(4)),
+			damping_factor: dampingFactor,
+			multi_constituent_count: touchCount,
+			last_article_id: articleId,
 			contribution: Number(contribution.toFixed(4)),
 			evaluated: evaluated,
 			thesis_summary: thesis ? thesis.thesis_summary : null
 		}
 	}
-
 	const coverageRatio = totalAbsWeight > 0 ? evaluatedAbsWeight / totalAbsWeight : 0.0
 	const finalScore = Math.max(-1.0, Math.min(1.0, compositeScore))
 	const finalConfidence = Math.max(0.0, Math.min(1.0, rawConfidence * coverageRatio))
-
 	return {
 		score: Number(finalScore.toFixed(4)),
 		confidence: Number(finalConfidence.toFixed(4)),
@@ -99,10 +123,12 @@ export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = n
 		const baselineScore = baselineScoresMap.has(constituentId) ? baselineScoresMap.get(constituentId) : currentScore
 		const deltaScore = currentScore - baselineScore
 		const normWeight = attr.norm_weight || 0.0
-		const netImpact = normWeight * deltaScore
+		const dampingFactor = attr.damping_factor !== undefined ? attr.damping_factor : 1.0
+		const netImpact = normWeight * deltaScore * dampingFactor
 		movers.push({
 			constituent: constituentId,
 			norm_weight: normWeight,
+			damping_factor: dampingFactor,
 			current_score: currentScore,
 			baseline_score: baselineScore,
 			delta_score: Number(deltaScore.toFixed(4)),

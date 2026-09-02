@@ -170,6 +170,68 @@ test("Composite Math: net impact mover tracking calculates true window baseline 
 	assert.equal(movers[2].tag, "MOST BEARISH")
 })
 
+test("Composite Math: multi-topic article dampening scales composite multipliers inversely while preserving leaf scores", function() {
+	const compositeDef = {
+		id: "SPX",
+		owner_id: "global",
+		type: TopicType.COMPOSITE,
+		dependencies_json: {
+			"global/OIL_ENERGY": 0.25,
+			"global/GEOPOLITICS": 0.25,
+			"global/XOM": 0.25,
+			"global/AAPL": 0.25
+		}
+	}
+
+	// 3 constituents touch the same broad macro article ("art_hormuz_strike")
+	// 1 constituent touches an idiosyncratic company-specific article ("art_aapl_vision")
+	const thesesMap = new Map([
+		["global/OIL_ENERGY", { score: 0.60, confidence: 0.9, last_article_id: "art_hormuz_strike", thesis_summary: "Oil surge" }],
+		["global/GEOPOLITICS", { score: 0.40, confidence: 0.8, last_article_id: "art_hormuz_strike", thesis_summary: "Middle East escalation" }],
+		["global/XOM", { score: 0.50, confidence: 0.85, last_article_id: "art_hormuz_strike", thesis_summary: "Energy earnings rally" }],
+		["global/AAPL", { score: 0.80, confidence: 0.95, last_article_id: "art_aapl_vision", thesis_summary: "Record product sales" }]
+	])
+
+	const rollup = calculateTier1Rollup(compositeDef, thesesMap)
+
+	// Leaf node scores must be fully preserved in factor attribution
+	assert.equal(rollup.factor_attribution["global/OIL_ENERGY"].score, 0.60)
+	assert.equal(rollup.factor_attribution["global/GEOPOLITICS"].score, 0.40)
+	assert.equal(rollup.factor_attribution["global/XOM"].score, 0.50)
+	assert.equal(rollup.factor_attribution["global/AAPL"].score, 0.80)
+
+	// Multi-topic article "art_hormuz_strike" touches 3 constituents -> damping factor = 1/3 = 0.3333
+	assert.equal(rollup.factor_attribution["global/OIL_ENERGY"].multi_constituent_count, 3)
+	assert.equal(rollup.factor_attribution["global/OIL_ENERGY"].damping_factor, 0.3333)
+	assert.equal(rollup.factor_attribution["global/GEOPOLITICS"].damping_factor, 0.3333)
+	assert.equal(rollup.factor_attribution["global/XOM"].damping_factor, 0.3333)
+
+	// Single-topic company news "art_aapl_vision" touches only 1 constituent -> damping factor = 1.0 (full impact)
+	assert.equal(rollup.factor_attribution["global/AAPL"].multi_constituent_count, 1)
+	assert.equal(rollup.factor_attribution["global/AAPL"].damping_factor, 1.0)
+	assert.equal(rollup.factor_attribution["global/AAPL"].contribution, 0.20) // 0.25 * 0.80 * 1.0 = 0.20
+
+	// Undamped sum would have been: 0.25*0.6 + 0.25*0.4 + 0.25*0.5 + 0.25*0.8 = 0.15 + 0.10 + 0.125 + 0.20 = 0.575
+	// Damped sum: 0.25*0.6*0.3333 + 0.25*0.4*0.3333 + 0.25*0.5*0.3333 + 0.25*0.8*1.0
+	//           = 0.05 + 0.0333 + 0.0417 + 0.20 = 0.325
+	assert.ok(Math.abs(rollup.score - 0.325) < 0.005)
+
+	// Net impact with damping
+	const baselineScores = new Map([
+		["global/OIL_ENERGY", 0.0],
+		["global/GEOPOLITICS", 0.0],
+		["global/XOM", 0.0],
+		["global/AAPL", 0.0]
+	])
+	const movers = calculateNetImpact(rollup.factor_attribution, baselineScores)
+	const aaplMover = movers.find(function(m) { return m.constituent === "global/AAPL" })
+	const oilMover = movers.find(function(m) { return m.constituent === "global/OIL_ENERGY" })
+	assert.equal(aaplMover.damping_factor, 1.0)
+	assert.equal(aaplMover.net_impact, 0.20)
+	assert.equal(oilMover.damping_factor, 0.3333)
+	assert.equal(oilMover.net_impact, 0.05)
+})
+
 test("Database Store: idempotent migrations, deduplication, and referential integrity", async function() {
 	const dbPath = "tmp/test_sentinel_topics_db.db"
 	rmSync(dbPath, { force: true })
@@ -975,6 +1037,103 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 	assert.ok(rollup.confidence > 0.8)
 	assert.ok(rollup.factor_attribution["NVDA"])
 	assert.ok(rollup.factor_attribution["AAPL"])
+})
+
+test("SentinelEngine: multi-topic routed article dampens composite rollup preventing cascading amplification", async function() {
+	const testDb = "tmp/test_engine_multi_topic_dampening.db"
+	try { rmSync(testDb, { force: true }) } catch (e) {}
+
+	const engine = new SentinelEngine({
+		dbPath: testDb,
+		scorer: new Scorer({
+			concurrency: 1,
+			provider: "native",
+			evaluateThesis: async function(topicRef, currentThesis, article) {
+				const deltas = {
+					"global/OIL_ENERGY": 0.60,
+					"global/GEOPOLITICS": 0.40,
+					"global/CVX": 0.50,
+					"global/XOM": 0.50
+				}
+				const delta = deltas[topicRef] || 0.10
+				return {
+					score_delta: delta,
+					confidence: 0.9,
+					significance: Significance.MAJOR,
+					reason: `Shift on ${topicRef} from ${article.title}`
+				}
+			}
+		}),
+		synthesizer: new Synthesizer({
+			synthesizeComposite: async function() {
+				return { thesis_summary: "Macro event composite synthesis", top_drivers: [] }
+			}
+		}),
+		engineConfig: {
+			synthesizer: { drift_threshold: 0.50, ttl_ms: 86400000 }
+		}
+	})
+
+	engine.store.upsertTopic({ id: "OIL_ENERGY", owner_id: "global", name: "Oil & Energy", type: TopicType.MACRO, dependencies_json: {} })
+	engine.store.upsertTopic({ id: "GEOPOLITICS", owner_id: "global", name: "Geopolitics", type: TopicType.MACRO, dependencies_json: {} })
+	engine.store.upsertTopic({ id: "CVX", owner_id: "global", name: "Chevron", type: TopicType.EQUITY, dependencies_json: {} })
+	engine.store.upsertTopic({ id: "XOM", owner_id: "global", name: "ExxonMobil", type: TopicType.EQUITY, dependencies_json: {} })
+
+	engine.store.upsertTopic({
+		id: "ENERGY_BASKET",
+		owner_id: "global",
+		name: "Energy Composite",
+		type: TopicType.COMPOSITE,
+		dependencies_json: {
+			"global/OIL_ENERGY": 0.25,
+			"global/GEOPOLITICS": 0.25,
+			"global/CVX": 0.25,
+			"global/XOM": 0.25
+		}
+	})
+
+	engine.watchedTopics.add("global/OIL_ENERGY")
+	engine.watchedTopics.add("global/GEOPOLITICS")
+	engine.watchedTopics.add("global/CVX")
+	engine.watchedTopics.add("global/XOM")
+	engine.watchedTopics.add("global/ENERGY_BASKET")
+
+	// Single broad macro article routed to all 4 leaf topics
+	const macroArticle = {
+		id: "art_hormuz_strike_1",
+		title: "Airstrikes in the Strait of Hormuz escalate regional conflict",
+		content: "Escalation in Middle East impacts oil shipping and energy equities.",
+		published_at: Date.now()
+	}
+
+	await engine.scorer.processArticle(engine.store, "global/OIL_ENERGY", macroArticle)
+	await engine.scorer.processArticle(engine.store, "global/GEOPOLITICS", macroArticle)
+	await engine.scorer.processArticle(engine.store, "global/CVX", macroArticle)
+	await engine.scorer.processArticle(engine.store, "global/XOM", macroArticle)
+
+	// Verify all individual leaf node scores are preserved
+	assert.equal(engine.store.getThesis("OIL_ENERGY", "global").score, 0.60)
+	assert.equal(engine.store.getThesis("GEOPOLITICS", "global").score, 0.40)
+	assert.equal(engine.store.getThesis("CVX", "global").score, 0.50)
+	assert.equal(engine.store.getThesis("XOM", "global").score, 0.50)
+
+	// Execute rollup to composite
+	await engine.executeCascadeRollupAndSynthesis(["global/OIL_ENERGY", "global/GEOPOLITICS", "global/CVX", "global/XOM"])
+
+	const compThesis = engine.store.getThesis("ENERGY_BASKET", "global")
+	assert.ok(compThesis)
+
+	// Factor attribution has damping factor 0.25 on all 4 constituents
+	assert.equal(compThesis.factor_attribution["global/OIL_ENERGY"].damping_factor, 0.25)
+	assert.equal(compThesis.factor_attribution["global/OIL_ENERGY"].multi_constituent_count, 4)
+	assert.equal(compThesis.factor_attribution["global/OIL_ENERGY"].score, 0.60)
+
+	// Undamped sum: 0.25*0.6 + 0.25*0.4 + 0.25*0.5 + 0.25*0.5 = 0.50
+	// Damped score: 0.50 * 0.25 = 0.125
+	assert.equal(compThesis.score, 0.125)
+
+	engine.stop()
+	try { rmSync(testDb, { force: true }) } catch (e) {}
 })
 
 
