@@ -28,12 +28,16 @@ export function createHttpHandler (options = {}) {
 
 	const signinWaiters = new Map()
 
-	function renderTemplate (str) {
-		return str
+	function renderTemplate (str, extraVars = {}) {
+		let rendered = str
 			.replaceAll("{{APP_NAME}}", appName)
 			.replaceAll("{{APP_SLUG_LOWER}}", appSlugLower)
 			.replaceAll("{{APP_SLUG_UPPER}}", appSlugUpper)
 			.replaceAll("{{APP_URL}}", appUrl)
+		for (const [k, v] of Object.entries(extraVars)) {
+			rendered = rendered.replaceAll(`{{${k}}}`, String(v))
+		}
+		return rendered
 	}
 
 	async function getAuth (req) {
@@ -244,31 +248,48 @@ export function createHttpHandler (options = {}) {
 			}
 
 			// Magic link verification endpoint
-			if (pathname.startsWith("/api/verify/") && method === "GET") {
+			if (pathname.startsWith("/api/verify/")) {
 				const sessionId = pathname.slice(12)
 				const session = db.sessions.get(sessionId)
 				if (!session) {
 					sendText(res, 404, "Invalid or expired verification link.")
 					return
 				}
-				let user = db.users.getByEmail(session.identifier)
-				if (!user) {
-					user = db.users.findOrCreateByEmail(session.identifier)
-				}
-				db.sessions.verify({ id: session.id, userId: user.id })
-
-				// Notify any long-poll waiter
-				const waiter = signinWaiters.get(session.id)
-				if (waiter) {
-					waiter()
-					signinWaiters.delete(session.id)
-				}
-
-				if (req.headers.accept && req.headers.accept.includes("application/json")) {
-					sendJson(res, 200, { token: session.token, user: user })
+				if (method === "GET") {
+					const verifyPath = join(publicDir, "verify.html")
+					if (existsSync(verifyPath)) {
+						const html = readFileSync(verifyPath, "utf8")
+						const email = session.identifier || session.email || ""
+						sendText(res, 200, renderTemplate(html, { EMAIL: email }), "text/html; charset=utf-8")
+						return
+					}
+					sendText(res, 200, "Please submit a POST request to verify your sign-in.")
 					return
 				}
-				sendText(res, 200, `Signed in successfully as ${user.email}, you may close this window at any time.`)
+				if (method === "POST") {
+					let user = db.users.getByEmail(session.identifier)
+					if (!user) {
+						user = db.users.findOrCreateByEmail(session.identifier)
+					}
+					db.sessions.verify({ id: session.id, userId: user.id })
+
+					// Notify any long-poll waiter
+					const waiter = signinWaiters.get(session.id)
+					if (waiter) {
+						waiter()
+						signinWaiters.delete(session.id)
+					}
+
+					if (req.headers.accept && req.headers.accept.includes("application/json")) {
+						sendJson(res, 200, { token: session.token, user: user })
+						return
+					}
+					sendText(res, 200, `Signed in successfully as ${user.email}, you may close this window at any time.`)
+					return
+				}
+				res.statusCode = 405
+				res.setHeader("allow", "GET, POST")
+				res.end("Method Not Allowed")
 				return
 			}
 

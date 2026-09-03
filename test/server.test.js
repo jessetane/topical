@@ -58,7 +58,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	let authToken = null
 	let sessionId = null
 
-	await t.test("Magic link flow: POST /api/signin and GET /api/verify/:id", async function () {
+	await t.test("Magic link flow: POST /api/signin, GET /api/verify/:id (form), and POST /api/verify/:id", async function () {
 		const signinRes = await fetch(`${baseUrl}/api/signin`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -72,7 +72,21 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 
 		sessionId = signinData.pollUrl.split("/api/signin/")[1]
 
+		// GET should return the confirmation HTML form without verifying
+		const getVerifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`)
+		assert.equal(getVerifyRes.status, 200)
+		const getVerifyHtml = await getVerifyRes.text()
+		assert.ok(getVerifyHtml.includes("<form method=\"POST\">"))
+		assert.ok(getVerifyHtml.includes("Verify &amp; Sign In"))
+		assert.ok(getVerifyHtml.includes("analyst@example.com"))
+
+		// Session should still not be verified
+		const pendingPollRes = await fetch(`${baseUrl}/api/signin/${sessionId}`)
+		assert.equal(pendingPollRes.status, 202)
+
+		// POST should execute the verification
 		const verifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`, {
+			method: "POST",
 			headers: { "accept": "application/json" }
 		})
 		assert.equal(verifyRes.status, 200)
