@@ -3,7 +3,7 @@ name: {{APP_SLUG_LOWER}}
 description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, market surveillance, watchlists, and real-time sentiment streams.
 ---
 
-# {{APP_NAME}} Assistant & API Reference
+# {{APP_NAME}} API Reference
 
 Base URL: {{APP_URL}}
 
@@ -24,9 +24,11 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 **Upon reading this skill, execute only this minimal connection check before awaiting user instructions:**
 
 1. **Check Auth Status**:
-   - Check the environment variable `{{APP_SLUG_UPPER}}_TOKEN` or local file `~/.config/{{APP_SLUG_LOWER}}/token` (if filesystem tools are available).
+   - For CLI/terminal agents: check environment variable `{{APP_SLUG_UPPER}}_TOKEN` or local config file `~/.config/{{APP_SLUG_LOWER}}/token` (or platform equivalent, e.g. `%USERPROFILE%\.config\{{APP_SLUG_LOWER}}\token` on Windows).
+   - For web/chat agents (e.g. ChatGPT Actions): use configured Bearer authentication.
 2. **If Authenticated (Token exists)**:
    - Call `GET /api/sessions` with `Authorization: Bearer <token>` to verify connectivity and identify the user. Do **not** proactively query topics, shifts, or watchlists.
+   - When invoking shell/curl tools, avoid printing or inlining the raw token in command logs (e.g., read from the file or use an environment variable: `Authorization: Bearer $TOKEN`).
    - Greet the user with a crisp connection confirmation (e.g., *"Connected to **{{APP_NAME}}** as `<email>`"*).
    - Briefly state available capabilities (e.g. market intelligence, watchlists, shifts, or ticker theses) and ask how you can help.
 3. **If Unauthenticated (No token found or token expired)**:
@@ -45,15 +47,16 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
      - Response: `{ "status": "pending", "pollUrl": "/api/signin/<uuid>", "message": "Verification link sent to: analyst@example.com" }`
      - Inform the user that a verification link was sent to their inbox and ask them to click it.
    - **Step B - Long Poll for Token**:
-     - Immediately call `GET /api/signin/<uuid>` with header `Accept: application/json`.
+     - Call `GET /api/signin/<uuid>` with header `Accept: application/json`.
      - The connection remains open until the user clicks the verification link in their email.
      - Once approved, the response returns: `{"token": "<bearer-token>", "email": "analyst@example.com"}`.
      - If the poll request times out with `{"status": "pending"}` (HTTP 202), repeat the `GET /api/signin/<uuid>` call.
    - **Fallback - Manual Token Entry**:
      - If the user provides a token directly or sets `{{APP_SLUG_UPPER}}_TOKEN`, use it immediately as the `<bearer-token>`.
 
-2. **Persist Token (Platform Agnostic)**:
-   - If local filesystem access is available, save the bearer token to `~/.config/{{APP_SLUG_LOWER}}/token` so it persists across future agent sessions.
+2. **Persist Token (When Local Storage Is Available)**:
+   - If local filesystem access is available (CLI environments), save the bearer token to `~/.config/{{APP_SLUG_LOWER}}/token` (or `%USERPROFILE%\.config\{{APP_SLUG_LOWER}}\token` on Windows) so it persists across future sessions.
+   - For web/chat agents without local filesystem access, hold the token in session state or authenticate via the service connection.
 
 3. **Verify Active Session**:
    - Call `GET /api/sessions` with `Authorization: Bearer <token>` to confirm session validity.
@@ -83,7 +86,19 @@ The system organizes market intelligence and sentiment tracking into four core c
 #### Get Topic Thesis & Factor Attribution
 - **Method:** `GET`
 - **Path:** `/api/topic/<topic_id>` (e.g. `/api/topic/SPY` or `/api/topic/global/NVDA`)
-- **Response:** Detailed topic object with full thesis narrative, key catalysts, factor attribution breakdown, and latest delta update.
+- **Response:** Detailed object with nested `topic` and `thesis`:
+  ```json
+  {
+    "topic": { "id": "SPX", "name": "S&P 500 Composite", "score": -0.26, "confidence": 0.89 },
+    "thesis": {
+      "score": -0.26,
+      "confidence": 0.89,
+      "thesis_summary": "Bearish tilt driven by yield pressures and volatility.",
+      "top_catalysts": ["Bond yield volatility", "Tech earnings concentration"],
+      "factor_attribution": { "rates": -0.15, "earnings": +0.08 }
+    }
+  }
+  ```
 
 #### Recent Shift Events
 - **Method:** `GET`
