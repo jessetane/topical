@@ -606,7 +606,9 @@ export class SentinelEngine extends EventTarget {
 			const evals = this.store.getEvaluationLogsForArticle(article.id)
 			const shifts = applyArticleToHierarchy(stateMap, article, evals, rankedComposites, {
 				shiftThreshold: compShiftThreshold,
-				modifiedSet: modifiedSet
+				modifiedSet: modifiedSet,
+				damping: effectiveConfig.damping,
+				damping_enabled: effectiveConfig.damping_enabled
 			})
 			for (const shift of shifts) {
 				shift.id = this.store.insertShiftEvent(shift)
@@ -632,13 +634,14 @@ export class SentinelEngine extends EventTarget {
 				if (depState && depState.evaluated !== false) {
 					constituentThesesMap.set(depQualified, {
 						score: depState.score,
+						base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 						confidence: depState.confidence,
 						last_article_id: depState.last_article_id,
 						thesis_summary: depState.thesis_summary
 					})
 				}
 			}
-			const finalRollup = calculateTier1Rollup(compTopic, constituentThesesMap)
+			const finalRollup = calculateTier1Rollup(compTopic, constituentThesesMap, effectiveConfig)
 			const lastShiftScore = compState.last_shift_score !== undefined ? compState.last_shift_score : 0.0
 			const cumulativeDelta = Math.round((finalRollup.score - lastShiftScore) * 10000) / 10000
 			if (!emittedShiftsCompSet.has(compQualified) && Math.abs(cumulativeDelta) >= compShiftThreshold) {
@@ -680,6 +683,21 @@ export class SentinelEngine extends EventTarget {
 			}
 			this.store.upsertThesis(updatedThesis)
 			this.broadcastEvent("thesis_updated", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
+			if (compState) {
+				compState.score = finalRollup.score
+				compState.base_score = finalRollup.score
+				compState.confidence = finalRollup.confidence
+				compState.factor_attribution = finalRollup.factor_attribution
+				compState.evaluated = true
+			}
+			stateMap.set(compQualified, {
+				...(compState || {}),
+				score: finalRollup.score,
+				base_score: finalRollup.score,
+				confidence: finalRollup.confidence,
+				factor_attribution: finalRollup.factor_attribution,
+				evaluated: true
+			})
 			if (needsSynthesis) {
 				dirtyComposites.push({ topic: compTopic, thesis: updatedThesis, rank: compInfo.rank })
 			}

@@ -35,7 +35,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const res = await fetch(`${baseUrl}/skill`)
 		assert.equal(res.status, 200)
 		const text = await res.text()
-		assert.ok(text.includes("Sentinel Test API Skill"))
+		assert.ok(text.includes("Sentinel Test API Reference"))
 		assert.ok(text.includes("/api/signin"))
 
 		const llmsRes = await fetch(`${baseUrl}/llms.txt`)
@@ -95,14 +95,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	await t.test("GET /api/topics and /api/topic/:id", async function () {
 		testDb.topics.upsert({
 			id: "SPY",
-			owner_id: "global",
 			name: "S&P 500 ETF",
 			type: "INDEX",
 			queries_json: { tickers: ["SPY"] }
 		})
 		testDb.theses.upsert({
 			topic_id: "SPY",
-			owner_id: "global",
 			score: 0.35,
 			confidence: 0.85,
 			thesis_summary: "Bullish trend supported by earnings."

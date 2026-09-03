@@ -18,18 +18,33 @@ export function normalizeWeights(dependencies) {
 	return normalized
 }
 
+export function isDampingEnabled(options = {}) {
+	if (options.damping === true || options.damping_enabled === true) return true
+	const envVal = process.env.DAMPING
+	if (envVal !== undefined && envVal !== null) {
+		const lower = String(envVal).trim().toLowerCase()
+		if (lower === "true" || lower === "1" || lower === "on" || lower === "yes") return true
+	}
+	return false
+}
+
 export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), options = {}) {
 	let rawDeps = topic.dependencies_json
 	if (typeof rawDeps === "string") {
 		try {
 			rawDeps = JSON.parse(rawDeps)
-		} catch (err) {
+		} catch (e) {
 			rawDeps = {}
 		}
 	}
 	rawDeps = rawDeps || {}
 	const depEntries = Object.entries(rawDeps)
-	if (depEntries.length === 0) {
+	let totalAbsWeight = 0.0
+	for (const [, rawWeight] of depEntries) {
+		const num = Number(rawWeight) || 0
+		totalAbsWeight += Math.abs(num)
+	}
+	if (totalAbsWeight === 0.0) {
 		return {
 			score: 0.0,
 			confidence: 0.0,
@@ -37,32 +52,19 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), op
 			factor_attribution: {}
 		}
 	}
-	let totalAbsWeight = 0
-	let evaluatedAbsWeight = 0
-	for (const [_, rawWeight] of depEntries) {
-		totalAbsWeight += Math.abs(Number(rawWeight) || 0)
-	}
-	if (totalAbsWeight === 0) {
-		return {
-			score: 0.0,
-			confidence: 0.0,
-			coverage_ratio: 0.0,
-			factor_attribution: {}
-		}
-	}
+	let evaluatedAbsWeight = 0.0
 	const articleCounts = new Map()
-	for (const [depRef, _] of depEntries) {
-		const qualified = toQualifiedTopicId(depRef)
-		const thesis = constituentThesesMap.get(qualified)
-		if (thesis && thesis.last_article_id) {
-			const artId = String(thesis.last_article_id).trim()
-			if (artId) {
+	const dampingActive = isDampingEnabled(options)
+	if (dampingActive) {
+		for (const thesis of constituentThesesMap.values()) {
+			if (thesis && thesis.last_article_id) {
+				const artId = String(thesis.last_article_id).trim()
 				articleCounts.set(artId, (articleCounts.get(artId) || 0) + 1)
 			}
 		}
 	}
 	function getArticleTouchCount(artId) {
-		if (!artId) return 1
+		if (!dampingActive || !artId) return 1
 		if (options.articleCounts) {
 			const val = options.articleCounts instanceof Map ? options.articleCounts.get(artId) : options.articleCounts[artId]
 			if (typeof val === "number" && val >= 1) return val
@@ -89,14 +91,23 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), op
 		}
 		const articleId = (evaluated && thesis && thesis.last_article_id) ? String(thesis.last_article_id).trim() : null
 		const touchCount = articleId ? getArticleTouchCount(articleId) : 1
-		const dampingFactor = touchCount > 1 ? Number((1 / touchCount).toFixed(4)) : 1.0
-		const contribution = normWeight * constituentScore * dampingFactor
+		const dampingFactor = (dampingActive && touchCount > 1) ? Number((1 / touchCount).toFixed(4)) : 1.0
+		const baseScore = (evaluated && thesis && typeof thesis.base_score === "number" && !isNaN(thesis.base_score))
+			? Math.max(-1.0, Math.min(1.0, thesis.base_score))
+			: 0.0
+		const deltaScore = constituentScore - baseScore
+		const effectiveScore = dampingActive
+			? Math.max(-1.0, Math.min(1.0, baseScore + deltaScore * dampingFactor))
+			: constituentScore
+		const contribution = normWeight * effectiveScore
 		compositeScore += contribution
 		rawConfidence += Math.abs(normWeight) * constituentConfidence
 		attribution[qualified] = {
 			raw_weight: weightNum,
 			norm_weight: Number(normWeight.toFixed(4)),
 			score: Number(constituentScore.toFixed(4)),
+			base_score: Number(baseScore.toFixed(4)),
+			effective_score: Number(effectiveScore.toFixed(4)),
 			confidence: Number(constituentConfidence.toFixed(4)),
 			damping_factor: dampingFactor,
 			multi_constituent_count: touchCount,
@@ -233,12 +244,14 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		const isInitialMove = !prev?.evaluated && Math.abs(Number(ev.new_score) || 0) >= 0.0001
 		const hasMoved = didMove || isInitialMove
 		const lastArtId = hasMoved ? article.id : (prev ? prev.last_article_id : null)
+		const baseScore = hasMoved ? (prev?.score ?? (typeof ev.old_score === "number" ? ev.old_score : 0.0)) : (prev?.base_score ?? 0.0)
 
 		stateMap.set(qk, {
 			...(prev || {}),
 			topic_id: ev.topic_id,
 			owner_id: ev.owner_id,
 			score: ev.new_score,
+			base_score: baseScore,
 			confidence: ev.confidence !== undefined && ev.confidence !== null ? ev.confidence : (prev?.confidence ?? 0.8),
 			last_article_id: lastArtId,
 			thesis_summary: prev?.thesis_summary || ev.reason || null,
@@ -275,6 +288,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 			if (depState && depState.evaluated !== false) {
 				constituentThesesMap.set(depQualified, {
 					score: depState.score,
+					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
 					last_article_id: depState.last_article_id,
 					thesis_summary: depState.thesis_summary
@@ -286,7 +300,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		}
 
 		if (anyConstituentTouched) {
-			const rollup = calculateTier1Rollup(compTopic, constituentThesesMap)
+			const rollup = calculateTier1Rollup(compTopic, constituentThesesMap, options)
 			const didRollupMove = Math.abs(rollup.score - prevScore) >= 0.0001
 			const compLastArtId = didRollupMove ? article.id : (prevComp ? prevComp.last_article_id : null)
 
@@ -315,6 +329,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
 				score: rollup.score,
+				base_score: prevScore,
 				confidence: rollup.confidence,
 				coverage_ratio: rollup.coverage_ratio,
 				factor_attribution: rollup.factor_attribution,
@@ -468,6 +483,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	for (const article of articles) {
 		const evals = evalsStmt ? evalsStmt.all(article.id) : []
 		const shifts = applyArticleToHierarchy(playbackState, article, evals, rankedComposites, {
+			...options,
 			shiftThreshold: shiftThreshold,
 			articleTimelines: articleTimelines
 		})
@@ -494,13 +510,14 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			if (depState && depState.evaluated !== false) {
 				cThesesMap.set(depQk, {
 					score: depState.score,
+					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
 					last_article_id: depState.last_article_id,
 					thesis_summary: depState.thesis_summary
 				})
 			}
 		}
-		const finalRollup = calculateTier1Rollup(compTopic, cThesesMap)
+		const finalRollup = calculateTier1Rollup(compTopic, cThesesMap, options)
 		const compState = playbackState.get(compInfo.id)
 		const lastShiftScore = compState ? compState.last_shift_score : 0.0
 

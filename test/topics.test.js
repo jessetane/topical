@@ -192,7 +192,7 @@ test("Composite Math: multi-topic article dampening scales composite multipliers
 		["global/AAPL", { score: 0.80, confidence: 0.95, last_article_id: "art_aapl_vision", thesis_summary: "Record product sales" }]
 	])
 
-	const rollup = calculateTier1Rollup(compositeDef, thesesMap)
+	const rollup = calculateTier1Rollup(compositeDef, thesesMap, { damping: true })
 
 	// Leaf node scores must be fully preserved in factor attribution
 	assert.equal(rollup.factor_attribution["global/OIL_ENERGY"].score, 0.60)
@@ -1070,7 +1070,8 @@ test("SentinelEngine: multi-topic routed article dampens composite rollup preven
 			}
 		}),
 		engineConfig: {
-			synthesizer: { drift_threshold: 0.50, ttl_ms: 86400000 }
+			synthesizer: { drift_threshold: 0.50, ttl_ms: 86400000 },
+			damping: true
 		}
 	})
 

@@ -73,7 +73,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		}, /not a composite topic/)
 	})
 	await t.test("recomposeTopic correctly resets and replays composite timeline", async function() {
-		const result = await recomposeTopic(store, "global/ENERGY_PLUS", { shiftThreshold: 0.02 })
+		const result = await recomposeTopic(store, "global/ENERGY_PLUS", { shiftThreshold: 0.02, damping: true })
 		assert.equal(result.topic, "global/ENERGY_PLUS")
 		assert.equal(result.articles_processed, 2)
 		assert.ok(result.shifts_emitted >= 1)
@@ -93,7 +93,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 	})
 	await t.test("recomposeTopic properly updates damping when subsequent article modifies single constituent", async function() {
 		store.insertEvaluationLog({ article_id: "art_oil_supply", topic_id: "OIL", owner_id: "global", old_score: 0.60, new_score: 0.70, score_delta: 0.10, created_at: t0 + 3000 })
-		const result = await recomposeTopic(store, "global/ENERGY_PLUS", { shiftThreshold: 0.02 })
+		const result = await recomposeTopic(store, "global/ENERGY_PLUS", { shiftThreshold: 0.02, damping: true })
 		assert.equal(result.articles_processed, 3)
 		assert.equal(result.factor_attribution["global/GEO"].damping_factor, 0.5)
 		assert.equal(result.factor_attribution["global/XOM"].damping_factor, 0.5)
@@ -185,7 +185,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		const artDiamond = { id: "art_diamond_1", title: "Diamond Shock", content: "Shock", published_at: t0 + 5000, source: "RSS" }
 		store.insertArticle(artDiamond)
 		store.insertEvaluationLog({ article_id: "art_diamond_1", topic_id: "DIAMOND_LEAF", owner_id: "global", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 5000 })
-		const result = await recomposeTopic(store, "global/DIAMOND_ROOT", { shiftThreshold: 0.02 })
+		const result = await recomposeTopic(store, "global/DIAMOND_ROOT", { shiftThreshold: 0.02, damping: true })
 		assert.equal(result.topic, "global/DIAMOND_ROOT")
 		assert.equal(result.final_score, 0.25)
 		assert.equal(result.factor_attribution["global/DIAMOND_BRANCH_A"].damping_factor, 0.5)
@@ -355,7 +355,7 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 	await engine.backfillUnevaluatedArticles(leafTopics, { lookbackMs: 86400000, maxArticles: 5 })
 	const compThesis = store.getThesis("MACRO_ENERGY", "global")
 	assert.ok(compThesis)
-	assert.equal(compThesis.score, 0.30)
+	assert.equal(compThesis.score, 0.60)
 	const shifts = store.getRecentShiftEvents("MACRO_ENERGY", "global", 10)
 	assert.equal(shifts.length, 1)
 	assert.deepEqual(shifts[0].trigger_article_ids, ["art_bf_1"])
@@ -640,7 +640,10 @@ test("SentinelEngine: live cascade rollup preserves existing damping when an art
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-damping-preservation-"))
 	const dbPath = join(tempDir, "test.db")
 	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new SentinelEngine({
+		dbPath: dbPath,
+		engineConfig: { damping: true }
+	})
 	t.after(function() {
 		engine.store.close()
 		rmSync(tempDir, { recursive: true, force: true })
@@ -688,4 +691,85 @@ test("SentinelEngine: live cascade rollup preserves existing damping when an art
 	assert.equal(compThesis.factor_attribution["global/LEAF_D1"].damping_factor, 0.5)
 	assert.equal(compThesis.factor_attribution["global/LEAF_D2"].damping_factor, 0.5)
 	assert.equal(shiftsEmitted.length, 0)
+})
+
+test("calculateTier1Rollup: preserves established base_score conviction and damps only marginal delta", function() {
+	const compTopic = {
+		id: "TECH_INDEX",
+		owner_id: "global",
+		type: TopicType.COMPOSITE,
+		dependencies_json: {
+			"global/NVDA": 0.5,
+			"global/AAPL": 0.5
+		}
+	}
+	const sharedArticleId = "art_semis_supply_chain"
+	const constituentTheses = new Map([
+		["global/NVDA", {
+			topic_id: "NVDA",
+			owner_id: "global",
+			score: 0.90,
+			base_score: 0.80,
+			confidence: 0.9,
+			last_article_id: sharedArticleId
+		}],
+		["global/AAPL", {
+			topic_id: "AAPL",
+			owner_id: "global",
+			score: 0.40,
+			base_score: 0.00,
+			confidence: 0.8,
+			last_article_id: sharedArticleId
+		}]
+	])
+	const rollup = calculateTier1Rollup(compTopic, constituentTheses, { damping: true })
+	assert.equal(rollup.factor_attribution["global/NVDA"].damping_factor, 0.5)
+	assert.equal(rollup.factor_attribution["global/NVDA"].base_score, 0.80)
+	assert.equal(rollup.factor_attribution["global/NVDA"].score, 0.90)
+	assert.equal(rollup.factor_attribution["global/NVDA"].effective_score, 0.85)
+	assert.equal(rollup.factor_attribution["global/AAPL"].damping_factor, 0.5)
+	assert.equal(rollup.factor_attribution["global/AAPL"].base_score, 0.00)
+	assert.equal(rollup.factor_attribution["global/AAPL"].score, 0.40)
+	assert.equal(rollup.factor_attribution["global/AAPL"].effective_score, 0.20)
+	// Undamped sum: 0.5 * 0.90 + 0.5 * 0.40 = 0.65
+	// Damped with delta: 0.5 * 0.85 + 0.5 * 0.20 = 0.525
+	assert.equal(rollup.score, 0.525)
+
+	// When damping is disabled, full scores are evaluated
+	const undampedRollup = calculateTier1Rollup(compTopic, constituentTheses, { damping: false })
+	assert.equal(undampedRollup.factor_attribution["global/NVDA"].damping_factor, 1.0)
+	assert.equal(undampedRollup.factor_attribution["global/NVDA"].effective_score, 0.90)
+	assert.equal(undampedRollup.score, 0.65)
+})
+
+test("recomposeTopic: respects damping: false option and skips multi-constituent delta damping", async function(t) {
+	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-recompose-no-damping-"))
+	const dbPath = join(tempDir, "test.db")
+	const store = new Store(dbPath)
+	t.after(function() {
+		store.close()
+		rmSync(tempDir, { recursive: true, force: true })
+	})
+	store.upsertTopic({ id: "LEAF_U1", owner_id: "global", name: "Undamped Leaf 1", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_U2", owner_id: "global", name: "Undamped Leaf 2", type: TopicType.EQUITY })
+	store.upsertTopic({
+		id: "UNDAMPED_COMP",
+		owner_id: "global",
+		name: "Undamped Composite",
+		type: TopicType.COMPOSITE,
+		dependencies_json: {
+			"global/LEAF_U1": 0.5,
+			"global/LEAF_U2": 0.5
+		}
+	})
+	const sharedArt = { id: "art_shared_undamped", title: "Shared Growth Article", published_at: 1000 }
+	store.insertArticle(sharedArt)
+	store.insertEvaluationLog({ article_id: "art_shared_undamped", topic_id: "LEAF_U1", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: 1000 })
+	store.insertEvaluationLog({ article_id: "art_shared_undamped", topic_id: "LEAF_U2", owner_id: "global", old_score: 0.0, new_score: 0.40, score_delta: 0.40, created_at: 1000 })
+
+	const result = await recomposeTopic(store, "global/UNDAMPED_COMP", { damping: false })
+	assert.equal(result.factor_attribution["global/LEAF_U1"].damping_factor, 1.0)
+	assert.equal(result.factor_attribution["global/LEAF_U2"].damping_factor, 1.0)
+	// Undamped sum: 0.5 * 0.60 + 0.5 * 0.40 = 0.50 (with damping it would be 0.25)
+	assert.equal(result.final_score, 0.50)
 })
