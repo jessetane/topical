@@ -107,5 +107,5 @@ export function list (db) {
 
 export function deleteThesis (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
-	db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+	return db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

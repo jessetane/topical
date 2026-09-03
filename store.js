@@ -171,6 +171,18 @@ export class Store {
 		}
 	}
 
+	resetCompositeRollup(topicId, ownerId = DEFAULT_OWNER) {
+		const parsed = this.topics.normalizeKey(topicId, ownerId)
+		const shiftsRes = this.shifts.deleteForTopic(parsed.id, parsed.owner_id)
+		const thesisRes = this.theses.deleteThesis(parsed.id, parsed.owner_id)
+		return {
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			shifts_deleted: shiftsRes.changes,
+			theses_deleted: thesisRes.changes
+		}
+	}
+
 	// Routing methods
 	insertRoutingLog(log) {
 		return this.routing.insert(log)

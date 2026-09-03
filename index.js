@@ -10,7 +10,7 @@ import { RedditSource } from "./sources/reddit.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
-import { calculateTier1Rollup } from "./composite.js"
+import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
 import { TopicType, Significance } from "./types.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
@@ -21,16 +21,17 @@ export class SentinelEngine extends EventTarget {
 	constructor(options = {}) {
 		super()
 		this.dbPath = options.dbPath || process.env.DB_PATH || "var/data.db"
-		this.pollIntervalMs = options.pollIntervalMs || engineConfig.poll_interval_ms || 60000
+		this.engineConfig = options.engineConfig || engineConfig
+		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 60000
 
 		this.store = new Store(this.dbPath)
 		this.router = new Router()
 		this.scorer = options.scorer || new Scorer()
-		this.synthesizer = options.synthesizer || createDefaultSynthesizer(this.engineConfig || engineConfig)
+		this.synthesizer = options.synthesizer || createDefaultSynthesizer(this.engineConfig)
 		this.dagResolver = new DAGResolver()
 
 		const envConcurrency = process.env.SENTINEL_SCORER_CONCURRENCY || process.env.SCORER_CONCURRENCY
-		this.scoringConcurrency = Math.max(1, parseInt(options.scoringConcurrency || options.scorerConcurrency || envConcurrency || engineConfig.scorer?.concurrency || this.scorer?.provider?.concurrency || 1, 10))
+		this.scoringConcurrency = Math.max(1, parseInt(options.scoringConcurrency || options.scorerConcurrency || envConcurrency || this.engineConfig.scorer?.concurrency || this.scorer?.provider?.concurrency || 1, 10))
 		this.scoringQueue = new Queue({
 			concurrency: this.scoringConcurrency,
 			autostart: true
@@ -415,12 +416,19 @@ export class SentinelEngine extends EventTarget {
 
 		// Stage 2: Bottom-Up Tier 1 Math Rollup & Tier 2 Wave Synthesis
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves))
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), articlesToRoute)
 		}
 	}
 
 	enqueueTopicScoring(topicQualified, articles, modifiedLeavesSet = null, logPrefix = "Scoring article") {
-		const sortedArticles = [...articles].sort(function(a, b) { return (a.published_at || 0) - (b.published_at || 0) })
+		const sortedArticles = [...articles].sort(function(a, b) {
+			const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
+			const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
+			if (timeA !== timeB) return timeA - timeB
+			const idA = String(a.id || "")
+			const idB = String(b.id || "")
+			return idA < idB ? -1 : (idA > idB ? 1 : 0)
+		})
 		if (this.scorer?.deduplicator?.trackInFlightArticle) {
 			for (const art of sortedArticles) {
 				this.scorer.deduplicator.trackInFlightArticle(topicQualified, art)
@@ -462,8 +470,9 @@ export class SentinelEngine extends EventTarget {
 		}.bind(this))
 	}
 
-	async executeCascadeRollupAndSynthesis(modifiedLeafRefs) {
+	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = []) {
 		const self = this
+		const effectiveConfig = this.engineConfig || engineConfig
 		// Stage 1b: Grounded Leaf Narrative Synthesis for dirty leaves
 		for (const leafRef of (modifiedLeafRefs || [])) {
 			const leafParsed = parseTopicId(leafRef)
@@ -472,8 +481,8 @@ export class SentinelEngine extends EventTarget {
 			if (leafTopic && leafThesis) {
 				const isFirst = leafThesis.score_at_last_synthesis === null || leafThesis.score_at_last_synthesis === undefined
 				const drift = Math.abs(leafThesis.score - (leafThesis.score_at_last_synthesis !== null ? leafThesis.score_at_last_synthesis : leafThesis.score))
-				const ttlMs = engineConfig.synthesizer?.ttl_ms || engineConfig.synthesis_ttl_ms || 86400000
-				const driftThresh = engineConfig.synthesizer?.drift_threshold ?? engineConfig.llm_drift_threshold ?? 0.10
+				const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
+				const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
 				const isStale = (Date.now() - (leafThesis.updated_at || 0)) > ttlMs
 				const needsSynth = isFirst || drift >= driftThresh || isStale
 				if (needsSynth && typeof this.synthesizer?.synthesizeLeafTopic === "function") {
@@ -498,73 +507,181 @@ export class SentinelEngine extends EventTarget {
 		if (ancestorComposites.length === 0) return
 
 		const dirtyComposites = []
-
-		// Stage 2: Bottom-up deterministic math rollup across ranks
+		const modifiedSet = new Set((modifiedLeafRefs || []).map(toQualifiedTopicId))
+		const compShiftThreshold = effectiveConfig.composite_shift_threshold ?? effectiveConfig.shift_threshold ?? 0.02
+		const uniqueArticlesMap = new Map()
+		if (Array.isArray(scoredArticles)) {
+			for (const art of scoredArticles) {
+				if (art && art.id && !uniqueArticlesMap.has(art.id)) {
+					uniqueArticlesMap.set(art.id, art)
+				}
+			}
+		}
+		const sortedArticles = Array.from(uniqueArticlesMap.values()).sort(function(a, b) {
+			const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
+			const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
+			if (timeA !== timeB) return timeA - timeB
+			const idA = String(a.id || "")
+			const idB = String(b.id || "")
+			return idA < idB ? -1 : (idA > idB ? 1 : 0)
+		})
+		const rankedComposites = []
 		for (const compInfo of ancestorComposites) {
 			const parsed = parseTopicId(compInfo.id)
 			const compTopic = this.store.getTopic(parsed.id, parsed.owner_id)
-			if (!compTopic) continue
-
-			const rawDeps = compTopic.dependencies_json || {}
+			if (compTopic) {
+				rankedComposites.push({ topic: compTopic, rank: compInfo.rank, id: compInfo.id })
+			}
+		}
+		const stateMap = new Map()
+		const batchArticleIds = new Set(sortedArticles.map(function(a) { return a.id }))
+		for (const compInfo of rankedComposites) {
+			const parsed = parseTopicId(compInfo.id)
+			const compThesis = this.store.getThesis(parsed.id, parsed.owner_id)
+			stateMap.set(compInfo.id, {
+				topic_id: parsed.id,
+				owner_id: parsed.owner_id,
+				score: compThesis ? compThesis.score : 0.0,
+				confidence: compThesis ? compThesis.confidence : 0.0,
+				last_article_id: compThesis ? compThesis.last_article_id : null,
+				last_shift_score: (compThesis && compThesis.score_at_last_shift !== null && compThesis.score_at_last_shift !== undefined)
+					? compThesis.score_at_last_shift
+					: (compThesis ? compThesis.score : 0.0),
+				score_at_last_synthesis: compThesis ? compThesis.score_at_last_synthesis : null,
+				thesis_summary: compThesis ? compThesis.thesis_summary : null,
+				factor_attribution: compThesis ? compThesis.factor_attribution : null,
+				top_drivers: compThesis ? compThesis.top_drivers : [],
+				evaluated: compThesis !== null && compThesis !== undefined,
+				updated_at: compThesis ? compThesis.updated_at : 0
+			})
+			let rawDeps = compInfo.topic.dependencies_json
+			if (typeof rawDeps === "string") {
+				try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
+			}
+			rawDeps = rawDeps || {}
+			for (const depRef of Object.keys(rawDeps)) {
+				const depParsed = parseTopicId(depRef)
+				const depQualified = toQualifiedTopicId(depParsed)
+				if (!stateMap.has(depQualified)) {
+					const depThesis = this.store.getThesis(depParsed.id, depParsed.owner_id)
+					stateMap.set(depQualified, {
+						topic_id: depParsed.id,
+						owner_id: depParsed.owner_id,
+						score: depThesis ? depThesis.score : 0.0,
+						confidence: depThesis ? depThesis.confidence : 0.8,
+						last_article_id: depThesis ? depThesis.last_article_id : null,
+						thesis_summary: depThesis ? depThesis.thesis_summary : null,
+						evaluated: depThesis !== null && depThesis !== undefined
+					})
+				}
+			}
+		}
+		if (sortedArticles.length > 0) {
+			for (const article of sortedArticles) {
+				const evals = this.store.getEvaluationLogsForArticle(article.id)
+				for (const ev of evals) {
+					const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
+					if (!modifiedSet.has(qk)) continue
+					const curr = stateMap.get(qk)
+					if (!curr || !curr._preBatchInitialized) {
+						const depThesis = this.store.getThesis(ev.topic_id, ev.owner_id)
+						const hasBatchArt = depThesis && depThesis.last_article_id && batchArticleIds.has(depThesis.last_article_id)
+						stateMap.set(qk, {
+							...(curr || {}),
+							topic_id: ev.topic_id,
+							owner_id: ev.owner_id,
+							score: ev.old_score !== undefined && ev.old_score !== null ? ev.old_score : (depThesis ? depThesis.score : 0.0),
+							confidence: depThesis ? depThesis.confidence : 0.8,
+							last_article_id: hasBatchArt ? null : (depThesis ? depThesis.last_article_id : null),
+							thesis_summary: depThesis ? depThesis.thesis_summary : null,
+							evaluated: true,
+							_preBatchInitialized: true
+						})
+					}
+				}
+			}
+		}
+		const emittedShiftsCompSet = new Set()
+		for (const article of sortedArticles) {
+			const evals = this.store.getEvaluationLogsForArticle(article.id)
+			const shifts = applyArticleToHierarchy(stateMap, article, evals, rankedComposites, {
+				shiftThreshold: compShiftThreshold,
+				modifiedSet: modifiedSet
+			})
+			for (const shift of shifts) {
+				shift.id = this.store.insertShiftEvent(shift)
+				this.broadcastEvent("shift_event", shift)
+				emittedShiftsCompSet.add(toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id }))
+			}
+		}
+		for (const compInfo of rankedComposites) {
+			const compTopic = compInfo.topic
+			const parsed = parseTopicId(compInfo.id)
+			const compQualified = toQualifiedTopicId(parsed)
+			const compState = stateMap.get(compInfo.id)
+			let rawDeps = compTopic.dependencies_json
+			if (typeof rawDeps === "string") {
+				try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
+			}
+			rawDeps = rawDeps || {}
 			const constituentThesesMap = new Map()
 			for (const depRef of Object.keys(rawDeps)) {
 				const depParsed = parseTopicId(depRef)
-				const depThesis = this.store.getThesis(depParsed.id, depParsed.owner_id)
-				constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
+				const depQualified = toQualifiedTopicId(depParsed)
+				const depState = stateMap.get(depQualified)
+				if (depState && depState.evaluated !== false) {
+					constituentThesesMap.set(depQualified, {
+						score: depState.score,
+						confidence: depState.confidence,
+						last_article_id: depState.last_article_id,
+						thesis_summary: depState.thesis_summary
+					})
+				}
 			}
-
-			const previousThesis = this.store.getThesis(parsed.id, parsed.owner_id)
-			const rollup = calculateTier1Rollup(compTopic, constituentThesesMap)
-			const lastShiftScore = (previousThesis && previousThesis.score_at_last_shift !== null && previousThesis.score_at_last_shift !== undefined)
-				? previousThesis.score_at_last_shift
-				: (previousThesis ? previousThesis.score : 0.0)
-			const cumulativeDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
-
-			// Check trigger conditions for Tier 2 wave synthesis
-			const isFirstSynthesis = previousThesis === null || previousThesis.score_at_last_synthesis === null || previousThesis.score_at_last_synthesis === undefined
-			const drift = Math.abs(rollup.score - ((previousThesis && previousThesis.score_at_last_synthesis !== null) ? previousThesis.score_at_last_synthesis : rollup.score))
-			const compTtlMs = engineConfig.synthesizer?.ttl_ms || engineConfig.synthesis_ttl_ms || 86400000
-			const compDriftThresh = engineConfig.synthesizer?.drift_threshold ?? engineConfig.llm_drift_threshold ?? 0.10
-			const isStale = previousThesis && (Date.now() - (previousThesis.updated_at || 0)) > compTtlMs
-
-			let needsSynthesis = isFirstSynthesis || drift >= compDriftThresh || isStale
-			const shouldEmitShift = Math.abs(cumulativeDelta) >= 0.02
-
-			const updatedThesis = {
-				topic_id: parsed.id,
-				owner_id: parsed.owner_id,
-				score: rollup.score,
-				confidence: rollup.confidence,
-				score_at_last_synthesis: previousThesis ? previousThesis.score_at_last_synthesis : null,
-				score_at_last_shift: shouldEmitShift ? rollup.score : lastShiftScore,
-				thesis_summary: previousThesis ? previousThesis.thesis_summary : `Composite score: ${rollup.score}`,
-				top_drivers: previousThesis ? previousThesis.top_drivers : [],
-				factor_attribution: rollup.factor_attribution,
-				last_article_id: null,
-				updated_at: Date.now()
-			}
-
-			this.store.upsertThesis(updatedThesis)
-
-			if (needsSynthesis) {
-				dirtyComposites.push({ topic: compTopic, thesis: updatedThesis, rank: compInfo.rank })
-			}
-
-			if (shouldEmitShift) {
+			const finalRollup = calculateTier1Rollup(compTopic, constituentThesesMap)
+			const lastShiftScore = compState.last_shift_score !== undefined ? compState.last_shift_score : 0.0
+			const cumulativeDelta = Math.round((finalRollup.score - lastShiftScore) * 10000) / 10000
+			if (!emittedShiftsCompSet.has(compQualified) && Math.abs(cumulativeDelta) >= compShiftThreshold) {
 				const shiftEvent = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					symbol: parsed.id,
 					old_score: lastShiftScore,
-					new_score: rollup.score,
+					new_score: finalRollup.score,
 					score_delta: cumulativeDelta,
 					significance: Math.abs(cumulativeDelta) >= 0.3 ? Significance.MAJOR : Significance.ROLLUP,
-					summary: updatedThesis.thesis_summary,
+					summary: `Composite score moved to ${finalRollup.score > 0 ? "+" : ""}${finalRollup.score.toFixed(2)}`,
 					trigger_article_ids: null,
 					created_at: Date.now()
 				}
 				shiftEvent.id = this.store.insertShiftEvent(shiftEvent)
 				this.broadcastEvent("shift_event", shiftEvent)
+				compState.last_shift_score = finalRollup.score
+			}
+			const previousThesis = this.store.getThesis(parsed.id, parsed.owner_id)
+			const isFirstSynthesis = previousThesis === null || previousThesis.score_at_last_synthesis === null || previousThesis.score_at_last_synthesis === undefined
+			const drift = Math.abs(finalRollup.score - ((previousThesis && previousThesis.score_at_last_synthesis !== null && previousThesis.score_at_last_synthesis !== undefined) ? previousThesis.score_at_last_synthesis : finalRollup.score))
+			const compTtlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
+			const compDriftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
+			const isStale = previousThesis && (Date.now() - (previousThesis.updated_at || 0)) > compTtlMs
+			let needsSynthesis = isFirstSynthesis || drift >= compDriftThresh || isStale
+			const updatedThesis = {
+				topic_id: parsed.id,
+				owner_id: parsed.owner_id,
+				score: finalRollup.score,
+				confidence: finalRollup.confidence,
+				score_at_last_synthesis: previousThesis ? previousThesis.score_at_last_synthesis : null,
+				score_at_last_shift: compState.last_shift_score,
+				thesis_summary: previousThesis ? previousThesis.thesis_summary : `Composite score: ${finalRollup.score}`,
+				top_drivers: previousThesis ? previousThesis.top_drivers : [],
+				factor_attribution: finalRollup.factor_attribution,
+				last_article_id: null,
+				updated_at: Date.now()
+			}
+			this.store.upsertThesis(updatedThesis)
+			this.broadcastEvent("thesis_updated", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
+			if (needsSynthesis) {
+				dirtyComposites.push({ topic: compTopic, thesis: updatedThesis, rank: compInfo.rank })
 			}
 		}
 
@@ -596,7 +713,15 @@ export class SentinelEngine extends EventTarget {
 						console.log(`[Engine] Synthesizing composite ${compQualified} (Rank ${rank})... [Queue: ${pendingCount} pending | Concurrency: ${synthConcurrency}]`)
 						const baselineCutoff = Date.now() - 86400000
 						const baselineScoresMap = new Map()
-						const rawDeps = compTopic.dependencies_json || {}
+						let rawDeps = compTopic.dependencies_json
+						if (typeof rawDeps === "string") {
+							try {
+								rawDeps = JSON.parse(rawDeps)
+							} catch (e) {
+								rawDeps = {}
+							}
+						}
+						rawDeps = rawDeps || {}
 						for (const depRef of Object.keys(rawDeps)) {
 							const depParsed = parseTopicId(depRef)
 							const baseScore = this.store.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
@@ -611,6 +736,7 @@ export class SentinelEngine extends EventTarget {
 							compThesis.score_at_last_synthesis = compThesis.score
 							compThesis.updated_at = Date.now()
 							this.store.upsertThesis(compThesis)
+							this.broadcastEvent("thesis_updated", { topic_id: compTopic.id, owner_id: compTopic.owner_id, thesis: compThesis })
 						}
 						const remaining = Math.max(0, waveQueue.length - 1)
 						console.log(`[Engine] Finished synthesis for composite ${compQualified} (Rank ${rank}). [Queue: ${remaining} remaining]`)
@@ -741,6 +867,7 @@ export class SentinelEngine extends EventTarget {
 
 		// 2. Query any matched articles that haven't been scored yet (including retries from failed evaluations)
 		const modifiedLeaves = new Set()
+		const allBackfillArticles = []
 
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
@@ -748,11 +875,12 @@ export class SentinelEngine extends EventTarget {
 			if (verifiedArticles.length === 0) continue
 
 			console.log(`[Engine] Backfilling ${verifiedArticles.length} candidate article(s) for topic ${qualified}...`)
+			allBackfillArticles.push(...verifiedArticles)
 			await this.enqueueTopicScoring(qualified, verifiedArticles, modifiedLeaves, "Scoring backfill article")
 		}
 
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves))
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), allBackfillArticles)
 		}
 	}
 

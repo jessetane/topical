@@ -184,6 +184,14 @@ bin/sentinel --set-topic '{
 bin/sentinel --types
 ```
 
+### Recomposing Composite Historical Timeline
+
+Reconstruct a composite topic's scores, shift events, narrative thesis, and multi-topic damping across its dependency subtree from raw article history:
+
+```bash
+bin/sentinel --recompose SPX [--min-delta 0.02] [--json]
+```
+
 ---
 
 ## 5. Programmatic Client API (`intelligence/sentinel.js`)

@@ -6,11 +6,12 @@ import { Store } from "../store.js"
 import { createSentinelServer } from "../server.js"
 import { TopicType, DefaultPrompts, DefaultTypeConfigs } from "../types.js"
 import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER } from "../topic.js"
-import { calculateNetImpact, normalizeWeights } from "../composite.js"
+import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
 import { getEffectiveThreshold } from "../routers/vector.js"
 import { loadEngineConfig } from "../config.js"
 import { resolveTopic } from "../resolver.js"
 import { backfillHistoricalArticles } from "../backfill.js"
+import { createDefaultSynthesizer } from "../synthesizer.js"
 
 function printHelp() {
 	const appName = process.env.APP_NAME || "Sentinel"
@@ -24,6 +25,7 @@ Usage:
   bin/cli --serve --no-engine [--port 8080]
   bin/cli --topics [--json]
   bin/cli --topic SPY [--config] [--window 24h] [--json]
+  bin/cli --recompose SPY [--min-delta 0.05] [--json]
   bin/cli --backfill [DURATION] --topic ID [--json]
   bin/cli --watch SPY,NVDA
   bin/cli --unwatch SPY,NVDA
@@ -51,6 +53,7 @@ Options:
   --host ADDR            Host address to bind HTTP & WebSocket server (default: :: or process.env.HOST)
   --topics               List all registered topics with score, confidence, and owner
   --topic ID             Inspect detailed narrative thesis and constituent factor attribution
+  --recompose ID         Recompute composite score, damping, and shifts from article history
   -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)
   --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)
   --config               Dump fully normalized topic configuration, effective prompts, and thresholds
@@ -120,6 +123,7 @@ function parseArgs() {
 		backfill: false,
 		backfillWindow: null,
 		resetTopic: null,
+		recomposeTopic: null,
 		all: false,
 		shifts: false,
 		json: false,
@@ -160,6 +164,11 @@ function parseArgs() {
 			flags.config = true
 		} else if (arg === "--articles") {
 			flags.articles = true
+		} else if (arg.startsWith("--recompose=")) {
+			flags.recomposeTopic = arg.split("=")[1].trim()
+		} else if ((arg === "--recompose" || arg === "-r") && args[i + 1]) {
+			flags.recomposeTopic = args[i + 1].trim()
+			i++
 		} else if (arg.startsWith("--reset=")) {
 			flags.resetTopic = arg.split("=")[1].trim()
 		} else if ((arg === "--reset" || arg === "--reset-topic") && args[i + 1]) {
@@ -707,6 +716,36 @@ if (flags.serve && !flags.noEngine) {
 	} catch (err) {
 		console.error("[CLI Error] Backfill failed:", err.message)
 		process.exit(1)
+	}
+	process.exit(0)
+} else if (flags.recomposeTopic) {
+	const parsed = parseTopicId(flags.recomposeTopic)
+	const qualified = toQualifiedTopicId(parsed)
+	const store = new Store()
+	try {
+		const synthesizer = createDefaultSynthesizer()
+		const res = await recomposeTopic(store, flags.recomposeTopic, {
+			synthesizer: synthesizer,
+			shiftThreshold: (typeof flags.minDelta === "number" && !isNaN(flags.minDelta)) ? flags.minDelta : undefined
+		})
+		if (flags.json) {
+			console.log(JSON.stringify({ success: true, direct_db: true, ...res }))
+		} else {
+			console.log(`\n[${appName}] Recomposed composite ${qualified} from article history:`)
+			console.log(`  Articles processed:   ${res.articles_processed}`)
+			console.log(`  Shifts emitted:       ${res.shifts_emitted}`)
+			console.log(`  Final Score:          ${res.final_score > 0 ? "+" : ""}${res.final_score.toFixed(4)}`)
+			console.log(`  Confidence:           ${(res.final_confidence * 100).toFixed(1)}%`)
+			console.log(`  Coverage Ratio:       ${(res.coverage_ratio * 100).toFixed(1)}%`)
+			if (res.thesis && res.thesis.thesis_summary) {
+				console.log(`  Thesis Summary:       ${res.thesis.thesis_summary}`)
+			}
+		}
+	} catch (err) {
+		console.error(`\n[${appName}] Recomposition error for ${qualified}:`, err.message)
+		process.exit(1)
+	} finally {
+		store.close()
 	}
 	process.exit(0)
 } else if (flags.resetTopic) {
