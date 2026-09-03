@@ -43,6 +43,11 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const llmsText = await llmsRes.text()
 		assert.ok(llmsText.includes("Sentinel Test"))
 
+		const llmsAliasRes = await fetch(`${baseUrl}/llms`)
+		assert.equal(llmsAliasRes.status, 200)
+		const llmsAliasText = await llmsAliasRes.text()
+		assert.ok(llmsAliasText.includes("Sentinel Test"))
+
 		const openapiRes = await fetch(`${baseUrl}/openapi.json`)
 		assert.equal(openapiRes.status, 200)
 		const openapiJson = await openapiRes.json()

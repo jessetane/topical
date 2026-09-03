@@ -158,7 +158,7 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			if (pathname === "/skill" || pathname === "/llms.txt") {
+			if (pathname === "/skill" || pathname === "/llms.txt" || pathname === "/llms") {
 				const llmsPath = join(publicDir, "llms.txt")
 				if (existsSync(llmsPath)) {
 					const md = readFileSync(llmsPath, "utf8")
