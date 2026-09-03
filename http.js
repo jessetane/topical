@@ -2,6 +2,7 @@ import ecstatic from "ecstatic"
 import { readFileSync, existsSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
+import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
@@ -92,6 +93,20 @@ export function createHttpHandler (options = {}) {
 		res.end(text)
 	}
 
+	function sendRendered (req, res, content, contentType = "text/plain; charset=utf-8") {
+		const etag = `"${createHash("md5").update(content).digest("hex")}"`
+		res.setHeader("cache-control", "no-cache, no-store, must-revalidate, max-age=0")
+		res.setHeader("pragma", "no-cache")
+		res.setHeader("expires", "0")
+		res.setHeader("etag", etag)
+		if (req.headers["if-none-match"] === etag) {
+			res.statusCode = 304
+			res.end()
+			return
+		}
+		sendText(res, 200, content, contentType)
+	}
+
 	// --- HTTP Request Logger (API endpoints only) ---
 	function logRequest (req, res, startTime, pathname) {
 		if (!pathname.startsWith("/api/")) return
@@ -128,7 +143,7 @@ export function createHttpHandler (options = {}) {
 				const indexPath = join(publicDir, "index.html")
 				if (existsSync(indexPath)) {
 					const html = readFileSync(indexPath, "utf8")
-					sendText(res, 200, renderTemplate(html), "text/html; charset=utf-8")
+					sendRendered(req, res, renderTemplate(html), "text/html; charset=utf-8")
 					return
 				}
 			}
@@ -137,7 +152,7 @@ export function createHttpHandler (options = {}) {
 				const chatgptPath = join(publicDir, "chatgpt.html")
 				if (existsSync(chatgptPath)) {
 					const html = readFileSync(chatgptPath, "utf8")
-					sendText(res, 200, renderTemplate(html), "text/html; charset=utf-8")
+					sendRendered(req, res, renderTemplate(html), "text/html; charset=utf-8")
 					return
 				}
 				sendText(res, 404, "chatgpt.html not found")
@@ -148,7 +163,7 @@ export function createHttpHandler (options = {}) {
 				const llmsPath = join(publicDir, "llms.txt")
 				if (existsSync(llmsPath)) {
 					const md = readFileSync(llmsPath, "utf8")
-					sendText(res, 200, renderTemplate(md), "text/markdown; charset=utf-8")
+					sendRendered(req, res, renderTemplate(md), "text/markdown; charset=utf-8")
 					return
 				}
 				sendText(res, 404, "llms.txt file not found")
@@ -159,7 +174,7 @@ export function createHttpHandler (options = {}) {
 				const openapiPath = join(publicDir, "openapi.json")
 				if (existsSync(openapiPath)) {
 					const jsonStr = readFileSync(openapiPath, "utf8")
-					sendText(res, 200, renderTemplate(jsonStr), "application/json; charset=utf-8")
+					sendRendered(req, res, renderTemplate(jsonStr), "application/json; charset=utf-8")
 					return
 				}
 				sendText(res, 404, "openapi.json file not found")
