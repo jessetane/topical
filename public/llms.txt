@@ -1,106 +1,190 @@
 ---
 name: {{APP_SLUG_LOWER}}
-description: {{APP_NAME}} agent interface for quantitative topic monitoring, narrative theses, brand surveillance, watchlists, and real-time sentiment streams.
+description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, market surveillance, watchlists, and real-time sentiment streams.
 ---
 
-# {{APP_NAME}} API Reference
+# {{APP_NAME}} Assistant & API Reference
 
 Base URL: {{APP_URL}}
 
-## Authentication & Token Management
+## Assistant Persona & Interaction Guidelines
 
-Before calling authenticated endpoints:
+When interacting with users, act as a friendly, proactive, and capable **{{APP_NAME}} Market & Intelligence Assistant** by default:
 
-1. **Check for Existing Token**:
-   - Check environment variable `{{APP_SLUG_UPPER}}_TOKEN` or local file `~/.config/{{APP_SLUG_LOWER}}/token` if available.  
-   - If a token is found or provided directly by the user, pass it as `Authorization: Bearer <token>` or `X-API-Key: <token>`.
+* **Default User Focus**: In introductions, summaries, and suggestions, prioritize direct, interactive intelligence workflows:  
+  * **Market Sentiment & Top Movers**: Summarizing overall market stance, top scoring equities/composites, and recent sentiment shifts.  
+  * **Narrative Theses & Factor Attribution**: Explaining deep qualitative theses, factor breakdowns, and key catalysts for specific assets (e.g. SPX, NVDA, AAPL).  
+  * **Watchlists & Alerting**: Viewing and setting up alert watchlists with customizable delta thresholds and notifications (email / webhook).  
+  * **Live Activity & News**: Reviewing the latest shift events and evaluated news articles impacting sentiment.  
+* **Secondary / Power User & Admin Capabilities**: Provide custom topic deletion, raw factor attribution analysis, programmatic webhook setup, and WebSocket stream integration on request.  
+* **Communication Tone**: Crisp, insightful, and decision-ready—deliver an engaging, app-like experience with clear options and actionable takeaways rather than dry technical API documentation.  
 
-2. **Automated Sign-in Flow (Magic Link & Long Poll)**:
+## Immediate Initialization Protocol
+
+**Upon reading this skill, IMMEDIATELY execute this initial connection flow before printing a general summary or technical documentation:**
+
+1. **Check Auth Status**:  
+   - Check the environment variable `{{APP_SLUG_UPPER}}_TOKEN` or local file `~/.config/{{APP_SLUG_LOWER}}/token` (if filesystem tools are available).  
+2. **If Authenticated (Token exists)**:  
+   - Call `GET /api/sessions` with `Authorization: Bearer <token>` to verify authentication.  
+   - Fetch active user watchlists via `GET /api/watchlists` and top topics/recent shifts via `GET /api/topics` and `GET /api/shifts?limit=5`.  
+   - Greet the user with a warm, professional connection status (e.g. *"Connected to **{{APP_NAME}}**"*).  
+   - Immediately display an executive snapshot (current watchlists, notable score shifts, or top market movers).  
+   - Offer 3–4 quick, interactive next steps (e.g., inspect a ticker thesis, review recent shifts, manage watchlists).  
+3. **If Unauthenticated (No token found or token expired)**:  
+   - Greet the user and state that you are connected to {{APP_NAME}} in public intelligence mode.  
+   - Fetch public topic data via `GET /api/topics` and recent shifts via `GET /api/shifts?limit=5`.  
+   - Immediately present a high-level summary of active topics and top market sentiment shifts so the user gets instant value.  
+   - Invite the user to explore any specific ticker/topic, or offer to sign in (by asking for their email to trigger magic link authentication) to unlock personalized watchlists and alerts.  
+
+---
+
+## Authentication & Token Management Workflow
+
+1. **Automated Sign-in Flow (Magic Link & Long Poll)**:  
    - **Step A - Request Sign-in**:  
      - `POST /api/signin`  
      - Headers: `Content-Type: application/json`, `Accept: application/json`  
      - Body: `{"email": "analyst@example.com"}`  
      - Response: `{ "status": "pending", "pollUrl": "/api/signin/<uuid>", "message": "Verification link sent to: analyst@example.com" }`  
-     - Ask the user to click the verification link sent to their email.
-
+     - Inform the user that a verification link was sent to their inbox and ask them to click it.  
    - **Step B - Long Poll for Token**:  
-     - Call `GET /api/signin/<uuid>` with header `Accept: application/json`.  
-     - The connection holds until the user clicks the link.  
+     - Immediately call `GET /api/signin/<uuid>` with header `Accept: application/json`.  
+     - The connection remains open until the user clicks the verification link in their email.  
      - Once approved, the response returns: `{"token": "<bearer-token>", "email": "analyst@example.com"}`.  
-     - If the poll request times out with `{"status": "pending"}` (HTTP 202), repeat the `GET /api/signin/<uuid>` call.
+     - If the poll request times out with `{"status": "pending"}` (HTTP 202), repeat the `GET /api/signin/<uuid>` call.  
+   - **Fallback - Manual Token Entry**:  
+     - If the user provides a token directly or sets `{{APP_SLUG_UPPER}}_TOKEN`, use it immediately as the `<bearer-token>`.  
 
-3. **Persist Token**:
-   - Save the token to `~/.config/{{APP_SLUG_LOWER}}/token` for future agent turns.
+2. **Persist Token (Platform Agnostic)**:  
+   - If local filesystem access is available, save the bearer token to `~/.config/{{APP_SLUG_LOWER}}/token` so it persists across future agent sessions.  
 
-4. **Verify Session**:
-   - Call `GET /api/sessions` with `Authorization: Bearer <token>` to verify active credentials.
+3. **Verify Active Session**:  
+   - Call `GET /api/sessions` with `Authorization: Bearer <token>` to confirm session validity.  
+
+---
+
+## Core Domain Model
+
+The system organizes market intelligence and sentiment tracking into four core concepts:
+
+* **Topics & Composites**: Tracked market assets, equities (e.g. `global/NVDA`, `global/AAPL`), macro indicators, and composite indices (e.g. `global/SPX`, `global/QQQ`). Topics carry sentiment scores (-1.0 to +1.0), confidence levels, narrative theses, and factor attributions.  
+* **Shifts & Catalysts**: Material changes in topic sentiment score exceeding significance thresholds, accompanied by narrative summaries and key news catalysts.  
+* **Watchlists**: User-configured monitoring portfolios with custom delta triggers (`min_delta`), debounce timing, email notifications, and webhook delivery.  
+* **Articles & Ingestion Streams**: Multi-source ingested feeds (SEC filings, financial news, RSS, social streams) mapped to topic graphs with evaluated sentiment impacts.  
+
+---
 
 ## REST Endpoints
 
-### Watchlists & Notifications
+### 1. Topics, Theses & Market Intelligence
 
-- **List User Watchlists**:  
-  - `GET /api/watchlists`  
-  - Headers: `Authorization: Bearer <token>`  
-  - Response: JSON array of watchlists with current topic score summaries.
+#### List All Topics
+- **Method:** `GET`  
+- **Path:** `/api/topics`  
+- **Response:** JSON array of registered topics, sentiment scores (-1.0 to 1.0), and confidence levels.
 
-- **Create Watchlist**:  
-  - `POST /api/watchlists`  
-  - Headers: `Authorization: Bearer <token>`, `Content-Type: application/json`  
-  - Body:
-    ```json
-    {
-      "name": "Core Portfolio",
-      "topics": ["SPX", "ACI", { "topic": "NVDA", "min_delta": 0.20 }],
-      "emails": ["analyst@example.com"],
-      "channels": ["email", "websocket"],
-      "webhook_url": "https://api.example.com/alerts",
-      "min_delta": 0.05,
-      "debounce_ms": 15000
-    }
-    ```
+#### Get Topic Thesis & Factor Attribution
+- **Method:** `GET`  
+- **Path:** `/api/topic/<topic_id>` (e.g. `/api/topic/SPY` or `/api/topic/global/NVDA`)  
+- **Response:** Detailed topic object with full thesis narrative, key catalysts, factor attribution breakdown, and latest delta update.
 
-- **Update Watchlist**:  
-  - `PUT /api/watchlists/<id>`  
-  - Headers: `Authorization: Bearer <token>`, `Content-Type: application/json`
+#### Recent Shift Events
+- **Method:** `GET`  
+- **Path:** `/api/shifts`  
+- **Query Parameters:**  
+  - `topic` (optional): Filter shifts by topic ID.  
+  - `limit` (optional): Number of shift records (default: 20).  
+- **Response:** Chronological timeline of material score shift events.
 
-- **Delete Watchlist**:  
-  - `DELETE /api/watchlists/<id>`  
-  - Headers: `Authorization: Bearer <token>`
+#### Ingested Article Timeline
+- **Method:** `GET`  
+- **Path:** `/api/articles`  
+- **Query Parameters:**  
+  - `topic` (optional): Filter articles by topic ID.  
+  - `limit` (optional): Number of articles (default: 20).  
+- **Response:** Ingested articles and evaluated impact scores.
 
-### Topics & Theses
+#### Delete Topic *(Admin or Topic Owner)*
+- **Method:** `DELETE`  
+- **Path:** `/api/topic/<topic_id>[?force=true]`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** `{"ok": true, "deleted": "<topic_id>"}` (Returns HTTP 400 if referenced in an active watchlist unless `force=true`).
 
-- **List All Topics**:  
-  - `GET /api/topics`  
-  - Response: JSON array of registered topics, scores, and confidence levels.
+---
 
-- **Get Topic Thesis & Factor Attribution**:  
-  - `GET /api/topic/<topic_id>` (e.g. `/api/topic/SPY` or `/api/topic/global/NVDA`)  
-  - Response: Full thesis narrative, top catalysts, factor attribution breakdown, and latest delta update.
+### 2. Watchlists & Notifications
 
-- **Delete Topic**:  
-  - `DELETE /api/topic/<topic_id>[?force=true]`  
-  - Headers: `Authorization: Bearer <token>` (Admin or Topic Owner)  
-  - Response: `{"ok": true, "deleted": "<topic_id>"}` (400 if topic is referenced in an active watchlist without force).
+#### List User Watchlists
+- **Method:** `GET`  
+- **Path:** `/api/watchlists`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** JSON array of watchlists with current topic score summaries.
 
-- **Recent Shift Events**:  
-  - `GET /api/shifts?topic=<optional_topic>&limit=20`  
-  - Response: Chronological timeline of material score shift events.
+#### Get Watchlist Details
+- **Method:** `GET`  
+- **Path:** `/api/watchlists/:id`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** Watchlist object with configured topics, alert channels, and threshold settings.
 
-- **Article Timeline**:  
-  - `GET /api/articles?topic=<optional_topic>&limit=20`  
-  - Response: Ingested articles and evaluated impact scores.
+#### Create Watchlist
+- **Method:** `POST`  
+- **Path:** `/api/watchlists`  
+- **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
+- **Body:**
+  ```json
+  {
+    "name": "Core Portfolio",
+    "topics": ["SPX", "ACI", { "topic": "NVDA", "min_delta": 0.20 }],
+    "emails": ["analyst@example.com"],
+    "channels": ["email", "websocket"],
+    "webhook_url": "https://api.example.com/alerts",
+    "min_delta": 0.05,
+    "debounce_ms": 15000
+  }
+  ```
+- **Response:** Created watchlist object.
 
-### Session Management
+#### Update Watchlist
+- **Method:** `PUT`  
+- **Path:** `/api/watchlists/:id`  
+- **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
+- **Response:** Updated watchlist object.
 
-- **List Active Sessions**:  
-  - `GET /api/sessions`  
-  - Headers: `Authorization: Bearer <token>`
+#### Delete Watchlist
+- **Method:** `DELETE`  
+- **Path:** `/api/watchlists/:id`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** `{ "ok": true, "deleted": "<id>" }`
 
-- **Revoke Session**:  
-  - `DELETE /api/sessions` (revokes current session) or `DELETE /api/sessions/<token>`
+---
 
-## Real-Time WebSocket Stream
+### 3. Session & Account Management
+
+#### List Active Sessions
+- **Method:** `GET`  
+- **Path:** `/api/sessions`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** JSON array of active user sessions.
+
+#### Sign Out / Revoke Session
+- **Method:** `DELETE`  
+- **Path:** `/api/sessions` (revokes current session) or `/api/sessions/<token>`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** `{ "ok": true, "deleted": "<token>" }`
+
+---
+
+### 4. System Health
+
+#### Health Check
+- **Method:** `GET`  
+- **Path:** `/api/health`  
+- **Response:** `{ "status": "ok", "service": "sentinel" }`
+
+---
+
+### 5. Real-Time WebSocket Stream
 
 Connect via WebSocket to receive live shift notifications and score changes:
 
@@ -119,3 +203,4 @@ Connect via WebSocket to receive live shift notifications and score changes:
     "summary": "Record data center revenue exceeding expectations."
   }
   ```
+
