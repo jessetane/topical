@@ -95,9 +95,7 @@ export function createHttpHandler (options = {}) {
 
 	function sendRendered (req, res, content, contentType = "text/plain; charset=utf-8") {
 		const etag = `"${createHash("md5").update(content).digest("hex")}"`
-		res.setHeader("cache-control", "no-cache, no-store, must-revalidate, max-age=0")
-		res.setHeader("pragma", "no-cache")
-		res.setHeader("expires", "0")
+		res.setHeader("cache-control", "no-cache")
 		res.setHeader("etag", etag)
 		if (req.headers["if-none-match"] === etag) {
 			res.statusCode = 304
