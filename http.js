@@ -84,6 +84,7 @@ export function createHttpHandler (options = {}) {
 	function sendJson (res, statusCode, data) {
 		res.statusCode = statusCode
 		res.setHeader("content-type", "application/json; charset=utf-8")
+		res.setHeader("cache-control", "no-cache")
 		res.end(JSON.stringify(data))
 	}
 
