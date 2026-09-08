@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
+import { createMcpHandler } from "./mcp.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, "public")
@@ -18,6 +19,7 @@ export function createHttpHandler (options = {}) {
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
+	const mcpHandler = createMcpHandler({ db, engine, appName, appUrl })
 
 	const statics = ecstatic(publicDir, {
 		cache: "no-cache",
@@ -180,7 +182,25 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// 2. Health check
+			// 2. Model Context Protocol (MCP) Streamable Endpoints
+			if ((pathname === "/sse" || pathname === "/mcp" || pathname === "/mcp/sse") && method === "GET") {
+				mcpHandler.handleSseConnection(req, res)
+				return
+			}
+
+			if ((pathname === "/messages" || pathname === "/mcp/messages") && method === "POST") {
+				const sessionId = parsedUrl.searchParams.get("sessionId")
+				if (!sessionId) {
+					sendJson(res, 400, { error: "Missing sessionId query parameter" })
+					return
+				}
+				const bodyStr = await getBody(req)
+				const auth = await getAuth(req)
+				await mcpHandler.handleMessagePost(req, res, sessionId, bodyStr, auth ? (auth.sessionToken || adminKey) : null)
+				return
+			}
+
+			// 3. Health check
 			if (pathname === "/api/health") {
 				sendJson(res, 200, { status: "ok", service: appSlugLower, time: Date.now() })
 				return
