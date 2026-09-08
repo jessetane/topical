@@ -319,14 +319,12 @@ export function createMcpHandler (options = {}) {
 					}]
 				}
 			}
-			const activeSessions = db.sessions.listVerifiedByUserId(user.id)
 			return {
 				content: [{
 					type: "text",
 					text: JSON.stringify({
 						authenticated: true,
-						user: { id: user.id, email: user.email, role: user.role, capabilities: user.capabilities },
-						sessions: activeSessions
+						user: { id: user.id, email: user.email, role: user.role, capabilities: user.capabilities }
 					}, null, "\t")
 				}]
 			}

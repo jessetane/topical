@@ -230,8 +230,8 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 			jsonrpc: "2.0",
 			id: 6,
 			method: "tools/call",
-			params: { name: "auth_status", arguments: { token: authToken } }
-		})
+			params: { name: "auth_status", arguments: {} }
+		}, authToken)
 		const authStatusPayload = JSON.parse(authStatus.result.content[0].text)
 		assert.equal(authStatusPayload.authenticated, true)
 		assert.equal(authStatusPayload.user.email, "trader@market.io")
