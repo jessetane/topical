@@ -83,15 +83,10 @@ export function createMcpHandler (options = {}) {
 		},
 		{
 			name: "auth_status",
-			description: "Check the authentication status and active user info for a given token.",
+			description: "Check the authentication status and active user info for the current session.",
 			inputSchema: {
 				type: "object",
-				properties: {
-					token: {
-						type: "string",
-						description: "Bearer authentication token to verify."
-					}
-				}
+				properties: {}
 			}
 		},
 		{
@@ -99,12 +94,7 @@ export function createMcpHandler (options = {}) {
 			description: "List all tracked topics, current sentiment scores (-1.0 to +1.0), and confidence metrics.",
 			inputSchema: {
 				type: "object",
-				properties: {
-					token: {
-						type: "string",
-						description: "Bearer token if accessing private or protected topics."
-					}
-				}
+				properties: {}
 			}
 		},
 		{
@@ -116,10 +106,6 @@ export function createMcpHandler (options = {}) {
 					topic: {
 						type: "string",
 						description: "Topic symbol or ID (e.g. 'SPX', 'global/NVDA', 'AAPL')."
-					},
-					token: {
-						type: "string",
-						description: "Bearer authentication token."
 					}
 				},
 				required: ["topic"]
@@ -138,10 +124,6 @@ export function createMcpHandler (options = {}) {
 					limit: {
 						type: "number",
 						description: "Maximum number of shift records to return (default: 20)."
-					},
-					token: {
-						type: "string",
-						description: "Bearer authentication token."
 					}
 				}
 			}
@@ -159,10 +141,6 @@ export function createMcpHandler (options = {}) {
 					limit: {
 						type: "number",
 						description: "Maximum number of articles to return (default: 20)."
-					},
-					token: {
-						type: "string",
-						description: "Bearer authentication token."
 					}
 				}
 			}
@@ -172,12 +150,7 @@ export function createMcpHandler (options = {}) {
 			description: "List watchlists configured for the authenticated user.",
 			inputSchema: {
 				type: "object",
-				properties: {
-					token: {
-						type: "string",
-						description: "Optional override bearer authentication token."
-					}
-				}
+				properties: {}
 			}
 		},
 		{
@@ -211,10 +184,6 @@ export function createMcpHandler (options = {}) {
 					min_delta: {
 						type: "number",
 						description: "Minimum score delta required to trigger an alert."
-					},
-					token: {
-						type: "string",
-						description: "Optional override bearer authentication token."
 					}
 				},
 				required: ["name"]
@@ -229,10 +198,6 @@ export function createMcpHandler (options = {}) {
 					id: {
 						type: "string",
 						description: "The watchlist ID to delete."
-					},
-					token: {
-						type: "string",
-						description: "Optional override bearer authentication token."
 					}
 				},
 				required: ["id"]

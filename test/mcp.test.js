@@ -241,33 +241,32 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		const { createMcpHandler } = await import("../mcp.js")
 		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
 
-		// List topics
+		// List topics with defaultToken
 		const topicsCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 7,
 			method: "tools/call",
-			params: { name: "list_topics", arguments: { token: authToken } }
-		})
+			params: { name: "list_topics", arguments: {} }
+		}, authToken)
 		const topics = JSON.parse(topicsCall.result.content[0].text)
 		assert.ok(Array.isArray(topics))
 		const nvda = topics.find(function (t) { return t.id === "NVDA" })
 		assert.ok(nvda)
 		assert.equal(nvda.score, 0.65)
 
-		// Get topic thesis
+		// Get topic thesis with defaultToken
 		const thesisCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 8,
 			method: "tools/call",
-			params: { name: "get_topic_thesis", arguments: { topic: "NVDA", token: authToken } }
-		})
+			params: { name: "get_topic_thesis", arguments: { topic: "NVDA" } }
+		}, authToken)
 		const thesisData = JSON.parse(thesisCall.result.content[0].text)
 		assert.equal(thesisData.topic.id, "NVDA")
 		assert.equal(thesisData.thesis.score, 0.65)
 		assert.equal(thesisData.thesis.thesis_summary, "Strong enterprise datacenter AI demand.")
 
 		// Create watchlist (admin token check)
-		// Upgrade session to admin or use adminKey
 		process.env.ADMIN_API_KEY = "test-admin-secret"
 		const adminHandler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
 
@@ -279,11 +278,10 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 				name: "create_watchlist",
 				arguments: {
 					name: "AI Equities",
-					topics: ["NVDA"],
-					token: "test-admin-secret"
+					topics: ["NVDA"]
 				}
 			}
-		})
+		}, "test-admin-secret")
 		const createdWl = JSON.parse(createWl.result.content[0].text)
 		assert.equal(createdWl.name, "AI Equities")
 
@@ -291,8 +289,8 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 			jsonrpc: "2.0",
 			id: 10,
 			method: "tools/call",
-			params: { name: "list_watchlists", arguments: { token: "test-admin-secret" } }
-		})
+			params: { name: "list_watchlists", arguments: {} }
+		}, "test-admin-secret")
 		const watchlists = JSON.parse(listWl.result.content[0].text)
 		assert.equal(watchlists.length, 1)
 		assert.equal(watchlists[0].name, "AI Equities")
