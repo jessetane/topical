@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import RpcEngine from "rpc-engine"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 
@@ -591,102 +592,84 @@ export function createMcpHandler (options = {}) {
 		return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] }
 	}
 
-	async function handleRpcMessage (msg, defaultToken = null) {
-		const { id, method, params } = msg
-		if (method === "initialize") {
+	function createRpc (defaultToken = null) {
+		const rpc = new RpcEngine({ objectMode: true, insecureErrors: true })
+
+		rpc.methods.initialize = function () {
 			return {
-				jsonrpc: "2.0",
-				id: id,
-				result: {
-					protocolVersion: "2024-11-05",
-					serverInfo: {
-						name: appSlugLower,
-						version: "0.1.0"
-					},
-					capabilities: {
-						tools: {},
-						prompts: {}
-					}
+				protocolVersion: "2024-11-05",
+				serverInfo: {
+					name: appSlugLower,
+					version: "0.1.0"
+				},
+				capabilities: {
+					tools: {},
+					prompts: {}
 				}
 			}
 		}
 
-		if (method === "notifications/initialized") {
+		rpc.methods["notifications/initialized"] = function () {
 			return null
 		}
 
-		if (method === "ping") {
-			return { jsonrpc: "2.0", id: id, result: {} }
+		rpc.methods.ping = function () {
+			return {}
 		}
 
-		if (method === "prompts/list") {
-			return {
-				jsonrpc: "2.0",
-				id: id,
-				result: { prompts: prompts }
-			}
+		rpc.methods["prompts/list"] = function () {
+			return { prompts: prompts }
 		}
 
-		if (method === "prompts/get") {
+		rpc.methods["prompts/get"] = function (params) {
 			const prompt = getPrompt(params?.name, params?.arguments || {})
 			if (!prompt) {
-				return {
-					jsonrpc: "2.0",
-					id: id,
-					error: {
-						code: -32602,
-						message: `Prompt not found: ${params?.name}`
-					}
-				}
+				const err = new Error(`Prompt not found: ${params?.name}`)
+				err.code = -32602
+				err.insecureRpc = true
+				throw err
 			}
-			return {
-				jsonrpc: "2.0",
-				id: id,
-				result: prompt
-			}
+			return prompt
 		}
 
-		if (method === "tools/list") {
-			return {
-				jsonrpc: "2.0",
-				id: id,
-				result: { tools: tools }
-			}
+		rpc.methods["tools/list"] = function () {
+			return { tools: tools }
 		}
 
-		if (method === "tools/call") {
+		rpc.methods["tools/call"] = async function (params) {
 			const name = params?.name
 			const args = { ...params?.arguments }
 			if (!args.token && defaultToken) {
 				args.token = defaultToken
 			}
-			try {
-				const toolRes = await executeTool(name, args)
-				return {
-					jsonrpc: "2.0",
-					id: id,
-					result: toolRes
-				}
-			} catch (err) {
-				return {
-					jsonrpc: "2.0",
-					id: id,
-					error: {
-						code: -32603,
-						message: err.message
-					}
-				}
-			}
+			return await executeTool(name, args)
 		}
 
-		return {
-			jsonrpc: "2.0",
-			id: id,
-			error: {
-				code: -32601,
-				message: `Method not found: ${method}`
+		return rpc
+	}
+
+	async function handleRpcMessage (msg, defaultToken = null) {
+		const rpc = createRpc(defaultToken)
+		let response = null
+		rpc.send = function (outgoing) {
+			response = outgoing
+		}
+		try {
+			await rpc.receive(msg)
+		} catch (err) {
+			response = {
+				jsonrpc: "2.0",
+				id: msg?.id || null,
+				error: {
+					code: err.code || -32603,
+					message: err.message
+				}
 			}
 		}
+		if (response && !response.jsonrpc) {
+			response.jsonrpc = "2.0"
+		}
+		return response
 	}
 
 	function sendSseEvent (res, eventName, data) {
