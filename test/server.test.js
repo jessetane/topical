@@ -53,11 +53,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const openapiJson = await openapiRes.json()
 		assert.equal(openapiJson.openapi, "3.1.0")
 		assert.equal(openapiJson.info.title, "Sentinel Test API")
-
-		const chatgptRes = await fetch(`${baseUrl}/chatgpt`)
-		assert.equal(chatgptRes.status, 200)
-		const chatgptHtml = await chatgptRes.text()
-		assert.ok(chatgptHtml.includes("ChatGPT Action Setup"))
 	})
 
 	let authToken = null

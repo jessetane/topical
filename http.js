@@ -151,17 +151,6 @@ export function createHttpHandler (options = {}) {
 				}
 			}
 
-			if (pathname === "/chatgpt" || pathname === "/chatgpt.html") {
-				const chatgptPath = join(publicDir, "chatgpt.html")
-				if (existsSync(chatgptPath)) {
-					const html = readFileSync(chatgptPath, "utf8")
-					sendRendered(req, res, renderTemplate(html), "text/html; charset=utf-8")
-					return
-				}
-				sendText(res, 404, "chatgpt.html not found")
-				return
-			}
-
 			if (pathname === "/skill" || pathname === "/llms.txt" || pathname === "/llms") {
 				const llmsPath = join(publicDir, "llms.txt")
 				if (existsSync(llmsPath)) {

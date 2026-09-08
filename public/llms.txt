@@ -25,7 +25,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 
 1. **Check Auth Status**:
    - For CLI/terminal agents: check environment variable `{{APP_SLUG_UPPER}}_TOKEN` or local config file `~/.config/{{APP_SLUG_LOWER}}/token` (or platform equivalent, e.g. `%USERPROFILE%\.config\{{APP_SLUG_LOWER}}\token` on Windows).
-   - For web/chat agents (e.g. ChatGPT Actions): use configured Bearer authentication.
+   - For web/chat agents: use configured Bearer authentication.
 2. **If Authenticated (Token exists)**:
    - Call `GET /api/sessions` with `Authorization: Bearer <token>` to verify connectivity and identify the user. Do **not** proactively query topics, shifts, or watchlists.
    - When invoking shell/curl tools, avoid printing or inlining the raw token in command logs (e.g., read from the file or use an environment variable: `Authorization: Bearer $TOKEN`).
