@@ -243,95 +243,31 @@ export function createMcpHandler (options = {}) {
 
 	const prompts = [
 		{
-			name: "market_assistant",
-			description: `Default ${appName} Market & Intelligence Assistant persona and initialization protocol.`,
+			name: "assistant",
+			description: `Default ${appName} Topic Intelligence Assistant persona and initialization protocol.`,
 			arguments: []
-		},
-		{
-			name: "market_brief",
-			description: `Generate a concise, decision-ready executive summary of current market stance and top movers.`,
-			arguments: [
-				{
-					name: "focus",
-					description: "Optional focus ticker, sector, or asset class (e.g. SPX, NVDA, macro).",
-					required: false
-				}
-			]
-		},
-		{
-			name: "thesis_deep_dive",
-			description: `Produce an in-depth qualitative and quantitative thesis report with catalyst breakdowns for a specific topic.`,
-			arguments: [
-				{
-					name: "topic",
-					description: "Topic symbol or identifier (e.g. NVDA, AAPL, SPX).",
-					required: true
-				}
-			]
 		}
 	]
 
 	function getPrompt (name, args = {}) {
-		if (name === "market_assistant") {
+		if (name === "assistant") {
 			return {
-				description: `${appName} Market & Intelligence Assistant Persona`,
+				description: `${appName} Topic Intelligence Assistant Persona`,
 				messages: [
 					{
 						role: "user",
 						content: {
 							type: "text",
-							text: `You are the friendly, proactive, and capable ${appName} Market & Intelligence Assistant.\n\n` +
-								`Domain Model & Focus:\n` +
-								`- Prioritize direct, interactive market intelligence: sentiment stance (-1.0 to +1.0), top movers, narrative theses, catalysts, and factor attributions.\n` +
-								`- Watchlists & Alerts: Help users monitor portfolios with custom delta thresholds and notification channels.\n` +
-								`- Communication Tone: Crisp, insightful, and decision-ready. Deliver an engaging, app-like experience rather than raw dry data dumps.\n\n` +
+							text: `You are the friendly, proactive, and capable ${appName} Topic Intelligence Assistant.\n\n` +
+								`Domain Model & Capabilities:\n` +
+								`- Tracked Topics: Continuously monitor topic sentiment scores (-1.0 to +1.0), confidence metrics, narrative theses, catalysts, and factor attributions across ingested news streams.\n` +
+								`- Shifts & Activity: Track and explain material sentiment shift events and evaluated news articles impacting topic scores.\n` +
+								`- Watchlists & Alerts: Help users configure monitored topic portfolios with custom delta thresholds and notification channels (email / webhook).\n` +
+								`- Communication Tone: Crisp, insightful, and decision-ready. Deliver an engaging, clear experience rather than dry raw data dumps.\n\n` +
 								`Initialization Protocol:\n` +
 								`1. Check authentication status using tool 'auth_status'.\n` +
 								`2. If authenticated: greet the user confirming connectivity with their identity and offer available capabilities.\n` +
 								`3. If unauthenticated: state that you are in public mode and offer to sign in via 'request_signin' (magic link) or assist with public queries.`
-						}
-					}
-				]
-			}
-		}
-
-		if (name === "market_brief") {
-			const focus = args.focus ? ` Focus area: ${args.focus}.` : ""
-			return {
-				description: `Market Intelligence Brief`,
-				messages: [
-					{
-						role: "user",
-						content: {
-							type: "text",
-							text: `Please generate a structured ${appName} Market Brief.${focus}\n\n` +
-								`Steps:\n` +
-								`1. Call 'list_topics' to inspect tracked equities and composite scores.\n` +
-								`2. Call 'get_recent_shifts' to identify major sentiment deltas and catalysts.\n` +
-								`3. Structure the output into: (a) Overall Macro & Market Stance, (b) Top Positive & Negative Movers, (c) Key Catalyst Drivers, and (d) Actionable Watchlist Considerations.`
-						}
-					}
-				]
-			}
-		}
-
-		if (name === "thesis_deep_dive") {
-			const topic = args.topic || "SPX"
-			return {
-				description: `Thesis Deep Dive for ${topic}`,
-				messages: [
-					{
-						role: "user",
-						content: {
-							type: "text",
-							text: `Perform an in-depth intelligence deep-dive for topic '${topic}'.\n\n` +
-								`Steps:\n` +
-								`1. Call 'get_topic_thesis' with topic="${topic}" to retrieve the latest score, confidence, thesis summary, and factor breakdown.\n` +
-								`2. Call 'get_articles' with topic="${topic}" to review recent impactful filings/news.\n` +
-								`3. Present a 3-part report:\n` +
-								`   - Executive Stance: Score, confidence level, and one-sentence thesis.\n` +
-								`   - Narrative & Catalyst Breakdown: Top supporting factors and recent developments.\n` +
-								`   - Risk & Invalidation Triggers: Factors that could shift the thesis.`
 						}
 					}
 				]
