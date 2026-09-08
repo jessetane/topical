@@ -592,84 +592,113 @@ export function createMcpHandler (options = {}) {
 		return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] }
 	}
 
-	function createRpc (defaultToken = null) {
-		const rpc = new RpcEngine({ objectMode: true, insecureErrors: true })
+	const rpc = new RpcEngine({ objectMode: true, insecureErrors: true })
+	const pendingReplies = new Map()
 
-		rpc.methods.initialize = function () {
-			return {
-				protocolVersion: "2024-11-05",
-				serverInfo: {
-					name: appSlugLower,
-					version: "0.1.0"
-				},
-				capabilities: {
-					tools: {},
-					prompts: {}
-				}
+	rpc.methods.initialize = function () {
+		return {
+			protocolVersion: "2024-11-05",
+			serverInfo: {
+				name: appSlugLower,
+				version: "0.1.0"
+			},
+			capabilities: {
+				tools: {},
+				prompts: {}
 			}
 		}
+	}
 
-		rpc.methods["notifications/initialized"] = function () {
-			return null
+	rpc.methods["notifications/initialized"] = function () {
+		return null
+	}
+
+	rpc.methods.ping = function () {
+		return {}
+	}
+
+	rpc.methods["prompts/list"] = function () {
+		return { prompts: prompts }
+	}
+
+	rpc.methods["prompts/get"] = function (params) {
+		const prompt = getPrompt(params?.name, params?.arguments || {})
+		if (!prompt) {
+			const err = new Error(`Prompt not found: ${params?.name}`)
+			err.code = -32602
+			err.insecureRpc = true
+			throw err
 		}
+		return prompt
+	}
 
-		rpc.methods.ping = function () {
-			return {}
+	rpc.methods["tools/list"] = function () {
+		return { tools: tools }
+	}
+
+	rpc.methods["tools/call"] = async function (params) {
+		const name = params?.name
+		const args = { ...params?.arguments }
+		if (!args.token && params?._defaultToken) {
+			args.token = params._defaultToken
 		}
+		return await executeTool(name, args)
+	}
 
-		rpc.methods["prompts/list"] = function () {
-			return { prompts: prompts }
+	rpc.send = function (outgoing) {
+		if (outgoing && outgoing.id !== undefined && pendingReplies.has(outgoing.id)) {
+			const resolve = pendingReplies.get(outgoing.id)
+			pendingReplies.delete(outgoing.id)
+			resolve(outgoing)
 		}
-
-		rpc.methods["prompts/get"] = function (params) {
-			const prompt = getPrompt(params?.name, params?.arguments || {})
-			if (!prompt) {
-				const err = new Error(`Prompt not found: ${params?.name}`)
-				err.code = -32602
-				err.insecureRpc = true
-				throw err
-			}
-			return prompt
-		}
-
-		rpc.methods["tools/list"] = function () {
-			return { tools: tools }
-		}
-
-		rpc.methods["tools/call"] = async function (params) {
-			const name = params?.name
-			const args = { ...params?.arguments }
-			if (!args.token && defaultToken) {
-				args.token = defaultToken
-			}
-			return await executeTool(name, args)
-		}
-
-		return rpc
 	}
 
 	async function handleRpcMessage (msg, defaultToken = null) {
-		const rpc = createRpc(defaultToken)
-		let response = null
-		rpc.send = function (outgoing) {
-			response = outgoing
-		}
-		try {
-			await rpc.receive(msg)
-		} catch (err) {
-			response = {
-				jsonrpc: "2.0",
-				id: msg?.id || null,
-				error: {
-					code: err.code || -32603,
-					message: err.message
+		if (!msg || typeof msg !== "object") return null
+		const id = msg.id
+
+		if (defaultToken && msg.method === "tools/call" && msg.params && typeof msg.params === "object") {
+			msg = {
+				...msg,
+				params: {
+					...msg.params,
+					_defaultToken: defaultToken
 				}
 			}
 		}
-		if (response && !response.jsonrpc) {
-			response.jsonrpc = "2.0"
+
+		let promise = null
+		if (id !== undefined) {
+			promise = new Promise(function (resolve) {
+				pendingReplies.set(id, resolve)
+			})
 		}
-		return response
+
+		try {
+			await rpc.receive(msg)
+		} catch (err) {
+			if (id !== undefined) {
+				pendingReplies.delete(id)
+				return {
+					jsonrpc: "2.0",
+					id: id,
+					error: {
+						code: err.code || -32603,
+						message: err.message
+					}
+				}
+			}
+			return null
+		}
+
+		if (promise) {
+			const response = await promise
+			if (response && !response.jsonrpc) {
+				response.jsonrpc = "2.0"
+			}
+			return response
+		}
+		return null
 	}
 
 	function sendSseEvent (res, eventName, data) {
