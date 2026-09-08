@@ -175,15 +175,14 @@ export function createMcpHandler (options = {}) {
 				properties: {
 					token: {
 						type: "string",
-						description: "Bearer authentication token (required)."
+						description: "Optional override bearer authentication token."
 					}
-				},
-				required: ["token"]
+				}
 			}
 		},
 		{
 			name: "create_watchlist",
-			description: "Create a new market alert watchlist for monitored topics.",
+			description: "Create a new alert watchlist for monitored topics.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -215,10 +214,10 @@ export function createMcpHandler (options = {}) {
 					},
 					token: {
 						type: "string",
-						description: "Bearer authentication token."
+						description: "Optional override bearer authentication token."
 					}
 				},
-				required: ["name", "token"]
+				required: ["name"]
 			}
 		},
 		{
@@ -233,10 +232,10 @@ export function createMcpHandler (options = {}) {
 					},
 					token: {
 						type: "string",
-						description: "Bearer authentication token."
+						description: "Optional override bearer authentication token."
 					}
 				},
-				required: ["id", "token"]
+				required: ["id"]
 			}
 		}
 	]
