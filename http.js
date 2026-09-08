@@ -141,6 +141,15 @@ export function createHttpHandler (options = {}) {
 		// Request logger: comment out this line to disable
 		logRequest(req, res, startTime, pathname)
 		try {
+			res.setHeader("access-control-allow-origin", "*")
+			res.setHeader("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS")
+			res.setHeader("access-control-allow-headers", "authorization, content-type, mcp-session-id, x-api-key, accept")
+
+			if (method === "OPTIONS") {
+				res.statusCode = 204
+				res.end()
+				return
+			}
 			// 1. Static & Agentic Skill endpoints
 			if (pathname === "" || pathname === "/") {
 				const indexPath = join(publicDir, "index.html")
