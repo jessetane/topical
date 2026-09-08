@@ -76,19 +76,61 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.equal(res.status, 202)
 	}
 
-	// Helper to read next SSE event
-	// Direct call tests with MCP Handler
+	await t.test("MCP initialize and prompts/list & prompts/get return assistant workflows", async function () {
+		const { createMcpHandler } = await import("../mcp.js")
+		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
+
+		const initRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "initialize",
+			params: {}
+		})
+		assert.equal(initRes.id, 1)
+		assert.ok(initRes.result.capabilities.prompts)
+		assert.ok(initRes.result.capabilities.tools)
+
+		const promptsList = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 2,
+			method: "prompts/list",
+			params: {}
+		})
+		assert.ok(Array.isArray(promptsList.result.prompts))
+		const promptNames = promptsList.result.prompts.map(function (p) { return p.name })
+		assert.ok(promptNames.includes("market_assistant"))
+		assert.ok(promptNames.includes("market_brief"))
+		assert.ok(promptNames.includes("thesis_deep_dive"))
+
+		const promptGet = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 3,
+			method: "prompts/get",
+			params: { name: "market_assistant" }
+		})
+		assert.ok(promptGet.result.messages[0].content.text.includes("Sentinel Test Market & Intelligence Assistant"))
+		assert.ok(promptGet.result.messages[0].content.text.includes("Initialization Protocol"))
+
+		const thesisPromptGet = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 4,
+			method: "prompts/get",
+			params: { name: "thesis_deep_dive", arguments: { topic: "NVDA" } }
+		})
+		assert.ok(thesisPromptGet.result.messages[0].content.text.includes("NVDA"))
+	})
+
 	await t.test("MCP tools/list returns list of registered tools", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
 		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
 
 		const res = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
-			id: 1,
+			id: 5,
 			method: "tools/list",
 			params: {}
 		})
-		assert.equal(res.id, 1)
+		assert.equal(res.id, 5)
 		assert.ok(Array.isArray(res.result.tools))
 		const toolNames = res.result.tools.map(function (tool) { return tool.name })
 		assert.ok(toolNames.includes("request_signin"))
