@@ -7,6 +7,7 @@ import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { createMcpHandler } from "./mcp.js"
+import { createOAuthHandler } from "./oauth.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, "public")
@@ -20,6 +21,7 @@ export function createHttpHandler (options = {}) {
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
 	const mcpHandler = createMcpHandler({ db, engine, appName, appUrl })
+	const oauthHandler = createOAuthHandler({ db, appName, appUrl })
 
 	const statics = ecstatic(publicDir, {
 		cache: "no-cache",
@@ -182,7 +184,36 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// 2. Model Context Protocol (MCP) Endpoints
+			// 2. OAuth 2.1 & RFC 8414 Authorization Server Metadata (for Claude, Cursor, ChatGPT)
+			if (pathname === "/.well-known/oauth-authorization-server" || pathname === "/.well-known/openid-configuration") {
+				oauthHandler.getMetadata(req, res)
+				return
+			}
+
+			if (pathname === "/oauth/authorize" && method === "GET") {
+				oauthHandler.handleAuthorize(req, res)
+				return
+			}
+
+			if (pathname === "/oauth/authorize/poll" && method === "POST") {
+				const bodyStr = await getBody(req)
+				await oauthHandler.handleAuthorizePoll(req, res, bodyStr)
+				return
+			}
+
+			if (pathname === "/oauth/token" && method === "POST") {
+				const bodyStr = await getBody(req)
+				await oauthHandler.handleToken(req, res, bodyStr)
+				return
+			}
+
+			if (pathname === "/oauth/register" && method === "POST") {
+				const bodyStr = await getBody(req)
+				oauthHandler.handleRegister(req, res, bodyStr)
+				return
+			}
+
+			// 3. Model Context Protocol (MCP) Endpoints
 			// Streamable HTTP (New 2025+ Standard for Claude / Cursor / Remote Agents)
 			if (pathname === "/mcp") {
 				const auth = await getAuth(req)
