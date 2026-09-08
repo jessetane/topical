@@ -66,6 +66,39 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.ok(sseSessionId)
 	})
 
+	// 2. Streamable HTTP Transport (/mcp)
+	await t.test("POST /mcp handles Streamable HTTP JSON-RPC directly", async function () {
+		const initRes = await fetch(`${baseUrl}/mcp`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 100,
+				method: "initialize",
+				params: {}
+			})
+		})
+		assert.equal(initRes.status, 200)
+		const initData = await initRes.json()
+		assert.equal(initData.id, 100)
+		assert.ok(initData.result.capabilities.tools)
+		assert.ok(initData.result.capabilities.prompts)
+
+		const toolsRes = await fetch(`${baseUrl}/mcp`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 101,
+				method: "tools/list",
+				params: {}
+			})
+		})
+		assert.equal(toolsRes.status, 200)
+		const toolsData = await toolsRes.json()
+		assert.ok(toolsData.result.tools.length > 0)
+	})
+
 	// Helper to send JSON-RPC to MCP
 	async function sendRpc (message) {
 		const res = await fetch(`${baseUrl}/messages?sessionId=${sseSessionId}`, {

@@ -182,8 +182,16 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// 2. Model Context Protocol (MCP) Streamable Endpoints
-			if ((pathname === "/sse" || pathname === "/mcp" || pathname === "/mcp/sse") && method === "GET") {
+			// 2. Model Context Protocol (MCP) Endpoints
+			// Streamable HTTP (New 2025+ Standard for Claude / Cursor / Remote Agents)
+			if (pathname === "/mcp") {
+				const auth = await getAuth(req)
+				await mcpHandler.handleHttpRequest(req, res, auth ? (auth.sessionToken || adminKey) : null)
+				return
+			}
+
+			// Legacy SSE Transport (for older MCP clients)
+			if ((pathname === "/sse" || pathname === "/mcp/sse") && method === "GET") {
 				mcpHandler.handleSseConnection(req, res)
 				return
 			}

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
-import { normalizeEmail, sendMail } from "./util.js"
+import { getBody, normalizeEmail, sendMail } from "./util.js"
 
 export function createMcpHandler (options = {}) {
 	const db = options.db
@@ -700,12 +700,93 @@ export function createMcpHandler (options = {}) {
 		executeTool,
 		handleRpcMessage,
 
+		async handleHttpRequest (req, res, defaultToken = null) {
+			const method = req.method.toUpperCase()
+			const parsedUrl = new URL(req.url, "http://localhost")
+			const sessionIdHeader = req.headers["mcp-session-id"] || parsedUrl.searchParams.get("sessionId") || null
+
+			if (method === "GET") {
+				// Streamable HTTP GET (SSE stream initialization or reconnect)
+				const sessionId = sessionIdHeader || randomUUID()
+				res.writeHead(200, {
+					"content-type": "text/event-stream",
+					"cache-control": "no-cache",
+					"connection": "keep-alive",
+					"mcp-session-id": sessionId
+				})
+				sessions.set(sessionId, { res, req })
+				req.on("close", function() {
+					sessions.delete(sessionId)
+				})
+				sendSseEvent(res, "endpoint", `/mcp?sessionId=${sessionId}`)
+				return
+			}
+
+			if (method === "POST") {
+				const bodyStr = await getBody(req)
+				let msg = null
+				try {
+					msg = JSON.parse(bodyStr)
+				} catch (e) {
+					res.statusCode = 400
+					res.setHeader("content-type", "application/json")
+					res.end(JSON.stringify({ error: "Invalid JSON" }))
+					return
+				}
+
+				const response = await handleRpcMessage(msg, defaultToken)
+
+				// If client sent Accept: text/event-stream, stream response chunks
+				if (req.headers.accept && req.headers.accept.includes("text/event-stream")) {
+					res.writeHead(200, {
+						"content-type": "text/event-stream",
+						"cache-control": "no-cache",
+						"connection": "keep-alive"
+					})
+					if (response) {
+						sendSseEvent(res, "message", response)
+					}
+					res.end()
+					return
+				}
+
+				// Standard Streamable HTTP JSON response
+				if (response) {
+					res.statusCode = 200
+					res.setHeader("content-type", "application/json; charset=utf-8")
+					res.end(JSON.stringify(response))
+				} else {
+					res.statusCode = 202
+					res.setHeader("content-type", "application/json; charset=utf-8")
+					res.end(JSON.stringify({ status: "accepted" }))
+				}
+				return
+			}
+
+			if (method === "DELETE") {
+				if (sessionIdHeader && sessions.has(sessionIdHeader)) {
+					const s = sessions.get(sessionIdHeader)
+					try { s.res.end() } catch (e) {}
+					sessions.delete(sessionIdHeader)
+				}
+				res.statusCode = 200
+				res.setHeader("content-type", "application/json")
+				res.end(JSON.stringify({ ok: true }))
+				return
+			}
+
+			res.statusCode = 405
+			res.setHeader("allow", "GET, POST, DELETE")
+			res.end("Method Not Allowed")
+		},
+
 		handleSseConnection (req, res) {
 			const sessionId = randomUUID()
 			res.writeHead(200, {
 				"content-type": "text/event-stream",
 				"cache-control": "no-cache",
-				"connection": "keep-alive"
+				"connection": "keep-alive",
+				"mcp-session-id": sessionId
 			})
 
 			sessions.set(sessionId, { res, req })
@@ -735,9 +816,15 @@ export function createMcpHandler (options = {}) {
 				sendSseEvent(session.res, "message", response)
 			}
 
-			res.statusCode = 202
-			res.setHeader("content-type", "application/json")
-			res.end(JSON.stringify({ status: "accepted" }))
+			if (response) {
+				res.statusCode = 200
+				res.setHeader("content-type", "application/json; charset=utf-8")
+				res.end(JSON.stringify(response))
+			} else {
+				res.statusCode = 202
+				res.setHeader("content-type", "application/json; charset=utf-8")
+				res.end(JSON.stringify({ status: "accepted" }))
+			}
 		}
 	}
 }
