@@ -23,6 +23,7 @@ export const Significance = Object.freeze({
 export function loadTopicTypes(typesDir = DEFAULT_TYPES_DIR) {
 	const prompts = {}
 	const typeConfigs = {}
+	const typeSources = {}
 	let baseConfig = {
 		normalize_weights: true,
 		max_backfill_articles: 15,
@@ -30,7 +31,7 @@ export function loadTopicTypes(typesDir = DEFAULT_TYPES_DIR) {
 		synthesis_ttl_ms: 86400000
 	}
 	if (!existsSync(typesDir)) {
-		return { prompts: prompts, config: baseConfig, typeConfigs: typeConfigs }
+		return { prompts: prompts, config: baseConfig, typeConfigs: typeConfigs, typeSources: typeSources }
 	}
 	const files = readdirSync(typesDir)
 	for (const file of files) {
@@ -48,15 +49,19 @@ export function loadTopicTypes(typesDir = DEFAULT_TYPES_DIR) {
 				typeConfigs[content.type] = content.config
 				baseConfig = { ...baseConfig, ...content.config }
 			}
+			if (content.type && Array.isArray(content.sources)) {
+				typeSources[content.type] = content.sources
+			}
 		} catch (err) {
 			console.error(`[loadTopicTypes] Failed to parse type file ${filePath}:`, err)
 		}
 	}
-	return { prompts: prompts, config: baseConfig, typeConfigs: typeConfigs }
+	return { prompts: prompts, config: baseConfig, typeConfigs: typeConfigs, typeSources: typeSources }
 }
 
 const loadedTypes = loadTopicTypes()
 
 export const DefaultTopicConfig = Object.freeze(loadedTypes.config)
 export const DefaultTypeConfigs = Object.freeze(loadedTypes.typeConfigs || {})
+export const DefaultTypeSources = Object.freeze(loadedTypes.typeSources || {})
 export const DefaultPrompts = Object.freeze(loadedTypes.prompts)

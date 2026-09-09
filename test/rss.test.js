@@ -151,5 +151,69 @@ test("BaseScorer calculateSignificance and validateOutput derive significance de
 	assert.equal(llmOutput.significance, Significance.MAJOR)
 })
 
+test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately", async function() {
+	const { expandTopicRssFeeds } = await import("../sources/rss.js")
 
+	// 1. Topic inheriting EQUITY defaults
+	const equityTopic = {
+		id: "NVDA",
+		type: "EQUITY",
+		queries_json: {
+			tickers: ["NVDA"],
+			keywords: ["NVIDIA", "Blackwell"]
+		}
+	}
+	const equityFeeds = expandTopicRssFeeds(equityTopic)
+	assert.ok(equityFeeds.some(f => f.includes("headline?s=NVDA")))
+	assert.ok(equityFeeds.some(f => f.includes("search?q=") && f.includes("NVIDIA")))
 
+	// 2. Custom topic with explicit static feeds
+	const customTopic = {
+		id: "NYC_CONSTRUCTION",
+		type: "CUSTOM",
+		sources: [
+			"rss:https://newyorkyimby.com/feed",
+			"rss:https://www.brownstoner.com/feed/"
+		],
+		queries_json: {
+			keywords: ["topping out", "interiors"]
+		}
+	}
+	const customFeeds = expandTopicRssFeeds(customTopic)
+	assert.equal(customFeeds.length, 2)
+	assert.equal(customFeeds[0], "https://newyorkyimby.com/feed")
+	assert.equal(customFeeds[1], "https://www.brownstoner.com/feed/")
+
+	// 3. Topic with multiple tickers
+	const multiTickerTopic = {
+		id: "GOOGL",
+		type: "EQUITY",
+		queries_json: {
+			tickers: ["GOOGL", "GOOG"],
+			keywords: ["Google"]
+		}
+	}
+	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
+	assert.ok(multiFeeds.some(f => f.includes("headline?s=GOOGL")))
+	assert.ok(multiFeeds.some(f => f.includes("headline?s=GOOG")))
+})
+
+test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
+	const { resolveTopicSources } = await import("../resolver.js")
+
+	// Type defaults
+	assert.ok(resolveTopicSources({ type: "EQUITY" }).includes("finnhub"))
+	assert.ok(resolveTopicSources({ type: "EQUITY" }).includes("sec"))
+	assert.ok(resolveTopicSources({ type: "MACRO" }).includes("finnhub"))
+	assert.equal(resolveTopicSources({ type: "CUSTOM" }).length, 0)
+
+	// Explicit override completely replaces defaults
+	const overrideTopic = {
+		id: "YIMBY_LEADS",
+		type: "CUSTOM",
+		sources: ["rss:https://newyorkyimby.com/feed"]
+	}
+	const resolved = resolveTopicSources(overrideTopic)
+	assert.equal(resolved.length, 1)
+	assert.equal(resolved[0], "rss:https://newyorkyimby.com/feed")
+})

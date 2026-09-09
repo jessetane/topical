@@ -1,5 +1,6 @@
 import { BaseSource } from "./base.js"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
+import { resolveTopicSources } from "../resolver.js"
 
 export class TokenBucket {
 	constructor(maxTokens = 30, refillIntervalMs = 60000, minIntervalMs = 250) {
@@ -116,6 +117,10 @@ export class FinnhubSource extends BaseSource {
 		const targetTickers = []
 		const tickerToTopicId = new Map()
 		for (const topic of leafTopics) {
+			const sources = resolveTopicSources(topic)
+			if (!sources.some(function(s) { return typeof s === "string" && (s === "finnhub" || s.startsWith("finnhub:")) })) {
+				continue
+			}
 			const queries = topic.queries_json || {}
 			const tickers = queries.tickers || []
 			for (const t of tickers) {

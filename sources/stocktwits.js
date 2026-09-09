@@ -1,5 +1,6 @@
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
+import { resolveTopicSources } from "../resolver.js"
 
 const socialConfig = loadSourceConfig("social")
 export class StockTwitsSource extends BaseSource {
@@ -45,6 +46,10 @@ export class StockTwitsSource extends BaseSource {
 		}
 		if (Array.isArray(options.leafTopics)) {
 			for (const topic of options.leafTopics) {
+				const sources = resolveTopicSources(topic)
+				if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:")) })) {
+					continue
+				}
 				const queries = topic.queries_json || {}
 				for (const t of queries.tickers || []) {
 					const upper = t.toUpperCase()

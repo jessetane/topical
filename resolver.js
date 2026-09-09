@@ -1,5 +1,5 @@
 import { parseTopicId, DEFAULT_OWNER } from "./topic.js"
-import { TopicType } from "./types.js"
+import { TopicType, DefaultTypeSources } from "./types.js"
 
 export function cleanCompanyName(rawName) {
 	if (!rawName) return ""
@@ -73,6 +73,7 @@ export async function resolveTopic(topicRef, store = null) {
 				tickers: [cleanTicker],
 				keywords: keywords
 			},
+			sources_json: null,
 			prompts_json: {},
 			dependencies_json: {},
 			config_json: {}
@@ -85,6 +86,18 @@ export async function resolveTopic(topicRef, store = null) {
 	}
 
 	return null
+}
+
+export function resolveTopicSources(topic) {
+	if (!topic) return []
+	if (Array.isArray(topic.sources_json)) {
+		return topic.sources_json
+	}
+	if (Array.isArray(topic.sources)) {
+		return topic.sources
+	}
+	const type = topic.type || TopicType.EQUITY
+	return DefaultTypeSources[type] || []
 }
 
 export async function resolveSymbolMetadata(symbol, store = null) {

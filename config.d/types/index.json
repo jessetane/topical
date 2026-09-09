@@ -1,5 +1,13 @@
 {
 	"type": "INDEX",
+	"sources": [
+		"finnhub",
+		"sec",
+		"stocktwits",
+		"reddit",
+		"rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={ticker}&region=US&lang=en-US",
+		"rss:https://news.google.com/rss/search?q={keywords}"
+	],
 	"prompts": {
 		"routing_rules": "Focus on broad market movements, index price action, market breadth, sector rotations, and Wall Street trading session summaries.",
 		"scoring_rules": "Score based on the directional impact on the equity index: +1.0 indicates bullish sentiment, upward price momentum, risk-on appetite, or positive breadth; -1.0 indicates bearish sentiment, downward price pressure, risk-off alignment, or escalating market volatility."

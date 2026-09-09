@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { DEFAULT_OWNER } from "../topic.js"
+import { DEFAULT_OWNER, toQualifiedTopicId } from "../topic.js"
+import { resolveTopicSources } from "../resolver.js"
 import Queue from "queue"
 
 const rssConfig = loadSourceConfig("rss")
@@ -15,13 +16,42 @@ export function cleanHtmlText(raw) {
 	return text.replace(/\s+/g, " ").trim()
 }
 
+export function expandTopicRssFeeds(topic) {
+	const sources = resolveTopicSources(topic)
+	const feedUrls = []
+	const queries = topic.queries_json || {}
+	const tickers = queries.tickers && queries.tickers.length > 0 ? queries.tickers : [topic.id]
+	const rawKeywords = queries.keywords || []
+	const cleanKeywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") })
+	const keywordQuery = cleanKeywords.length > 0 ? cleanKeywords.slice(0, 2).map(function(k) { return `"${k}"` }).join(" OR ") : ""
+
+	for (const src of sources) {
+		if (typeof src !== "string" || !src.startsWith("rss:")) continue
+		const rawUrl = src.slice(4).trim()
+		if (!rawUrl) continue
+
+		if (rawUrl.includes("{ticker}")) {
+			for (const t of tickers) {
+				feedUrls.push(rawUrl.replace(/\{ticker\}/g, encodeURIComponent(t)))
+			}
+		} else if (rawUrl.includes("{keywords}") || rawUrl.includes("{query}")) {
+			if (keywordQuery) {
+				const interpolated = rawUrl.replace(/\{keywords\}|\{query\}/g, encodeURIComponent(keywordQuery))
+				feedUrls.push(interpolated)
+			}
+		} else {
+			feedUrls.push(rawUrl)
+		}
+	}
+
+	return feedUrls
+}
+
 export class RssSource extends BaseSource {
 	constructor() {
 		super("RSS_News")
 		this.maxAgeMs = rssConfig.max_age_ms || (24 * 60 * 60 * 1000)
 		this.userAgent = rssConfig.user_agent || "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-		this.tickerTemplate = rssConfig.ticker_feed_template || "https://feeds.finance.yahoo.com/rss/2.0/headline?s={ticker}&region=US&lang=en-US"
-		this.keywordTemplate = rssConfig.keyword_feed_template || "https://news.google.com/rss/search?q={query}"
 		this.concurrency = rssConfig.concurrency || 6
 		this.minWords = rssConfig.min_words !== undefined ? rssConfig.min_words : 25
 	}
@@ -128,24 +158,15 @@ export class RssSource extends BaseSource {
 		const cutoff = now - effectiveMaxAge
 		const batch = this.createBatchContext()
 		const articles = []
-		const uniqueFeeds = new Map() // feedUrl -> array of associated topic IDs
+		const uniqueFeeds = new Map() // feedUrl -> array of associated topic qualified IDs
 
 		for (const topic of topicsToSearch) {
-			const queries = topic.queries_json || {}
-			const tickers = queries.tickers || []
-			const keywords = queries.keywords || []
-
-			for (const ticker of tickers) {
-				const feedUrl = this.tickerTemplate.replace("{ticker}", encodeURIComponent(ticker))
+			const qualified = toQualifiedTopicId(topic)
+			const urls = expandTopicRssFeeds(topic)
+			for (const feedUrl of urls) {
 				if (!uniqueFeeds.has(feedUrl)) uniqueFeeds.set(feedUrl, [])
-				uniqueFeeds.get(feedUrl).push(topic.id)
-			}
-
-			if (keywords.length > 0) {
-				const searchQuery = keywords.slice(0, 2).map(function(k) { return `"${k}"` }).join(" OR ")
-				const feedUrl = this.keywordTemplate.replace("{query}", encodeURIComponent(searchQuery))
-				if (!uniqueFeeds.has(feedUrl)) uniqueFeeds.set(feedUrl, [])
-				uniqueFeeds.get(feedUrl).push(topic.id)
+				const arr = uniqueFeeds.get(feedUrl)
+				if (!arr.includes(qualified)) arr.push(qualified)
 			}
 		}
 
@@ -177,6 +198,7 @@ export class RssSource extends BaseSource {
 							content: item.description || item.title,
 							source: item.source !== "RSS Feed" ? `RSS (${item.source})` : "RSS News",
 							published_at: item.publishedAt,
+							target_topic_ids: [...topicIds],
 							raw_json: item
 						}
 						if (this.isDuplicate(art, store, batch)) continue

@@ -1,5 +1,6 @@
 {
 	"type": "COMPOSITE",
+	"sources": [],
 	"prompts": {
 		"routing_rules": "COMPOSITE topics do not ingest raw news directly; they aggregate constituent intelligence.",
 		"scoring_rules": "Synthesize high-level structural regime, cross-currents among constituent drivers, and net narrative bias."

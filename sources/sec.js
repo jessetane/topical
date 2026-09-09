@@ -1,5 +1,6 @@
 import { BaseSource, BoundedCache } from "./base.js"
 import { loadSourceConfig } from "../config.js"
+import { resolveTopicSources } from "../resolver.js"
 
 const secConfig = loadSourceConfig("sec")
 export class SecSource extends BaseSource {
@@ -119,6 +120,10 @@ export class SecSource extends BaseSource {
 
 		const tickersToEnsure = []
 		for (const topic of leafTopics) {
+			const sources = resolveTopicSources(topic)
+			if (!sources.some(function(s) { return typeof s === "string" && (s === "sec" || s.startsWith("sec:")) })) {
+				continue
+			}
 			const queries = topic.queries_json || {}
 			for (const t of queries.tickers || []) {
 				if (!tickersToEnsure.includes(t.toUpperCase())) tickersToEnsure.push(t.toUpperCase())

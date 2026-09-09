@@ -46,7 +46,38 @@ export class Router {
 			}
 		}
 		const topicContext = (store && typeof store.getTopic === "function") ? store : leafTopicsMap
-		return this.provider.routeArticlesBatch(articles, leafTopicRefs, topicContext)
+
+		// Group articles by candidate topic scopes
+		const scopeGroups = new Map() // key: sorted comma-separated candidate topic refs -> { candidateRefs, articles }
+		for (const art of articles) {
+			let candidateRefs = leafTopicRefs
+			if (Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0) {
+				const targetSet = new Set(art.target_topic_ids.map(toQualifiedTopicId))
+				candidateRefs = leafTopicRefs.filter(function(ref) { return targetSet.has(ref) })
+			}
+			const groupKey = candidateRefs.slice().sort().join(",")
+			if (!scopeGroups.has(groupKey)) {
+				scopeGroups.set(groupKey, { candidateRefs: candidateRefs, articles: [] })
+			}
+			scopeGroups.get(groupKey).articles.push(art)
+		}
+
+		const combinedResults = new Map()
+		for (const group of scopeGroups.values()) {
+			if (group.candidateRefs.length === 0 || group.articles.length === 0) {
+				for (const art of group.articles) {
+					const artId = art.id || art.url || art.title
+					if (artId) combinedResults.set(artId, [])
+				}
+				continue
+			}
+			const groupResults = await this.provider.routeArticlesBatch(group.articles, group.candidateRefs, topicContext)
+			for (const [key, value] of groupResults.entries()) {
+				combinedResults.set(key, value)
+			}
+		}
+
+		return combinedResults
 	}
 }
 

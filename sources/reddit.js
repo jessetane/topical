@@ -1,5 +1,6 @@
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
+import { resolveTopicSources } from "../resolver.js"
 
 const socialConfig = loadSourceConfig("social")
 const appName = process.env.APP_NAME || "Sentinel"
@@ -16,7 +17,33 @@ export class RedditSource extends BaseSource {
 
 	async fetchArticles(options = {}) {
 		const articles = []
-		const subs = options.subreddits || this.subreddits
+		const leafTopics = options.leafTopics || []
+		let subs = options.subreddits || null
+
+		if (!subs) {
+			const activeSubs = new Set()
+			let hasSubscribedTopic = false
+			for (const topic of leafTopics) {
+				const sources = resolveTopicSources(topic)
+				for (const s of sources) {
+					if (typeof s === "string") {
+						if (s === "reddit") {
+							hasSubscribedTopic = true
+							for (const defaultSub of this.subreddits) activeSubs.add(defaultSub)
+						} else if (s.startsWith("reddit:")) {
+							hasSubscribedTopic = true
+							const customSub = s.slice(7).trim()
+							if (customSub) activeSubs.add(customSub)
+						}
+					}
+				}
+			}
+			if (leafTopics.length > 0 && !hasSubscribedTopic) {
+				return []
+			}
+			subs = activeSubs.size > 0 ? Array.from(activeSubs) : this.subreddits
+		}
+
 		const store = options.store || null
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0

@@ -1,5 +1,10 @@
 {
 	"type": "MACRO",
+	"sources": [
+		"finnhub",
+		"reddit",
+		"rss:https://news.google.com/rss/search?q={keywords}"
+	],
 	"prompts": {
 		"routing_rules": "Focus on macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, and geopolitical dynamics.",
 		"scoring_rules": "Score intrinsically for the underlying macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion. Custom Topic Scoring Rules take strict precedence."

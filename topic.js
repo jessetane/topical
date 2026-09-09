@@ -105,6 +105,7 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 				type: raw.type,
 				is_public: raw.is_public !== undefined ? raw.is_public : 1,
 				queries_json: raw.queries_json || {},
+				sources_json: raw.sources_json !== undefined ? raw.sources_json : (raw.sources !== undefined ? raw.sources : null),
 				prompts_json: raw.prompts_json || {},
 				dependencies_json: raw.dependencies_json || {},
 				config_json: raw.config_json || {}
