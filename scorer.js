@@ -85,11 +85,69 @@ export class Scorer {
 		}
 
 		const topic = store.getTopic(parsed.id, parsed.owner_id)
+		const evalMode = topic?.eval_mode || topic?.config_json?.eval_mode || "sentiment"
 		const recentLogs = store.getRecentEvaluationLogsForTopic(parsed.id, parsed.owner_id, 3)
 
 		let lastEvaluatedAt = null
 		if (recentLogs.length > 0 && recentLogs[0].article_published_at) {
 			lastEvaluatedAt = recentLogs[0].article_published_at
+		}
+
+		if (evalMode === "signal") {
+			const evalResult = await this.provider.evaluateThesis(topicRef, null, article, {
+				topic: topic,
+				metadata: topic ? { symbol: topic.id, company_name: topic.name } : null
+			})
+
+			if (evalResult && evalResult.match === true) {
+				if (article.id) {
+					store.insertEvaluationLog({
+						article_id: article.id,
+						topic_id: parsed.id,
+						owner_id: parsed.owner_id,
+						old_score: 0,
+						new_score: 0,
+						score_delta: 0,
+						significance: "MODERATE",
+						reason: evalResult.reason || "",
+						metadata_json: evalResult,
+						created_at: Date.now()
+					})
+				}
+
+				return {
+					evalMode: "signal",
+					signalEvent: evalResult,
+					article: article,
+					topicId: parsed.id,
+					ownerId: parsed.owner_id,
+					qualifiedId: toQualifiedTopicId(parsed)
+				}
+			} else {
+				if (article.id) {
+					store.insertEvaluationLog({
+						article_id: article.id,
+						topic_id: parsed.id,
+						owner_id: parsed.owner_id,
+						old_score: 0,
+						new_score: 0,
+						score_delta: 0,
+						significance: "LOW",
+						reason: evalResult?.reason || "Signal criteria not matched",
+						metadata_json: evalResult || null,
+						created_at: Date.now()
+					})
+				}
+
+				return {
+					evalMode: "signal",
+					signalEvent: null,
+					article: article,
+					topicId: parsed.id,
+					ownerId: parsed.owner_id,
+					qualifiedId: toQualifiedTopicId(parsed)
+				}
+			}
 		}
 
 		const evalResult = await this.provider.evaluateThesis(topicRef, currentThesis, article, {
@@ -157,6 +215,7 @@ export class Scorer {
 		}
 
 		return {
+			evalMode: "sentiment",
 			thesis: updatedThesis,
 			shiftEvent: shiftEvent,
 			topicId: parsed.id,

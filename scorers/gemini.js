@@ -41,6 +41,41 @@ export class GeminiScorer extends BaseScorer {
 			throw new Error("[GeminiScorer] GEMINI_API_KEY environment variable is missing. Please set GEMINI_API_KEY in your .env file.")
 		}
 
+		const topic = context.topic || context.metadata
+		const evalMode = topic?.eval_mode || topic?.config_json?.eval_mode || "sentiment"
+
+		if (evalMode === "signal") {
+			const { prompt, qualifiedTopic } = this.buildSignalPrompt(topicRef, article, context, this.engineConfig || engineConfig)
+			console.log(`[GeminiScorer] Calling AI model (${this.model}) to evaluate signal for topic ${qualifiedTopic} using article: "${article.title || article.id}"...`)
+			let attempts = 0
+			while (attempts < 2) {
+				attempts++
+				try {
+					const startTime = Date.now()
+					const response = await this.ai.models.generateContent({
+						model: this.model,
+						contents: prompt,
+						config: {
+							responseMimeType: "application/json"
+						}
+					})
+
+					const text = response.text
+					const result = this.safeParseJson(text)
+					this.validateSignalOutput(result)
+					const latencyMs = Date.now() - startTime
+					result._latencyMs = latencyMs
+					result._usage = response.usageMetadata
+					const usageStr = this.formatUsageSummary(response.usageMetadata)
+					console.log(`[GeminiScorer] AI signal evaluation complete for ${qualifiedTopic}: match=${result.match} (confidence: ${result.confidence})${usageStr ? ` | ${usageStr}` : ""}`)
+					return result
+				} catch (err) {
+					console.error(`[GeminiScorer] Signal evaluation attempt ${attempts} failed:`, err.message)
+					if (attempts >= 2) throw err
+				}
+			}
+		}
+
 		const { prompt, qualifiedTopic } = this.buildScoringPrompt(topicRef, currentThesis, article, context, this.engineConfig || engineConfig)
 
 		console.log(`[GeminiScorer] Calling AI model (${this.model}) to evaluate topic ${qualifiedTopic} using article: "${article.title || article.id}"...`)

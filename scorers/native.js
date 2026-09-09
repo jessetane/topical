@@ -126,6 +126,69 @@ export class NativeScorer extends BaseScorer {
 
 	async evaluateThesis(topicRef, currentThesis, article, context = {}) {
 		if (!article) return currentThesis
+
+		const topic = context.topic || context.metadata
+		const evalMode = topic?.eval_mode || topic?.config_json?.eval_mode || "sentiment"
+
+		if (evalMode === "signal") {
+			const { prompt, qualifiedTopic } = this.buildSignalPrompt(topicRef, article, context, this.engineConfig || engineConfig)
+			const payload = {
+				model: this.model,
+				messages: [
+					{
+						role: "system",
+						content: "You are an expert intelligence detector and structured information extractor. Respond ONLY with valid JSON matching the requested schema."
+					},
+					{
+						role: "user",
+						content: prompt
+					}
+				],
+				temperature: 0.1,
+				max_tokens: 500,
+				response_format: { type: "json_object" }
+			}
+
+			console.log(`[NativeScorer] Calling native inference server (${this.model}) for signal evaluation on ${qualifiedTopic}...`)
+			const startTime = Date.now()
+			let res
+			try {
+				res = await fetch(this.endpoint, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(payload)
+				})
+			} catch (err) {
+				const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
+				throw new Error(`[NativeScorer] Failed to connect to native server at ${this.endpoint}: ${err.message}${causeMsg}`)
+			}
+
+			if (!res.ok) {
+				const errText = await res.text()
+				let detailedMsg = errText
+				try {
+					const parsedErr = JSON.parse(errText)
+					if (parsedErr.error && parsedErr.error.message) {
+						detailedMsg = parsedErr.error.message
+					} else if (parsedErr.message) {
+						detailedMsg = parsedErr.message
+					}
+				} catch (e) {}
+				throw new Error(`[NativeScorer] Server error HTTP ${res.status}: ${detailedMsg}`)
+			}
+
+			const data = await res.json()
+			const latencyMs = Date.now() - startTime
+			const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
+			const result = this.safeParseJson(content)
+			this.validateSignalOutput(result)
+			const usageStr = this.formatUsageSummary(data.usage, latencyMs)
+			console.log(`[NativeScorer] Native signal evaluation complete for ${qualifiedTopic}: match=${result.match} (confidence: ${result.confidence}) | ${usageStr}`)
+			result._latencyMs = latencyMs
+			result._usage = data.usage
+			return result
+		}
+
 		const { prompt, qualifiedTopic } = this.buildScoringPrompt(topicRef, currentThesis, article, context, this.engineConfig || engineConfig)
 
 		const payload = {

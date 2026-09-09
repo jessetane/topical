@@ -86,6 +86,70 @@ export class BaseScorer {
 		}
 	}
 
+	buildSignalPrompt(topicRef, article, context = {}, config = engineConfig) {
+		const parsed = parseTopicId(topicRef)
+		const qualifiedTopic = toQualifiedTopicId(parsed)
+		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id, type: "CUSTOM" }
+		const topicType = topic.type || "CUSTOM"
+		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
+
+		const maxWords = getScorerMaxWords(article, config)
+		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
+		const formattedArticle = `Source: ${article.source}\nTitle: ${article.title}\nPublished At: ${new Date(article.published_at).toISOString()}\nContent: ${contentSnippet}`
+
+		const rawPrompts = typeof topic.prompts_json === "string" ? JSON.parse(topic.prompts_json || "{}") : (topic.prompts_json || {})
+		const criteria = rawPrompts.criteria || topic.description || ""
+		const extractSchema = rawPrompts.extract || null
+
+		let extractionInstructions = ""
+		let extractionSchemaJson = ""
+
+		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
+			extractionInstructions = "If match is true, extract the requested entity fields based on the text. If a field is not mentioned in the article, set its value to null. Do not hallucinate or guess."
+			const schemaIndented = JSON.stringify(extractSchema, null, 4).split("\n").map(function(line, idx) {
+				return idx === 0 ? line : `  ${line}`
+			}).join("\n")
+			extractionSchemaJson = `,\n  "entities": ${schemaIndented}`
+		}
+
+		const template = loadPromptTemplate("signal_evaluator")
+		const prompt = template
+			? template
+				.replaceAll("{{topic_label}}", topicLabel)
+				.replaceAll("{{topic_type}}", topicType)
+				.replaceAll("{{criteria}}", criteria)
+				.replaceAll("{{extraction_instructions}}", extractionInstructions ? `${extractionInstructions}\n` : "")
+				.replaceAll("{{extraction_schema_json}}", extractionSchemaJson)
+				.replaceAll("{{formatted_article}}", formattedArticle)
+			: `You are an expert intelligence detector and structured information extractor.\nEvaluate incoming article for Topic "${topicLabel}".`
+
+		return {
+			prompt,
+			qualifiedTopic,
+			topicLabel,
+			topicType
+		}
+	}
+
+	validateSignalOutput(result) {
+		if (typeof result !== "object" || result === null) {
+			throw new Error("Signal output must be a valid JSON object")
+		}
+		if (typeof result.match !== "boolean") {
+			throw new Error("Signal output 'match' field must be a boolean")
+		}
+		if (typeof result.confidence !== "number" || result.confidence < 0.0 || result.confidence > 1.0) {
+			throw new Error("Signal output 'confidence' must be a number between 0.0 and 1.0")
+		}
+		if (typeof result.reason !== "string") {
+			throw new Error("Signal output 'reason' must be a string")
+		}
+		if (result.entities !== undefined && result.entities !== null && typeof result.entities !== "object") {
+			throw new Error("Signal output 'entities' must be an object or null")
+		}
+		return true
+	}
+
 	safeParseJson(text) {
 		if (!text || typeof text !== "string") {
 			throw new Error("Empty or invalid response received from inference provider")
