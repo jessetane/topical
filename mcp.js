@@ -65,6 +65,15 @@ export function createMcpHandler (options = {}) {
 					}
 				},
 				required: ["email"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					status: { type: "string" },
+					sessionId: { type: "string" },
+					message: { type: "string" }
+				},
+				required: ["status", "sessionId"]
 			}
 		},
 		{
@@ -79,6 +88,17 @@ export function createMcpHandler (options = {}) {
 					}
 				},
 				required: ["sessionId"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					status: { type: "string" },
+					token: { type: "string" },
+					email: { type: "string" },
+					sessionId: { type: "string" },
+					message: { type: "string" }
+				},
+				required: ["status"]
 			}
 		},
 		{
@@ -87,6 +107,24 @@ export function createMcpHandler (options = {}) {
 			inputSchema: {
 				type: "object",
 				properties: {}
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					authenticated: { type: "boolean" },
+					user: {
+						type: "object",
+						properties: {
+							id: { type: "string" },
+							email: { type: "string" },
+							role: { type: "string" },
+							capabilities: { type: "array", items: { type: "string" } }
+						}
+					},
+					mode: { type: "string" },
+					message: { type: "string" }
+				},
+				required: ["authenticated"]
 			}
 		},
 		{
@@ -95,6 +133,25 @@ export function createMcpHandler (options = {}) {
 			inputSchema: {
 				type: "object",
 				properties: {}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						owner_id: { type: "string" },
+						name: { type: "string" },
+						description: { type: "string" },
+						type: { type: "string" },
+						eval_mode: { type: "string" },
+						is_public: { type: "integer" },
+						score: { type: "number" },
+						confidence: { type: "number" },
+						updated_at: { type: "number" }
+					},
+					required: ["id", "type"]
+				}
 			}
 		},
 		{
@@ -109,6 +166,30 @@ export function createMcpHandler (options = {}) {
 					}
 				},
 				required: ["topic"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					topic: {
+						type: "object",
+						properties: {
+							id: { type: "string" },
+							owner_id: { type: "string" },
+							name: { type: "string" },
+							type: { type: "string" }
+						}
+					},
+					thesis: {
+						type: "object",
+						properties: {
+							score: { type: "number" },
+							confidence: { type: "number" },
+							thesis_summary: { type: "string" },
+							top_drivers: { type: "array", items: { type: "string" } },
+							factor_attribution: { type: "object" }
+						}
+					}
+				}
 			}
 		},
 		{
@@ -124,6 +205,22 @@ export function createMcpHandler (options = {}) {
 					limit: {
 						type: "number",
 						description: "Maximum number of shift records to return (default: 20)."
+					}
+				}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						topic_id: { type: "string" },
+						owner_id: { type: "string" },
+						old_score: { type: "number" },
+						new_score: { type: "number" },
+						score_delta: { type: "number" },
+						significance: { type: "string" },
+						summary: { type: "string" },
+						created_at: { type: "number" }
 					}
 				}
 			}
@@ -143,6 +240,22 @@ export function createMcpHandler (options = {}) {
 						description: "Maximum number of articles to return (default: 20)."
 					}
 				}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						title: { type: "string" },
+						source: { type: "string" },
+						url: { type: "string" },
+						published_at: { type: "number" },
+						score_delta: { type: "number" },
+						significance: { type: "string" },
+						reason: { type: "string" }
+					}
+				}
 			}
 		},
 		{
@@ -151,6 +264,24 @@ export function createMcpHandler (options = {}) {
 			inputSchema: {
 				type: "object",
 				properties: {}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						user_id: { type: "string" },
+						name: { type: "string" },
+						topics: { type: "array" },
+						emails: { type: "array", items: { type: "string" } },
+						channels: { type: "array", items: { type: "string" } },
+						webhook_url: { type: "string" },
+						min_delta: { type: "number" },
+						debounce_ms: { type: "integer" },
+						is_active: { type: "boolean" }
+					}
+				}
 			}
 		},
 		{
@@ -187,6 +318,18 @@ export function createMcpHandler (options = {}) {
 					}
 				},
 				required: ["name"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					user_id: { type: "string" },
+					name: { type: "string" },
+					topics: { type: "array" },
+					emails: { type: "array", items: { type: "string" } },
+					min_delta: { type: "number" },
+					is_active: { type: "boolean" }
+				}
 			}
 		},
 		{
@@ -201,6 +344,14 @@ export function createMcpHandler (options = {}) {
 					}
 				},
 				required: ["id"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					deleted: { type: "string" }
+				},
+				required: ["ok", "deleted"]
 			}
 		}
 	]
@@ -688,53 +839,6 @@ export function createMcpHandler (options = {}) {
 			res.statusCode = 405
 			res.setHeader("allow", "GET, POST, DELETE")
 			res.end("Method Not Allowed")
-		},
-
-		handleSseConnection (req, res) {
-			const sessionId = randomUUID()
-			res.writeHead(200, {
-				"content-type": "text/event-stream",
-				"cache-control": "no-cache",
-				"connection": "keep-alive",
-				"mcp-session-id": sessionId
-			})
-
-			sessions.set(sessionId, { res, req })
-
-			req.on("close", function() {
-				sessions.delete(sessionId)
-			})
-
-			sendSseEvent(res, "endpoint", `/messages?sessionId=${sessionId}`)
-		},
-
-		async handleMessagePost (req, res, sessionId, bodyStr, defaultToken = null) {
-			let msg = null
-			try {
-				msg = JSON.parse(bodyStr)
-			} catch (e) {
-				res.statusCode = 400
-				res.setHeader("content-type", "application/json")
-				res.end(JSON.stringify({ error: "Invalid JSON" }))
-				return
-			}
-
-			const session = sessions.get(sessionId)
-			const response = await handleRpcMessage(msg, defaultToken)
-
-			if (session && response) {
-				sendSseEvent(session.res, "message", response)
-			}
-
-			if (response) {
-				res.statusCode = 200
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify(response))
-			} else {
-				res.statusCode = 202
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ status: "accepted" }))
-			}
 		}
 	}
 }

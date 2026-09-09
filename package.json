@@ -7,7 +7,7 @@
 		"start": "node bin/cli --serve",
 		"daemon": "node bin/cli --daemon",
 		"server": "node bin/cli --server-only",
-		"test": "node --test test/*.test.js"
+		"test": "node --test --test-concurrency=1 test/*.test.js"
 	},
 	"dependencies": {
 		"@google/genai": "^2.16.0",

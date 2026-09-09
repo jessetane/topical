@@ -171,17 +171,6 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			if (pathname === "/openapi.json" || pathname === "/api/openapi.json") {
-				const openapiPath = join(publicDir, "openapi.json")
-				if (existsSync(openapiPath)) {
-					const jsonStr = readFileSync(openapiPath, "utf8")
-					sendRendered(req, res, renderTemplate(jsonStr), "application/json; charset=utf-8")
-					return
-				}
-				sendText(res, 404, "openapi.json file not found")
-				return
-			}
-
 			// 2. OAuth 2.1 & RFC 8414 Authorization Server Metadata (for Claude, Cursor, ChatGPT)
 			if (pathname === "/.well-known/oauth-authorization-server" || pathname === "/.well-known/openid-configuration") {
 				oauthHandler.getMetadata(req, res)
@@ -211,29 +200,10 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// 3. Model Context Protocol (MCP) Endpoints
-			// Streamable HTTP (New 2025+ Standard for Claude / Cursor / Remote Agents)
+			// 3. Model Context Protocol (MCP) Streamable HTTP
 			if (pathname === "/mcp") {
 				const auth = await getAuth(req)
 				await mcpHandler.handleHttpRequest(req, res, auth ? (auth.sessionToken || adminKey) : null)
-				return
-			}
-
-			// Legacy SSE Transport (for older MCP clients)
-			if ((pathname === "/sse" || pathname === "/mcp/sse") && method === "GET") {
-				mcpHandler.handleSseConnection(req, res)
-				return
-			}
-
-			if ((pathname === "/messages" || pathname === "/mcp/messages") && method === "POST") {
-				const sessionId = parsedUrl.searchParams.get("sessionId")
-				if (!sessionId) {
-					sendJson(res, 400, { error: "Missing sessionId query parameter" })
-					return
-				}
-				const bodyStr = await getBody(req)
-				const auth = await getAuth(req)
-				await mcpHandler.handleMessagePost(req, res, sessionId, bodyStr, auth ? (auth.sessionToken || adminKey) : null)
 				return
 			}
 

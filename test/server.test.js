@@ -47,12 +47,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(llmsAliasRes.status, 200)
 		const llmsAliasText = await llmsAliasRes.text()
 		assert.ok(llmsAliasText.includes("Sentinel Test"))
-
-		const openapiRes = await fetch(`${baseUrl}/openapi.json`)
-		assert.equal(openapiRes.status, 200)
-		const openapiJson = await openapiRes.json()
-		assert.equal(openapiJson.openapi, "3.1.0")
-		assert.equal(openapiJson.info.title, "Sentinel Test API")
 	})
 
 	let authToken = null

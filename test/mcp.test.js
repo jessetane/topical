@@ -36,38 +36,8 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		top_catalysts: ["Blackwell chip shipments", "Enterprise LLM adoption"]
 	})
 
-	let sseSessionId = null
-	let sseController = new AbortController()
-
-	// 1. Establish SSE Connection
-	await t.test("GET /sse establishes SSE session and sends endpoint event", async function () {
-		const sseRes = await fetch(`${baseUrl}/sse`, {
-			signal: sseController.signal,
-			headers: { "accept": "text/event-stream" }
-		})
-		assert.equal(sseRes.status, 200)
-		assert.equal(sseRes.headers.get("content-type"), "text/event-stream")
-
-		const reader = sseRes.body.getReader()
-		const decoder = new TextDecoder()
-		let chunk = ""
-
-		while (true) {
-			const { value, done } = await reader.read()
-			if (done) break
-			chunk += decoder.decode(value, { stream: true })
-			if (chunk.includes("event: endpoint")) {
-				const match = chunk.match(/data: \/messages\?sessionId=([a-zA-Z0-9-]+)/)
-				assert.ok(match)
-				sseSessionId = match[1]
-				break
-			}
-		}
-		assert.ok(sseSessionId)
-	})
-
-	// 2. Streamable HTTP Transport (/mcp)
-	await t.test("POST /mcp handles Streamable HTTP JSON-RPC directly", async function () {
+	// Streamable HTTP Transport (/mcp)
+	await t.test("POST /mcp handles Streamable HTTP JSON-RPC directly and returns outputSchema for tools", async function () {
 		const initRes = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -97,17 +67,11 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.equal(toolsRes.status, 200)
 		const toolsData = await toolsRes.json()
 		assert.ok(toolsData.result.tools.length > 0)
+		for (const tool of toolsData.result.tools) {
+			assert.ok(tool.inputSchema, `Tool ${tool.name} must have inputSchema`)
+			assert.ok(tool.outputSchema, `Tool ${tool.name} must have outputSchema`)
+		}
 	})
-
-	// Helper to send JSON-RPC to MCP
-	async function sendRpc (message) {
-		const res = await fetch(`${baseUrl}/messages?sessionId=${sseSessionId}`, {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(message)
-		})
-		assert.equal(res.status, 202)
-	}
 
 	await t.test("MCP initialize and prompts/list & prompts/get return assistant workflow", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
@@ -296,6 +260,4 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.equal(watchlists[0].name, "AI Equities")
 		assert.equal(watchlists[0].topics[0].score, 0.65)
 	})
-
-	sseController.abort()
 })
