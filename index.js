@@ -444,14 +444,33 @@ export class SentinelEngine extends EventTarget {
 					try {
 						const res = await this.scorer.processArticle(this.store, topicQualified, article, inMemoryProcessed)
 						inMemoryProcessed.push(article)
-						if (res) {
-							if (modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
-							if (res.thesis) {
-								console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
-							}
-							if (res.shiftEvent) {
-								console.log(`[Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
-								this.broadcastEvent("shift_event", res.shiftEvent)
+						if (res && !res.alreadyEvaluated && !res.duplicate) {
+							switch (res.evalMode) {
+								case "signal":
+									if (res.signalEvent) {
+										console.log(`[Engine] SIGNAL DETECTED for ${topicQualified}: match=${res.signalEvent.match} (confidence: ${res.signalEvent.confidence})`)
+										this.broadcastEvent("signal", {
+											topic: topicQualified,
+											result: res.signalEvent,
+											article: article
+										})
+									}
+									break
+								case "sentiment":
+								default:
+									if (res.thesis) {
+										if (modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
+										console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
+									}
+									if (res.shiftEvent) {
+										console.log(`[Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
+										const shiftPayload = {
+											...res.shiftEvent,
+											article: article
+										}
+										this.broadcastEvent("shift_event", shiftPayload)
+									}
+									break
 							}
 						}
 					} catch (err) {
