@@ -62,11 +62,11 @@ flowchart TD
         DB_Articles[("articles (immutable stream)")]
     end
 
-    subgraph Broadcast ["6. IPC Unix RPC & Clients"]
-        SocketServer["Unix Socket Server (sentinel.sock)"]
-        CLI["CLI Tool (bin/sentinel)"]
-        Bridge["Client Bridge (intelligence/sentinel.js)"]
-        Notify["Notification Service (bin/notify)"]
+    subgraph Distribution ["6. Real-Time Distribution & Clients"]
+        WsServer["WebSocket Server (ws.js)"]
+        HttpServer["HTTP & SSE API (server.js, mcp.js)"]
+        NotifyService["Notifier (notify.js: Email, Webhook, WS)"]
+        CLI["Direct SQLite CLI (bin/cli)"]
     end
 
     Dedup --> DB_Articles
@@ -82,11 +82,14 @@ flowchart TD
     Stage2 --> DB_Logs
     Stage3 --> DB_Theses
     Stage3 --> DB_Logs
-    DB_Theses --> SocketServer
-    DB_Logs --> SocketServer
-    SocketServer --> CLI
-    SocketServer --> Bridge
-    SocketServer --> Notify
+    DB_Theses --> WsServer
+    DB_Logs --> WsServer
+    DB_Theses --> HttpServer
+    DB_Logs --> HttpServer
+    DB_Theses --> NotifyService
+    DB_Logs --> NotifyService
+    DB_Theses --> CLI
+    DB_Logs --> CLI
 ```
 
 ---
@@ -116,14 +119,14 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
 
 ---
 
-## 4. Command-Line Interface (`bin/sentinel`)
+## 4. Command-Line Interface (`bin/cli`)
 
 ### Topic Inspection & Factor Attribution Breakdown
 
 Inspect a composite topic with live narrative, active catalysts, and constituent mover impact:
 
 ```bash
-bin/sentinel --topic SPX --window 24h
+bin/cli --topic SPX --window 24h
 ```
 
 Output:
@@ -155,19 +158,25 @@ Constituent Factor Attribution & 24h Movers:
 ### Listing Registered Topics
 
 ```bash
-bin/sentinel --topics
+bin/cli --topics
 ```
 
-### Running the Background Daemon
+### Running All-in-One Daemon & Server
 
 ```bash
-bin/sentinel --daemon --topic SPX,NVDA,FED_RATES
+bin/cli --serve --port 8080
+```
+
+### Running Background Ingestion Daemon Only
+
+```bash
+bin/cli --daemon --topic SPX,NVDA,FED_RATES
 ```
 
 ### Registering / Updating Topics
 
 ```bash
-bin/sentinel --set-topic '{
+bin/cli --set-topic '{
   "id": "AI_CHIPS",
   "name": "Semiconductor AI Basket",
   "type": "COMPOSITE",
@@ -181,7 +190,7 @@ bin/sentinel --set-topic '{
 ### Viewing Built-in Types & Default Prompts
 
 ```bash
-bin/sentinel --types
+bin/cli --types
 ```
 
 ### Recomposing Composite Historical Timeline
@@ -189,38 +198,51 @@ bin/sentinel --types
 Reconstruct a composite topic's scores, shift events, narrative thesis, and multi-topic damping across its dependency subtree from raw article history:
 
 ```bash
-bin/sentinel --recompose SPX [--min-delta 0.02] [--json]
+bin/cli --recompose SPX [--min-delta 0.02] [--json]
 ```
 
 ---
 
-## 5. Programmatic Client API (`intelligence/sentinel.js`)
+## 5. Real-Time Streaming & Client Integration
 
-Connect to Sentinel from any strategy or Node.js service:
+### WebSocket Real-Time Stream (`/ws`)
+
+Connect to the WebSocket server to receive live shift notifications, score updates, and thesis evaluations:
 
 ```javascript
-import { SentinelBridge } from "./intelligence/sentinel.js"
+import { WebSocket } from "ws"
 
-const bridge = new SentinelBridge()
+const ws = new WebSocket("ws://localhost:8080/ws")
 
-// 1. Direct zero-latency SQLite query
-const thesis = bridge.getLatestThesis("SPX")
+ws.on("open", function () {
+	// 1. Authenticate with session token or admin API key
+	ws.send(JSON.stringify({ action: "auth", token: process.env.SENTINEL_API_KEY }))
+
+	// 2. Subscribe to desired topics
+	ws.send(JSON.stringify({ action: "subscribe", topics: ["global/SPX", "global/NVDA"] }))
+})
+
+ws.on("message", function (data) {
+	const message = JSON.parse(data.toString())
+	if (message.event === "shift") {
+		console.log(`[ALERT] ${message.topic} shifted: ${message.old_score} -> ${message.new_score} (${message.significance})`)
+		console.log(`Summary: ${message.summary}`)
+	}
+})
+```
+
+### Direct SQLite Access (`Store`)
+
+For local services with direct filesystem access, query the database with zero network overhead:
+
+```javascript
+import { Store } from "./store.js"
+
+const store = new Store()
+const thesis = store.theses.get("SPX", "global")
+
 console.log(`SPX Score: ${thesis.score} (Confidence: ${thesis.confidence})`)
-console.log(`Attribution:`, thesis.factor_attribution)
-
-// 2. Real-time Unix socket event listener
-bridge.connectSocket()
-
-bridge.on("connect", async function() {
-	console.log("Connected to Sentinel RPC socket")
-	const res = await bridge.watchTopics(["SPX", "NVDA"])
-	console.log("Active Watched Topics:", res.watched)
-})
-
-bridge.on("shift_event", function(shift) {
-	console.log(`[ALERT] ${shift.topic_id} shifted: ${shift.old_score} -> ${shift.new_score} (${shift.significance})`)
-	console.log(`Summary: ${shift.summary}`)
-})
+console.log("Attribution:", thesis.factor_attribution)
 ```
 
 ## 6. Environment Configuration
