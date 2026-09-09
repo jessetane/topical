@@ -25,6 +25,7 @@ export function loadTopicTypes(typesDir = DEFAULT_TYPES_DIR) {
 	const typeConfigs = {}
 	const typeSources = {}
 	let baseConfig = {
+		eval_mode: "sentiment",
 		normalize_weights: true,
 		max_backfill_articles: 15,
 		llm_drift_threshold: 0.10,
@@ -45,9 +46,16 @@ export function loadTopicTypes(typesDir = DEFAULT_TYPES_DIR) {
 					scoring_rules: content.prompts.scoring_rules || ""
 				}
 			}
-			if (content.type && content.config) {
-				typeConfigs[content.type] = content.config
-				baseConfig = { ...baseConfig, ...content.config }
+			if (content.type) {
+				const cfg = content.config || {}
+				if (content.eval_mode && cfg.eval_mode === undefined) {
+					cfg.eval_mode = content.eval_mode
+				}
+				if (Object.keys(cfg).length > 0) {
+					typeConfigs[content.type] = cfg
+					const { eval_mode, ...generalCfg } = cfg
+					baseConfig = { ...baseConfig, ...generalCfg }
+				}
 			}
 			if (content.type && Array.isArray(content.sources)) {
 				typeSources[content.type] = content.sources

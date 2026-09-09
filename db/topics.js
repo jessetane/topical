@@ -16,6 +16,7 @@ export function init (db) {
 			name TEXT,
 			description TEXT,
 			type TEXT NOT NULL,
+			eval_mode TEXT,
 			is_public INTEGER NOT NULL DEFAULT 1,
 			queries_json TEXT,
 			sources_json TEXT,
@@ -31,6 +32,9 @@ export function init (db) {
 	if (!topicCols.includes("sources_json")) {
 		db.exec("ALTER TABLE topics ADD COLUMN sources_json TEXT;")
 	}
+	if (!topicCols.includes("eval_mode")) {
+		db.exec("ALTER TABLE topics ADD COLUMN eval_mode TEXT;")
+	}
 }
 
 export function hydrate (row) {
@@ -41,6 +45,9 @@ export function hydrate (row) {
 	try { out.prompts_json = JSON.parse(row.prompts_json || "{}") } catch (e) { out.prompts_json = {} }
 	try { out.dependencies_json = JSON.parse(row.dependencies_json || "{}") } catch (e) { out.dependencies_json = {} }
 	try { out.config_json = JSON.parse(row.config_json || "{}") } catch (e) { out.config_json = {} }
+	if (!out.eval_mode) {
+		out.eval_mode = (out.config_json && out.config_json.eval_mode) || "sentiment"
+	}
 	return out
 }
 
@@ -59,6 +66,7 @@ export function createTopics (db) {
 
 export function upsert (db, topic) {
 	const parsed = normalizeKey(topic.id, topic.owner_id)
+	const evalMode = topic.eval_mode || (topic.config_json && topic.config_json.eval_mode) || "sentiment"
 	const queriesStr = typeof topic.queries_json === "string" ? topic.queries_json : JSON.stringify(topic.queries_json || {})
 	const sourcesStr = topic.sources_json !== undefined && topic.sources_json !== null
 		? (typeof topic.sources_json === "string" ? topic.sources_json : JSON.stringify(topic.sources_json))
@@ -69,12 +77,13 @@ export function upsert (db, topic) {
 	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : 1
 	const now = topic.updated_at || Date.now()
 	db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, type, is_public, queries_json, sources_json, prompts_json, dependencies_json, config_json, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, type, eval_mode, is_public, queries_json, sources_json, prompts_json, dependencies_json, config_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
 			type = excluded.type,
+			eval_mode = excluded.eval_mode,
 			is_public = excluded.is_public,
 			queries_json = excluded.queries_json,
 			sources_json = excluded.sources_json,
@@ -88,6 +97,7 @@ export function upsert (db, topic) {
 		topic.name || parsed.id,
 		topic.description || "",
 		topic.type,
+		evalMode,
 		isPublic,
 		queriesStr,
 		sourcesStr,
@@ -159,12 +169,13 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 export function seedStandardTopics (db, topicsDir = undefined) {
 	const topics = topicsDir ? loadTopicsFromDir(topicsDir) : loadTopicsFromDir()
 	const insertStmt = db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, type, is_public, queries_json, sources_json, prompts_json, dependencies_json, config_json, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, type, eval_mode, is_public, queries_json, sources_json, prompts_json, dependencies_json, config_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
 			type = excluded.type,
+			eval_mode = excluded.eval_mode,
 			is_public = excluded.is_public,
 			queries_json = excluded.queries_json,
 			sources_json = excluded.sources_json,
@@ -175,6 +186,7 @@ export function seedStandardTopics (db, topicsDir = undefined) {
 	`)
 	const now = Date.now()
 	for (const topic of topics) {
+		const evalMode = topic.eval_mode || (topic.config_json && topic.config_json.eval_mode) || "sentiment"
 		const queriesStr = typeof topic.queries_json === "string" ? topic.queries_json : JSON.stringify(topic.queries_json || {})
 		const sourcesStr = topic.sources_json !== undefined && topic.sources_json !== null
 			? (typeof topic.sources_json === "string" ? topic.sources_json : JSON.stringify(topic.sources_json))
@@ -188,6 +200,7 @@ export function seedStandardTopics (db, topicsDir = undefined) {
 			topic.name || topic.id,
 			topic.description || "",
 			topic.type,
+			evalMode,
 			topic.is_public !== undefined ? topic.is_public : 1,
 			queriesStr,
 			sourcesStr,

@@ -103,6 +103,7 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 				name: raw.name || raw.id,
 				description: raw.description || "",
 				type: raw.type,
+				eval_mode: raw.eval_mode || (raw.config_json && raw.config_json.eval_mode) || "sentiment",
 				is_public: raw.is_public !== undefined ? raw.is_public : 1,
 				queries_json: raw.queries_json || {},
 				sources_json: raw.sources_json !== undefined ? raw.sources_json : (raw.sources !== undefined ? raw.sources : null),
