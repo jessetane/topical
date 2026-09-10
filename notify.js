@@ -104,6 +104,205 @@ export function formatConstituentDriversSection (movers) {
 	return `\n\nConstituent Drivers:\n${lines.join("\n")}`
 }
 
+function resolveTriggerArticle (db, triggerIds) {
+	if (!Array.isArray(triggerIds) || triggerIds.length === 0 || !db || !db.articles || typeof db.articles.get !== "function") {
+		return null
+	}
+	try {
+		return db.articles.get(triggerIds[0])
+	} catch (err) {
+		console.error(`[Notifier] Failed to lookup triggering article ${triggerIds[0]}:`, err.message)
+		return null
+	}
+}
+
+function formatArticleSnippet (article) {
+	if (!article) return ""
+	let rawObj = null
+	if (article.raw_json) {
+		if (typeof article.raw_json === "object") {
+			rawObj = article.raw_json
+		} else if (typeof article.raw_json === "string") {
+			try {
+				rawObj = JSON.parse(article.raw_json)
+			} catch (e) {
+				rawObj = null
+			}
+		}
+	}
+	const articleUrl = article.url || (rawObj ? rawObj.url : null)
+	if (articleUrl) {
+		return `\n\nTriggering Article:\n${article.title ? `${article.title}\n` : ""}${articleUrl}`
+	} else if (article.title) {
+		return `\n\nTriggering Article:\n${article.title}`
+	}
+	return ""
+}
+
+export const defaultEventHandlers = {
+	shift: {
+		extractTopic: function(event) {
+			const rawTopic = event.topic_id || event.symbol || event.topic
+			const owner = event.owner_id
+			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
+			const parsed = parseTopicId(topicRef)
+			return {
+				qualified: toQualifiedTopicId(parsed),
+				bare: parsed.id,
+				owner: parsed.owner_id
+			}
+		},
+		shouldNotify: function(event, targetConfig, defaults) {
+			const absDelta = Math.abs(event.score_delta || 0)
+			const minDelta = targetConfig.min_delta !== undefined ? targetConfig.min_delta : (targetConfig.minDelta !== undefined ? targetConfig.minDelta : defaults.minDelta)
+			return absDelta >= minDelta
+		},
+		formatEmail: function(event, ctx) {
+			const topicLabel = toQualifiedTopicId(ctx.topicRef)
+			const deltaFormatted = (event.score_delta > 0 ? "+" : "") + Number(event.score_delta).toFixed(2)
+			const oldScore = Number(event.old_score || 0).toFixed(2)
+			const newScore = Number(event.new_score || 0).toFixed(2)
+			const tagHeader = ctx.watchlist?.name || ctx.appName
+			const subject = `[${tagHeader}] ${topicLabel} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${event.significance || "INFO"}]`
+			let triggerIds = []
+			if (Array.isArray(event.trigger_article_ids)) {
+				triggerIds = event.trigger_article_ids
+			} else if (typeof event.trigger_article_ids === "string") {
+				try {
+					triggerIds = JSON.parse(event.trigger_article_ids)
+				} catch (e) {
+					triggerIds = []
+				}
+			}
+			const article = event.article || resolveTriggerArticle(ctx.db, triggerIds)
+			let triggerSection = formatArticleSnippet(article)
+			if (!triggerSection) {
+				const movers = Array.isArray(event.constituent_movers) ? event.constituent_movers : (Array.isArray(event.movers) ? event.movers : getConstituentMovers(ctx.db, event.topic_id || event.symbol || event.topic, event.owner_id))
+				if (movers.length > 0) {
+					triggerSection = formatConstituentDriversSection(movers)
+				}
+			}
+			const body = `
+${ctx.appName} Intelligence Alert
+
+Topic:        ${topicLabel}
+Score Shift:  ${deltaFormatted} (${oldScore} → ${newScore})
+Significance: ${event.significance || "INFO"}
+Timestamp:    ${new Date(event.created_at || Date.now()).toISOString()}
+
+Summary of Narrative Shift:
+${event.summary || "No summary provided."}${triggerSection}
+`.trim()
+			return { subject, text: body }
+		},
+		formatWebhook: function(event, ctx) {
+			const topicLabel = toQualifiedTopicId(ctx.topicRef)
+			const movers = Array.isArray(event.constituent_movers) ? event.constituent_movers : (Array.isArray(event.movers) ? event.movers : getConstituentMovers(ctx.db, event.topic_id || event.symbol || event.topic, event.owner_id))
+			const payload = {
+				event: "shift",
+				topic: topicLabel,
+				score_delta: event.score_delta,
+				old_score: event.old_score,
+				new_score: event.new_score,
+				significance: event.significance,
+				summary: event.summary,
+				timestamp: event.created_at || Date.now()
+			}
+			if (movers.length > 0) {
+				payload.constituent_drivers = movers
+			}
+			if (ctx.watchlist) {
+				payload.watchlist = { id: ctx.watchlist.id, name: ctx.watchlist.name }
+			}
+			return payload
+		}
+	},
+	signal: {
+		extractTopic: function(event) {
+			const rawTopic = event.topic || event.topic_id || event.symbol
+			const owner = event.owner_id
+			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
+			const parsed = parseTopicId(topicRef)
+			return {
+				qualified: toQualifiedTopicId(parsed),
+				bare: parsed.id,
+				owner: parsed.owner_id
+			}
+		},
+		shouldNotify: function(event, targetConfig) {
+			const result = event.result || event
+			if (result.match === false) return false
+			if (targetConfig.min_confidence !== undefined && (result.confidence || 0) < targetConfig.min_confidence) return false
+			return true
+		},
+		formatEmail: function(event, ctx) {
+			const topicLabel = toQualifiedTopicId(ctx.topicRef)
+			const result = event.result || event
+			const article = event.article || (result && result.article) || null
+			const tagHeader = ctx.watchlist?.name || ctx.appName
+			const confidenceStr = result.confidence !== undefined ? `${Math.round(result.confidence * 100)}%` : null
+			const significance = result.significance || (result.confidence >= 0.8 ? "HIGH" : "MODERATE")
+			const confTag = confidenceStr ? ` (${confidenceStr} Conf)` : ""
+			const subject = `[${tagHeader}] ${topicLabel} - Signal Detected${confTag} [${significance}]`
+			let entitiesSection = ""
+			if (result.entities && typeof result.entities === "object" && Object.keys(result.entities).length > 0) {
+				const lines = []
+				for (const [k, v] of Object.entries(result.entities)) {
+					lines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
+				}
+				entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
+			}
+			let articleSection = formatArticleSnippet(article)
+			if (!articleSection && article?.id) {
+				const dbArticle = resolveTriggerArticle(ctx.db, [article.id])
+				articleSection = formatArticleSnippet(dbArticle)
+			}
+			const body = `
+${ctx.appName} Intelligence Alert
+
+Topic:        ${topicLabel}
+Event:        Signal Detected
+Confidence:   ${confidenceStr || "N/A"}
+Significance: ${significance}
+Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}
+
+Summary / Reason:
+${result.reason || "Signal criteria matched."}${entitiesSection}${articleSection}
+`.trim()
+			return { subject, text: body }
+		},
+		formatWebhook: function(event, ctx) {
+			const topicLabel = toQualifiedTopicId(ctx.topicRef)
+			const result = event.result || event
+			const article = event.article || (result && result.article) || null
+			const payload = {
+				event: "signal",
+				topic: topicLabel,
+				match: result.match !== false,
+				confidence: result.confidence,
+				significance: result.significance || "MODERATE",
+				reason: result.reason,
+				entities: result.entities || null,
+				metadata: result.metadata || null,
+				timestamp: event.timestamp || Date.now()
+			}
+			if (article) {
+				payload.article = {
+					id: article.id,
+					title: article.title,
+					url: article.url,
+					source: article.source,
+					published_at: article.published_at
+				}
+			}
+			if (ctx.watchlist) {
+				payload.watchlist = { id: ctx.watchlist.id, name: ctx.watchlist.name }
+			}
+			return payload
+		}
+	}
+}
+
 export function createNotifier (options = {}) {
 	const db = options.db || dbModule
 	const defaultMinDelta = options.minDelta !== undefined ? options.minDelta : 0.05
@@ -112,8 +311,13 @@ export function createNotifier (options = {}) {
 	const appName = options.appName || process.env.APP_NAME || "Sentinel"
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const sendMailFn = options.sendMail || sendMail
+	const eventHandlers = Object.assign({}, defaultEventHandlers, options.eventHandlers)
 
 	const debouncers = new Map()
+
+	function registerEventHandler (eventType, handler) {
+		eventHandlers[eventType] = handler
+	}
 
 	function clear () {
 		for (const timer of debouncers.values()) {
@@ -122,103 +326,40 @@ export function createNotifier (options = {}) {
 		debouncers.clear()
 	}
 
-	async function dispatchEmail (email, shift) {
-		const rawTopic = shift.topic_id || shift.symbol || shift.topic
-		const topicRef = (shift.owner_id && !String(rawTopic).includes("/")) ? `${shift.owner_id}/${rawTopic}` : rawTopic
-		const topicLabel = toQualifiedTopicId(topicRef)
-		const deltaFormatted = (shift.score_delta > 0 ? "+" : "") + Number(shift.score_delta).toFixed(2)
-		const oldScore = Number(shift.old_score || 0).toFixed(2)
-		const newScore = Number(shift.new_score || 0).toFixed(2)
-		const subject = `[${appName}] ${topicLabel} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${shift.significance || "INFO"}]`
-
-		let article = null
-		let triggerIds = []
-		if (Array.isArray(shift.trigger_article_ids)) {
-			triggerIds = shift.trigger_article_ids
-		} else if (typeof shift.trigger_article_ids === "string") {
-			try {
-				triggerIds = JSON.parse(shift.trigger_article_ids)
-			} catch (e) {
-				triggerIds = []
-			}
+	async function dispatchEmail (email, eventType, eventData, handler, watchlist = null) {
+		const extracted = handler.extractTopic(eventData)
+		const topicRef = extracted.owner ? `${extracted.owner}/${extracted.bare}` : extracted.bare
+		const ctx = {
+			db,
+			appName,
+			appUrl,
+			watchlist,
+			topicRef
 		}
-		if (triggerIds.length > 0 && db && db.articles && typeof db.articles.get === "function") {
-			try {
-				article = db.articles.get(triggerIds[0])
-			} catch (err) {
-				console.error(`[Notifier] Failed to lookup triggering article ${triggerIds[0]}:`, err.message)
-			}
-		}
-
-		let triggerSection = ""
-		if (article) {
-			let rawObj = null
-			if (article.raw_json) {
-				if (typeof article.raw_json === "object") {
-					rawObj = article.raw_json
-				} else if (typeof article.raw_json === "string") {
-					try {
-						rawObj = JSON.parse(article.raw_json)
-					} catch (e) {
-						rawObj = null
-					}
-				}
-			}
-			const articleUrl = article.url || (rawObj ? rawObj.url : null)
-			if (articleUrl) {
-				triggerSection = `\n\nTriggering Article:\n${article.title ? `${article.title}\n` : ""}${articleUrl}`
-			} else if (article.title) {
-				triggerSection = `\n\nTriggering Article:\n${article.title}`
-			}
-		} else {
-			const movers = Array.isArray(shift.constituent_movers) ? shift.constituent_movers : (Array.isArray(shift.movers) ? shift.movers : getConstituentMovers(db, shift.topic_id || shift.symbol || shift.topic, shift.owner_id))
-			if (movers.length > 0) {
-				triggerSection = formatConstituentDriversSection(movers)
-			}
-		}
-
-		const body = `
-${appName} Intelligence Alert
-
-Topic:        ${topicLabel}
-Score Shift:  ${deltaFormatted} (${oldScore} → ${newScore})
-Significance: ${shift.significance || "INFO"}
-Timestamp:    ${new Date(shift.created_at || Date.now()).toISOString()}
-
-Summary of Narrative Shift:
-${shift.summary || "No summary provided."}${triggerSection}
-`.trim()
-
+		const emailContent = handler.formatEmail(eventData, ctx)
 		try {
 			await sendMailFn({
 				to: email,
-				subject: subject,
-				text: body
+				subject: emailContent.subject,
+				text: emailContent.text
 			})
-			console.log(`[Notifier] Dispatched email alert for ${topicLabel} to ${email}`)
+			console.log(`[Notifier] Dispatched email alert for ${extracted.qualified} to ${email}`)
 		} catch (err) {
 			console.error(`[Notifier] Failed to send email alert to ${email}:`, err.message)
 		}
 	}
 
-	async function dispatchWebhook (webhookUrl, shift) {
-		const rawTopic = shift.topic_id || shift.symbol || shift.topic
-		const topicRef = (shift.owner_id && !String(rawTopic).includes("/")) ? `${shift.owner_id}/${rawTopic}` : rawTopic
-		const topicLabel = toQualifiedTopicId(topicRef)
-		const movers = Array.isArray(shift.constituent_movers) ? shift.constituent_movers : (Array.isArray(shift.movers) ? shift.movers : getConstituentMovers(db, shift.topic_id || shift.symbol || shift.topic, shift.owner_id))
-		const payload = {
-			event: "shift",
-			topic: topicLabel,
-			score_delta: shift.score_delta,
-			old_score: shift.old_score,
-			new_score: shift.new_score,
-			significance: shift.significance,
-			summary: shift.summary,
-			timestamp: shift.created_at || Date.now()
+	async function dispatchWebhook (webhookUrl, eventType, eventData, handler, watchlist = null) {
+		const extracted = handler.extractTopic(eventData)
+		const topicRef = extracted.owner ? `${extracted.owner}/${extracted.bare}` : extracted.bare
+		const ctx = {
+			db,
+			appName,
+			appUrl,
+			watchlist,
+			topicRef
 		}
-		if (movers.length > 0) {
-			payload.constituent_drivers = movers
-		}
+		const payload = handler.formatWebhook(eventData, ctx)
 		try {
 			const res = await fetch(webhookUrl, {
 				method: "POST",
@@ -233,12 +374,14 @@ ${shift.summary || "No summary provided."}${triggerSection}
 		}
 	}
 
-	function handleShift (shift) {
-		const rawTopic = shift.topic_id || shift.symbol || shift.topic
-		const topicRef = (shift.owner_id && !String(rawTopic).includes("/")) ? `${shift.owner_id}/${rawTopic}` : rawTopic
-		const shiftQualified = toQualifiedTopicId(topicRef)
-		const shiftBare = shift.topic_id || shift.symbol
-		const absDelta = Math.abs(shift.score_delta || 0)
+	function handleEvent (eventType, eventData) {
+		const handler = eventHandlers[eventType]
+		if (!handler) {
+			return
+		}
+		const extracted = handler.extractTopic(eventData)
+		const topicQualified = extracted.qualified
+		const topicBare = extracted.bare
 
 		// 1. Evaluate Dynamic DB Watchlists
 		let activeWatchlists = []
@@ -253,25 +396,25 @@ ${shift.summary || "No summary provided."}${triggerSection}
 		for (const list of activeWatchlists) {
 			const normalizedTopics = list.normalized_topics || []
 			const match = normalizedTopics.find(function(t) {
-				return t.topic === shiftQualified || t.id === shiftBare || t.topic === "*" || t.id === "*"
+				return t.topic === topicQualified || t.id === topicBare || t.topic === "*" || t.id === "*"
 			})
 			if (!match) continue
 
-			const effectiveMinDelta = match.min_delta !== undefined ? match.min_delta : list.min_delta
-			if (absDelta < effectiveMinDelta) continue
+			const shouldNotify = handler.shouldNotify(eventData, match, { minDelta: list.min_delta })
+			if (!shouldNotify) continue
 
 			const debounceTime = list.debounce_ms || defaultDebounceMs
 
 			// Fan out to emails
 			if (list.channels.includes("email") && Array.isArray(list.emails)) {
 				for (const email of list.emails) {
-					const key = `email:${list.id}:${email}:${shiftQualified}`
+					const key = `email:${list.id}:${email}:${eventType}:${topicQualified}`
 					if (debouncers.has(key)) {
 						clearTimeout(debouncers.get(key))
 					}
 					const timer = setTimeout(function() {
 						debouncers.delete(key)
-						dispatchEmail(email, shift)
+						dispatchEmail(email, eventType, eventData, handler, list)
 					}, debounceTime)
 					debouncers.set(key, timer)
 				}
@@ -279,13 +422,13 @@ ${shift.summary || "No summary provided."}${triggerSection}
 
 			// Fan out to webhook
 			if (list.channels.includes("webhook") && list.webhook_url) {
-				const key = `webhook:${list.id}:${list.webhook_url}:${shiftQualified}`
+				const key = `webhook:${list.id}:${list.webhook_url}:${eventType}:${topicQualified}`
 				if (debouncers.has(key)) {
 					clearTimeout(debouncers.get(key))
 				}
 				const timer = setTimeout(function() {
 					debouncers.delete(key)
-					dispatchWebhook(list.webhook_url, shift)
+					dispatchWebhook(list.webhook_url, eventType, eventData, handler, list)
 				}, debounceTime)
 				debouncers.set(key, timer)
 			}
@@ -297,26 +440,34 @@ ${shift.summary || "No summary provided."}${triggerSection}
 			const matches = targetTopics.length === 0 || targetTopics.some(function(t) {
 				const parsed = parseTopicId(t)
 				const targetQualified = toQualifiedTopicId(parsed)
-				return targetQualified === shiftQualified || parsed.id === shiftBare || t === "*"
+				return targetQualified === topicQualified || parsed.id === topicBare || t === "*"
 			})
 			if (!matches) continue
 
-			const targetDelta = target.minDelta !== undefined ? target.minDelta : defaultMinDelta
-			if (absDelta < targetDelta) continue
+			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: defaultMinDelta })
+			if (!shouldNotify) continue
 
 			const emails = target.emails || (target.email ? [target.email] : [])
 			for (const email of emails) {
-				const key = `static:${email}:${shiftQualified}`
+				const key = `static:${email}:${eventType}:${topicQualified}`
 				if (debouncers.has(key)) {
 					clearTimeout(debouncers.get(key))
 				}
 				const timer = setTimeout(function() {
 					debouncers.delete(key)
-					dispatchEmail(email, shift)
+					dispatchEmail(email, eventType, eventData, handler, null)
 				}, target.debounceMs || defaultDebounceMs)
 				debouncers.set(key, timer)
 			}
 		}
+	}
+
+	function handleShift (shift) {
+		handleEvent("shift", shift)
+	}
+
+	function handleSignal (signal) {
+		handleEvent("signal", signal)
 	}
 
 	function attachToEngine (engine) {
@@ -324,11 +475,18 @@ ${shift.summary || "No summary provided."}${triggerSection}
 		engine.addEventListener("shift", function(event) {
 			handleShift(event.detail || event)
 		})
+		engine.addEventListener("signal", function(event) {
+			handleSignal(event.detail || event)
+		})
 	}
 
 	return {
+		handleEvent,
 		handleShift,
+		handleSignal,
 		attachToEngine,
+		registerEventHandler,
+		eventHandlers,
 		staticTargets,
 		clear
 	}

@@ -392,4 +392,69 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 
 		testDb.close()
 	})
+
+	await t.test("Notifier handles signal evaluation events and watchlist name in subject header", async function () {
+		const signalUser = db.users.findOrCreateByEmail("signals@example.com")
+		db.watchlists.create({
+			id: "wl_signals",
+			user_id: signalUser.id,
+			name: "Real Estate Leads",
+			topics: ["alex/nyc_commercial_leads"],
+			emails: ["signals@example.com"],
+			channels: ["email"],
+			debounce_ms: 10
+		})
+
+		const dispatched = []
+		const notifier = createNotifier({
+			db: db,
+			debounceMs: 10,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+
+		// 1. Positive Signal Match -> triggers notification with watchlist name in subject
+		notifier.handleSignal({
+			topic: "alex/nyc_commercial_leads",
+			result: {
+				match: true,
+				confidence: 0.95,
+				significance: "HIGH",
+				reason: "Topping out reached for Gowanus development.",
+				entities: {
+					project_name: "The Mill Building",
+					address: "450 Union St"
+				}
+			},
+			article: {
+				id: "art_signal_1",
+				title: "Major Gowanus Project Reaches Topping Out",
+				url: "https://example.com/gowanus-topout"
+			}
+		})
+
+		// 2. Negative Signal Match (match = false) -> should NOT trigger notification
+		notifier.handleSignal({
+			topic: "alex/nyc_commercial_leads",
+			result: {
+				match: false,
+				confidence: 0.99,
+				reason: "Article does not match criteria."
+			}
+		})
+
+		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 1)
+		assert.equal(dispatched[0].to, "signals@example.com")
+		assert.equal(dispatched[0].subject, "[Real Estate Leads] alex/nyc_commercial_leads - Signal Detected (95% Conf) [HIGH]")
+		assert.ok(dispatched[0].text.includes("Event:        Signal Detected"))
+		assert.ok(dispatched[0].text.includes("Confidence:   95%"))
+		assert.ok(dispatched[0].text.includes("Extracted Data:"))
+		assert.ok(dispatched[0].text.includes("project_name: The Mill Building"))
+		assert.ok(dispatched[0].text.includes("Triggering Article:"))
+		assert.ok(dispatched[0].text.includes("Major Gowanus Project Reaches Topping Out"))
+		assert.ok(dispatched[0].text.includes("https://example.com/gowanus-topout"))
+	})
 })
+
