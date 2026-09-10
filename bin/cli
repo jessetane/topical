@@ -315,8 +315,8 @@ if (flags.showTypes) {
 	console.log(`\n=== ${appName.toUpperCase()} TOPIC TYPES & DEFAULT PROMPTS ===`)
 	for (const [type, prompts] of Object.entries(DefaultPrompts)) {
 		console.log(`\n[Type: ${type}]`)
-		console.log(`  Routing Rules: ${prompts.routing_rules}`)
-		console.log(`  Scoring Rules: ${prompts.scoring_rules}`)
+		console.log(`  Routing Rules:    ${prompts.routing_rules}`)
+		console.log(`  Evaluation Rules: ${prompts.evaluation_rules || prompts.scoring_rules}`)
 	}
 	process.exit(0)
 }
@@ -834,9 +834,10 @@ if (flags.serve && !flags.noEngine) {
 			const topicDeps = typeof topic.dependencies_json === "string" ? JSON.parse(topic.dependencies_json || "{}") : (topic.dependencies_json || {})
 
 			const effectiveThreshold = getEffectiveThreshold(topic, engineCfg, DefaultTypeConfigs)
+			const effectiveEvalRules = topicPrompts.evaluation_rules || typePrompts.evaluation_rules || ""
 			const effectivePrompts = {
 				routing_rules: topicPrompts.routing_rules || typePrompts.routing_rules || "",
-				scoring_rules: topicPrompts.scoring_rules || typePrompts.scoring_rules || ""
+				evaluation_rules: effectiveEvalRules
 			}
 			const isComposite = topic.type === TopicType.COMPOSITE
 			const effectiveConfig = isComposite ? {
@@ -909,8 +910,8 @@ if (flags.serve && !flags.noEngine) {
 				console.log(`\n[Effective Prompts]`)
 				console.log(`  Routing Rules:`)
 				console.log(`    ${effectivePrompts.routing_rules || "None"}`)
-				console.log(`  Scoring Rules:`)
-				console.log(`    ${effectivePrompts.scoring_rules || "None"}`)
+				console.log(`  Evaluation Rules:`)
+				console.log(`    ${effectivePrompts.evaluation_rules || "None"}`)
 
 				const overrideKeys = Object.keys(topicCfg)
 				console.log(`\n[Explicit Overrides in DB]`)

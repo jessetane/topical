@@ -3,7 +3,7 @@
 	"sources": [],
 	"prompts": {
 		"routing_rules": "Focus on domain-specific catalysts, thematic triggers, and custom query keyword matches.",
-		"scoring_rules": "Evaluate user-defined risk/reward thesis, qualitative sentiment, and event-driven impact."
+		"evaluation_rules": "Evaluate user-defined risk/reward thesis, qualitative sentiment, and event-driven impact."
 	},
 	"config": {
 		"max_backfill_articles": 15,

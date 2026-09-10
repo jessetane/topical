@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
+import { listTypeDefinitions, getTypeDefinition, TopicType } from "./types.js"
 import { createMcpHandler } from "./mcp.js"
 import { createOAuthHandler } from "./oauth.js"
 
@@ -745,6 +746,23 @@ export function createHttpHandler (options = {}) {
 					}
 				})
 				sendJson(res, 200, results.map(formatTopic))
+				return
+			}
+
+			if (pathname.startsWith("/api/types") && method === "GET") {
+				const parts = pathname.split("/").filter(Boolean)
+				const evalModeParam = parsedUrl.searchParams.get("eval_mode") || "sentiment"
+				if (parts.length === 2) {
+					sendJson(res, 200, { types: listTypeDefinitions(evalModeParam) })
+					return
+				}
+				const typeParam = parts[2]
+				const result = getTypeDefinition(typeParam, evalModeParam)
+				if (!result) {
+					sendJson(res, 400, { error: `Invalid topic type: '${typeParam}'. Expected one of: ${Object.values(TopicType).join(", ")}` })
+					return
+				}
+				sendJson(res, 200, result)
 				return
 			}
 

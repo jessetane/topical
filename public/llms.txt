@@ -116,6 +116,15 @@ The system organizes market intelligence and sentiment tracking into four core c
   - `limit` (optional): Number of articles (default: 20).
 - **Response:** Ingested articles and evaluated impact scores.
 
+#### List Topic Types & Default Prompt Rules
+- **Method:** `GET`
+- **Path:** `/api/types` (or `/api/types/<type>?eval_mode=<sentiment|signal>`)
+- **Response:** Array or object containing supported topic archetypes (`CUSTOM`, `EQUITY`, `MACRO`, `COMPOSITE`, `INDEX`) with their default `routing_rules`, `evaluation_rules`, default `config`, and `sources`.
+- **Note on Prompts:** Sentinel uses system prompt templates that are customized by topic-level rule snippets passed in the `prompts` object:
+  - `routing_rules`: Guidance for whether an incoming article matches this topic during the router phase.
+  - `evaluation_rules`: Guidance for score impact in `sentiment` mode (-1.0 to +1.0) or detection criteria in `signal` mode.
+  - `extract` *(signal mode only)*: Target JSON schema for structured entity extraction.
+
 #### Create Custom Topic
 - **Method:** `POST`
 - **Path:** `/api/topics`
@@ -134,7 +143,16 @@ The system organizes market intelligence and sentiment tracking into four core c
       "https://www.dezeen.com/tag/new-york/feed/"
     ],
     "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation", "Sales Gallery"],
-    "description": "Tracks NYC residential developments for interior design art curation leads."
+    "description": "Tracks NYC residential developments for interior design art curation leads.",
+    "prompts": {
+      "routing_rules": "Focus on NYC residential architecture, topping out milestones, and interior fit-out announcements.",
+      "evaluation_rules": "Match articles reporting NYC new construction reaching topping out or beginning sales gallery curation.",
+      "extract": {
+        "project_name": "Name of the building or development",
+        "address": "Street address in NYC",
+        "developer": "Name of the developer"
+      }
+    }
   }
   ```
 - **Response:** Created topic object.

@@ -12,7 +12,7 @@ test("BaseScorer: buildSignalPrompt formats criteria and dynamic extract schema 
 		type: "CUSTOM",
 		eval_mode: "signal",
 		prompts_json: {
-			criteria: "Match articles reporting NYC new construction reaching topping out.",
+			evaluation_rules: "Match articles reporting NYC new construction reaching topping out.",
 			extract: {
 				project_name: "Name of the building",
 				address: "Street address",
@@ -50,7 +50,7 @@ test("BaseScorer: buildSignalPrompt without extract omits extraction instruction
 		type: "CUSTOM",
 		eval_mode: "signal",
 		prompts_json: {
-			criteria: "Detect all confirmed acquisitions over $1B."
+			evaluation_rules: "Detect all confirmed acquisitions over $1B."
 		}
 	}
 
@@ -110,3 +110,37 @@ test("BaseScorer: validateSignalOutput validates match, confidence, reason, and 
 		scorer.validateSignalOutput({ match: true, confidence: 0.8, reason: "ok", entities: "invalid" })
 	}, /'entities' must be an object or null/)
 })
+
+test("SentinelEngine: executeCascadeRollupAndSynthesis bypasses synthesis for signal topics", async function() {
+	let synthesized = false
+	const mockStore = {
+		getTopic(id, ownerId) {
+			return { id: "sig1", owner_id: null, type: "CUSTOM", eval_mode: "signal" }
+		},
+		getThesis(id, ownerId) {
+			return { score: 0, score_at_last_synthesis: null, updated_at: 0 }
+		},
+		listTopics() { return [] }
+	}
+	const mockSynthesizer = {
+		async synthesizeLeafTopic() {
+			synthesized = true
+			return { thesis_summary: "summary", top_drivers: [] }
+		}
+	}
+	const mockDagResolver = {
+		async getAncestorComposites() { return [] }
+	}
+
+	const engine = {
+		store: mockStore,
+		synthesizer: mockSynthesizer,
+		dagResolver: mockDagResolver,
+		engineConfig: {},
+		executeCascadeRollupAndSynthesis: (await import("../index.js")).SentinelEngine.prototype.executeCascadeRollupAndSynthesis
+	}
+
+	await engine.executeCascadeRollupAndSynthesis(["sig1"])
+	assert.equal(synthesized, false)
+})
+

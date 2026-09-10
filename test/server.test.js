@@ -254,7 +254,32 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(invalidEvalRes.status, 400)
 
-		// 5c. Creating under another namespace without admin returns 403
+		// 5c. GET /api/types returns default prompt rules for topic types
+		const listTypesRes = await fetch(`${baseUrl}/api/types`)
+		assert.equal(listTypesRes.status, 200)
+		const listTypesData = await listTypesRes.json()
+		assert.ok(Array.isArray(listTypesData.types))
+		assert.ok(listTypesData.types.length >= 5)
+
+		const customTypeRes = await fetch(`${baseUrl}/api/types/CUSTOM`)
+		assert.equal(customTypeRes.status, 200)
+		const customTypeData = await customTypeRes.json()
+		assert.equal(customTypeData.type, "CUSTOM")
+		assert.equal(customTypeData.eval_mode, "sentiment")
+		assert.ok(customTypeData.prompts.routing_rules.includes("domain-specific catalysts"))
+		assert.ok(customTypeData.prompts.evaluation_rules.includes("Evaluate user-defined"))
+
+		const equitySignalRes = await fetch(`${baseUrl}/api/types/EQUITY?eval_mode=signal`)
+		assert.equal(equitySignalRes.status, 200)
+		const equitySignalData = await equitySignalRes.json()
+		assert.equal(equitySignalData.type, "EQUITY")
+		assert.equal(equitySignalData.eval_mode, "signal")
+		assert.ok(equitySignalData.prompts.extract !== undefined)
+
+		const invalidTypeParamRes = await fetch(`${baseUrl}/api/types/INVALID_TYPE`)
+		assert.equal(invalidTypeParamRes.status, 400)
+
+		// 5d. Creating under another namespace without admin returns 403
 		const foreignNamespaceRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
 			headers: {

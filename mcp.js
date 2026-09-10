@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import RpcEngine from "rpc-engine"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
+import { listTypeDefinitions, getTypeDefinition, getDefaultPromptsForType } from "./types.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 
 export function createMcpHandler (options = {}) {
@@ -194,8 +195,48 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
+			name: "list_topic_types",
+			description: "List supported topic type archetypes (CUSTOM, EQUITY, MACRO, COMPOSITE, INDEX) with their default routing_rules, evaluation_rules, sources, and config settings. When creating or updating topics, custom rules in the 'prompts' object ('routing_rules' for the article router, 'evaluation_rules' for scoring/detection, and optional 'extract' schema) customize the underlying engine templates. Pass an optional 'type' and 'eval_mode' to inspect a specific archetype.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					type: {
+						type: "string",
+						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
+						description: "Optional specific topic type archetype to inspect."
+					},
+					eval_mode: {
+						type: "string",
+						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
+						description: "Optional evaluation mode ('sentiment' or 'signal') when inspecting a specific type."
+					}
+				}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						type: { type: "string" },
+						eval_mode: { type: "string" },
+						prompts: {
+							type: "object",
+							properties: {
+								routing_rules: { type: "string" },
+								evaluation_rules: { type: "string" },
+								extract: { type: "object" }
+							}
+						},
+						config: { type: "object" },
+						sources: { type: "array", items: { type: "string" } }
+					},
+					required: ["type", "prompts"]
+				}
+			}
+		},
+		{
 			name: "create_topic",
-			description: "Create or update a custom topic with keyword filters, specific RSS/news sources, evaluation mode (sentiment vs signal), and custom prompts.",
+			description: "Create or update a custom topic with keyword filters, specific RSS/news sources, evaluation mode (sentiment vs signal), and custom prompt rules ({ routing_rules, evaluation_rules, extract }). These rule snippets are injected into the engine's system templates to customize article routing and scoring/detection.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -242,7 +283,7 @@ export function createMcpHandler (options = {}) {
 					},
 					prompts: {
 						type: "object",
-						description: "Optional custom routing or scoring prompts."
+						description: "Optional custom routing or evaluation prompts ({ routing_rules, evaluation_rules, extract })."
 					},
 					dependencies: {
 						type: "object",
@@ -327,7 +368,7 @@ export function createMcpHandler (options = {}) {
 					},
 					prompts: {
 						type: "object",
-						description: "Optional updated routing/scoring prompts."
+						description: "Optional updated routing/evaluation prompts ({ routing_rules, evaluation_rules, extract })."
 					},
 					dependencies: {
 						type: "object",
@@ -843,6 +884,20 @@ export function createMcpHandler (options = {}) {
 				}
 			})
 			return { content: [{ type: "text", text: JSON.stringify(results.map(function(t) { return formatTopic(t) }), null, "\t") }] }
+		}
+
+		if (name === "list_topic_types") {
+			const type = args.type
+			const evalMode = args.eval_mode || "sentiment"
+			if (type && typeof type === "string" && type.trim()) {
+				const result = getTypeDefinition(type.trim(), evalMode)
+				if (!result) {
+					return { isError: true, content: [{ type: "text", text: `Invalid topic type: ${type}` }] }
+				}
+				return { content: [{ type: "text", text: JSON.stringify(result, null, "\t") }] }
+			}
+			const allTypes = listTypeDefinitions(evalMode)
+			return { content: [{ type: "text", text: JSON.stringify(allTypes, null, "\t") }] }
 		}
 
 		if (name === "create_topic") {

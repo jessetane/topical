@@ -5,7 +5,7 @@ import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
-import { TopicType, Significance, loadTopicTypes } from "../types.js"
+import { TopicType, Significance, loadTopicTypes, getDefaultPromptsForType } from "../types.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { SentinelEngine } from "../index.js"
 import { Router } from "../router.js"
@@ -733,7 +733,7 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	assert.equal(engine.synthesizer.provider, "gemini")
 
 	const routerPrompt = loadPromptTemplate("router")
-	assert.ok(routerPrompt.includes("high-precision financial intelligence news router"))
+	assert.ok(routerPrompt.includes("high-precision topic intelligence news and event router"))
 
 	const scorerPrompt = loadPromptTemplate("scorer")
 	assert.ok(scorerPrompt.includes("expert quantitative intelligence engine"))
@@ -755,7 +755,19 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	assert.ok(types.prompts.MACRO)
 	assert.ok(types.prompts.COMPOSITE)
 	assert.ok(types.prompts.EQUITY.routing_rules.includes("SEC filings"))
+	assert.ok(types.prompts.EQUITY.evaluation_rules.includes("Score expected price pressure"))
 	assert.ok(types.config.normalize_weights === true)
+
+	const customSentiment = getDefaultPromptsForType("CUSTOM", "sentiment")
+	assert.equal(customSentiment.type, "CUSTOM")
+	assert.equal(customSentiment.eval_mode, "sentiment")
+	assert.ok(customSentiment.prompts.routing_rules.includes("domain-specific catalysts"))
+	assert.ok(customSentiment.prompts.evaluation_rules.includes("Evaluate user-defined"))
+
+	const equitySignal = getDefaultPromptsForType("EQUITY", "signal")
+	assert.equal(equitySignal.type, "EQUITY")
+	assert.equal(equitySignal.eval_mode, "signal")
+	assert.ok(equitySignal.prompts.extract !== undefined)
 
 	const topics = loadTopicsFromDir()
 	assert.ok(topics.length >= 17)

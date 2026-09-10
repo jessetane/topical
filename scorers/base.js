@@ -23,8 +23,9 @@ export class BaseScorer {
 		const qualifiedTopic = toQualifiedTopicId(parsed)
 		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id, type: "EQUITY" }
 		const topicType = topic.type || "EQUITY"
-		const defaultScoringPrompt = DefaultPrompts[topicType] ? DefaultPrompts[topicType].scoring_rules : ""
-		const customScoringPrompt = topic.prompts_json && topic.prompts_json.scoring_rules ? topic.prompts_json.scoring_rules : ""
+		const topicPrompts = typeof topic.prompts === "object" && topic.prompts !== null ? topic.prompts : (typeof topic.prompts_json === "string" ? (function() { try { return JSON.parse(topic.prompts_json) } catch (e) { return {} } })() : (topic.prompts_json || {}))
+		const defaultScoringPrompt = DefaultPrompts[topicType] ? (DefaultPrompts[topicType].evaluation_rules || "") : ""
+		const customScoringPrompt = topicPrompts.evaluation_rules || ""
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
 		let lastEvaluatedAt = context.lastEvaluatedAt || null
@@ -97,8 +98,8 @@ export class BaseScorer {
 		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
 		const formattedArticle = `Source: ${article.source}\nTitle: ${article.title}\nPublished At: ${new Date(article.published_at).toISOString()}\nContent: ${contentSnippet}`
 
-		const rawPrompts = typeof topic.prompts_json === "string" ? JSON.parse(topic.prompts_json || "{}") : (topic.prompts_json || {})
-		const criteria = rawPrompts.criteria || topic.description || ""
+		const rawPrompts = typeof topic.prompts === "object" && topic.prompts !== null ? topic.prompts : (typeof topic.prompts_json === "string" ? (function() { try { return JSON.parse(topic.prompts_json) } catch (e) { return {} } })() : (topic.prompts_json || {}))
+		const criteria = rawPrompts.evaluation_rules || topic.description || ""
 		const extractSchema = rawPrompts.extract || null
 
 		let extractionInstructions = ""

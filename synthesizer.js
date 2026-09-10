@@ -123,7 +123,8 @@ export class Synthesizer {
 			constituentDetailLines.push(`  ... and ${entries.length - 12} other smaller constituent topic(s)`)
 		}
 
-		const customPrompt = compositeTopic.prompts_json && compositeTopic.prompts_json.scoring_rules ? compositeTopic.prompts_json.scoring_rules : ""
+		const compositePrompts = typeof compositeTopic.prompts === "object" && compositeTopic.prompts !== null ? compositeTopic.prompts : (typeof compositeTopic.prompts_json === "string" ? (function() { try { return JSON.parse(compositeTopic.prompts_json) } catch (e) { return {} } })() : (compositeTopic.prompts_json || {}))
+		const customPrompt = compositePrompts.evaluation_rules || ""
 		const customRules = customPrompt ? `Custom Strategy Scoring Rules:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("synthesizer")
 		const prompt = template
@@ -184,7 +185,8 @@ export class Synthesizer {
 			}
 		}
 
-		const customPrompt = leafTopic.prompts_json && leafTopic.prompts_json.scoring_rules ? leafTopic.prompts_json.scoring_rules : ""
+		const leafPrompts = typeof leafTopic.prompts === "object" && leafTopic.prompts !== null ? leafTopic.prompts : (typeof leafTopic.prompts_json === "string" ? (function() { try { return JSON.parse(leafTopic.prompts_json) } catch (e) { return {} } })() : (leafTopic.prompts_json || {}))
+		const customPrompt = leafPrompts.evaluation_rules || ""
 		const customRules = customPrompt ? `Custom Topic Scoring Rules:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("leaf_synthesizer")
 

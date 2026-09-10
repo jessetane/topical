@@ -278,6 +278,52 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.equal(createdTopic.is_public, false)
 		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 
+		// Inspect topic types via list_topic_types tool (all types)
+		const listTypesCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 109,
+			method: "tools/call",
+			params: {
+				name: "list_topic_types",
+				arguments: {}
+			}
+		}, authToken)
+		assert.equal(listTypesCall.result.isError, undefined)
+		const allTypesList = JSON.parse(listTypesCall.result.content[0].text)
+		assert.ok(Array.isArray(allTypesList))
+		assert.ok(allTypesList.length >= 5)
+
+		// Inspect single topic type via list_topic_types
+		const customPromptsCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 110,
+			method: "tools/call",
+			params: {
+				name: "list_topic_types",
+				arguments: { type: "CUSTOM", eval_mode: "sentiment" }
+			}
+		}, authToken)
+		assert.equal(customPromptsCall.result.isError, undefined)
+		const customPrompts = JSON.parse(customPromptsCall.result.content[0].text)
+		assert.equal(customPrompts.type, "CUSTOM")
+		assert.equal(customPrompts.eval_mode, "sentiment")
+		assert.ok(customPrompts.prompts.routing_rules.includes("domain-specific catalysts"))
+		assert.ok(customPrompts.prompts.evaluation_rules.includes("Evaluate user-defined"))
+
+		const signalPromptsCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 111,
+			method: "tools/call",
+			params: {
+				name: "list_topic_types",
+				arguments: { type: "EQUITY", eval_mode: "signal" }
+			}
+		}, authToken)
+		const signalPrompts = JSON.parse(signalPromptsCall.result.content[0].text)
+		assert.equal(signalPrompts.type, "EQUITY")
+		assert.equal(signalPrompts.eval_mode, "signal")
+		assert.ok(signalPrompts.prompts.extract !== undefined)
+
 		// Invalid topic type returns error
 		const invalidCreateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",

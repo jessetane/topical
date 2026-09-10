@@ -5,7 +5,7 @@
 	"is_public": 1,
 	"queries": {},
 	"prompts": {
-		"scoring_rules": "Analyze broad equity index sentiment by weighing macro monetary policy (rates, inflation), volatility shocks (VIX), geopolitical risk, and energy costs against constituent earnings drivers across tech, financials, healthcare, industrials, and energy. Detail index concentration vs broad participation."
+		"evaluation_rules": "Analyze broad equity index sentiment by weighing macro monetary policy (rates, inflation), volatility shocks (VIX), geopolitical risk, and energy costs against constituent earnings drivers across tech, financials, healthcare, industrials, and energy. Detail index concentration vs broad participation."
 	},
 	"dependencies": {
 		"SPX_DIRECT": 0.25,

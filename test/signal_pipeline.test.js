@@ -22,7 +22,7 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 		type: TopicType.CUSTOM,
 		eval_mode: "signal",
 		prompts_json: {
-			criteria: "Match articles reporting NYC new construction or conversions reaching topping out.",
+			evaluation_rules: "Match articles reporting NYC new construction or conversions reaching topping out.",
 			extract: {
 				project_name: "Name of building",
 				address: "Street address",
