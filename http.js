@@ -236,6 +236,12 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
+			if (pathname === "/oauth/revoke" && method === "POST") {
+				const bodyStr = await getBody(req)
+				await oauthHandler.handleRevoke(req, res, bodyStr)
+				return
+			}
+
 			// 3. Model Context Protocol (MCP) Streamable HTTP
 			if (pathname === "/mcp") {
 				const auth = await getAuth(req)

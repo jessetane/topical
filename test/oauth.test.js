@@ -37,6 +37,8 @@ test("OAuth 2.1 RFC 8414 & PKCE Authorization Suite for MCP", async function (t)
 		const data = await res.json()
 		assert.equal(data.authorization_endpoint, `${baseUrl}/oauth/authorize`)
 		assert.equal(data.token_endpoint, `${baseUrl}/oauth/token`)
+		assert.equal(data.registration_endpoint, `${baseUrl}/oauth/register`)
+		assert.equal(data.revocation_endpoint, `${baseUrl}/oauth/revoke`)
 		assert.ok(data.code_challenge_methods_supported.includes("S256"))
 		assert.ok(data.grant_types_supported.includes("authorization_code"))
 	})
@@ -144,6 +146,22 @@ test("OAuth 2.1 RFC 8414 & PKCE Authorization Suite for MCP", async function (t)
 		assert.ok(tokenData.access_token)
 		assert.equal(tokenData.token_type, "Bearer")
 
+		// Reusing the same authorization code MUST fail (atomic single-use consumption)
+		const reuseTokenRes = await fetch(`${baseUrl}/oauth/token`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({
+				grant_type: "authorization_code",
+				code: authCode,
+				code_verifier: codeVerifier,
+				redirect_uri: redirectUri,
+				client_id: "claude"
+			}).toString()
+		})
+		assert.equal(reuseTokenRes.status, 400)
+		const reuseErr = await reuseTokenRes.json()
+		assert.equal(reuseErr.error, "invalid_grant")
+
 		// The access token works directly against protected MCP & REST endpoints!
 		const mcpRes = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",
@@ -166,5 +184,37 @@ test("OAuth 2.1 RFC 8414 & PKCE Authorization Suite for MCP", async function (t)
 		const authPayload = JSON.parse(mcpData.result.content[0].text)
 		assert.equal(authPayload.authenticated, true)
 		assert.equal(authPayload.user.email, "trader@market.io")
+
+		// 5. Token revocation via /oauth/revoke (RFC 7009)
+		const revokeRes = await fetch(`${baseUrl}/oauth/revoke`, {
+			method: "POST",
+			headers: { "content-type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ token: tokenData.access_token }).toString()
+		})
+		assert.equal(revokeRes.status, 200)
+		const revokeData = await revokeRes.json()
+		assert.equal(revokeData.ok, true)
+
+		// Subsequent MCP call with the revoked token is no longer authenticated
+		const revokedMcpRes = await fetch(`${baseUrl}/mcp`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenData.access_token}`
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 2,
+				method: "tools/call",
+				params: {
+					name: "auth_status",
+					arguments: {}
+				}
+			})
+		})
+		assert.equal(revokedMcpRes.status, 200)
+		const revokedMcpData = await revokedMcpRes.json()
+		const revokedAuthPayload = JSON.parse(revokedMcpData.result.content[0].text)
+		assert.equal(revokedAuthPayload.authenticated, false)
 	})
 })
