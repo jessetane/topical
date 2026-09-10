@@ -46,7 +46,13 @@ export function createSentinelServer (options = {}) {
 		})
 	}
 
-	function close () {
+	async function close () {
+		if (wsServer && typeof wsServer.close === "function") {
+			await wsServer.close()
+		}
+		if (typeof httpServer.closeAllConnections === "function") {
+			httpServer.closeAllConnections()
+		}
 		return new Promise(function(resolve) {
 			httpServer.close(function() {
 				resolve()

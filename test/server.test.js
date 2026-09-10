@@ -571,4 +571,25 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 
 		ws.close()
 	})
+
+	await t.test("server.close() terminates active WebSocket connections immediately", async function () {
+		const tempServer = createSentinelServer({
+			db: testDb,
+			appName: "Sentinel Shutdown Test",
+			port: 0,
+			host: "127.0.0.1"
+		})
+		const tempListen = await tempServer.listen(0, "127.0.0.1")
+		const tempWs = new WebSocket(`ws://127.0.0.1:${tempListen.port}/ws`)
+		await new Promise(function(resolve, reject) {
+			tempWs.on("open", resolve)
+			tempWs.on("error", reject)
+		})
+		const closePromise = tempServer.close()
+		const timedOut = await Promise.race([
+			closePromise.then(function() { return false }),
+			new Promise(function(resolve) { setTimeout(function() { resolve(true) }, 1000) })
+		])
+		assert.equal(timedOut, false, "server.close() should resolve immediately without hanging on active WebSockets")
+	})
 })

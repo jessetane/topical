@@ -205,10 +205,25 @@ export function createWsServer (options = {}) {
 		})
 	}
 
+	function close () {
+		for (const client of wss.clients) {
+			try {
+				client.terminate()
+			} catch (e) {}
+		}
+		clients.clear()
+		return new Promise(function(resolve) {
+			wss.close(function() {
+				resolve()
+			})
+		})
+	}
+
 	return {
 		wss,
 		handleUpgrade,
 		broadcast,
-		attachToEngine
+		attachToEngine,
+		close
 	}
 }
