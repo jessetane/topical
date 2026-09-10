@@ -34,13 +34,14 @@ export class GeminiRouter extends BaseRouter {
 			const topic = (store && typeof store.getTopic === "function") ? store.getTopic(parsed.id, parsed.owner_id) : (store instanceof Map ? store.get(qRef) : null)
 			const thesis = (store && typeof store.getThesis === "function") ? store.getThesis(parsed.id, parsed.owner_id) : null
 			const label = topic && topic.name ? `${qRef} (${topic.name})` : qRef
+			const description = topic && topic.description ? topic.description.trim() : ""
 			const routingRules = topic && topic.prompts_json && topic.prompts_json.routing_rules ? topic.prompts_json.routing_rules : ""
 			let drivers = []
 			if (thesis && thesis.top_drivers) {
 				drivers = Array.isArray(thesis.top_drivers) ? thesis.top_drivers : (typeof thesis.top_drivers === "string" ? JSON.parse(thesis.top_drivers) : [])
 			}
 			const catalystsStr = drivers.length > 0 ? drivers.join("; ") : ""
-			topicDetails.push({ ref: qRef, label: label, routingRules: routingRules, catalysts: catalystsStr })
+			topicDetails.push({ ref: qRef, label: label, description: description, routingRules: routingRules, catalysts: catalystsStr })
 		}
 
 		const resultMap = new Map()
@@ -63,6 +64,7 @@ export class GeminiRouter extends BaseRouter {
 
 		const topicListStr = topicDetails.map(function(t) {
 			const parts = [`- Topic "${t.ref}": ${t.label}`]
+			if (t.description) parts.push(`Description: ${t.description}`)
 			if (t.catalysts) parts.push(`Active Catalysts: ${t.catalysts}`)
 			if (t.routingRules) parts.push(`Guidance: ${t.routingRules}`)
 			return parts.join(" | ")
