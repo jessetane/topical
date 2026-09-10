@@ -236,7 +236,7 @@ export function createMcpHandler (options = {}) {
 		},
 		{
 			name: "create_topic",
-			description: "Create or update a custom topic with keyword filters, specific RSS/news sources, evaluation mode (sentiment vs signal), and custom prompt rules ({ routing_rules, evaluation_rules, extract }). These rule snippets are injected into the engine's system templates to customize article routing and scoring/detection.",
+			description: "Create a custom topic. Essential fields for LLM tracking: 'id', 'name', 'description', 'eval_mode' ('sentiment' vs 'signal'), optional 'sources' (RSS URLs), and 'prompts' ({ routing_rules, evaluation_rules, extract }).",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -246,52 +246,52 @@ export function createMcpHandler (options = {}) {
 					},
 					name: {
 						type: "string",
-						description: "Optional human-readable display name."
+						description: "Human-readable display name shown in LLM prompts and UI."
 					},
 					description: {
 						type: "string",
-						description: "Optional summary of what this topic tracks."
+						description: "Summary of what this topic tracks. Used by the LLM router to match articles and by LLM scorers as default evaluation criteria."
+					},
+					eval_mode: {
+						type: "string",
+						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
+						description: "Evaluation mode: 'sentiment' (-1.0 to +1.0 continuous narrative score) or 'signal' (binary lead/event detection with structured entity extraction). Default: 'sentiment'."
+					},
+					sources: {
+						type: "array",
+						items: { type: "string" },
+						description: "Optional array of specific RSS feed URLs or source keys to monitor for this topic. If omitted, routes from global feeds."
+					},
+					prompts: {
+						type: "object",
+						description: "Optional LLM prompt guidance: { routing_rules: 'Guidance for LLM router', evaluation_rules: 'Criteria for LLM scorer/evaluator', extract: { field: 'type' } (entity extraction schema for signal mode) }."
 					},
 					type: {
 						type: "string",
 						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
 						description: "Topic type (default: 'CUSTOM')."
 					},
-					eval_mode: {
-						type: "string",
-						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
-						description: "Evaluation mode: 'sentiment' (-1.0 to +1.0 score) or 'signal' (binary yes/no lead detection with entity extraction)."
+					dependencies: {
+						type: "object",
+						description: "Constituent topic weights if topic type is COMPOSITE (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
 					},
 					is_public: {
 						type: "boolean",
 						description: "Whether topic is visible to other users (default: false)."
 					},
-					sources: {
-						type: "array",
-						items: { type: "string" },
-						description: "Array of specific RSS feed URLs or source keys to restrict this topic to (e.g. ['https://newyorkyimby.com/feed', 'https://www.brownstoner.com/feed/'])."
-					},
 					keywords: {
 						type: "array",
 						items: { type: "string" },
-						description: "Keywords for article routing and trigger detection (e.g. ['Topping Out', 'Interior Renderings', 'Façade'])."
+						description: "Optional keywords array for vector embeddings or RSS query templates."
 					},
 					tickers: {
 						type: "array",
 						items: { type: "string" },
-						description: "Ticker symbols if topic tracks equities."
-					},
-					prompts: {
-						type: "object",
-						description: "Optional custom routing or evaluation prompts ({ routing_rules, evaluation_rules, extract })."
-					},
-					dependencies: {
-						type: "object",
-						description: "Constituent topic weights if composite (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
+						description: "Optional ticker symbols array if topic tracks equities."
 					},
 					config: {
 						type: "object",
-						description: "Optional extra config settings."
+						description: "Optional advanced tuning settings."
 					}
 				},
 				required: ["id"]
@@ -321,7 +321,7 @@ export function createMcpHandler (options = {}) {
 		},
 		{
 			name: "update_topic",
-			description: "Update an existing custom topic's name, description, keywords, RSS/news sources, evaluation mode, or custom prompts.",
+			description: "Update an existing custom topic's name, description, RSS sources, evaluation mode, or custom LLM prompts.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -335,44 +335,44 @@ export function createMcpHandler (options = {}) {
 					},
 					description: {
 						type: "string",
-						description: "Optional updated summary."
-					},
-					type: {
-						type: "string",
-						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
-						description: "Optional updated topic type."
+						description: "Optional updated summary (used in LLM router and scorer)."
 					},
 					eval_mode: {
 						type: "string",
 						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
 						description: "Optional updated evaluation mode ('sentiment' vs 'signal')."
 					},
-					is_public: {
-						type: "boolean",
-						description: "Optional updated visibility setting."
-					},
 					sources: {
 						type: "array",
 						items: { type: "string" },
 						description: "Optional updated array of RSS feed URLs or source keys."
 					},
+					prompts: {
+						type: "object",
+						description: "Optional updated LLM prompts ({ routing_rules, evaluation_rules, extract })."
+					},
+					type: {
+						type: "string",
+						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
+						description: "Optional updated topic type."
+					},
+					dependencies: {
+						type: "object",
+						description: "Optional updated constituent dependencies if composite."
+					},
+					is_public: {
+						type: "boolean",
+						description: "Optional updated visibility setting."
+					},
 					keywords: {
 						type: "array",
 						items: { type: "string" },
-						description: "Optional updated keywords for article routing."
+						description: "Optional updated keywords."
 					},
 					tickers: {
 						type: "array",
 						items: { type: "string" },
 						description: "Optional updated ticker symbols."
-					},
-					prompts: {
-						type: "object",
-						description: "Optional updated routing/evaluation prompts ({ routing_rules, evaluation_rules, extract })."
-					},
-					dependencies: {
-						type: "object",
-						description: "Optional updated constituent dependencies if composite."
 					},
 					config: {
 						type: "object",
