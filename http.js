@@ -84,9 +84,9 @@ export function createHttpHandler (options = {}) {
 		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
 	}
 
-	function isSubscribed (user) {
+	function isPaid (user) {
 		if (!user) return false
-		return hasCapability(user, "tester") || hasCapability(user, "subscribed") || hasCapability(user, "pro")
+		return hasCapability(user, "paid")
 	}
 
 	function resolveTopicRef (topicRef, user) {
@@ -607,8 +607,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				if (!isSubscribed(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
 					return
 				}
 				const bodyStr = await getBody(req)
@@ -674,8 +674,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				if (!isSubscribed(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
 					return
 				}
 				const listId = pathname.slice(16)
@@ -716,8 +716,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				if (!isSubscribed(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
 					return
 				}
 				const listId = pathname.slice(16)
@@ -789,8 +789,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				if (!isSubscribed(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
 					return
 				}
 				const bodyStr = await getBody(req)
@@ -883,8 +883,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				if (!isSubscribed(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
 					return
 				}
 				const topicRef = pathname.slice(12).trim()
@@ -1000,8 +1000,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				if (!isSubscribed(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
 					return
 				}
 				const topicRef = pathname.slice(12).trim()

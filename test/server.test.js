@@ -142,6 +142,23 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	})
 
 	await t.test("HTTP Custom Topic CRUD and Tenant Isolation (POST, PUT, GET, DELETE)", async function () {
+		// 0. Unentitled user cannot create topic -> 403
+		const unauthCreate = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ id: "FAIL_TOPIC", name: "Fail Topic" })
+		})
+		assert.equal(unauthCreate.status, 403)
+		const failJson = await unauthCreate.json()
+		assert.match(failJson.error, /paid account/)
+
+		// Grant paid capability to analyst user
+		const analystUser = testDb.users.getByEmail("analyst@example.com")
+		testDb.users.grantCapability(analystUser.id, "paid")
+
 		// 1. Create a custom private topic
 		const createRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",

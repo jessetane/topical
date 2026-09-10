@@ -48,9 +48,9 @@ export function createMcpHandler (options = {}) {
 		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
 	}
 
-	function isSubscribed (user) {
+	function isPaid (user) {
 		if (!user) return false
-		return hasCapability(user, "tester") || hasCapability(user, "subscribed") || hasCapability(user, "pro")
+		return hasCapability(user, "paid")
 	}
 
 	function resolveTopicRef (topicRef, user) {
@@ -971,8 +971,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			if (!isSubscribed(user)) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
 			const rawId = (args.id || "").trim()
 			if (!rawId) {
@@ -991,9 +991,8 @@ export function createMcpHandler (options = {}) {
 				targetOwner = args.owner_id
 			}
 			if (targetOwner !== user.id && !hasCapability(user, "admin")) {
-				return { isError: true, content: [{ type: "text", text: `Forbidden: Cannot create topic under namespace '${targetOwner}'` }] }
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Cannot create topic under namespace '${targetOwner}'.` }] }
 			}
-			const ownerId = targetOwner
 			const queries = {
 				keywords: Array.isArray(args.keywords) ? args.keywords : [],
 				tickers: Array.isArray(args.tickers) ? args.tickers : []
@@ -1007,7 +1006,7 @@ export function createMcpHandler (options = {}) {
 			const topicType = args.type || "CUSTOM"
 			const topicDef = {
 				id: topicId,
-				owner_id: ownerId,
+				owner_id: targetOwner,
 				name: args.name || topicId,
 				description: args.description || "",
 				type: topicType,
@@ -1049,8 +1048,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			if (!isSubscribed(user)) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
 			const topicRef = args.topic
 			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
@@ -1122,8 +1121,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			if (!isSubscribed(user)) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
 			const topicRef = args.topic
 			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
@@ -1255,8 +1254,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
-			if (!isSubscribed(user)) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
 			const emails = Array.isArray(args.emails) && args.emails.length > 0 ? args.emails : (user.email ? [user.email] : [])
 			let created = null
@@ -1288,8 +1287,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
-			if (!isSubscribed(user)) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
 			if (!args.id) {
 				return { isError: true, content: [{ type: "text", text: "Watchlist ID is required." }] }
@@ -1328,8 +1327,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
-			if (!isSubscribed(user)) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
 			const existing = db.watchlists.get(args.id)
 			if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {

@@ -240,7 +240,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(thesisData.thesis.score, 0.65)
 		assert.equal(thesisData.thesis.thesis_summary, "Strong enterprise datacenter AI demand.")
 
-		// Unsubscribed user attempts to create watchlist -> returns isError
+		// Unentitled user attempts to create watchlist -> returns isError
 		const unauthWl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 85,
@@ -254,13 +254,13 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			}
 		}, authToken)
 		assert.equal(unauthWl.result.isError, true)
-		assert.match(unauthWl.result.content[0].text, /subscription or tester access/)
+		assert.match(unauthWl.result.content[0].text, /paid account/)
 
-		// Grant 'tester' capability to user
+		// Grant 'paid' capability to user
 		const traderUser = testDb.users.getByEmail("trader@market.io")
-		testDb.users.grantCapability(traderUser.id, "tester")
+		testDb.users.grantCapability(traderUser.id, "paid")
 
-		// Create watchlist via MCP using tester user authToken
+		// Create watchlist via MCP using paid user authToken
 		const createWl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 9,

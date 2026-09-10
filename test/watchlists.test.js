@@ -276,19 +276,19 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			})
 		}
 
-		// 1. Unsubscribed user attempts POST /api/watchlists -> 403 Forbidden
+		// 1. Unentitled user attempts POST /api/watchlists -> 403 Forbidden
 		const forbiddenRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
 			topics: ["NVDA", "MSFT"]
 		})
 		assert.equal(forbiddenRes.status, 403)
 		assert.equal(forbiddenRes.json().code, "FORBIDDEN")
-		assert.match(forbiddenRes.json().error, /subscription or tester access/)
+		assert.match(forbiddenRes.json().error, /paid account/)
 
-		// 2. Grant 'tester' capability to user -> write access enabled
-		db.users.grantCapability(user.id, "tester")
+		// 2. Grant 'paid' capability to user -> write access enabled
+		db.users.grantCapability(user.id, "paid")
 
-		// 3. Tester user can create their own watchlist -> 201 Created
+		// 3. Paid user can create their own watchlist -> 201 Created
 		const createRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
 			topics: ["NVDA", "MSFT", { topic: "AAPL", min_delta: 0.12 }],
@@ -335,7 +335,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				handler(req, res)
 			})
 		}
-		db.users.grantCapability(otherUser.id, "tester")
+		db.users.grantCapability(otherUser.id, "paid")
 		const otherGet = await makeOtherReq("GET", `/api/watchlists/${listId}`)
 		assert.equal(otherGet.status, 404)
 		const otherPatch = await makeOtherReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" })

@@ -68,7 +68,7 @@ Options:
   --dry-run              Preview changes without modifying database
   --set-topic JSON       Register or update a topic definition JSON directly in SQLite
   --users                List all users and their capabilities
-  --grant CAP            Grant a capability (e.g. admin, tester) to a user specified with --user
+  --grant CAP            Grant a capability (e.g. admin, paid) to a user specified with --user
   --revoke CAP           Revoke a capability from a user specified with --user
   --types                Show built-in base topic types and prompt templates
   --articles             List article timeline for a topic (or all ingested articles)

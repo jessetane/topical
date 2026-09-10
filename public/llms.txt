@@ -263,7 +263,7 @@ The system organizes market intelligence and sentiment tracking into four core c
 The service uses capabilities to control resource creation and administration:  
 
 * `admin`: Full administrative access (user management, global/default topics, viewing/managing all tenant resources).  
-* `tester`, `subscribed`, `pro`: Write access entitlement for user-owned resources (creating/updating/deleting custom topics and watchlists).  
+* `paid`: Write access entitlement for user-owned resources (creating/updating/deleting custom topics and watchlists).  
 
 #### List Users
 - **Method:** `GET`
