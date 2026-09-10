@@ -4,7 +4,7 @@
 	"type": "INDEX",
 	"description": "Broad US equity stock market index movements, S&P 500 index price action, equity market breadth, Wall Street trading sessions, institutional fund flows, and benchmark technical momentum.",
 	"is_public": 1,
-	"queries_json": {
+	"queries": {
 		"tickers": [
 			"SPX",
 			"SPY",
@@ -22,7 +22,7 @@
 			"equity indices"
 		]
 	},
-	"prompts_json": {},
-	"dependencies_json": {},
-	"config_json": {}
+	"prompts": {},
+	"dependencies": {},
+	"config": {}
 }

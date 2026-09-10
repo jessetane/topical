@@ -4,7 +4,7 @@
 	"type": "MACRO",
 	"description": "Global energy commodity markets, Brent and WTI crude oil prices, natural gas benchmark pricing, OPEC+ production quotas and spare capacity, refinery utilization, Strategic Petroleum Reserve (SPR) actions, and energy supply security.",
 	"is_public": 1,
-	"queries_json": {
+	"queries": {
 		"tickers": [
 			"USO",
 			"XLE"
@@ -21,7 +21,7 @@
 			"Strait of Hormuz"
 		]
 	},
-	"prompts_json": {},
-	"dependencies_json": {},
-	"config_json": {}
+	"prompts": {},
+	"dependencies": {},
+	"config": {}
 }

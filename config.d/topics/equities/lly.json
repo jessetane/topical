@@ -4,7 +4,7 @@
 	"type": "EQUITY",
 	"description": "Pharmaceutical manufacturer discovering and commercializing therapeutics in endocrinology/metabolism (Mounjaro, Zepbound GLP-1/GIP agonists), oncology, immunology, and neuroscience (Alzheimer disease therapies).",
 	"is_public": 1,
-	"queries_json": {
+	"queries": {
 		"tickers": [
 			"LLY"
 		],
@@ -18,7 +18,7 @@
 			"drug pipeline"
 		]
 	},
-	"prompts_json": {},
-	"dependencies_json": {},
-	"config_json": {}
+	"prompts": {},
+	"dependencies": {},
+	"config": {}
 }

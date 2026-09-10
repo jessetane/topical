@@ -3,16 +3,16 @@
 	"name": "Nasdaq 100 Tech Composite",
 	"type": "COMPOSITE",
 	"is_public": 1,
-	"queries_json": {},
-	"prompts_json": {},
-	"dependencies_json": {
-		"MSFT": 0.20,
-		"AAPL": 0.20,
-		"NVDA": 0.20,
-		"AMZN": 0.10,
-		"GOOGL": 0.10,
-		"META": 0.10,
-		"FED_RATES": -0.10
+	"queries": {},
+	"prompts": {},
+	"dependencies": {
+		"MSFT": 0.2,
+		"AAPL": 0.2,
+		"NVDA": 0.2,
+		"AMZN": 0.1,
+		"GOOGL": 0.1,
+		"META": 0.1,
+		"FED_RATES": -0.1
 	},
-	"config_json": {}
+	"config": {}
 }

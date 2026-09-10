@@ -4,7 +4,7 @@
 	"type": "EQUITY",
 	"description": "Managed healthcare organization providing commercial and government-sponsored health insurance (UnitedHealthcare, Medicare Advantage, Medicaid) and healthcare delivery, clinical technology, data analytics, and pharmacy care services (Optum).",
 	"is_public": 1,
-	"queries_json": {
+	"queries": {
 		"tickers": [
 			"UNH"
 		],
@@ -18,7 +18,7 @@
 			"care delivery"
 		]
 	},
-	"prompts_json": {},
-	"dependencies_json": {},
-	"config_json": {}
+	"prompts": {},
+	"dependencies": {},
+	"config": {}
 }

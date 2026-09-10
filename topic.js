@@ -151,19 +151,20 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 		try {
 			const raw = JSON.parse(readFileSync(filePath, "utf-8"))
 			if (!raw.id || !raw.type) continue
+			const queries = raw.queries || raw.queries_json || (raw.tickers || raw.keywords ? { tickers: raw.tickers || [], keywords: raw.keywords || [] } : {})
 			const topic = {
 				id: raw.id,
 				owner_id: raw.owner_id !== undefined && raw.owner_id !== null ? raw.owner_id : DEFAULT_OWNER,
 				name: raw.name || raw.id,
 				description: raw.description || "",
 				type: raw.type,
-				eval_mode: raw.eval_mode || (raw.config_json && raw.config_json.eval_mode) || "sentiment",
+				eval_mode: raw.eval_mode || (raw.config && raw.config.eval_mode) || (raw.config_json && raw.config_json.eval_mode) || "sentiment",
 				is_public: raw.is_public !== undefined ? raw.is_public : 1,
-				queries_json: raw.queries_json || {},
-				sources_json: raw.sources_json !== undefined ? raw.sources_json : (raw.sources !== undefined ? raw.sources : null),
-				prompts_json: raw.prompts_json || {},
-				dependencies_json: raw.dependencies_json || {},
-				config_json: raw.config_json || {}
+				queries_json: queries,
+				sources_json: raw.sources !== undefined ? raw.sources : (raw.sources_json !== undefined ? raw.sources_json : null),
+				prompts_json: raw.prompts || raw.prompts_json || {},
+				dependencies_json: raw.dependencies || raw.dependencies_json || {},
+				config_json: raw.config || raw.config_json || {}
 			}
 			validateTopicDefinition(topic)
 			topics.push(topic)

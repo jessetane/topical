@@ -4,7 +4,7 @@
 	"type": "EQUITY",
 	"description": "Independent upstream oil and natural gas exploration and production company with major assets in the Permian Basin, Eagle Ford, Bakken, Alaska, and international LNG export projects.",
 	"is_public": 1,
-	"queries_json": {
+	"queries": {
 		"tickers": [
 			"COP"
 		],
@@ -19,7 +19,7 @@
 			"crude production"
 		]
 	},
-	"prompts_json": {},
-	"dependencies_json": {},
-	"config_json": {}
+	"prompts": {},
+	"dependencies": {},
+	"config": {}
 }

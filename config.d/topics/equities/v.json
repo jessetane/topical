@@ -4,7 +4,7 @@
 	"type": "EQUITY",
 	"description": "Global digital retail electronic payments network operating VisaNet transaction authorization, debit and credit transaction settlement, international cross-border payments, merchant payment gateways, and value-added fintech risk services.",
 	"is_public": 1,
-	"queries_json": {
+	"queries": {
 		"tickers": [
 			"V"
 		],
@@ -18,7 +18,7 @@
 			"interchange fees"
 		]
 	},
-	"prompts_json": {},
-	"dependencies_json": {},
-	"config_json": {}
+	"prompts": {},
+	"dependencies": {},
+	"config": {}
 }
