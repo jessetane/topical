@@ -497,7 +497,7 @@ export class SentinelEngine extends EventTarget {
 			const leafParsed = parseTopicId(leafRef)
 			const leafTopic = this.store.getTopic(leafParsed.id, leafParsed.owner_id)
 			const leafThesis = this.store.getThesis(leafParsed.id, leafParsed.owner_id)
-			if (leafTopic && leafThesis) {
+			if (leafTopic && leafThesis && leafTopic.eval_mode !== "signal") {
 				const isFirst = leafThesis.score_at_last_synthesis === null || leafThesis.score_at_last_synthesis === undefined
 				const drift = Math.abs(leafThesis.score - (leafThesis.score_at_last_synthesis !== null ? leafThesis.score_at_last_synthesis : leafThesis.score))
 				const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
