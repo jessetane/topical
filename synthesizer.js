@@ -33,6 +33,15 @@ export class Synthesizer {
 	}
 
 	async _executeInference(prompt, qualifiedKey) {
+		if (this.provider === "mock") {
+			const usageStr = this.formatUsageSummary({ promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 }, "mock")
+			console.log(`[Synthesizer] Narrative synthesis complete for ${qualifiedKey} (${usageStr})`)
+			return {
+				thesis_summary: `Synthesized narrative for ${qualifiedKey} (mock mode).`,
+				top_drivers: [`Primary driver for ${qualifiedKey}`, "Macro trend catalyst"]
+			}
+		}
+
 		if (this.provider === "native") {
 			const res = await fetch(this.endpoint, {
 				method: "POST",
@@ -212,16 +221,20 @@ export class Synthesizer {
 	}
 }
 
-export function createDefaultSynthesizer(cfg = loadEngineConfig()) {
+export function createDefaultSynthesizer(cfg = null) {
+	const configObj = cfg || loadEngineConfig()
 	const envProvider = process.env.SENTINEL_SYNTHESIZER_PROVIDER || process.env.SYNTHESIZER_PROVIDER
-	const synthCfg = cfg.synthesizer || {}
-	const provider = (envProvider || synthCfg.provider || "native").toLowerCase().trim()
+	const synthCfg = configObj.synthesizer || {}
+	let provider = (envProvider || synthCfg.provider || "native").toLowerCase().trim()
+	if (process.env.NODE_ENV === "test" && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !cfg) {
+		provider = "mock"
+	}
 	const envModel = process.env.SENTINEL_SYNTHESIZER_MODEL || process.env.SYNTHESIZER_MODEL
-	const model = envModel || synthCfg.model || (provider === "native" ? "qwen2.5-1.5b-instruct" : "gemini-3.1-flash-lite")
+	const model = envModel || synthCfg.model || (provider === "native" ? "qwen2.5-1.5b-instruct" : (provider === "mock" ? "mock-model" : "gemini-3.1-flash-lite"))
 	const envEndpoint = process.env.SENTINEL_SYNTHESIZER_ENDPOINT || process.env.SYNTHESIZER_ENDPOINT
 	const endpoint = envEndpoint || synthCfg.endpoint || "http://127.0.0.1:5347/v1/chat/completions"
 	const envConcurrency = process.env.SENTINEL_SYNTHESIZER_CONCURRENCY || process.env.SYNTHESIZER_CONCURRENCY
-	const defaultConcurrency = provider === "native" ? 1 : 3
+	const defaultConcurrency = provider === "native" ? 1 : (provider === "mock" ? 1 : 3)
 	const concurrency = (typeof synthCfg.concurrency === "number") ? synthCfg.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : defaultConcurrency)
 	const apiKey = process.env.GEMINI_API_KEY
 	return new Synthesizer({ provider, model, endpoint, apiKey, concurrency })

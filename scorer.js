@@ -1,17 +1,25 @@
 import { GeminiScorer } from "./scorers/gemini.js"
 import { NativeScorer } from "./scorers/native.js"
+import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, calculateSignificance } from "./scorers/base.js"
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { SemanticDeduplicator } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
-export function createDefaultScorerProvider(engineConfig = loadEngineConfig()) {
+export function createDefaultScorerProvider(engineConfig = null) {
+	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.SENTINEL_SCORER_PROVIDER || process.env.SCORER_PROVIDER
-	const providerName = (envProvider || engineConfig.scorer?.provider || "native").toLowerCase().trim()
-	if (providerName === "gemini") {
-		return new GeminiScorer(null, null, { engineConfig })
+	let providerName = (envProvider || cfg.scorer?.provider || "native").toLowerCase().trim()
+	if (process.env.NODE_ENV === "test" && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !engineConfig) {
+		providerName = "mock"
 	}
-	return new NativeScorer(null, null, { engineConfig })
+	if (providerName === "mock") {
+		return new MockScorer()
+	}
+	if (providerName === "gemini") {
+		return new GeminiScorer(null, null, { engineConfig: cfg })
+	}
+	return new NativeScorer(null, null, { engineConfig: cfg })
 }
 
 export class Scorer {

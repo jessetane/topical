@@ -2,13 +2,20 @@ import { VectorRouter } from "./routers/vector.js"
 import { GeminiRouter } from "./routers/gemini.js"
 import { NativeRouter } from "./routers/native.js"
 import { NativeHybridRouter } from "./routers/native_hybrid.js"
+import { MockRouter } from "./routers/mock.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
 
-export function createDefaultRouterProvider() {
-	const engineConfig = loadEngineConfig()
+export function createDefaultRouterProvider(engineConfig = null) {
+	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.ROUTER_PROVIDER || process.env.SENTINEL_ROUTER_PROVIDER
-	const providerType = (envProvider || (engineConfig && engineConfig.router && engineConfig.router.provider) || "vector").toLowerCase().trim()
+	let providerType = (envProvider || (cfg && cfg.router && cfg.router.provider) || "vector").toLowerCase().trim()
+	if (process.env.NODE_ENV === "test" && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !engineConfig) {
+		providerType = "mock"
+	}
+	if (providerType === "mock") {
+		return new MockRouter()
+	}
 	if (providerType === "gemini") {
 		return new GeminiRouter()
 	}

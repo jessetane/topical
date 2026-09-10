@@ -25,9 +25,9 @@ export class SentinelEngine extends EventTarget {
 		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 60000
 
 		this.store = new Store(this.dbPath)
-		this.router = new Router()
+		this.router = options.router || new Router()
 		this.scorer = options.scorer || new Scorer()
-		this.synthesizer = options.synthesizer || createDefaultSynthesizer(this.engineConfig)
+		this.synthesizer = options.synthesizer || createDefaultSynthesizer(options.engineConfig)
 		this.dagResolver = new DAGResolver()
 
 		const envConcurrency = process.env.SENTINEL_SCORER_CONCURRENCY || process.env.SCORER_CONCURRENCY
