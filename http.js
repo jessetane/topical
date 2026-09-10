@@ -63,17 +63,15 @@ export function createHttpHandler (options = {}) {
 		}
 		if (!token) return null
 		if (adminKey && token === adminKey) {
-			return { id: "admin", email: `admin@${appSlugLower}.local`, role: "admin", capabilities: ["admin"] }
+			return { id: "admin", email: `admin@${appSlugLower}.local`, capabilities: ["admin"] }
 		}
 		const session = db.sessions.getByToken(token)
 		if (session && session.verified) {
 			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
-			const isAdmin = capabilities.includes("admin")
 			return {
 				id: session.userId,
 				email: session.email,
 				sessionToken: session.token,
-				role: isAdmin ? "admin" : "user",
 				capabilities: capabilities
 			}
 		}

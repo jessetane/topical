@@ -30,17 +30,15 @@ export function createMcpHandler (options = {}) {
 					adminUser = db.users.getByEmail(adminEmail)
 				}
 			}
-			return { id: adminUser ? adminUser.id : "admin", email: adminEmail, role: "admin", capabilities: ["admin"] }
+			return { id: adminUser ? adminUser.id : "admin", email: adminEmail, capabilities: ["admin"] }
 		}
 		const session = db.sessions.getByToken(trimmed)
 		if (session && session.verified) {
 			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
-			const isAdmin = capabilities.includes("admin")
 			return {
 				id: session.userId,
 				email: session.email,
 				sessionToken: session.token,
-				role: isAdmin ? "admin" : "user",
 				capabilities: capabilities
 			}
 		}
@@ -153,7 +151,6 @@ export function createMcpHandler (options = {}) {
 						properties: {
 							id: { type: "string" },
 							email: { type: "string" },
-							role: { type: "string" },
 							capabilities: { type: "array", items: { type: "string" } }
 						}
 					},
@@ -819,7 +816,7 @@ export function createMcpHandler (options = {}) {
 					type: "text",
 					text: JSON.stringify({
 						authenticated: true,
-						user: { id: user.id, email: user.email, role: user.role, capabilities: user.capabilities }
+						user: { id: user.id, email: user.email, capabilities: user.capabilities }
 					}, null, "\t")
 				}]
 			}

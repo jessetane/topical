@@ -15,13 +15,12 @@ export function createWsServer (options = {}) {
 	function authenticateToken (token) {
 		if (!token) return null
 		if (adminKey && token === adminKey) {
-			return { id: "admin", email: `admin@${appSlugLower}.local`, role: "admin", capabilities: ["admin"] }
+			return { id: "admin", email: `admin@${appSlugLower}.local`, capabilities: ["admin"] }
 		}
 		const session = db.sessions.getByToken(token)
 		if (session && session.verified) {
 			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
-			const isAdmin = capabilities.includes("admin")
-			return { id: session.userId, email: session.email, role: isAdmin ? "admin" : "user", capabilities: capabilities }
+			return { id: session.userId, email: session.email, capabilities: capabilities }
 		}
 		return null
 	}
