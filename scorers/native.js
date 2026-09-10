@@ -128,7 +128,7 @@ export class NativeScorer extends BaseScorer {
 		if (!article) return currentThesis
 
 		const topic = context.topic || context.metadata
-		const evalMode = topic?.eval_mode || topic?.config_json?.eval_mode || "sentiment"
+		const evalMode = topic?.eval_mode || "sentiment"
 
 		if (evalMode === "signal") {
 			const { prompt, qualifiedTopic } = this.buildSignalPrompt(topicRef, article, context, this.engineConfig || engineConfig)

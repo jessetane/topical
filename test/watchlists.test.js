@@ -100,7 +100,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// Shift 1: NVDA delta = +0.15 (should be SKIPPED for Alex because Alex's NVDA min_delta is 0.25)
 		notifier.handleShift({
 			topic_id: "NVDA",
-			owner_id: "global",
+			owner_id: "",
 			old_score: 0.10,
 			new_score: 0.25,
 			score_delta: 0.15,
@@ -111,7 +111,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// Shift 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
 		notifier.handleShift({
 			topic_id: "ACI",
-			owner_id: "global",
+			owner_id: "",
 			old_score: 0.00,
 			new_score: 0.08,
 			score_delta: 0.08,
@@ -131,7 +131,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// Shift 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25) without article (e.g. composite or manual)
 		notifier.handleShift({
 			topic_id: "NVDA",
-			owner_id: "global",
+			owner_id: "",
 			old_score: 0.25,
 			new_score: 0.55,
 			score_delta: 0.30,
@@ -159,28 +159,28 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		db.topics.upsert({
 			id: "SPX",
-			owner_id: "global",
+			owner_id: "",
 			name: "S&P 500 Index",
 			type: "composite",
 			dependencies_json: { "NVDA": 0.6, "ACI": 0.4 }
 		})
 		db.theses.upsert({
 			topic_id: "NVDA",
-			owner_id: "global",
+			owner_id: "",
 			score: 0.55,
 			confidence: 0.90,
 			thesis_summary: "Major data center compute demand"
 		})
 		db.theses.upsert({
 			topic_id: "ACI",
-			owner_id: "global",
+			owner_id: "",
 			score: 0.08,
 			confidence: 0.80,
 			thesis_summary: "Strong grocery sales"
 		})
 		db.shifts.insert({
 			topic_id: "NVDA",
-			owner_id: "global",
+			owner_id: "",
 			old_score: 0.25,
 			new_score: 0.55,
 			score_delta: 0.30,
@@ -190,7 +190,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		db.shifts.insert({
 			topic_id: "ACI",
-			owner_id: "global",
+			owner_id: "",
 			old_score: 0.00,
 			new_score: 0.08,
 			score_delta: 0.08,
@@ -200,13 +200,13 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		db.theses.upsert({
 			topic_id: "SPX",
-			owner_id: "global",
+			owner_id: "",
 			score: 0.362,
 			confidence: 0.86,
 			thesis_summary: "Composite index boosted by tech strength",
 			factor_attribution: {
-				"global/NVDA": { norm_weight: 0.6, score: 0.55, confidence: 0.9, contribution: 0.33, thesis_summary: "Major data center compute demand" },
-				"global/ACI": { norm_weight: 0.4, score: 0.08, confidence: 0.8, contribution: 0.032, thesis_summary: "Strong grocery sales" }
+				"NVDA": { norm_weight: 0.6, score: 0.55, confidence: 0.9, contribution: 0.33, thesis_summary: "Major data center compute demand" },
+				"ACI": { norm_weight: 0.4, score: 0.08, confidence: 0.8, contribution: 0.032, thesis_summary: "Strong grocery sales" }
 			}
 		})
 		const dispatched = []
@@ -219,7 +219,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		notifier.handleShift({
 			topic_id: "SPX",
-			owner_id: "global",
+			owner_id: "",
 			old_score: 0.18,
 			new_score: 0.362,
 			score_delta: 0.182,
@@ -229,10 +229,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].text.includes("Constituent Drivers:"))
-		assert.ok(dispatched[0].text.includes("global/NVDA"))
+		assert.ok(dispatched[0].text.includes("NVDA"))
 		assert.ok(dispatched[0].text.includes("Weight: 60.0%"))
 		assert.ok(dispatched[0].text.includes("Major data center compute demand"))
-		assert.ok(dispatched[0].text.includes("global/ACI"))
+		assert.ok(dispatched[0].text.includes("ACI"))
 		assert.ok(dispatched[0].text.includes("Weight: 40.0%"))
 	})
 
@@ -318,27 +318,27 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(deleteRes.status, 200)
 		assert.equal(deleteRes.json().ok, true)
 
-		// 7. DELETE /api/topic/:id safety checks
+		// 7. DELETE /api/topics/:id safety checks
 		db.topics.upsert({
 			id: "CUSTOM_TO_DELETE",
-			owner_id: "global",
+			owner_id: "",
 			type: "EQUITY"
 		})
 		const wlWithCustom = db.watchlists.create({
 			user_id: user.id,
 			name: "Temp Watchlist",
-			topics: ["global/CUSTOM_TO_DELETE"]
+			topics: ["CUSTOM_TO_DELETE"]
 		})
 		// Blocked because in active watchlist
-		const deleteTopicBlocked = await makeReq("DELETE", "/api/topic/global/CUSTOM_TO_DELETE")
+		const deleteTopicBlocked = await makeReq("DELETE", "/api/topics/CUSTOM_TO_DELETE")
 		assert.equal(deleteTopicBlocked.status, 400)
 		assert.match(deleteTopicBlocked.json().error, /referenced in active watchlist/)
 
 		// Succeeded with force=true
-		const deleteTopicForced = await makeReq("DELETE", "/api/topic/global/CUSTOM_TO_DELETE?force=true")
+		const deleteTopicForced = await makeReq("DELETE", "/api/topics/CUSTOM_TO_DELETE?force=true")
 		assert.equal(deleteTopicForced.status, 200)
 		assert.equal(deleteTopicForced.json().ok, true)
-		assert.equal(deleteTopicForced.json().deleted, "global/CUSTOM_TO_DELETE")
+		assert.equal(deleteTopicForced.json().deleted, "CUSTOM_TO_DELETE")
 	})
 
 	await t.test("Engine dynamically updates and recomputes watched topics when watchlists change", async function () {

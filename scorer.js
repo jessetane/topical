@@ -85,7 +85,7 @@ export class Scorer {
 		}
 
 		const topic = store.getTopic(parsed.id, parsed.owner_id)
-		const evalMode = topic?.eval_mode || topic?.config_json?.eval_mode || "sentiment"
+		const evalMode = topic?.eval_mode || "sentiment"
 		const recentLogs = store.getRecentEvaluationLogsForTopic(parsed.id, parsed.owner_id, 3)
 
 		let lastEvaluatedAt = null

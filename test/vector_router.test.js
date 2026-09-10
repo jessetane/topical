@@ -6,7 +6,7 @@ import { Router } from "../router.js"
 test("Vector Router - Semantic profile serializer and relevance_threshold hierarchy", function() {
 	const topic = {
 		id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		name: "Apple Inc.",
 		type: "EQUITY",
 		queries_json: { keywords: ["Apple", "$AAPL", "iPhone"] },
@@ -65,7 +65,7 @@ test("Vector Router - Embeddings generation, caching, and local semantic routing
 
 	const tslaTopic = {
 		id: "TSLA",
-		owner_id: "global",
+		owner_id: "",
 		name: "Tesla, Inc.",
 		type: "EQUITY",
 		queries_json: { keywords: ["Tesla", "$TSLA", "Cybertruck", "Model Y"] },
@@ -74,7 +74,7 @@ test("Vector Router - Embeddings generation, caching, and local semantic routing
 
 	const fedTopic = {
 		id: "FED_RATES",
-		owner_id: "global",
+		owner_id: "",
 		name: "Federal Reserve Interest Rates",
 		type: "MACRO",
 		queries_json: { keywords: ["FOMC", "interest rates", "Powell", "inflation"] },
@@ -108,10 +108,10 @@ test("Vector Router - Embeddings generation, caching, and local semantic routing
 		}
 	]
 
-	const results = await router.routeArticlesBatch(articles, ["global/TSLA", "global/FED_RATES"], mockStore)
+	const results = await router.routeArticlesBatch(articles, ["TSLA", "FED_RATES"], mockStore)
 
-	assert.deepEqual(results.get("art-tsla-1"), ["global/TSLA"])
-	assert.deepEqual(results.get("art-fed-1"), ["global/FED_RATES"])
+	assert.deepEqual(results.get("art-tsla-1"), ["TSLA"])
+	assert.deepEqual(results.get("art-fed-1"), ["FED_RATES"])
 	assert.deepEqual(results.get("art-noise-1"), [])
 })
 
@@ -121,7 +121,7 @@ test("Vector Router - Relevance threshold sensitivity", async function() {
 
 	const appleTopicStrict = {
 		id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		name: "Apple Inc.",
 		type: "EQUITY",
 		queries_json: { keywords: ["Apple", "$AAPL", "iPhone"] },
@@ -130,7 +130,7 @@ test("Vector Router - Relevance threshold sensitivity", async function() {
 
 	const appleTopicPermissive = {
 		id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		name: "Apple Inc.",
 		type: "EQUITY",
 		queries_json: { keywords: ["Apple", "$AAPL", "iPhone", "smartphones", "consumer electronics"] },
@@ -152,13 +152,13 @@ test("Vector Router - Relevance threshold sensitivity", async function() {
 		getThesis: function() { return null }
 	}
 
-	const strictRes = await strictRouter.routeArticlesBatch([borderlineArticle], ["global/AAPL"], strictStore)
-	const permissiveRes = await permissiveRouter.routeArticlesBatch([borderlineArticle], ["global/AAPL"], permissiveStore)
+	const strictRes = await strictRouter.routeArticlesBatch([borderlineArticle], ["AAPL"], strictStore)
+	const permissiveRes = await permissiveRouter.routeArticlesBatch([borderlineArticle], ["AAPL"], permissiveStore)
 
 	// Strict threshold filters out the generic macro electronics article
 	assert.deepEqual(strictRes.get("art-macro-tech"), [])
 	// Permissive threshold allows the correlated supply chain article
-	assert.deepEqual(permissiveRes.get("art-macro-tech"), ["global/AAPL"])
+	assert.deepEqual(permissiveRes.get("art-macro-tech"), ["AAPL"])
 })
 
 test("Vector Router - Router integration passes all articles to semantic router across active leaves", async function() {
@@ -170,7 +170,7 @@ test("Vector Router - Router integration passes all articles to semantic router 
 			const res = new Map()
 			for (const a of articles) {
 				if (a.content && (a.content.includes("Blackwell") || a.content.includes("NVIDIA reported"))) {
-					res.set(a.id, ["global/NVDA"])
+					res.set(a.id, ["NVDA"])
 				} else {
 					res.set(a.id, [])
 				}
@@ -183,7 +183,7 @@ test("Vector Router - Router integration passes all articles to semantic router 
 	const activeLeaves = [
 		{
 			id: "NVDA",
-			owner_id: "global",
+			owner_id: "",
 			name: "Nvidia Corporation",
 			type: "EQUITY",
 			queries_json: { tickers: ["NVDA"], keywords: ["Nvidia", "$NVDA", "GPU"] },
@@ -195,19 +195,19 @@ test("Vector Router - Router integration passes all articles to semantic router 
 	const secFiling = {
 		id: "nvda-sec-8k",
 		source: "SEC_EDGAR",
-		primary_topic_id: "global/NVDA",
+		primary_topic_id: "NVDA",
 		title: "NVIDIA Corp 8-K Filing",
 		content: "NVIDIA reported revenue growth for Q2."
 	}
 	const secRouted = await mainRouter.routeArticles([secFiling], activeLeaves)
 	assert.equal(routerCalls, 1)
-	assert.deepEqual(secRouted.get("nvda-sec-8k"), ["global/NVDA"])
+	assert.deepEqual(secRouted.get("nvda-sec-8k"), ["NVDA"])
 
 	// 2. Irrelevant noisy article -> rejected by semantic router
 	const noisyNews = {
 		id: "noisy-roundup",
 		source: "finnhub",
-		primary_topic_id: "global/NVDA",
+		primary_topic_id: "NVDA",
 		title: "Global morning market roundup and commodity trends",
 		content: "Gold prices rose slightly as oil drifted lower in European trading sessions."
 	}
@@ -219,13 +219,13 @@ test("Vector Router - Router integration passes all articles to semantic router 
 	const relevantNews = {
 		id: "relevant-news",
 		source: "finnhub",
-		primary_topic_id: "global/NVDA",
+		primary_topic_id: "NVDA",
 		title: "Nvidia Blackwell datacenter demand ramps up",
 		content: "Hyperscalers expand Blackwell GPU cluster deployments."
 	}
 	const relevantRouted = await mainRouter.routeArticles([relevantNews], activeLeaves)
 	assert.equal(routerCalls, 3)
-	assert.deepEqual(relevantRouted.get("relevant-news"), ["global/NVDA"])
+	assert.deepEqual(relevantRouted.get("relevant-news"), ["NVDA"])
 })
 
 test("Vector Router - Disparate multi-article batch routing prevents cross-contamination", async function() {
@@ -233,7 +233,7 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 	const topics = [
 		{
 			id: "AAPL",
-			owner_id: "global",
+			owner_id: "",
 			name: "Apple Inc.",
 			type: "EQUITY",
 			queries_json: { keywords: ["Apple", "$AAPL", "iPhone", "AirTag", "MacBook"] },
@@ -241,7 +241,7 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 		},
 		{
 			id: "ABNB",
-			owner_id: "global",
+			owner_id: "",
 			name: "Airbnb",
 			type: "EQUITY",
 			queries_json: { keywords: ["Airbnb", "$ABNB", "vacation rentals", "short-term rentals"] },
@@ -249,7 +249,7 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 		},
 		{
 			id: "WU",
-			owner_id: "global",
+			owner_id: "",
 			name: "Western Union",
 			type: "EQUITY",
 			queries_json: { keywords: ["Western Union", "$WU", "remittances", "money transfer"] },
@@ -286,11 +286,11 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 	const results = await mainRouter.routeArticles(articles, topics, mockStore)
 
 	// Apple article matches only AAPL, never ABNB or WU
-	assert.deepEqual(results.get("art-apple"), ["global/AAPL"])
+	assert.deepEqual(results.get("art-apple"), ["AAPL"])
 	// Western Union article matches only WU, never ABNB or AAPL
-	assert.deepEqual(results.get("art-wu"), ["global/WU"])
+	assert.deepEqual(results.get("art-wu"), ["WU"])
 	// Airbnb article matches only ABNB, never AAPL or WU
-	assert.deepEqual(results.get("art-abnb"), ["global/ABNB"])
+	assert.deepEqual(results.get("art-abnb"), ["ABNB"])
 })
 
 test("Vector Router - Token counting and usage metadata formatting", async function() {
@@ -332,7 +332,7 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 
 	const topicA = {
 		id: "TECH_LEAD",
-		owner_id: "global",
+		owner_id: "",
 		name: "Artificial Intelligence Compute",
 		type: "EQUITY",
 		description: "Leading designer of graphics processing units, AI accelerators, data center compute clusters.",
@@ -342,7 +342,7 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 
 	const topicB = {
 		id: "CLOUD_PEER",
-		owner_id: "global",
+		owner_id: "",
 		name: "Enterprise Cloud Infrastructure",
 		type: "EQUITY",
 		description: "Enterprise cloud software platform, server infrastructure, hyperscale data center operations.",
@@ -351,10 +351,10 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 	}
 
 	const candidates = [topicA, topicB]
-	const candidateRefs = ["global/TECH_LEAD", "global/CLOUD_PEER"]
+	const candidateRefs = ["TECH_LEAD", "CLOUD_PEER"]
 	const topicMap = new Map([
-		["global/TECH_LEAD", topicA],
-		["global/CLOUD_PEER", topicB]
+		["TECH_LEAD", topicA],
+		["CLOUD_PEER", topicB]
 	])
 
 	// Article closely aligns with TECH_LEAD, but has some secondary overlap with CLOUD_PEER
@@ -367,12 +367,12 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 	// 1. Uncapped router matches both topics if both are >= 0.30
 	const uncappedResult = await routerUncapped.routeArticlesBatch([article], candidateRefs, topicMap)
 	const uncappedMatches = uncappedResult.get("art-gpu-announcement") || []
-	assert.ok(uncappedMatches.includes("global/TECH_LEAD"))
+	assert.ok(uncappedMatches.includes("TECH_LEAD"))
 
 	// 2. Top-1 router selects strictly the single highest similarity topic
 	const top1Result = await routerTop1.routeArticlesBatch([article], candidateRefs, topicMap)
 	const top1Matches = top1Result.get("art-gpu-announcement") || []
 	assert.equal(top1Matches.length, 1)
-	assert.equal(top1Matches[0], "global/TECH_LEAD")
+	assert.equal(top1Matches[0], "TECH_LEAD")
 })
 

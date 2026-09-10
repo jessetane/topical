@@ -17,33 +17,33 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		rmSync(tempDir, { recursive: true, force: true })
 	})
 	// Setup constituent leaf topics
-	store.upsertTopic({ id: "OIL", owner_id: "global", name: "Crude Oil", type: TopicType.MACRO })
-	store.upsertTopic({ id: "GEO", owner_id: "global", name: "Geopolitics", type: TopicType.MACRO })
-	store.upsertTopic({ id: "XOM", owner_id: "global", name: "Exxon Mobil", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "AAPL", owner_id: "global", name: "Apple", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "TSLA", owner_id: "global", name: "Tesla", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", type: TopicType.MACRO })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", type: TopicType.MACRO })
+	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon Mobil", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "TSLA", owner_id: "", name: "Tesla", type: TopicType.EQUITY })
 	// Setup Rank 1 composite topic
 	store.upsertTopic({
 		id: "ENERGY_PLUS",
-		owner_id: "global",
+		owner_id: "",
 		name: "Energy Plus Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/OIL": 0.25,
-			"global/GEO": 0.25,
-			"global/XOM": 0.25,
-			"global/AAPL": 0.25
+			"OIL": 0.25,
+			"GEO": 0.25,
+			"XOM": 0.25,
+			"AAPL": 0.25
 		}
 	})
 	// Setup Rank 2 composite topic (nested)
 	store.upsertTopic({
 		id: "MEGA_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Mega Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/ENERGY_PLUS": 0.8,
-			"global/TSLA": 0.2
+			"ENERGY_PLUS": 0.8,
+			"TSLA": 0.2
 		}
 	})
 	// Add historical articles
@@ -57,48 +57,48 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 	store.insertArticle(art3)
 	store.insertArticle(art4)
 	// Article 1 touches OIL, GEO, and XOM (3 constituents -> damping = 1/3 = 0.3333)
-	store.insertEvaluationLog({ article_id: "art_macro_1", topic_id: "OIL", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 1000 })
-	store.insertEvaluationLog({ article_id: "art_macro_1", topic_id: "GEO", owner_id: "global", old_score: 0.0, new_score: 0.40, score_delta: 0.40, created_at: t0 + 1000 })
-	store.insertEvaluationLog({ article_id: "art_macro_1", topic_id: "XOM", owner_id: "global", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_macro_1", topic_id: "OIL", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_macro_1", topic_id: "GEO", owner_id: "", old_score: 0.0, new_score: 0.40, score_delta: 0.40, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_macro_1", topic_id: "XOM", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 1000 })
 	// Article 2 touches AAPL only (1 constituent -> damping = 1.0)
-	store.insertEvaluationLog({ article_id: "art_aapl_1", topic_id: "AAPL", owner_id: "global", old_score: 0.0, new_score: 0.80, score_delta: 0.80, created_at: t0 + 2000 })
+	store.insertEvaluationLog({ article_id: "art_aapl_1", topic_id: "AAPL", owner_id: "", old_score: 0.0, new_score: 0.80, score_delta: 0.80, created_at: t0 + 2000 })
 	// Article 4 touches TSLA only
-	store.insertEvaluationLog({ article_id: "art_tsla_deliveries", topic_id: "TSLA", owner_id: "global", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 4000 })
+	store.insertEvaluationLog({ article_id: "art_tsla_deliveries", topic_id: "TSLA", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 4000 })
 	// Initial thesis and shift on composite to test reset
-	store.upsertThesis({ topic_id: "ENERGY_PLUS", owner_id: "global", score: 0.99, confidence: 0.99, thesis_summary: "Old thesis" })
-	store.insertShiftEvent({ topic_id: "ENERGY_PLUS", owner_id: "global", old_score: 0.0, new_score: 0.99, score_delta: 0.99, significance: "MAJOR", summary: "Old shift" })
+	store.upsertThesis({ topic_id: "ENERGY_PLUS", owner_id: "", score: 0.99, confidence: 0.99, thesis_summary: "Old thesis" })
+	store.insertShiftEvent({ topic_id: "ENERGY_PLUS", owner_id: "", old_score: 0.0, new_score: 0.99, score_delta: 0.99, significance: "MAJOR", summary: "Old shift" })
 	await t.test("recomposeTopic rejects non-composite topics", async function() {
 		await assert.rejects(function() {
-			return recomposeTopic(store, "global/AAPL")
+			return recomposeTopic(store, "AAPL")
 		}, /not a composite topic/)
 	})
 	await t.test("recomposeTopic correctly resets and replays composite timeline", async function() {
-		const result = await recomposeTopic(store, "global/ENERGY_PLUS", { shiftThreshold: 0.02, damping: true })
-		assert.equal(result.topic, "global/ENERGY_PLUS")
+		const result = await recomposeTopic(store, "ENERGY_PLUS", { shiftThreshold: 0.02, damping: true })
+		assert.equal(result.topic, "ENERGY_PLUS")
 		assert.equal(result.articles_processed, 2)
 		assert.ok(result.shifts_emitted >= 1)
-		assert.equal(result.factor_attribution["global/OIL"].damping_factor, 0.3333)
-		assert.equal(result.factor_attribution["global/GEO"].damping_factor, 0.3333)
-		assert.equal(result.factor_attribution["global/XOM"].damping_factor, 0.3333)
-		assert.equal(result.factor_attribution["global/AAPL"].damping_factor, 1.0)
+		assert.equal(result.factor_attribution["OIL"].damping_factor, 0.3333)
+		assert.equal(result.factor_attribution["GEO"].damping_factor, 0.3333)
+		assert.equal(result.factor_attribution["XOM"].damping_factor, 0.3333)
+		assert.equal(result.factor_attribution["AAPL"].damping_factor, 1.0)
 		assert.ok(Math.abs(result.final_score - 0.325) < 0.005)
-		const dbThesis = store.getThesis("ENERGY_PLUS", "global")
+		const dbThesis = store.getThesis("ENERGY_PLUS", "")
 		assert.ok(dbThesis)
 		assert.equal(dbThesis.score, result.final_score)
-		assert.ok(dbThesis.factor_attribution["global/OIL"])
-		const shifts = store.getRecentShiftEvents("ENERGY_PLUS", "global", 10)
+		assert.ok(dbThesis.factor_attribution["OIL"])
+		const shifts = store.getRecentShiftEvents("ENERGY_PLUS", "", 10)
 		assert.ok(shifts.length >= 1)
 		const oldShift = shifts.find(function(s) { return s.new_score === 0.99 })
 		assert.equal(oldShift, undefined)
 	})
 	await t.test("recomposeTopic properly updates damping when subsequent article modifies single constituent", async function() {
-		store.insertEvaluationLog({ article_id: "art_oil_supply", topic_id: "OIL", owner_id: "global", old_score: 0.60, new_score: 0.70, score_delta: 0.10, created_at: t0 + 3000 })
-		const result = await recomposeTopic(store, "global/ENERGY_PLUS", { shiftThreshold: 0.02, damping: true })
+		store.insertEvaluationLog({ article_id: "art_oil_supply", topic_id: "OIL", owner_id: "", old_score: 0.60, new_score: 0.70, score_delta: 0.10, created_at: t0 + 3000 })
+		const result = await recomposeTopic(store, "ENERGY_PLUS", { shiftThreshold: 0.02, damping: true })
 		assert.equal(result.articles_processed, 3)
-		assert.equal(result.factor_attribution["global/GEO"].damping_factor, 0.5)
-		assert.equal(result.factor_attribution["global/XOM"].damping_factor, 0.5)
-		assert.equal(result.factor_attribution["global/OIL"].damping_factor, 1.0)
-		assert.equal(result.factor_attribution["global/AAPL"].damping_factor, 1.0)
+		assert.equal(result.factor_attribution["GEO"].damping_factor, 0.5)
+		assert.equal(result.factor_attribution["XOM"].damping_factor, 0.5)
+		assert.equal(result.factor_attribution["OIL"].damping_factor, 1.0)
+		assert.equal(result.factor_attribution["AAPL"].damping_factor, 1.0)
 	})
 	await t.test("recomposeTopic correctly handles nested Rank 2 composites and invokes synthesizer", async function() {
 		const synthesizedTopics = []
@@ -113,84 +113,84 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 				}
 			}
 		}
-		const result = await recomposeTopic(store, "global/MEGA_COMP", {
+		const result = await recomposeTopic(store, "MEGA_COMP", {
 			shiftThreshold: 0.02,
 			synthesizer: mockSynthesizer
 		})
-		assert.equal(result.topic, "global/MEGA_COMP")
+		assert.equal(result.topic, "MEGA_COMP")
 		assert.ok(result.articles_processed >= 3)
 		assert.ok(result.shifts_emitted >= 1)
 		assert.deepEqual(synthesizedTopics, ["ENERGY_PLUS", "MEGA_COMP"])
 		assert.ok(receivedBaselineMap instanceof Map)
-		const energyThesis = store.getThesis("ENERGY_PLUS", "global")
+		const energyThesis = store.getThesis("ENERGY_PLUS", "")
 		assert.ok(energyThesis)
 		assert.equal(energyThesis.thesis_summary, "Synthesized narrative for ENERGY_PLUS")
-		const megaThesis = store.getThesis("MEGA_COMP", "global")
+		const megaThesis = store.getThesis("MEGA_COMP", "")
 		assert.ok(megaThesis)
 		assert.equal(megaThesis.thesis_summary, "Synthesized narrative for MEGA_COMP")
-		assert.ok(megaThesis.factor_attribution["global/ENERGY_PLUS"])
-		assert.ok(megaThesis.factor_attribution["global/TSLA"])
+		assert.ok(megaThesis.factor_attribution["ENERGY_PLUS"])
+		assert.ok(megaThesis.factor_attribution["TSLA"])
 	})
 	await t.test("recomposeTopic accurately calculates coverage_ratio and evaluated flags with unevaluated constituents", async function() {
-		store.upsertTopic({ id: "UNTOUCHED_LEAF", owner_id: "global", name: "Untouched Leaf", type: TopicType.EQUITY })
+		store.upsertTopic({ id: "UNTOUCHED_LEAF", owner_id: "", name: "Untouched Leaf", type: TopicType.EQUITY })
 		store.upsertTopic({
 			id: "PARTIAL_COMP",
-			owner_id: "global",
+			owner_id: "",
 			name: "Partial Composite",
 			type: TopicType.COMPOSITE,
 			dependencies_json: {
-				"global/OIL": 0.5,
-				"global/UNTOUCHED_LEAF": 0.5
+				"OIL": 0.5,
+				"UNTOUCHED_LEAF": 0.5
 			}
 		})
-		const result = await recomposeTopic(store, "global/PARTIAL_COMP", { shiftThreshold: 0.02 })
-		assert.equal(result.topic, "global/PARTIAL_COMP")
+		const result = await recomposeTopic(store, "PARTIAL_COMP", { shiftThreshold: 0.02 })
+		assert.equal(result.topic, "PARTIAL_COMP")
 		assert.equal(result.coverage_ratio, 0.5)
-		assert.equal(result.factor_attribution["global/OIL"].evaluated, true)
-		assert.equal(result.factor_attribution["global/UNTOUCHED_LEAF"].evaluated, false)
+		assert.equal(result.factor_attribution["OIL"].evaluated, true)
+		assert.equal(result.factor_attribution["UNTOUCHED_LEAF"].evaluated, false)
 	})
 	await t.test("recomposeTopic correctly memoizes diamond dependencies without duplicate resets", async function() {
-		store.upsertTopic({ id: "DIAMOND_LEAF", owner_id: "global", name: "Diamond Leaf", type: TopicType.EQUITY })
+		store.upsertTopic({ id: "DIAMOND_LEAF", owner_id: "", name: "Diamond Leaf", type: TopicType.EQUITY })
 		store.upsertTopic({
 			id: "DIAMOND_BASE",
-			owner_id: "global",
+			owner_id: "",
 			name: "Diamond Base",
 			type: TopicType.COMPOSITE,
-			dependencies_json: { "global/DIAMOND_LEAF": 1.0 }
+			dependencies_json: { "DIAMOND_LEAF": 1.0 }
 		})
 		store.upsertTopic({
 			id: "DIAMOND_BRANCH_A",
-			owner_id: "global",
+			owner_id: "",
 			name: "Diamond Branch A",
 			type: TopicType.COMPOSITE,
-			dependencies_json: { "global/DIAMOND_BASE": 1.0 }
+			dependencies_json: { "DIAMOND_BASE": 1.0 }
 		})
 		store.upsertTopic({
 			id: "DIAMOND_BRANCH_B",
-			owner_id: "global",
+			owner_id: "",
 			name: "Diamond Branch B",
 			type: TopicType.COMPOSITE,
-			dependencies_json: { "global/DIAMOND_BASE": 1.0 }
+			dependencies_json: { "DIAMOND_BASE": 1.0 }
 		})
 		store.upsertTopic({
 			id: "DIAMOND_ROOT",
-			owner_id: "global",
+			owner_id: "",
 			name: "Diamond Root",
 			type: TopicType.COMPOSITE,
 			dependencies_json: {
-				"global/DIAMOND_BRANCH_A": 0.5,
-				"global/DIAMOND_BRANCH_B": 0.5
+				"DIAMOND_BRANCH_A": 0.5,
+				"DIAMOND_BRANCH_B": 0.5
 			}
 		})
 		const artDiamond = { id: "art_diamond_1", title: "Diamond Shock", content: "Shock", published_at: t0 + 5000, source: "RSS" }
 		store.insertArticle(artDiamond)
-		store.insertEvaluationLog({ article_id: "art_diamond_1", topic_id: "DIAMOND_LEAF", owner_id: "global", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 5000 })
-		const result = await recomposeTopic(store, "global/DIAMOND_ROOT", { shiftThreshold: 0.02, damping: true })
-		assert.equal(result.topic, "global/DIAMOND_ROOT")
+		store.insertEvaluationLog({ article_id: "art_diamond_1", topic_id: "DIAMOND_LEAF", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 5000 })
+		const result = await recomposeTopic(store, "DIAMOND_ROOT", { shiftThreshold: 0.02, damping: true })
+		assert.equal(result.topic, "DIAMOND_ROOT")
 		assert.equal(result.final_score, 0.25)
-		assert.equal(result.factor_attribution["global/DIAMOND_BRANCH_A"].damping_factor, 0.5)
-		assert.equal(result.factor_attribution["global/DIAMOND_BRANCH_B"].damping_factor, 0.5)
-		const baseShifts = store.getRecentShiftEvents("DIAMOND_BASE", "global", 10)
+		assert.equal(result.factor_attribution["DIAMOND_BRANCH_A"].damping_factor, 0.5)
+		assert.equal(result.factor_attribution["DIAMOND_BRANCH_B"].damping_factor, 0.5)
+		const baseShifts = store.getRecentShiftEvents("DIAMOND_BASE", "", 10)
 		assert.equal(baseShifts.length, 1)
 	})
 })
@@ -203,29 +203,29 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "OIL", owner_id: "global", name: "Crude Oil", type: TopicType.MACRO })
-	store.upsertTopic({ id: "XOM", owner_id: "global", name: "Exxon", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "GEO", owner_id: "global", name: "Geopolitics", type: TopicType.MACRO })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", type: TopicType.MACRO })
+	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", type: TopicType.MACRO })
 	// Rank 1 composite
 	store.upsertTopic({
 		id: "ENERGY_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Energy Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/OIL": 0.5,
-			"global/XOM": 0.5
+			"OIL": 0.5,
+			"XOM": 0.5
 		}
 	})
 	// Rank 2 composite (depends on Rank 1 composite + GEO)
 	store.upsertTopic({
 		id: "ALL_ENERGY_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "All Energy Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/ENERGY_COMP": 0.8,
-			"global/GEO": 0.2
+			"ENERGY_COMP": 0.8,
+			"GEO": 0.2
 		}
 	})
 	const t0 = 1700000000000
@@ -235,30 +235,30 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 	store.insertArticle(art2)
 	// art1 touches OIL only (old_score: 0.0 -> 0.60)
 	// art2 touches XOM only (old_score: 0.0 -> 0.80)
-	store.insertEvaluationLog({ article_id: "art_oil_strike", topic_id: "OIL", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 1000 })
-	store.insertEvaluationLog({ article_id: "art_xom_earnings", topic_id: "XOM", owner_id: "global", old_score: 0.0, new_score: 0.80, score_delta: 0.80, created_at: t0 + 2000 })
+	store.insertEvaluationLog({ article_id: "art_oil_strike", topic_id: "OIL", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_xom_earnings", topic_id: "XOM", owner_id: "", old_score: 0.0, new_score: 0.80, score_delta: 0.80, created_at: t0 + 2000 })
 	// Set theses to final state from scoring (simulating stage 1 completion)
-	store.upsertThesis({ topic_id: "OIL", owner_id: "global", score: 0.60, confidence: 0.9, last_article_id: "art_oil_strike" })
-	store.upsertThesis({ topic_id: "XOM", owner_id: "global", score: 0.80, confidence: 0.9, last_article_id: "art_xom_earnings" })
-	store.upsertThesis({ topic_id: "GEO", owner_id: "global", score: 0.0, confidence: 0.8, last_article_id: null })
+	store.upsertThesis({ topic_id: "OIL", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "art_oil_strike" })
+	store.upsertThesis({ topic_id: "XOM", owner_id: "", score: 0.80, confidence: 0.9, last_article_id: "art_xom_earnings" })
+	store.upsertThesis({ topic_id: "GEO", owner_id: "", score: 0.0, confidence: 0.8, last_article_id: null })
 	const { SentinelEngine } = await import("../index.js")
 	const engine = new SentinelEngine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
-	engine.watchedTopics.add("global/OIL")
-	engine.watchedTopics.add("global/XOM")
-	engine.watchedTopics.add("global/GEO")
-	engine.watchedTopics.add("global/ENERGY_COMP")
-	engine.watchedTopics.add("global/ALL_ENERGY_COMP")
+	engine.watchedTopics.add("OIL")
+	engine.watchedTopics.add("XOM")
+	engine.watchedTopics.add("GEO")
+	engine.watchedTopics.add("ENERGY_COMP")
+	engine.watchedTopics.add("ALL_ENERGY_COMP")
 	// Pass the batch of scored articles to cascade rollup
-	await engine.executeCascadeRollupAndSynthesis(["global/OIL", "global/XOM"], [art1, art2])
-	const compThesis = store.getThesis("ENERGY_COMP", "global")
+	await engine.executeCascadeRollupAndSynthesis(["OIL", "XOM"], [art1, art2])
+	const compThesis = store.getThesis("ENERGY_COMP", "")
 	assert.ok(compThesis)
 	// Score: 0.5*0.6 + 0.5*0.8 = 0.70
 	assert.equal(compThesis.score, 0.70)
 	// Rank 1 shifts: art1 moved score from 0.0 to 0.30 (delta 0.30), art2 moved score from 0.30 to 0.70 (delta 0.40)
-	const compShifts = store.getRecentShiftEvents("ENERGY_COMP", "global", 10)
+	const compShifts = store.getRecentShiftEvents("ENERGY_COMP", "", 10)
 	assert.equal(compShifts.length, 2)
 	assert.deepEqual(compShifts[1].trigger_article_ids, ["art_oil_strike"])
 	assert.equal(compShifts[1].new_score, 0.30)
@@ -267,10 +267,10 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 	// Rank 2 composite shifts:
 	// art1 moved ENERGY_COMP to 0.30 -> ALL_ENERGY_COMP moved to 0.8*0.30 = 0.24 (delta 0.24 >= 0.02)
 	// art2 moved ENERGY_COMP to 0.70 -> ALL_ENERGY_COMP moved to 0.8*0.70 = 0.56 (delta 0.32 >= 0.02)
-	const allCompThesis = store.getThesis("ALL_ENERGY_COMP", "global")
+	const allCompThesis = store.getThesis("ALL_ENERGY_COMP", "")
 	assert.ok(allCompThesis)
 	assert.equal(allCompThesis.score, 0.56)
-	const allCompShifts = store.getRecentShiftEvents("ALL_ENERGY_COMP", "global", 10)
+	const allCompShifts = store.getRecentShiftEvents("ALL_ENERGY_COMP", "", 10)
 	assert.ok(allCompShifts.length >= 2)
 	assert.deepEqual(allCompShifts[1].trigger_article_ids, ["art_oil_strike"])
 	assert.equal(allCompShifts[1].new_score, 0.24)
@@ -286,24 +286,24 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "OIL", owner_id: "global", name: "Crude Oil", type: TopicType.MACRO })
-	store.upsertTopic({ id: "GEO", owner_id: "global", name: "Geopolitics", type: TopicType.MACRO })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", type: TopicType.MACRO })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", type: TopicType.MACRO })
 	store.upsertTopic({
 		id: "MACRO_ENERGY",
-		owner_id: "global",
+		owner_id: "",
 		name: "Macro Energy",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/OIL": 0.5,
-			"global/GEO": 0.5
+			"OIL": 0.5,
+			"GEO": 0.5
 		}
 	})
 	const t0 = 1700000000000
 	const art = { id: "art_bf_1", title: "Global Oil & Geopolitics Shock", content: "Crisis", published_at: Date.now() - 5000 }
 	store.insertArticle(art)
 	store.insertRoutingLogsBatch([
-		{ article_id: "art_bf_1", topic_id: "OIL", owner_id: "global", matched: 1, meta_json: {} },
-		{ article_id: "art_bf_1", topic_id: "GEO", owner_id: "global", matched: 1, meta_json: {} }
+		{ article_id: "art_bf_1", topic_id: "OIL", owner_id: "", matched: 1, meta_json: {} },
+		{ article_id: "art_bf_1", topic_id: "GEO", owner_id: "", matched: 1, meta_json: {} }
 	])
 	const { SentinelEngine } = await import("../index.js")
 	const engine = new SentinelEngine({
@@ -348,15 +348,15 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 		},
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
-	engine.watchedTopics.add("global/OIL")
-	engine.watchedTopics.add("global/GEO")
-	engine.watchedTopics.add("global/MACRO_ENERGY")
-	const leafTopics = [store.getTopic("OIL", "global"), store.getTopic("GEO", "global")]
+	engine.watchedTopics.add("OIL")
+	engine.watchedTopics.add("GEO")
+	engine.watchedTopics.add("MACRO_ENERGY")
+	const leafTopics = [store.getTopic("OIL", ""), store.getTopic("GEO", "")]
 	await engine.backfillUnevaluatedArticles(leafTopics, { lookbackMs: 86400000, maxArticles: 5 })
-	const compThesis = store.getThesis("MACRO_ENERGY", "global")
+	const compThesis = store.getThesis("MACRO_ENERGY", "")
 	assert.ok(compThesis)
 	assert.equal(compThesis.score, 0.60)
-	const shifts = store.getRecentShiftEvents("MACRO_ENERGY", "global", 10)
+	const shifts = store.getRecentShiftEvents("MACRO_ENERGY", "", 10)
 	assert.equal(shifts.length, 1)
 	assert.deepEqual(shifts[0].trigger_article_ids, ["art_bf_1"])
 })
@@ -369,18 +369,18 @@ test("recomposeTopic: timeline serializes cleanly to JSON and preserves constitu
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_A", owner_id: "global", name: "Leaf A", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_A", owner_id: "", name: "Leaf A", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "COMP_A",
-		owner_id: "global",
+		owner_id: "",
 		name: "Comp A",
 		type: TopicType.COMPOSITE,
-		dependencies_json: { "global/LEAF_A": 1.0 }
+		dependencies_json: { "LEAF_A": 1.0 }
 	})
-	store.upsertThesis({ topic_id: "LEAF_A", owner_id: "global", score: 0.5, confidence: 0.95, last_article_id: "art_1" })
+	store.upsertThesis({ topic_id: "LEAF_A", owner_id: "", score: 0.5, confidence: 0.95, last_article_id: "art_1" })
 	store.insertArticle({ id: "art_1", title: "Article 1", published_at: 1700000001000 })
-	store.insertEvaluationLog({ article_id: "art_1", topic_id: "LEAF_A", owner_id: "global", old_score: 0.0, new_score: 0.5, score_delta: 0.5, created_at: 1700000001000 })
-	const result = await recomposeTopic(store, "global/COMP_A")
+	store.insertEvaluationLog({ article_id: "art_1", topic_id: "LEAF_A", owner_id: "", old_score: 0.0, new_score: 0.5, score_delta: 0.5, created_at: 1700000001000 })
+	const result = await recomposeTopic(store, "COMP_A")
 	assert.ok(result.timeline)
 	assert.equal(typeof result.timeline, "object")
 	assert.ok(!(result.timeline instanceof Map))
@@ -390,7 +390,7 @@ test("recomposeTopic: timeline serializes cleanly to JSON and preserves constitu
 	const parsed = JSON.parse(jsonStr)
 	assert.ok(parsed.timeline["art_1"])
 	assert.equal(parsed.timeline["art_1"].score, 0.5)
-	assert.equal(result.factor_attribution["global/LEAF_A"].confidence, 0.95)
+	assert.equal(result.factor_attribution["LEAF_A"].confidence, 0.95)
 })
 
 test("recomposeTopic: zero-delta noise evaluation on secondary constituent does not damp primary constituent move", async function(t) {
@@ -401,26 +401,26 @@ test("recomposeTopic: zero-delta noise evaluation on secondary constituent does 
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_ACTIVE", owner_id: "global", name: "Active Leaf", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_NOISE", owner_id: "global", name: "Noise Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_NOISE", owner_id: "", name: "Noise Leaf", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "COMP_NOISE_TEST",
-		owner_id: "global",
+		owner_id: "",
 		name: "Noise Test Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/LEAF_ACTIVE": 0.5,
-			"global/LEAF_NOISE": 0.5
+			"LEAF_ACTIVE": 0.5,
+			"LEAF_NOISE": 0.5
 		}
 	})
-	store.upsertThesis({ topic_id: "LEAF_ACTIVE", owner_id: "global", score: 0.0, confidence: 0.9, last_article_id: null })
-	store.upsertThesis({ topic_id: "LEAF_NOISE", owner_id: "global", score: 0.0, confidence: 0.9, last_article_id: null })
+	store.upsertThesis({ topic_id: "LEAF_ACTIVE", owner_id: "", score: 0.0, confidence: 0.9, last_article_id: null })
+	store.upsertThesis({ topic_id: "LEAF_NOISE", owner_id: "", score: 0.0, confidence: 0.9, last_article_id: null })
 	const art = { id: "art_semi_relevant", title: "Semi-Relevant Report", published_at: 1700000001000 }
 	store.insertArticle(art)
-	store.insertEvaluationLog({ article_id: "art_semi_relevant", topic_id: "LEAF_ACTIVE", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: 1700000001000 })
-	store.insertEvaluationLog({ article_id: "art_semi_relevant", topic_id: "LEAF_NOISE", owner_id: "global", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: 1700000001000 })
-	const result = await recomposeTopic(store, "global/COMP_NOISE_TEST")
-	assert.equal(result.factor_attribution["global/LEAF_ACTIVE"].damping_factor, 1.0)
+	store.insertEvaluationLog({ article_id: "art_semi_relevant", topic_id: "LEAF_ACTIVE", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: 1700000001000 })
+	store.insertEvaluationLog({ article_id: "art_semi_relevant", topic_id: "LEAF_NOISE", owner_id: "", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: 1700000001000 })
+	const result = await recomposeTopic(store, "COMP_NOISE_TEST")
+	assert.equal(result.factor_attribution["LEAF_ACTIVE"].damping_factor, 1.0)
 	assert.equal(result.final_score, 0.30)
 })
 
@@ -432,36 +432,36 @@ test("SentinelEngine: cascade rollup does not let historical evaluations on unto
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_FRESH", owner_id: "global", name: "Fresh Leaf", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_UNTOUCHED", owner_id: "global", name: "Untouched Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_FRESH", owner_id: "", name: "Fresh Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_UNTOUCHED", owner_id: "", name: "Untouched Leaf", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "TEST_PAIR_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Test Pair Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/LEAF_FRESH": 0.5,
-			"global/LEAF_UNTOUCHED": 0.5
+			"LEAF_FRESH": 0.5,
+			"LEAF_UNTOUCHED": 0.5
 		}
 	})
-	store.upsertThesis({ topic_id: "LEAF_UNTOUCHED", owner_id: "global", score: 0.80, confidence: 0.9, last_article_id: "art_recent" })
-	store.upsertThesis({ topic_id: "LEAF_FRESH", owner_id: "global", score: 0.40, confidence: 0.9, last_article_id: "art_fresh_1" })
+	store.upsertThesis({ topic_id: "LEAF_UNTOUCHED", owner_id: "", score: 0.80, confidence: 0.9, last_article_id: "art_recent" })
+	store.upsertThesis({ topic_id: "LEAF_FRESH", owner_id: "", score: 0.40, confidence: 0.9, last_article_id: "art_fresh_1" })
 	const artShared = { id: "art_shared_hist", title: "Shared Old Article", published_at: 1700000001000 }
 	store.insertArticle(artShared)
-	store.insertEvaluationLog({ article_id: "art_shared_hist", topic_id: "LEAF_UNTOUCHED", owner_id: "global", old_score: 0.05, new_score: 0.10, score_delta: 0.05, created_at: 1700000001000 })
-	store.insertEvaluationLog({ article_id: "art_shared_hist", topic_id: "LEAF_FRESH", owner_id: "global", old_score: 0.20, new_score: 0.40, score_delta: 0.20, created_at: 1700000001000 })
+	store.insertEvaluationLog({ article_id: "art_shared_hist", topic_id: "LEAF_UNTOUCHED", owner_id: "", old_score: 0.05, new_score: 0.10, score_delta: 0.05, created_at: 1700000001000 })
+	store.insertEvaluationLog({ article_id: "art_shared_hist", topic_id: "LEAF_FRESH", owner_id: "", old_score: 0.20, new_score: 0.40, score_delta: 0.20, created_at: 1700000001000 })
 	const { SentinelEngine } = await import("../index.js")
 	const engine = new SentinelEngine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
-	engine.watchedTopics.add("global/LEAF_FRESH")
-	engine.watchedTopics.add("global/LEAF_UNTOUCHED")
-	engine.watchedTopics.add("global/TEST_PAIR_COMP")
-	await engine.executeCascadeRollupAndSynthesis(["global/LEAF_FRESH"], [artShared])
-	const compThesis = store.getThesis("TEST_PAIR_COMP", "global")
+	engine.watchedTopics.add("LEAF_FRESH")
+	engine.watchedTopics.add("LEAF_UNTOUCHED")
+	engine.watchedTopics.add("TEST_PAIR_COMP")
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_FRESH"], [artShared])
+	const compThesis = store.getThesis("TEST_PAIR_COMP", "")
 	assert.ok(compThesis)
-	assert.equal(compThesis.factor_attribution["global/LEAF_UNTOUCHED"].score, 0.80)
+	assert.equal(compThesis.factor_attribution["LEAF_UNTOUCHED"].score, 0.80)
 	assert.equal(compThesis.score, 0.60)
 })
 
@@ -473,32 +473,32 @@ test("SentinelEngine: cascade rollup broadcasts thesis_updated event when compos
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_X", owner_id: "global", name: "Leaf X", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_X", owner_id: "", name: "Leaf X", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "COMP_EVENT_TEST",
-		owner_id: "global",
+		owner_id: "",
 		name: "Event Test Composite",
 		type: TopicType.COMPOSITE,
-		dependencies_json: { "global/LEAF_X": 1.0 }
+		dependencies_json: { "LEAF_X": 1.0 }
 	})
 	const art = { id: "art_event_1", title: "Event Article", published_at: 1700000001000 }
 	store.insertArticle(art)
-	store.insertEvaluationLog({ article_id: "art_event_1", topic_id: "LEAF_X", owner_id: "global", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: 1700000001000 })
-	store.upsertThesis({ topic_id: "LEAF_X", owner_id: "global", score: 0.50, confidence: 0.9, last_article_id: "art_event_1" })
+	store.insertEvaluationLog({ article_id: "art_event_1", topic_id: "LEAF_X", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: 1700000001000 })
+	store.upsertThesis({ topic_id: "LEAF_X", owner_id: "", score: 0.50, confidence: 0.9, last_article_id: "art_event_1" })
 	const { SentinelEngine } = await import("../index.js")
 	const engine = new SentinelEngine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
-	engine.watchedTopics.add("global/LEAF_X")
-	engine.watchedTopics.add("global/COMP_EVENT_TEST")
+	engine.watchedTopics.add("LEAF_X")
+	engine.watchedTopics.add("COMP_EVENT_TEST")
 	let receivedEvent = null
 	engine.addEventListener("thesis_updated", function(ev) {
 		if (ev.detail && ev.detail.topic_id === "COMP_EVENT_TEST") {
 			receivedEvent = ev.detail
 		}
 	})
-	await engine.executeCascadeRollupAndSynthesis(["global/LEAF_X"], [art])
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_X"], [art])
 	assert.ok(receivedEvent)
 	assert.equal(receivedEvent.topic_id, "COMP_EVENT_TEST")
 	assert.equal(receivedEvent.thesis.score, 0.50)
@@ -512,34 +512,34 @@ test("recomposeTopic: zero-delta historical evaluation does not leak modern pres
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_ZERO_A", owner_id: "global", name: "Leaf Zero A", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_ZERO_B", owner_id: "global", name: "Leaf Zero B", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_ZERO_A", owner_id: "", name: "Leaf Zero A", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_ZERO_B", owner_id: "", name: "Leaf Zero B", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "COMP_ZERO_ISOLATION",
-		owner_id: "global",
+		owner_id: "",
 		name: "Zero Isolation Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/LEAF_ZERO_A": 0.5,
-			"global/LEAF_ZERO_B": 0.5
+			"LEAF_ZERO_A": 0.5,
+			"LEAF_ZERO_B": 0.5
 		}
 	})
 	// Simulate existing modern theses created today with modern article ID
-	store.upsertThesis({ topic_id: "LEAF_ZERO_A", owner_id: "global", score: 0.0, confidence: 0.9, last_article_id: "art_modern_today" })
-	store.upsertThesis({ topic_id: "LEAF_ZERO_B", owner_id: "global", score: 0.0, confidence: 0.9, last_article_id: "art_modern_today" })
+	store.upsertThesis({ topic_id: "LEAF_ZERO_A", owner_id: "", score: 0.0, confidence: 0.9, last_article_id: "art_modern_today" })
+	store.upsertThesis({ topic_id: "LEAF_ZERO_B", owner_id: "", score: 0.0, confidence: 0.9, last_article_id: "art_modern_today" })
 	const t0 = 1700000000000
 	const artHist1 = { id: "art_hist_1", title: "Old Article 1", published_at: t0 + 1000 }
 	const artHist2 = { id: "art_hist_2", title: "Old Article 2", published_at: t0 + 2000 }
 	store.insertArticle(artHist1)
 	store.insertArticle(artHist2)
 	// artHist1 evaluated LEAF_ZERO_A with delta 0 (neutral noise)
-	store.insertEvaluationLog({ article_id: "art_hist_1", topic_id: "LEAF_ZERO_A", owner_id: "global", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_hist_1", topic_id: "LEAF_ZERO_A", owner_id: "", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: t0 + 1000 })
 	// artHist2 evaluated LEAF_ZERO_B with move
-	store.insertEvaluationLog({ article_id: "art_hist_2", topic_id: "LEAF_ZERO_B", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 2000 })
-	const result = await recomposeTopic(store, "global/COMP_ZERO_ISOLATION", { shiftThreshold: 0.02 })
-	assert.equal(result.factor_attribution["global/LEAF_ZERO_A"].last_article_id, null)
-	assert.equal(result.factor_attribution["global/LEAF_ZERO_B"].last_article_id, "art_hist_2")
-	assert.equal(result.factor_attribution["global/LEAF_ZERO_B"].damping_factor, 1.0)
+	store.insertEvaluationLog({ article_id: "art_hist_2", topic_id: "LEAF_ZERO_B", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 2000 })
+	const result = await recomposeTopic(store, "COMP_ZERO_ISOLATION", { shiftThreshold: 0.02 })
+	assert.equal(result.factor_attribution["LEAF_ZERO_A"].last_article_id, null)
+	assert.equal(result.factor_attribution["LEAF_ZERO_B"].last_article_id, "art_hist_2")
+	assert.equal(result.factor_attribution["LEAF_ZERO_B"].damping_factor, 1.0)
 	assert.equal(result.final_score, 0.30)
 })
 
@@ -551,16 +551,16 @@ test("SentinelEngine: live cascade rollup prevents future batch evaluations from
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_EARLY_ZERO", owner_id: "global", name: "Early Zero", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_MOVER", owner_id: "global", name: "Mover", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_EARLY_ZERO", owner_id: "", name: "Early Zero", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_MOVER", owner_id: "", name: "Mover", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "COMP_FUTURE_LEAK",
-		owner_id: "global",
+		owner_id: "",
 		name: "Future Leak Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/LEAF_EARLY_ZERO": 0.5,
-			"global/LEAF_MOVER": 0.5
+			"LEAF_EARLY_ZERO": 0.5,
+			"LEAF_MOVER": 0.5
 		}
 	})
 	const t0 = 1700000000000
@@ -569,27 +569,27 @@ test("SentinelEngine: live cascade rollup prevents future batch evaluations from
 	store.insertArticle(art1)
 	store.insertArticle(art2)
 	// art1 evaluated LEAF_EARLY_ZERO with 0 delta, but moved LEAF_MOVER
-	store.insertEvaluationLog({ article_id: "art_1_batch", topic_id: "LEAF_EARLY_ZERO", owner_id: "global", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: t0 + 1000 })
-	store.insertEvaluationLog({ article_id: "art_1_batch", topic_id: "LEAF_MOVER", owner_id: "global", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_1_batch", topic_id: "LEAF_EARLY_ZERO", owner_id: "", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_1_batch", topic_id: "LEAF_MOVER", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 1000 })
 	// art2 evaluated LEAF_EARLY_ZERO with a move (simulating Stage 1 finishing ahead)
-	store.insertEvaluationLog({ article_id: "art_2_batch", topic_id: "LEAF_EARLY_ZERO", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 2000 })
+	store.insertEvaluationLog({ article_id: "art_2_batch", topic_id: "LEAF_EARLY_ZERO", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 2000 })
 	// Store theses represent end-of-batch snapshot after Stage 1 scoring completes
-	store.upsertThesis({ topic_id: "LEAF_EARLY_ZERO", owner_id: "global", score: 0.60, confidence: 0.9, last_article_id: "art_2_batch" })
-	store.upsertThesis({ topic_id: "LEAF_MOVER", owner_id: "global", score: 0.50, confidence: 0.9, last_article_id: "art_1_batch" })
+	store.upsertThesis({ topic_id: "LEAF_EARLY_ZERO", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "art_2_batch" })
+	store.upsertThesis({ topic_id: "LEAF_MOVER", owner_id: "", score: 0.50, confidence: 0.9, last_article_id: "art_1_batch" })
 	const { SentinelEngine } = await import("../index.js")
 	const engine = new SentinelEngine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
-	engine.watchedTopics.add("global/LEAF_EARLY_ZERO")
-	engine.watchedTopics.add("global/LEAF_MOVER")
-	engine.watchedTopics.add("global/COMP_FUTURE_LEAK")
-	await engine.executeCascadeRollupAndSynthesis(["global/LEAF_EARLY_ZERO", "global/LEAF_MOVER"], [art1, art2])
-	const compThesis = store.getThesis("COMP_FUTURE_LEAK", "global")
+	engine.watchedTopics.add("LEAF_EARLY_ZERO")
+	engine.watchedTopics.add("LEAF_MOVER")
+	engine.watchedTopics.add("COMP_FUTURE_LEAK")
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_EARLY_ZERO", "LEAF_MOVER"], [art1, art2])
+	const compThesis = store.getThesis("COMP_FUTURE_LEAK", "")
 	assert.ok(compThesis)
 	// art1 moved LEAF_MOVER (0.50 * 0.5 = 0.25). art2 moved LEAF_EARLY_ZERO (0.60 * 0.5 = 0.30). Total = 0.55
 	assert.equal(compThesis.score, 0.55)
-	const shifts = store.getRecentShiftEvents("COMP_FUTURE_LEAK", "global", 10)
+	const shifts = store.getRecentShiftEvents("COMP_FUTURE_LEAK", "", 10)
 	assert.equal(shifts.length, 2)
 	assert.deepEqual(shifts[1].trigger_article_ids, ["art_1_batch"])
 	assert.equal(shifts[1].new_score, 0.25)
@@ -605,34 +605,34 @@ test("recomposeTopic: nested child composite zero-delta move does not cause pare
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_C1", owner_id: "global", name: "Child Leaf", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_P1", owner_id: "global", name: "Parent Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_C1", owner_id: "", name: "Child Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_P1", owner_id: "", name: "Parent Leaf", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "CHILD_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Child Composite",
 		type: TopicType.COMPOSITE,
-		dependencies_json: { "global/LEAF_C1": 1.0 }
+		dependencies_json: { "LEAF_C1": 1.0 }
 	})
 	store.upsertTopic({
 		id: "PARENT_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Parent Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/CHILD_COMP": 0.5,
-			"global/LEAF_P1": 0.5
+			"CHILD_COMP": 0.5,
+			"LEAF_P1": 0.5
 		}
 	})
 	const t0 = 1700000000000
 	const artNeutral = { id: "art_neutral_1", title: "Neutral for Child, Active for Parent", published_at: t0 + 1000 }
 	store.insertArticle(artNeutral)
 	// LEAF_C1 has delta 0.0 -> child composite score does not move
-	store.insertEvaluationLog({ article_id: "art_neutral_1", topic_id: "LEAF_C1", owner_id: "global", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: t0 + 1000 })
+	store.insertEvaluationLog({ article_id: "art_neutral_1", topic_id: "LEAF_C1", owner_id: "", old_score: 0.0, new_score: 0.0, score_delta: 0.0, created_at: t0 + 1000 })
 	// LEAF_P1 has move
-	store.insertEvaluationLog({ article_id: "art_neutral_1", topic_id: "LEAF_P1", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 1000 })
-	const result = await recomposeTopic(store, "global/PARENT_COMP", { shiftThreshold: 0.02 })
-	assert.equal(result.factor_attribution["global/LEAF_P1"].damping_factor, 1.0)
+	store.insertEvaluationLog({ article_id: "art_neutral_1", topic_id: "LEAF_P1", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 1000 })
+	const result = await recomposeTopic(store, "PARENT_COMP", { shiftThreshold: 0.02 })
+	assert.equal(result.factor_attribution["LEAF_P1"].damping_factor, 1.0)
 	assert.equal(result.final_score, 0.30)
 })
 
@@ -648,22 +648,22 @@ test("SentinelEngine: live cascade rollup preserves existing damping when an art
 		engine.store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	engine.store.upsertTopic({ id: "LEAF_D1", owner_id: "global", name: "Damped Leaf 1", type: TopicType.EQUITY })
-	engine.store.upsertTopic({ id: "LEAF_D2", owner_id: "global", name: "Damped Leaf 2", type: TopicType.EQUITY })
+	engine.store.upsertTopic({ id: "LEAF_D1", owner_id: "", name: "Damped Leaf 1", type: TopicType.EQUITY })
+	engine.store.upsertTopic({ id: "LEAF_D2", owner_id: "", name: "Damped Leaf 2", type: TopicType.EQUITY })
 	engine.store.upsertTopic({
 		id: "DAMPED_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Damped Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/LEAF_D1": 0.5,
-			"global/LEAF_D2": 0.5
+			"LEAF_D1": 0.5,
+			"LEAF_D2": 0.5
 		}
 	})
 	// Prior batch state: both leaves share prior_art_1 -> damping factor 0.5 on each
-	engine.store.upsertThesis({ topic_id: "LEAF_D1", owner_id: "global", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: 1000 })
-	engine.store.upsertThesis({ topic_id: "LEAF_D2", owner_id: "global", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: 1000 })
-	engine.store.upsertThesis({ topic_id: "DAMPED_COMP", owner_id: "global", score: 0.30, confidence: 0.9, score_at_last_shift: 0.30, updated_at: 1000 })
+	engine.store.upsertThesis({ topic_id: "LEAF_D1", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: 1000 })
+	engine.store.upsertThesis({ topic_id: "LEAF_D2", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: 1000 })
+	engine.store.upsertThesis({ topic_id: "DAMPED_COMP", owner_id: "", score: 0.30, confidence: 0.9, score_at_last_shift: 0.30, updated_at: 1000 })
 
 	// New article arrives with zero delta on LEAF_D1
 	const artNeutral = { id: "art_neutral_zero", title: "Neutral Noise", published_at: 2000 }
@@ -671,7 +671,7 @@ test("SentinelEngine: live cascade rollup preserves existing damping when an art
 	engine.store.insertEvaluationLog({
 		article_id: "art_neutral_zero",
 		topic_id: "LEAF_D1",
-		owner_id: "global",
+		owner_id: "",
 		old_score: 0.60,
 		new_score: 0.60,
 		score_delta: 0.0,
@@ -683,39 +683,39 @@ test("SentinelEngine: live cascade rollup preserves existing damping when an art
 		shiftsEmitted.push(e.detail)
 	})
 
-	await engine.executeCascadeRollupAndSynthesis(["global/LEAF_D1"], [artNeutral])
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_D1"], [artNeutral])
 
-	const compThesis = engine.store.getThesis("DAMPED_COMP", "global")
+	const compThesis = engine.store.getThesis("DAMPED_COMP", "")
 	assert.ok(compThesis)
 	assert.equal(compThesis.score, 0.30)
-	assert.equal(compThesis.factor_attribution["global/LEAF_D1"].damping_factor, 0.5)
-	assert.equal(compThesis.factor_attribution["global/LEAF_D2"].damping_factor, 0.5)
+	assert.equal(compThesis.factor_attribution["LEAF_D1"].damping_factor, 0.5)
+	assert.equal(compThesis.factor_attribution["LEAF_D2"].damping_factor, 0.5)
 	assert.equal(shiftsEmitted.length, 0)
 })
 
 test("calculateTier1Rollup: preserves established base_score conviction and damps only marginal delta", function() {
 	const compTopic = {
 		id: "TECH_INDEX",
-		owner_id: "global",
+		owner_id: "",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/NVDA": 0.5,
-			"global/AAPL": 0.5
+			"NVDA": 0.5,
+			"AAPL": 0.5
 		}
 	}
 	const sharedArticleId = "art_semis_supply_chain"
 	const constituentTheses = new Map([
-		["global/NVDA", {
+		["NVDA", {
 			topic_id: "NVDA",
-			owner_id: "global",
+			owner_id: "",
 			score: 0.90,
 			base_score: 0.80,
 			confidence: 0.9,
 			last_article_id: sharedArticleId
 		}],
-		["global/AAPL", {
+		["AAPL", {
 			topic_id: "AAPL",
-			owner_id: "global",
+			owner_id: "",
 			score: 0.40,
 			base_score: 0.00,
 			confidence: 0.8,
@@ -723,22 +723,22 @@ test("calculateTier1Rollup: preserves established base_score conviction and damp
 		}]
 	])
 	const rollup = calculateTier1Rollup(compTopic, constituentTheses, { damping: true })
-	assert.equal(rollup.factor_attribution["global/NVDA"].damping_factor, 0.5)
-	assert.equal(rollup.factor_attribution["global/NVDA"].base_score, 0.80)
-	assert.equal(rollup.factor_attribution["global/NVDA"].score, 0.90)
-	assert.equal(rollup.factor_attribution["global/NVDA"].effective_score, 0.85)
-	assert.equal(rollup.factor_attribution["global/AAPL"].damping_factor, 0.5)
-	assert.equal(rollup.factor_attribution["global/AAPL"].base_score, 0.00)
-	assert.equal(rollup.factor_attribution["global/AAPL"].score, 0.40)
-	assert.equal(rollup.factor_attribution["global/AAPL"].effective_score, 0.20)
+	assert.equal(rollup.factor_attribution["NVDA"].damping_factor, 0.5)
+	assert.equal(rollup.factor_attribution["NVDA"].base_score, 0.80)
+	assert.equal(rollup.factor_attribution["NVDA"].score, 0.90)
+	assert.equal(rollup.factor_attribution["NVDA"].effective_score, 0.85)
+	assert.equal(rollup.factor_attribution["AAPL"].damping_factor, 0.5)
+	assert.equal(rollup.factor_attribution["AAPL"].base_score, 0.00)
+	assert.equal(rollup.factor_attribution["AAPL"].score, 0.40)
+	assert.equal(rollup.factor_attribution["AAPL"].effective_score, 0.20)
 	// Undamped sum: 0.5 * 0.90 + 0.5 * 0.40 = 0.65
 	// Damped with delta: 0.5 * 0.85 + 0.5 * 0.20 = 0.525
 	assert.equal(rollup.score, 0.525)
 
 	// When damping is disabled, full scores are evaluated
 	const undampedRollup = calculateTier1Rollup(compTopic, constituentTheses, { damping: false })
-	assert.equal(undampedRollup.factor_attribution["global/NVDA"].damping_factor, 1.0)
-	assert.equal(undampedRollup.factor_attribution["global/NVDA"].effective_score, 0.90)
+	assert.equal(undampedRollup.factor_attribution["NVDA"].damping_factor, 1.0)
+	assert.equal(undampedRollup.factor_attribution["NVDA"].effective_score, 0.90)
 	assert.equal(undampedRollup.score, 0.65)
 })
 
@@ -750,26 +750,26 @@ test("recomposeTopic: respects damping: false option and skips multi-constituent
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_U1", owner_id: "global", name: "Undamped Leaf 1", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_U2", owner_id: "global", name: "Undamped Leaf 2", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_U1", owner_id: "", name: "Undamped Leaf 1", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_U2", owner_id: "", name: "Undamped Leaf 2", type: TopicType.EQUITY })
 	store.upsertTopic({
 		id: "UNDAMPED_COMP",
-		owner_id: "global",
+		owner_id: "",
 		name: "Undamped Composite",
 		type: TopicType.COMPOSITE,
 		dependencies_json: {
-			"global/LEAF_U1": 0.5,
-			"global/LEAF_U2": 0.5
+			"LEAF_U1": 0.5,
+			"LEAF_U2": 0.5
 		}
 	})
 	const sharedArt = { id: "art_shared_undamped", title: "Shared Growth Article", published_at: 1000 }
 	store.insertArticle(sharedArt)
-	store.insertEvaluationLog({ article_id: "art_shared_undamped", topic_id: "LEAF_U1", owner_id: "global", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: 1000 })
-	store.insertEvaluationLog({ article_id: "art_shared_undamped", topic_id: "LEAF_U2", owner_id: "global", old_score: 0.0, new_score: 0.40, score_delta: 0.40, created_at: 1000 })
+	store.insertEvaluationLog({ article_id: "art_shared_undamped", topic_id: "LEAF_U1", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: 1000 })
+	store.insertEvaluationLog({ article_id: "art_shared_undamped", topic_id: "LEAF_U2", owner_id: "", old_score: 0.0, new_score: 0.40, score_delta: 0.40, created_at: 1000 })
 
-	const result = await recomposeTopic(store, "global/UNDAMPED_COMP", { damping: false })
-	assert.equal(result.factor_attribution["global/LEAF_U1"].damping_factor, 1.0)
-	assert.equal(result.factor_attribution["global/LEAF_U2"].damping_factor, 1.0)
+	const result = await recomposeTopic(store, "UNDAMPED_COMP", { damping: false })
+	assert.equal(result.factor_attribution["LEAF_U1"].damping_factor, 1.0)
+	assert.equal(result.factor_attribution["LEAF_U2"].damping_factor, 1.0)
 	// Undamped sum: 0.5 * 0.60 + 0.5 * 0.40 = 0.50 (with damping it would be 0.25)
 	assert.equal(result.final_score, 0.50)
 })

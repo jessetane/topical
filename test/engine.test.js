@@ -267,14 +267,14 @@ test("Scorer preserves thesis_summary, top_drivers, and last_article_id on zero-
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "ABNB",
-		owner_id: "global",
+		owner_id: "",
 		name: "Airbnb",
 		type: "EQUITY",
 		queries_json: { tickers: ["ABNB"], keywords: ["Airbnb"] }
 	})
 	store.upsertThesis({
 		topic_id: "ABNB",
-		owner_id: "global",
+		owner_id: "",
 		score: 0.15,
 		confidence: 0.85,
 		thesis_summary: "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.",
@@ -305,13 +305,13 @@ test("Scorer preserves thesis_summary, top_drivers, and last_article_id on zero-
 	}
 
 	const scorer = new Scorer(mockProvider, null)
-	const res = await scorer.processArticle(store, "global/ABNB", {
+	const res = await scorer.processArticle(store, "ABNB", {
 		id: "art_noise_airtag",
 		title: "Apple AirTag 2 Drops to Best Price Ever",
 		content: "Amazon dropped the price on AirTag."
 	})
 
-	const thesisAfter = store.getThesis("ABNB", "global")
+	const thesisAfter = store.getThesis("ABNB", "")
 	// Core narrative and catalysts MUST be preserved from the established thesis
 	assert.equal(thesisAfter.thesis_summary, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
 	assert.deepEqual(thesisAfter.top_drivers, ["International booking growth", "EU compliance framework"])
@@ -471,7 +471,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		name: "Apple Inc.",
 		type: "EQUITY"
 	})
@@ -497,7 +497,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 		source: "StockTwits"
 	}
 	store.insertArticle(art)
-	await scorer.processArticle(store, "global/AAPL", art)
+	await scorer.processArticle(store, "AAPL", art)
 
 	const dbArt = store.db.prepare("SELECT * FROM articles WHERE id = ?").get("art_immutable_test")
 	assert.equal(dbArt.title, "Original Ingested Title")
@@ -510,13 +510,13 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		name: "Apple Inc.",
 		type: "EQUITY"
 	})
 	store.upsertTopic({
 		id: "ACI",
-		owner_id: "global",
+		owner_id: "",
 		name: "Albertsons",
 		type: "EQUITY"
 	})
@@ -530,42 +530,42 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 	})
 
 	// Before routing, art_apple_1 is unrouted for both AAPL and ACI
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "global" }).length, 1)
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "ACI", owner_id: "global" }).length, 1)
+	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 1)
+	assert.equal(store.getUnroutedArticlesForTopic({ id: "ACI", owner_id: "" }).length, 1)
 
 	// Record routing: matched=1 for AAPL, matched=0 for ACI
 	store.insertRoutingLog({
 		article_id: "art_apple_1",
 		topic_id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		matched: 1,
 		meta_json: { provider: "VectorRouter", similarity: 0.85 }
 	})
 	store.insertRoutingLog({
 		article_id: "art_apple_1",
 		topic_id: "ACI",
-		owner_id: "global",
+		owner_id: "",
 		matched: 0,
 		meta_json: { provider: "VectorRouter", similarity: 0.05 }
 	})
 
 	// After recording, no unrouted articles remain for either topic
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "global" }).length, 0)
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "ACI", owner_id: "global" }).length, 0)
+	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(store.getUnroutedArticlesForTopic({ id: "ACI", owner_id: "" }).length, 0)
 
 	// Matched unscored query finds art_apple_1 for AAPL, but NOT for ACI
-	const aaplUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "global" })
+	const aaplUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "" })
 	assert.equal(aaplUnscored.length, 1)
 	assert.equal(aaplUnscored[0].id, "art_apple_1")
 
-	const aciUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "ACI", owner_id: "global" })
+	const aciUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "ACI", owner_id: "" })
 	assert.equal(aciUnscored.length, 0)
 
 	// Log evaluation for AAPL
 	store.insertEvaluationLog({
 		article_id: "art_apple_1",
 		topic_id: "AAPL",
-		owner_id: "global",
+		owner_id: "",
 		old_score: 0.0,
 		new_score: 0.5,
 		score_delta: 0.5,
@@ -575,7 +575,7 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 	})
 
 	// Now matched unscored for AAPL is empty as well
-	assert.equal(store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "global" }).length, 0)
+	assert.equal(store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
 
 	store.close()
 })
@@ -584,8 +584,8 @@ test("Store supports insertRoutingLogsBatch in a transaction", async function() 
 	const dbPath = "tmp/test_sentinel_routing_logs_batch.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
-	store.upsertTopic({ id: "AAPL", owner_id: "global", name: "Apple Inc.", type: "EQUITY" })
-	store.upsertTopic({ id: "MSFT", owner_id: "global", name: "Microsoft", type: "EQUITY" })
+	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", type: "EQUITY" })
+	store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", type: "EQUITY" })
 
 	store.insertArticle({
 		id: "art_batch_1",
@@ -596,20 +596,20 @@ test("Store supports insertRoutingLogsBatch in a transaction", async function() 
 	})
 
 	const logs = [
-		{ article_id: "art_batch_1", topic_id: "AAPL", owner_id: "global", matched: 1, meta_json: { provider: "Router" } },
-		{ article_id: "art_batch_1", topic_id: "MSFT", owner_id: "global", matched: 0, meta_json: { provider: "Router" } }
+		{ article_id: "art_batch_1", topic_id: "AAPL", owner_id: "", matched: 1, meta_json: { provider: "Router" } },
+		{ article_id: "art_batch_1", topic_id: "MSFT", owner_id: "", matched: 0, meta_json: { provider: "Router" } }
 	]
 
 	store.insertRoutingLogsBatch(logs)
 
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "global" }).length, 0)
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "MSFT", owner_id: "global" }).length, 0)
+	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(store.getUnroutedArticlesForTopic({ id: "MSFT", owner_id: "" }).length, 0)
 
-	const aaplUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "global" })
+	const aaplUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "" })
 	assert.equal(aaplUnscored.length, 1)
 	assert.equal(aaplUnscored[0].id, "art_batch_1")
 
-	const msftUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "MSFT", owner_id: "global" })
+	const msftUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "MSFT", owner_id: "" })
 	assert.equal(msftUnscored.length, 0)
 
 	store.close()
@@ -621,13 +621,13 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "CVX",
-		owner_id: "global",
+		owner_id: "",
 		name: "Chevron",
 		type: "EQUITY"
 	})
 	store.upsertThesis({
 		topic_id: "CVX",
-		owner_id: "global",
+		owner_id: "",
 		score: -1.0,
 		confidence: 0.9,
 		thesis_summary: "Maximum bearish outlook.",
@@ -656,7 +656,7 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 		published_at: Date.now()
 	}
 
-	const res = await scorer.processArticle(store, "global/CVX", art)
+	const res = await scorer.processArticle(store, "CVX", art)
 
 	// Thesis score remains -1.0
 	assert.equal(res.thesis.score, -1.0)
@@ -673,7 +673,7 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 
 	engine.store.upsertTopic({
 		id: "TSLA",
-		owner_id: "global",
+		owner_id: "",
 		name: "Tesla Inc",
 		type: "EQUITY",
 		queries_json: { tickers: ["TSLA"], keywords: ["Tesla"] }
@@ -705,7 +705,7 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 		routeArticles: async function(articles, leafTopics) {
 			const matches = new Map()
 			for (const art of articles) {
-				matches.set(art.id, ["global/TSLA"])
+				matches.set(art.id, ["TSLA"])
 			}
 			return matches
 		}
@@ -731,7 +731,7 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 	}
 
 	// Watching new topic should trigger the 7-day network history backfill
-	const leaf = engine.store.getTopic("TSLA", "global")
+	const leaf = engine.store.getTopic("TSLA", "")
 	await engine.backfillNetworkArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 
 	assert.equal(capturedLookbackMs, 7 * 24 * 3600000)

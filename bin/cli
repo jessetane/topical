@@ -770,7 +770,7 @@ if (flags.serve && !flags.noEngine) {
 
 	if (flags.articles) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, 20) : store.getArticlesForTopic("SPY", DEFAULT_OWNER, 20)
+		const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, 20) : store.getRecentArticles(20)
 		if (flags.json) {
 			console.log(JSON.stringify(articles))
 		} else {

@@ -59,7 +59,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 
 	store.upsertTopic({
 		id: "ACI",
-		owner_id: "global",
+		owner_id: "",
 		name: "Albertsons Companies",
 		type: "EQUITY",
 		queries_json: { tickers: ["ACI"], keywords: ["Albertsons Companies", "Safeway"] }
@@ -93,7 +93,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	const evalLogs = store.db.prepare("SELECT * FROM evaluation_logs WHERE topic_id = ?").all("ACI")
 	assert.equal(evalLogs.length, 0, "Backfill ingest should not evaluate articles directly")
 
-	const thesis = store.getThesis("ACI", "global")
+	const thesis = store.getThesis("ACI", "")
 	assert.equal(thesis, null, "Backfill ingest should not alter topic thesis")
 
 	// Re-run backfill with same articles to verify duplicate suppression

@@ -46,8 +46,14 @@ export function hydrate (row) {
 	try { out.dependencies_json = JSON.parse(row.dependencies_json || "{}") } catch (e) { out.dependencies_json = {} }
 	try { out.config_json = JSON.parse(row.config_json || "{}") } catch (e) { out.config_json = {} }
 	if (!out.eval_mode) {
-		out.eval_mode = (out.config_json && out.config_json.eval_mode) || "sentiment"
+		out.eval_mode = "sentiment"
 	}
+	out.keywords = out.queries_json.keywords || []
+	out.tickers = out.queries_json.tickers || []
+	out.sources = out.sources_json
+	out.prompts = out.prompts_json
+	out.dependencies = out.dependencies_json
+	out.config = out.config_json
 	return out
 }
 
@@ -58,6 +64,7 @@ export function createTopics (db) {
 		hydrate: hydrate,
 		upsert: function(topic) { return upsert(db, topic) },
 		get: function(id, ownerId) { return get(db, id, ownerId) },
+		getPublic: function(id) { return getPublic(db, id) },
 		list: function(filter) { return list(db, filter) },
 		deleteTopic: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
 		seedStandardTopics: function(topicsDir) { return seedStandardTopics(db, topicsDir) }
@@ -66,15 +73,22 @@ export function createTopics (db) {
 
 export function upsert (db, topic) {
 	const parsed = normalizeKey(topic.id, topic.owner_id)
-	const evalMode = topic.eval_mode || (topic.config_json && topic.config_json.eval_mode) || "sentiment"
-	const queriesStr = typeof topic.queries_json === "string" ? topic.queries_json : JSON.stringify(topic.queries_json || {})
-	const sourcesStr = topic.sources_json !== undefined && topic.sources_json !== null
-		? (typeof topic.sources_json === "string" ? topic.sources_json : JSON.stringify(topic.sources_json))
-		: (topic.sources !== undefined && topic.sources !== null ? JSON.stringify(topic.sources) : null)
-	const promptsStr = typeof topic.prompts_json === "string" ? topic.prompts_json : JSON.stringify(topic.prompts_json || {})
-	const depsStr = typeof topic.dependencies_json === "string" ? topic.dependencies_json : JSON.stringify(topic.dependencies_json || {})
-	const configStr = typeof topic.config_json === "string" ? topic.config_json : JSON.stringify(topic.config_json || {})
-	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : 1
+	const evalMode = (topic.eval_mode || "sentiment").toLowerCase()
+	const queries = (Array.isArray(topic.keywords) || Array.isArray(topic.tickers))
+		? { keywords: topic.keywords || [], tickers: topic.tickers || [] }
+		: (typeof topic.queries_json === "string" ? (function() { try { return JSON.parse(topic.queries_json) } catch (e) { return {} } })() : (topic.queries_json || {}))
+	const queriesStr = JSON.stringify(queries)
+	const sourcesObj = topic.sources !== undefined ? topic.sources : (topic.sources_json !== undefined ? topic.sources_json : null)
+	const sourcesStr = sourcesObj !== null && sourcesObj !== undefined
+		? (typeof sourcesObj === "string" ? sourcesObj : JSON.stringify(sourcesObj))
+		: null
+	const promptsObj = topic.prompts !== undefined ? topic.prompts : (topic.prompts_json || {})
+	const promptsStr = typeof promptsObj === "string" ? promptsObj : JSON.stringify(promptsObj)
+	const depsObj = topic.dependencies !== undefined ? topic.dependencies : (topic.dependencies_json || {})
+	const depsStr = typeof depsObj === "string" ? depsObj : JSON.stringify(depsObj)
+	const configObj = topic.config !== undefined ? topic.config : (topic.config_json || {})
+	const configStr = typeof configObj === "string" ? configObj : JSON.stringify(configObj)
+	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : (parsed.owner_id === DEFAULT_OWNER ? 1 : 0)
 	const now = topic.updated_at || Date.now()
 	db.prepare(`
 		INSERT INTO topics (id, owner_id, name, description, type, eval_mode, is_public, queries_json, sources_json, prompts_json, dependencies_json, config_json, updated_at)
@@ -112,6 +126,12 @@ export function upsert (db, topic) {
 export function get (db, id, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(id, ownerId)
 	const row = db.prepare("SELECT * FROM topics WHERE owner_id = ? AND id = ?").get(parsed.owner_id, parsed.id)
+	return hydrate(row)
+}
+
+export function getPublic (db, id) {
+	if (!id) return null
+	const row = db.prepare("SELECT * FROM topics WHERE id = ? AND is_public = 1 LIMIT 1").get(String(id).trim())
 	return hydrate(row)
 }
 
@@ -163,6 +183,7 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 	}
 	db.prepare("DELETE FROM topics WHERE owner_id = ? AND id = ?").run(parsed.owner_id, parsed.id)
 	db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+	db.prepare("DELETE FROM shift_events WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 	return true
 }
 
@@ -186,7 +207,7 @@ export function seedStandardTopics (db, topicsDir = undefined) {
 	`)
 	const now = Date.now()
 	for (const topic of topics) {
-		const evalMode = topic.eval_mode || (topic.config_json && topic.config_json.eval_mode) || "sentiment"
+		const evalMode = topic.eval_mode || "sentiment"
 		const queriesStr = typeof topic.queries_json === "string" ? topic.queries_json : JSON.stringify(topic.queries_json || {})
 		const sourcesStr = topic.sources_json !== undefined && topic.sources_json !== null
 			? (typeof topic.sources_json === "string" ? topic.sources_json : JSON.stringify(topic.sources_json))

@@ -71,6 +71,10 @@ export class Store {
 		return this.articles.getArticlesForTopic(topicId, ownerId, limit, since)
 	}
 
+	getRecentArticles(limit = 50, options = {}) {
+		return this.articles.getRecent(limit, options)
+	}
+
 	// Topic methods
 	upsertTopic(topic) {
 		return this.topics.upsert(topic)

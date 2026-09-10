@@ -12,7 +12,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "MSFT",
-		owner_id: "global",
+		owner_id: "",
 		name: "Microsoft Corporation",
 		type: "EQUITY"
 	})
@@ -46,7 +46,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	}
 	store.insertArticle(art1)
 
-	const res1 = await scorer.processArticle(store, "global/MSFT", art1)
+	const res1 = await scorer.processArticle(store, "MSFT", art1)
 	assert.strictEqual(llmCallCount, 1, "LLM should be called for first novel article")
 	assert.strictEqual(res1.duplicate, undefined)
 	assert.strictEqual(res1.thesis.score, 0.50)
@@ -61,7 +61,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	}
 	store.insertArticle(art2)
 
-	const res2 = await scorer.processArticle(store, "global/MSFT", art2)
+	const res2 = await scorer.processArticle(store, "MSFT", art2)
 	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
 	assert.strictEqual(res2.duplicate, true)
 	assert.strictEqual(res2.shiftEvent, null)
@@ -83,7 +83,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	}
 	store.insertArticle(art3)
 
-	const res3 = await scorer.processArticle(store, "global/MSFT", art3)
+	const res3 = await scorer.processArticle(store, "MSFT", art3)
 	assert.strictEqual(llmCallCount, 2, "LLM must be called for distinct new story")
 	assert.strictEqual(res3.duplicate, undefined)
 
@@ -98,7 +98,7 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "STRICT_TOPIC",
-		owner_id: "global",
+		owner_id: "",
 		name: "Strict Deduplication Topic",
 		type: "EQUITY",
 		config_json: {
@@ -132,7 +132,7 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 		published_at: Date.now() - 3600000
 	}
 	store.insertArticle(art1)
-	await scorer.processArticle(store, "global/STRICT_TOPIC", art1)
+	await scorer.processArticle(store, "STRICT_TOPIC", art1)
 	assert.strictEqual(llmCallCount, 1)
 
 	// Article with moderate similarity (~0.85) will pass strict 0.95 threshold and be evaluated
@@ -144,7 +144,7 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 		published_at: Date.now()
 	}
 	store.insertArticle(art2)
-	const res2 = await scorer.processArticle(store, "global/STRICT_TOPIC", art2)
+	const res2 = await scorer.processArticle(store, "STRICT_TOPIC", art2)
 	assert.strictEqual(llmCallCount, 2, "Strict 0.95 threshold on topic should allow ~0.85 similarity article through")
 	assert.strictEqual(res2.duplicate, undefined)
 
@@ -195,7 +195,7 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "GEOPOLITICS",
-		owner_id: "global",
+		owner_id: "",
 		name: "Global Geopolitics",
 		type: "MACRO"
 	})
@@ -245,12 +245,12 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 
 	const inMemory = []
 	for (const art of candidateArticles) {
-		await scorer.processArticle(store, "global/GEOPOLITICS", art, inMemory)
+		await scorer.processArticle(store, "GEOPOLITICS", art, inMemory)
 		inMemory.push(art)
 	}
 
 	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
-	const evalLogs = store.getRecentEvaluationLogsForTopic("GEOPOLITICS", "global", 10)
+	const evalLogs = store.getRecentEvaluationLogsForTopic("GEOPOLITICS", "", 10)
 	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
 
 	store.close()
@@ -264,7 +264,7 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "GE",
-		owner_id: "global",
+		owner_id: "",
 		name: "General Electric",
 		type: "EQUITY"
 	})
@@ -304,12 +304,12 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 	store.insertArticle(art2)
 
 	// Process art1: first novel article -> evaluated by LLM
-	const res1 = await scorer.processArticle(store, "global/GE", art1)
+	const res1 = await scorer.processArticle(store, "GE", art1)
 	assert.strictEqual(llmCallCount, 1, "LLM must be called for first novel article")
 	assert.strictEqual(res1.duplicate, undefined)
 
 	// Now art2 (duplicate) arrives -> suppressed as duplicate without calling LLM
-	const res2 = await scorer.processArticle(store, "global/GE", art2)
+	const res2 = await scorer.processArticle(store, "GE", art2)
 	assert.strictEqual(res2.duplicate, true, "art2 must be flagged as duplicate")
 	assert.strictEqual(llmCallCount, 1, "LLM must not be called for duplicate art2")
 
@@ -321,7 +321,7 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 		published_at: Date.now()
 	}
 	store.insertArticle(art3)
-	deduplicator.trackInFlightArticle("global/GE", art3)
+	deduplicator.trackInFlightArticle("GE", art3)
 
 	// art4 (duplicate of queued art3) arrives before art3 is scored -> suppressed against queued art3
 	const art4 = {
@@ -332,11 +332,11 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 	}
 	store.insertArticle(art4)
 
-	const res4 = await scorer.processArticle(store, "global/GE", art4)
+	const res4 = await scorer.processArticle(store, "GE", art4)
 	assert.strictEqual(res4.duplicate, true, "art4 must be suppressed against queued art3")
 	assert.strictEqual(llmCallCount, 1, "LLM must still not be called")
 
-	deduplicator.untrackInFlightArticle("global/GE", art3)
+	deduplicator.untrackInFlightArticle("GE", art3)
 	store.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
@@ -348,7 +348,7 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 	const store = new Store(dbPath)
 	store.upsertTopic({
 		id: "NVDA",
-		owner_id: "global",
+		owner_id: "",
 		name: "NVIDIA Corp",
 		type: "EQUITY"
 	})
@@ -380,7 +380,7 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 		published_at: now - 3600000 * 20
 	}
 	store.insertArticle(targetDuplicate)
-	await scorer.processArticle(store, "global/NVDA", targetDuplicate)
+	await scorer.processArticle(store, "NVDA", targetDuplicate)
 
 	for (let i = 1; i <= 25; i++) {
 		const art = {
@@ -390,7 +390,7 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 			published_at: now - 3600000 * (20 - (i * 0.5))
 		}
 		store.insertArticle(art)
-		await scorer.processArticle(store, "global/NVDA", art)
+		await scorer.processArticle(store, "NVDA", art)
 	}
 
 	const beforeCount = llmCallCount
@@ -404,7 +404,7 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 	}
 	store.insertArticle(incomingDuplicate)
 
-	const res = await scorer.processArticle(store, "global/NVDA", incomingDuplicate)
+	const res = await scorer.processArticle(store, "NVDA", incomingDuplicate)
 	assert.strictEqual(res.duplicate, true, "Duplicate must be detected even after >20 intermediate articles")
 	assert.strictEqual(llmCallCount, beforeCount, "LLM must not be invoked for the duplicate")
 

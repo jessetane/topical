@@ -57,7 +57,8 @@ export function createArticles (db) {
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSymbols: function(id, symbols) { return updateSymbols(db, id, symbols) },
 		getUnevaluatedArticlesForSymbol: function(symbol, limit) { return getUnevaluatedArticlesForSymbol(db, symbol, limit) },
-		getArticlesForTopic: function(topicId, ownerId, limit, since) { return getArticlesForTopic(db, topicId, ownerId, limit, since) }
+		getArticlesForTopic: function(topicId, ownerId, limit, since) { return getArticlesForTopic(db, topicId, ownerId, limit, since) },
+		getRecent: function(limit, options) { return getRecent(db, limit, options) }
 	}
 }
 
@@ -168,3 +169,39 @@ export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, limit)
 }
+
+export function getRecent (db, limit = 50, options = {}) {
+	let rows
+	if (options && (options.userId !== undefined || options.isAdmin !== undefined)) {
+		if (options.isAdmin) {
+			rows = db.prepare(`
+				SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta, e.topic_id, e.owner_id
+				FROM evaluation_logs e
+				JOIN articles a ON e.article_id = a.id
+				ORDER BY e.created_at DESC
+				LIMIT ?
+			`).all(limit)
+		} else {
+			const userId = options.userId || ""
+			rows = db.prepare(`
+				SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta, e.topic_id, e.owner_id
+				FROM evaluation_logs e
+				JOIN articles a ON e.article_id = a.id
+				LEFT JOIN topics t ON e.owner_id = t.owner_id AND e.topic_id = t.id
+				WHERE e.owner_id = ? OR e.owner_id = ? OR t.is_public = 1
+				ORDER BY e.created_at DESC
+				LIMIT ?
+			`).all(DEFAULT_OWNER, userId, limit)
+		}
+	} else {
+		rows = db.prepare(`
+			SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta, e.topic_id, e.owner_id
+			FROM evaluation_logs e
+			JOIN articles a ON e.article_id = a.id
+			ORDER BY e.created_at DESC
+			LIMIT ?
+		`).all(limit)
+	}
+	return rows
+}
+

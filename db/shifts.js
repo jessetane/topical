@@ -32,7 +32,7 @@ export function createShifts (db) {
 	return {
 		normalizeKey: normalizeKey,
 		insert: function(event) { return insert(db, event) },
-		getRecent: function(topicId, ownerId, limit) { return getRecent(db, topicId, ownerId, limit) },
+		getRecent: function(topicId, ownerId, limit, options) { return getRecent(db, topicId, ownerId, limit, options) },
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
 	}
@@ -64,11 +64,23 @@ export function insert (db, event) {
 	return id
 }
 
-export function getRecent (db, topicId = null, ownerId = null, limit = 20) {
+export function getRecent (db, topicId = null, ownerId = null, limit = 20, options = {}) {
 	let rows
 	if (topicId) {
 		const parsed = normalizeKey(topicId, ownerId)
 		rows = db.prepare("SELECT * FROM shift_events WHERE owner_id = ? AND topic_id = ? ORDER BY created_at DESC LIMIT ?").all(parsed.owner_id, parsed.id, limit)
+	} else if (options && (options.userId !== undefined || options.isAdmin !== undefined)) {
+		if (options.isAdmin) {
+			rows = db.prepare("SELECT * FROM shift_events ORDER BY created_at DESC LIMIT ?").all(limit)
+		} else {
+			const userId = options.userId || ""
+			rows = db.prepare(`
+				SELECT s.* FROM shift_events s
+				LEFT JOIN topics t ON s.owner_id = t.owner_id AND s.topic_id = t.id
+				WHERE s.owner_id = ? OR s.owner_id = ? OR t.is_public = 1
+				ORDER BY s.created_at DESC LIMIT ?
+			`).all(DEFAULT_OWNER, userId, limit)
+		}
 	} else {
 		rows = db.prepare("SELECT * FROM shift_events ORDER BY created_at DESC LIMIT ?").all(limit)
 	}

@@ -56,6 +56,38 @@ export function formatTopicDisplay(topicRef) {
 	return (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) ? parsed.id : `${parsed.owner_id}/${parsed.id}`
 }
 
+export function formatTopic(t) {
+	if (!t) return null
+	const parseField = function(val, fallback) {
+		if (val && typeof val === "object") return val
+		if (typeof val === "string") {
+			try { return JSON.parse(val) } catch (e) { return fallback }
+		}
+		return fallback
+	}
+	const queries = Array.isArray(t.keywords) || Array.isArray(t.tickers)
+		? { keywords: t.keywords || [], tickers: t.tickers || [] }
+		: parseField(t.queries_json, {})
+	return {
+		id: t.id,
+		owner_id: t.owner_id || "",
+		name: t.name || t.id,
+		description: t.description || "",
+		type: t.type,
+		eval_mode: t.eval_mode || "sentiment",
+		is_public: Boolean(t.is_public),
+		keywords: Array.isArray(t.keywords) ? t.keywords : (queries.keywords || []),
+		tickers: Array.isArray(t.tickers) ? t.tickers : (queries.tickers || []),
+		sources: t.sources !== undefined ? t.sources : (t.sources_json !== undefined ? parseField(t.sources_json, null) : null),
+		prompts: t.prompts ? parseField(t.prompts, {}) : parseField(t.prompts_json, {}),
+		dependencies: t.dependencies ? parseField(t.dependencies, {}) : parseField(t.dependencies_json, {}),
+		config: t.config ? parseField(t.config, {}) : parseField(t.config_json, {}),
+		score: t.score !== undefined ? t.score : 0.0,
+		confidence: t.confidence !== undefined ? t.confidence : 0.0,
+		updated_at: t.updated_at || Date.now()
+	}
+}
+
 export function validateTopicDefinition(topic) {
 	if (!topic || typeof topic !== "object") {
 		throw new Error("Topic definition must be an object")
@@ -63,13 +95,35 @@ export function validateTopicDefinition(topic) {
 	if (!topic.id || typeof topic.id !== "string" || !topic.id.trim()) {
 		throw new Error("Topic definition requires a valid string id")
 	}
+	if (!/^[A-Za-z0-9_.-]+$/.test(topic.id.trim())) {
+		throw new Error(`Invalid topic ID: "${topic.id}". Topic IDs may only contain alphanumeric characters, underscores, hyphens, and periods.`)
+	}
+	if (typeof topic.type === "string") {
+		const upper = topic.type.trim().toUpperCase()
+		if (Object.values(TopicType).includes(upper)) {
+			topic.type = upper
+		}
+	}
 	const validTypes = Object.values(TopicType)
 	if (!topic.type || !validTypes.includes(topic.type)) {
 		throw new Error(`Invalid topic type: "${topic.type}". Expected one of: ${validTypes.join(", ")}`)
 	}
+	if (typeof topic.eval_mode === "string") {
+		topic.eval_mode = topic.eval_mode.trim().toLowerCase()
+	}
+	if (topic.eval_mode && !["sentiment", "signal"].includes(topic.eval_mode)) {
+		throw new Error(`Invalid eval_mode: "${topic.eval_mode}". Expected "sentiment" or "signal"`)
+	}
+	const cfg = topic.config || (typeof topic.config_json === "object" ? topic.config_json : (function() { try { return JSON.parse(topic.config_json) } catch (e) { return null } })())
+	if (cfg && cfg.eval_mode !== undefined) {
+		throw new Error("eval_mode must be declared at the topic top-level, not nested in config")
+	}
 	if (topic.type === TopicType.COMPOSITE) {
-		if (topic.queries_json && Object.keys(typeof topic.queries_json === "string" ? JSON.parse(topic.queries_json) : topic.queries_json).length > 0) {
-			throw new Error("COMPOSITE topics cannot declare direct queries_json; they aggregate constituents.")
+		const queries = typeof topic.queries_json === "string" ? (function() { try { return JSON.parse(topic.queries_json) } catch (e) { return {} } })() : (topic.queries_json || {})
+		const hasDirectKeywords = (Array.isArray(queries.keywords) && queries.keywords.length > 0) || (Array.isArray(topic.keywords) && topic.keywords.length > 0)
+		const hasDirectTickers = (Array.isArray(queries.tickers) && queries.tickers.length > 0) || (Array.isArray(topic.tickers) && topic.tickers.length > 0)
+		if (hasDirectKeywords || hasDirectTickers) {
+			throw new Error("COMPOSITE topics cannot declare direct keywords or tickers; they aggregate constituents.")
 		}
 	}
 	return true

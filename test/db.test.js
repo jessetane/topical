@@ -48,7 +48,7 @@ test("db/users and db/sessions - user creation and magic link session flow", fun
 test("db/topics and db/theses - topic lifecycle & thesis tracking", function () {
 	const topic = topics.upsert({
 		id: "BRAND_ACME",
-		owner_id: "global",
+		owner_id: "",
 		name: "Acme Corp Brand Sentiment",
 		type: "BRAND",
 		queries_json: { keywords: ["Acme Corp", "Acme"] }
@@ -58,14 +58,14 @@ test("db/topics and db/theses - topic lifecycle & thesis tracking", function () 
 
 	theses.upsert({
 		topic_id: "BRAND_ACME",
-		owner_id: "global",
+		owner_id: "",
 		score: 0.75,
 		confidence: 0.90,
 		thesis_summary: "Strong brand momentum following product launch.",
 		top_drivers: ["Viral social launch", "Strong review reception"]
 	})
 
-	const thesis = theses.get("BRAND_ACME", "global")
+	const thesis = theses.get("BRAND_ACME", "")
 	assert.equal(thesis.score, 0.75)
 	assert.equal(thesis.confidence, 0.90)
 	assert.equal(thesis.top_drivers.length, 2)
