@@ -100,7 +100,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(data.sessions.length, 1)
 	})
 
-	await t.test("GET /api/topics and /api/topic/:id", async function () {
+	await t.test("GET /api/topics and /api/topics/:id", async function () {
 		testDb.topics.upsert({
 			id: "SPY",
 			name: "S&P 500 ETF",
@@ -118,7 +118,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const unauthList = await fetch(`${baseUrl}/api/topics`)
 		assert.equal(unauthList.status, 401)
 
-		const unauthDetail = await fetch(`${baseUrl}/api/topic/SPY`)
+		const unauthDetail = await fetch(`${baseUrl}/api/topics/SPY`)
 		assert.equal(unauthDetail.status, 401)
 
 		// Authenticated requests return 200
@@ -131,13 +131,274 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(spyTopic)
 		assert.equal(spyTopic.score, 0.35)
 
-		const detailRes = await fetch(`${baseUrl}/api/topic/SPY`, {
+		const detailRes = await fetch(`${baseUrl}/api/topics/SPY`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(detailRes.status, 200)
 		const detailData = await detailRes.json()
 		assert.equal(detailData.topic.id, "SPY")
 		assert.equal(detailData.thesis.score, 0.35)
+	})
+
+	await t.test("HTTP Custom Topic CRUD and Tenant Isolation (POST, PUT, GET, DELETE)", async function () {
+		// 1. Create a custom private topic
+		const createRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({
+				id: "NYC_CONSTRUCTION",
+				name: "NYC Construction Leads",
+				type: "CUSTOM",
+				eval_mode: "signal",
+				is_public: false,
+				sources: [
+					"https://newyorkyimby.com/feed",
+					"https://www.brownstoner.com/feed/"
+				],
+				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
+				description: "Tracks NYC residential developments for interior design art curation leads."
+			})
+		})
+		assert.equal(createRes.status, 201)
+		const createdTopic = await createRes.json()
+		assert.equal(createdTopic.id, "NYC_CONSTRUCTION")
+		assert.equal(createdTopic.eval_mode, "signal")
+		assert.equal(createdTopic.is_public, false)
+		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
+		assert.ok(createdTopic.keywords.includes("Topping Out"))
+
+		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)
+		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(getRes.status, 200)
+		const getData = await getRes.json()
+		assert.equal(getData.topic.id, "NYC_CONSTRUCTION")
+		assert.equal(getData.topic.name, "NYC Construction Leads")
+
+		// 3. Update topic (using unprefixed path)
+		const updateRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
+			method: "PUT",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({
+				name: "NYC Construction & Design Leads (Updated)",
+				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation", "Sales Gallery"]
+			})
+		})
+		assert.equal(updateRes.status, 200)
+		const updatedTopic = await updateRes.json()
+		assert.equal(updatedTopic.name, "NYC Construction & Design Leads (Updated)")
+		assert.ok(updatedTopic.keywords.includes("Sales Gallery"))
+
+		// 4. Create second user and verify isolation
+		const secondUser = testDb.users.findOrCreateByEmail("other_analyst@example.com")
+		const secondSession = testDb.sessions.create({ identifier: secondUser.email, channel: "email" })
+		testDb.sessions.verify({ id: secondSession.id, userId: secondUser.id })
+		const otherToken = secondSession.token
+
+		// Other user cannot read private topic
+		const otherGetRes = await fetch(`${baseUrl}/api/topics/${createdTopic.owner_id}/NYC_CONSTRUCTION`, {
+			headers: { "authorization": `Bearer ${otherToken}` }
+		})
+		assert.equal(otherGetRes.status, 403)
+
+		// Other user cannot update private topic
+		const otherPutRes = await fetch(`${baseUrl}/api/topics/${createdTopic.owner_id}/NYC_CONSTRUCTION`, {
+			method: "PUT",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${otherToken}`
+			},
+			body: JSON.stringify({ name: "Hacked Name" })
+		})
+		assert.equal(otherPutRes.status, 403)
+
+		// 5. Create a topic without specifying is_public (should default to 0)
+		const implicitPrivateRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ id: "IMPLICIT_PRIVATE", name: "Implicit Private Topic" })
+		})
+		assert.equal(implicitPrivateRes.status, 201)
+		const implicitPrivateTopic = await implicitPrivateRes.json()
+		assert.equal(implicitPrivateTopic.is_public, false)
+
+		// 5b. Invalid topic type or eval_mode returns 400
+		const invalidTypeRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ id: "INVALID_TOPIC", type: "INVALID_TYPE" })
+		})
+		assert.equal(invalidTypeRes.status, 400)
+
+		const invalidEvalRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ id: "INVALID_EVAL", type: "CUSTOM", eval_mode: "quantum" })
+		})
+		assert.equal(invalidEvalRes.status, 400)
+
+		// 5c. Creating under another namespace without admin returns 403
+		const foreignNamespaceRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ id: "alice/STOLEN_TOPIC", type: "CUSTOM" })
+		})
+		assert.equal(foreignNamespaceRes.status, 403)
+
+		// 6. Create a public custom topic as user 1
+		const publicCreateRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({
+				id: "COMMUNITY_AI",
+				name: "Community AI Alpha",
+				type: "CUSTOM",
+				is_public: true
+			})
+		})
+		assert.equal(publicCreateRes.status, 201)
+		const publicTopic = await publicCreateRes.json()
+		assert.equal(publicTopic.is_public, true)
+
+		// User 2 lists topics -> should see COMMUNITY_AI but NOT NYC_CONSTRUCTION
+		const user2ListRes = await fetch(`${baseUrl}/api/topics`, {
+			headers: { "authorization": `Bearer ${otherToken}` }
+		})
+		assert.equal(user2ListRes.status, 200)
+		const user2Topics = await user2ListRes.json()
+		assert.ok(user2Topics.some(function(t) { return t.id === "COMMUNITY_AI" }))
+		assert.ok(!user2Topics.some(function(t) { return t.id === "NYC_CONSTRUCTION" }))
+
+		// User 2 reads public topic by ID (both qualified and unprefixed) -> 200 OK
+		const user2GetPublicRes = await fetch(`${baseUrl}/api/topics/${publicTopic.owner_id}/COMMUNITY_AI`, {
+			headers: { "authorization": `Bearer ${otherToken}` }
+		})
+		assert.equal(user2GetPublicRes.status, 200)
+		const user2GetData = await user2GetPublicRes.json()
+		assert.equal(user2GetData.topic.name, "Community AI Alpha")
+
+		const user2GetUnprefixedPublicRes = await fetch(`${baseUrl}/api/topics/COMMUNITY_AI`, {
+			headers: { "authorization": `Bearer ${otherToken}` }
+		})
+		assert.equal(user2GetUnprefixedPublicRes.status, 200)
+		const user2GetUnprefixedData = await user2GetUnprefixedPublicRes.json()
+		assert.equal(user2GetUnprefixedData.topic.name, "Community AI Alpha")
+
+		// Insert private shift event for user 1 topic
+		testDb.shifts.insert({
+			topic_id: "NYC_CONSTRUCTION",
+			owner_id: createdTopic.owner_id,
+			old_score: 0.1,
+			new_score: 0.5,
+			score_delta: 0.4,
+			summary: "Exclusive private construction lead shift"
+		})
+
+		// User 1 sees their private shift in global /api/shifts feed
+		const user1ShiftsRes = await fetch(`${baseUrl}/api/shifts`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(user1ShiftsRes.status, 200)
+		const user1Shifts = await user1ShiftsRes.json()
+		assert.ok(user1Shifts.some(function(s) { return s.topic_id === "NYC_CONSTRUCTION" }))
+
+		// User 2 does NOT see user 1's private shift in global /api/shifts feed
+		const user2ShiftsRes = await fetch(`${baseUrl}/api/shifts`, {
+			headers: { "authorization": `Bearer ${otherToken}` }
+		})
+		assert.equal(user2ShiftsRes.status, 200)
+		const user2Shifts = await user2ShiftsRes.json()
+		assert.ok(!user2Shifts.some(function(s) { return s.topic_id === "NYC_CONSTRUCTION" }))
+
+		// 7. Non-admin cannot update or delete default topics
+		const hackedDefaultPut = await fetch(`${baseUrl}/api/topics/SPY`, {
+			method: "PUT",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ name: "Hacked Default SPY" })
+		})
+		assert.equal(hackedDefaultPut.status, 403)
+
+		const hackedDefaultDelete = await fetch(`${baseUrl}/api/topics/SPY`, {
+			method: "DELETE",
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(hackedDefaultDelete.status, 403)
+
+		// 8. Delete topic as owner (using unprefixed path /api/topics/NYC_CONSTRUCTION)
+		const deleteRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
+			method: "DELETE",
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(deleteRes.status, 200)
+		const deleteData = await deleteRes.json()
+		assert.equal(deleteData.ok, true)
+
+		// 8b. Access via tilde alias (~/ and ~)
+		const tildeGetRes = await fetch(`${baseUrl}/api/topics/~/IMPLICIT_PRIVATE`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(tildeGetRes.status, 200)
+		const tildeGetData = await tildeGetRes.json()
+		assert.equal(tildeGetData.topic.name, "Implicit Private Topic")
+
+		const tildePutRes = await fetch(`${baseUrl}/api/topics/~/IMPLICIT_PRIVATE`, {
+			method: "PUT",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ name: "Updated via Tilde" })
+		})
+		assert.equal(tildePutRes.status, 200)
+		const tildePutData = await tildePutRes.json()
+		assert.equal(tildePutData.name, "Updated via Tilde")
+
+		// 9. Trailing slash on list endpoint returns 200, but PUT/DELETE without topic ID returns 400
+		const listWithSlashRes = await fetch(`${baseUrl}/api/topics/`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(listWithSlashRes.status, 200)
+
+		const emptyPutRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "PUT",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ name: "Invalid Empty" })
+		})
+		assert.equal(emptyPutRes.status, 400)
+
+		const emptyDeleteRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "DELETE",
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(emptyDeleteRes.status, 400)
 	})
 
 	await t.test("WebSocket connection, authentication, subscription and shift broadcasting", async function () {
@@ -154,13 +415,13 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 
 		ws.send(JSON.stringify({ action: "auth", token: authToken }))
-		ws.send(JSON.stringify({ action: "subscribe", topics: ["global/NVDA", "global/SPY"] }))
+		ws.send(JSON.stringify({ action: "subscribe", topics: ["NVDA", "SPY"] }))
 
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 
-		server.wsServer.broadcast("global/NVDA", {
+		server.wsServer.broadcast("NVDA", {
 			event: "shift",
-			topic: "global/NVDA",
+			topic: "NVDA",
 			old_score: 0.20,
 			new_score: 0.60,
 			delta: 0.40,
@@ -170,7 +431,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 
-		const shiftMsg = messages.find(function(m) { return m.event === "shift" && m.topic === "global/NVDA" })
+		const shiftMsg = messages.find(function(m) { return m.event === "shift" && m.topic === "NVDA" })
 		assert.ok(shiftMsg)
 		assert.equal(shiftMsg.delta, 0.40)
 

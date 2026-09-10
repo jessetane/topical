@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
-import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
 import { createMcpHandler } from "./mcp.js"
 import { createOAuthHandler } from "./oauth.js"
 
@@ -83,6 +83,42 @@ export function createHttpHandler (options = {}) {
 	function hasCapability (user, cap) {
 		if (!user || !Array.isArray(user.capabilities)) return false
 		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
+	}
+
+	function resolveTopicRef (topicRef, user) {
+		if (!topicRef) return null
+		const raw = typeof topicRef === "string" ? topicRef.trim() : ""
+		if (user && user.id && (raw.startsWith("~/") || raw.startsWith("~"))) {
+			const id = raw.startsWith("~/") ? raw.slice(2).trim() : raw.slice(1).trim()
+			if (!id) return null
+			return {
+				owner_id: user.id,
+				id: id,
+				full_id: `${user.id}/${id}`
+			}
+		}
+		const parsed = parseTopicId(topicRef)
+		if (parsed.owner_id === DEFAULT_OWNER) {
+			if (db.topics.get(parsed.id, DEFAULT_OWNER)) {
+				return parsed
+			}
+			if (user && user.id && db.topics.get(parsed.id, user.id)) {
+				return {
+					...parsed,
+					owner_id: user.id,
+					full_id: `${user.id}/${parsed.id}`
+				}
+			}
+			const publicTopic = db.topics.getPublic ? db.topics.getPublic(parsed.id) : null
+			if (publicTopic) {
+				return {
+					...parsed,
+					owner_id: publicTopic.owner_id,
+					full_id: `${publicTopic.owner_id}/${parsed.id}`
+				}
+			}
+		}
+		return parsed
 	}
 
 	function sendJson (res, statusCode, data) {
@@ -526,9 +562,7 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				const allTopics = db.topics.list().filter(function(t) {
-					return t.owner_id === DEFAULT_OWNER || t.owner_id === user.id || hasCapability(user, "admin")
-				})
+				const allTopics = hasCapability(user, "admin") ? db.topics.list() : db.topics.list({ owner_id: user.id })
 				const allTheses = db.theses.list()
 				const thesesMap = new Map()
 				for (const th of allTheses) {
@@ -543,20 +577,196 @@ export function createHttpHandler (options = {}) {
 						updated_at: th ? th.updated_at : t.updated_at
 					}
 				})
-				sendJson(res, 200, results)
+				sendJson(res, 200, results.map(formatTopic))
 				return
 			}
 
-			if ((pathname.startsWith("/api/topic/") || pathname.startsWith("/api/topics/")) && method === "GET") {
+			if (pathname === "/api/topics" && method === "POST") {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				const topicRef = pathname.startsWith("/api/topics/") ? pathname.slice(12) : pathname.slice(11)
-				const parsed = parseTopicId(topicRef)
-				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+				const bodyStr = await getBody(req)
+				let body = {}
+				try { body = JSON.parse(bodyStr) } catch (e) {
+					sendJson(res, 400, { error: "Invalid JSON body" })
+					return
+				}
+				const rawId = (body.id || "").trim()
+				if (!rawId) {
+					sendJson(res, 400, { error: "Topic ID is required" })
+					return
+				}
+				let targetOwner = user.id
+				let topicId = rawId
+				if (rawId.startsWith("~/") || rawId.startsWith("~")) {
+					topicId = rawId.startsWith("~/") ? rawId.slice(2).trim() : rawId.slice(1).trim()
+					targetOwner = user.id
+				} else if (rawId.includes("/")) {
+					const parsed = parseTopicId(rawId)
+					topicId = parsed.id
+					targetOwner = parsed.owner_id
+				} else if (body.owner_id !== undefined) {
+					targetOwner = body.owner_id
+				}
+				if (targetOwner !== user.id && !hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: `Forbidden: Cannot create topic under namespace '${targetOwner}'` })
+					return
+				}
+				const ownerId = targetOwner
+				const queries = {
+					keywords: Array.isArray(body.keywords) ? body.keywords : [],
+					tickers: Array.isArray(body.tickers) ? body.tickers : []
+				}
+				const sources = Array.isArray(body.sources) ? body.sources : null
+				const prompts = (typeof body.prompts === "object" && body.prompts !== null) ? body.prompts : {}
+				const dependencies = (typeof body.dependencies === "object" && body.dependencies !== null) ? body.dependencies : {}
+				const config = (typeof body.config === "object" && body.config !== null) ? body.config : {}
+				const isPublic = body.is_public ? 1 : 0
+				const evalMode = body.eval_mode || "sentiment"
+				const topicType = body.type || "CUSTOM"
+				const topicDef = {
+					id: topicId,
+					owner_id: ownerId,
+					name: body.name || topicId,
+					description: body.description || "",
+					type: topicType,
+					eval_mode: evalMode,
+					is_public: isPublic,
+					keywords: queries.keywords,
+					tickers: queries.tickers,
+					sources: sources,
+					prompts: prompts,
+					dependencies: dependencies,
+					config: config,
+					queries_json: queries,
+					sources_json: sources,
+					prompts_json: prompts,
+					dependencies_json: dependencies,
+					config_json: config,
+					updated_at: Date.now()
+				}
+				try {
+					validateTopicDefinition(topicDef)
+					let resultTopic
+					if (engine && typeof engine.registerTopic === "function") {
+						const reg = await engine.registerTopic(topicDef)
+						resultTopic = reg.topic
+					} else {
+						resultTopic = db.topics.upsert(topicDef)
+					}
+					if (engine && engine.dagResolver?.clearCache) {
+						engine.dagResolver.clearCache()
+					}
+					sendJson(res, 201, formatTopic(resultTopic))
+				} catch (err) {
+					sendJson(res, 400, { error: err.message })
+				}
+				return
+			}
+
+			if (pathname === "/api/topics" && (method === "PUT" || method === "DELETE")) {
+				sendJson(res, 400, { error: "Topic ID is required in URL path (e.g. /api/topics/:id)" })
+				return
+			}
+
+			if (pathname.startsWith("/api/topics/") && method === "PUT") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				const topicRef = pathname.slice(12).trim()
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic ID or reference is required" })
+					return
+				}
+				const parsed = resolveTopicRef(topicRef, user)
+				if (!parsed || !parsed.id) {
+					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
+					return
+				}
+				if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: `Forbidden. Access to topic denied: ${topicRef}` })
+					return
+				}
+				const existing = db.topics.get(parsed.id, parsed.owner_id)
+				if (!existing) {
+					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
+					return
+				}
+				const bodyStr = await getBody(req)
+				let body = {}
+				try { body = JSON.parse(bodyStr) } catch (e) {
+					sendJson(res, 400, { error: "Invalid JSON body" })
+					return
+				}
+				const queries = {
+					keywords: Array.isArray(body.keywords) ? body.keywords : (existing.queries_json?.keywords || []),
+					tickers: Array.isArray(body.tickers) ? body.tickers : (existing.queries_json?.tickers || [])
+				}
+				const sources = body.sources !== undefined ? (Array.isArray(body.sources) ? body.sources : null) : existing.sources_json
+				const prompts = body.prompts !== undefined ? body.prompts : existing.prompts_json
+				const dependencies = body.dependencies !== undefined ? body.dependencies : existing.dependencies_json
+				const config = body.config !== undefined ? body.config : existing.config_json
+				const isPublic = body.is_public !== undefined ? (body.is_public ? 1 : 0) : existing.is_public
+				const evalMode = body.eval_mode !== undefined ? body.eval_mode : existing.eval_mode
+				const topicType = body.type !== undefined ? body.type : existing.type
+				const topicDef = {
+					id: parsed.id,
+					owner_id: parsed.owner_id,
+					name: body.name !== undefined ? body.name : existing.name,
+					description: body.description !== undefined ? body.description : existing.description,
+					type: topicType,
+					eval_mode: evalMode,
+					is_public: isPublic,
+					keywords: queries.keywords,
+					tickers: queries.tickers,
+					sources: sources,
+					prompts: prompts,
+					dependencies: dependencies,
+					config: config,
+					queries_json: queries,
+					sources_json: sources,
+					prompts_json: prompts,
+					dependencies_json: dependencies,
+					config_json: config,
+					updated_at: Date.now()
+				}
+				try {
+					validateTopicDefinition(topicDef)
+					let resultTopic
+					if (engine && typeof engine.registerTopic === "function") {
+						const reg = await engine.registerTopic(topicDef)
+						resultTopic = reg.topic
+					} else {
+						resultTopic = db.topics.upsert(topicDef)
+					}
+					if (engine && engine.dagResolver?.clearCache) {
+						engine.dagResolver.clearCache()
+					}
+					sendJson(res, 200, formatTopic(resultTopic))
+				} catch (err) {
+					sendJson(res, 400, { error: err.message })
+				}
+				return
+			}
+
+			if (pathname.startsWith("/api/topics/") && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				const topicRef = pathname.slice(12).trim()
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic ID or reference is required" })
+					return
+				}
+				const parsed = resolveTopicRef(topicRef, user)
+				if (!parsed || !parsed.id) {
+					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
 					return
 				}
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
@@ -565,20 +775,33 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
 					return
 				}
-				sendJson(res, 200, { topic: topic, thesis: thesis })
+				const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				if (!isAllowed) {
+					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+					return
+				}
+				sendJson(res, 200, { topic: formatTopic(topic), thesis: thesis })
 				return
 			}
 
-			if ((pathname.startsWith("/api/topic/") || pathname.startsWith("/api/topics/")) && method === "DELETE") {
+			if (pathname.startsWith("/api/topics/") && method === "DELETE") {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
 					return
 				}
-				const topicRef = pathname.startsWith("/api/topics/") ? pathname.slice(12) : pathname.slice(11)
-				const parsed = parseTopicId(topicRef)
-				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: `Forbidden. Access to delete private topic denied: ${topicRef}` })
+				const topicRef = pathname.slice(12).trim()
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic ID or reference is required" })
+					return
+				}
+				const parsed = resolveTopicRef(topicRef, user)
+				if (!parsed || !parsed.id) {
+					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
+					return
+				}
+				if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: `Forbidden. Access to delete topic denied: ${topicRef}` })
 					return
 				}
 				const existing = db.topics.get(parsed.id, parsed.owner_id)
@@ -588,11 +811,13 @@ export function createHttpHandler (options = {}) {
 				}
 				const force = parsedUrl.searchParams.get("force") === "true" || parsedUrl.searchParams.get("force") === "1"
 				try {
-					db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: force })
 					if (engine && typeof engine.deleteTopic === "function") {
-						engine.dagResolver?.clearCache?.()
-						engine.watchedTopics?.delete?.(toQualifiedTopicId(parsed))
-						engine.explicitTopics?.delete?.(toQualifiedTopicId(parsed))
+						await engine.deleteTopic(toQualifiedTopicId(parsed), { force: force })
+					} else {
+						db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: force })
+					}
+					if (engine && engine.dagResolver?.clearCache) {
+						engine.dagResolver.clearCache()
 					}
 					sendJson(res, 200, { ok: true, deleted: toQualifiedTopicId(parsed) })
 				} catch (err) {
@@ -611,14 +836,16 @@ export function createHttpHandler (options = {}) {
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
 				let shifts = []
 				if (topicRef) {
-					const parsed = parseTopicId(topicRef)
-					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+					const parsed = resolveTopicRef(topicRef, user)
+					const topic = db.topics.get(parsed.id, parsed.owner_id)
+					const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+					if (!isAllowed) {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
 					shifts = db.shifts.getRecent(parsed.id, parsed.owner_id, limit)
 				} else {
-					shifts = db.shifts.getRecent(null, null, limit)
+					shifts = db.shifts.getRecent(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
 				}
 				sendJson(res, 200, shifts)
 				return
@@ -634,14 +861,16 @@ export function createHttpHandler (options = {}) {
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
 				let articles = []
 				if (topicRef) {
-					const parsed = parseTopicId(topicRef)
-					if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+					const parsed = resolveTopicRef(topicRef, user)
+					const topic = db.topics.get(parsed.id, parsed.owner_id)
+					const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+					if (!isAllowed) {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
 					articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
 				} else {
-					articles = db.articles.getArticlesForTopic("SPY", DEFAULT_OWNER, limit)
+					articles = db.articles.getRecent ? db.articles.getRecent(limit, { userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
 				}
 				sendJson(res, 200, articles)
 				return
