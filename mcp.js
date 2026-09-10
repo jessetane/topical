@@ -1241,21 +1241,23 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
-			if (!hasCapability(user, "admin")) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations are restricted to admin users." }] }
-			}
 			const emails = Array.isArray(args.emails) && args.emails.length > 0 ? args.emails : (user.email ? [user.email] : [])
-			const created = db.watchlists.create({
-				user_id: user.id,
-				name: args.name,
-				topics: args.topics || [],
-				emails: emails,
-				channels: args.channels || ["email"],
-				webhook_url: args.webhook_url || null,
-				min_delta: args.min_delta !== undefined ? args.min_delta : 0.05,
-				debounce_ms: args.debounce_ms !== undefined ? args.debounce_ms : 15000,
-				is_active: true
-			})
+			let created = null
+			try {
+				created = db.watchlists.create({
+					user_id: user.id,
+					name: args.name,
+					topics: args.topics || [],
+					emails: emails,
+					channels: args.channels || ["email"],
+					webhook_url: args.webhook_url || null,
+					min_delta: args.min_delta !== undefined ? args.min_delta : 0.05,
+					debounce_ms: args.debounce_ms !== undefined ? args.debounce_ms : 15000,
+					is_active: true
+				})
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: err.message }] }
+			}
 			if (engine && typeof engine.reloadWatchlists === "function") {
 				engine.reloadWatchlists().catch(function(err) {
 					console.error("[MCP] Engine reloadWatchlists error:", err.message)
@@ -1269,14 +1271,11 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
-			if (!hasCapability(user, "admin")) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations are restricted to admin users." }] }
-			}
 			if (!args.id) {
 				return { isError: true, content: [{ type: "text", text: "Watchlist ID is required." }] }
 			}
 			const existing = db.watchlists.get(args.id)
-			if (!existing || existing.user_id !== user.id) {
+			if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
 				return { isError: true, content: [{ type: "text", text: "Watchlist not found." }] }
 			}
 			const updateData = {}
@@ -1309,11 +1308,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
-			if (!hasCapability(user, "admin")) {
-				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations are restricted to admin users." }] }
-			}
 			const existing = db.watchlists.get(args.id)
-			if (!existing || existing.user_id !== user.id) {
+			if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
 				return { isError: true, content: [{ type: "text", text: "Watchlist not found." }] }
 			}
 			db.watchlists.delete(args.id)

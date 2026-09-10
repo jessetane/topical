@@ -240,11 +240,8 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(thesisData.thesis.score, 0.65)
 		assert.equal(thesisData.thesis.thesis_summary, "Strong enterprise datacenter AI demand.")
 
-		// Create watchlist (admin token check)
-		process.env.ADMIN_API_KEY = "test-admin-secret"
-		const adminHandler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
-
-		const createWl = await adminHandler.handleRpcMessage({
+		// Create watchlist via MCP using standard user authToken
+		const createWl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 9,
 			method: "tools/call",
@@ -255,12 +252,12 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					topics: ["NVDA"]
 				}
 			}
-		}, "test-admin-secret")
+		}, authToken)
 		const createdWl = JSON.parse(createWl.result.content[0].text)
 		assert.equal(createdWl.name, "AI Equities")
 
-		// Update watchlist (change name and notification channels)
-		const updateWl = await adminHandler.handleRpcMessage({
+		// Update watchlist (change name and notification channels) via MCP
+		const updateWl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 10,
 			method: "tools/call",
@@ -274,7 +271,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					min_delta: 0.12
 				}
 			}
-		}, "test-admin-secret")
+		}, authToken)
 		const updatedWl = JSON.parse(updateWl.result.content[0].text)
 		assert.equal(updatedWl.name, "AI & Semi Equities")
 		assert.deepEqual(updatedWl.channels, ["email", "webhook"])

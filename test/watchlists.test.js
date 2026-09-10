@@ -276,18 +276,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			})
 		}
 
-		// 1. Non-admin user attempts POST /api/watchlists -> 403 Forbidden
-		const forbiddenRes = await makeReq("POST", "/api/watchlists", {
-			name: "Tech Giants",
-			topics: ["NVDA", "MSFT"]
-		})
-		assert.equal(forbiddenRes.status, 403)
-		assert.equal(forbiddenRes.json().code, "FORBIDDEN")
-
-		// 2. Grant admin capability to user
-		db.users.grantCapability(user.id, "admin")
-
-		// 3. POST /api/watchlists with admin capability -> 201 Created
+		// 1. Non-admin user can create their own watchlist -> 201 Created
 		const createRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
 			topics: ["NVDA", "MSFT", { topic: "AAPL", min_delta: 0.12 }],
@@ -296,7 +285,48 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(createRes.status, 201)
 		const createdData = createRes.json()
 		assert.equal(createdData.name, "Tech Giants")
+		assert.equal(createdData.user_id, user.id)
 		const listId = createdData.id
+
+		// 2. Another user cannot access or modify user's watchlist
+		const otherUser = db.users.findOrCreateByEmail("other@example.com")
+		const otherSession = db.sessions.create({ identifier: otherUser.email })
+		db.sessions.verify({ id: otherSession.id, userId: otherUser.id })
+		const makeOtherReq = async function(method, path, body = null) {
+			return new Promise(function(resolve) {
+				const req = {
+					method: method,
+					url: path,
+					headers: {
+						"authorization": `Bearer ${otherSession.token}`,
+						"content-type": "application/json",
+						"accept": "application/json"
+					},
+					on: function(event, cb) {
+						if (event === "data" && body) cb(Buffer.from(JSON.stringify(body)))
+						if (event === "end") cb()
+					}
+				}
+				const headers = {}
+				let resBody = ""
+				const res = {
+					statusCode: 200,
+					setHeader: function(k, v) { headers[k] = v },
+					end: function(data) {
+						if (data) resBody += data
+						resolve({
+							status: res.statusCode,
+							json: function() { return JSON.parse(resBody) }
+						})
+					}
+				}
+				handler(req, res)
+			})
+		}
+		const otherGet = await makeOtherReq("GET", `/api/watchlists/${listId}`)
+		assert.equal(otherGet.status, 404)
+		const otherPatch = await makeOtherReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" })
+		assert.equal(otherPatch.status, 404)
 
 		// 4. GET /api/watchlists (enriched)
 		const listRes = await makeReq("GET", "/api/watchlists")
@@ -337,7 +367,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(deleteRes.status, 200)
 		assert.equal(deleteRes.json().ok, true)
 
-		// 7. DELETE /api/topics/:id safety checks
+		// 7. DELETE /api/topics/:id safety checks (admin only)
+		db.users.grantCapability(user.id, "admin")
 		db.topics.upsert({
 			id: "CUSTOM_TO_DELETE",
 			owner_id: "",

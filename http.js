@@ -602,10 +602,6 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				if (!hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: "Forbidden: Write operations are restricted to admin users", code: "FORBIDDEN" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
@@ -617,17 +613,23 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const emails = Array.isArray(body.emails) && body.emails.length > 0 ? body.emails : (user.email ? [user.email] : [])
-				const created = db.watchlists.create({
-					user_id: user.id,
-					name: body.name,
-					topics: body.topics || [],
-					emails: emails,
-					channels: body.channels || ["email"],
-					webhook_url: body.webhook_url || null,
-					min_delta: body.min_delta !== undefined ? body.min_delta : 0.05,
-					debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
-					is_active: body.is_active !== undefined ? body.is_active : true
-				})
+				let created = null
+				try {
+					created = db.watchlists.create({
+						user_id: user.id,
+						name: body.name,
+						topics: body.topics || [],
+						emails: emails,
+						channels: body.channels || ["email"],
+						webhook_url: body.webhook_url || null,
+						min_delta: body.min_delta !== undefined ? body.min_delta : 0.05,
+						debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
+						is_active: body.is_active !== undefined ? body.is_active : true
+					})
+				} catch (err) {
+					sendJson(res, 400, { error: err.message })
+					return
+				}
 				if (engine) {
 					if (typeof engine.reloadWatchlists === "function") {
 						engine.reloadWatchlists().catch(function(err) {
@@ -649,7 +651,7 @@ export function createHttpHandler (options = {}) {
 				}
 				const listId = pathname.slice(16)
 				const list = db.watchlists.get(listId)
-				if (!list || list.user_id !== user.id) {
+				if (!list || (list.user_id !== user.id && !hasCapability(user, "admin"))) {
 					sendJson(res, 404, { error: "Watchlist not found" })
 					return
 				}
@@ -663,13 +665,9 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				if (!hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: "Forbidden: Write operations are restricted to admin users", code: "FORBIDDEN" })
-					return
-				}
 				const listId = pathname.slice(16)
 				const existing = db.watchlists.get(listId)
-				if (!existing || existing.user_id !== user.id) {
+				if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
 					sendJson(res, 404, { error: "Watchlist not found" })
 					return
 				}
@@ -705,13 +703,9 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				if (!hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: "Forbidden: Write operations are restricted to admin users", code: "FORBIDDEN" })
-					return
-				}
 				const listId = pathname.slice(16)
 				const existing = db.watchlists.get(listId)
-				if (!existing || existing.user_id !== user.id) {
+				if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
 					sendJson(res, 404, { error: "Watchlist not found" })
 					return
 				}
