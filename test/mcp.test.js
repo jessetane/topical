@@ -131,6 +131,8 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(toolNames.includes("get_topic_thesis"))
 		assert.ok(toolNames.includes("list_watchlists"))
 		assert.ok(toolNames.includes("create_watchlist"))
+		assert.ok(toolNames.includes("update_watchlist"))
+		assert.ok(toolNames.includes("delete_watchlist"))
 		assert.ok(toolNames.includes("list_users"))
 		assert.ok(toolNames.includes("grant_capability"))
 		assert.ok(toolNames.includes("revoke_capability"))
@@ -256,6 +258,28 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, "test-admin-secret")
 		const createdWl = JSON.parse(createWl.result.content[0].text)
 		assert.equal(createdWl.name, "AI Equities")
+
+		// Update watchlist (change name and notification channels)
+		const updateWl = await adminHandler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 10,
+			method: "tools/call",
+			params: {
+				name: "update_watchlist",
+				arguments: {
+					id: createdWl.id,
+					name: "AI & Semi Equities",
+					channels: ["email", "webhook"],
+					webhook_url: "https://example.com/alerts",
+					min_delta: 0.12
+				}
+			}
+		}, "test-admin-secret")
+		const updatedWl = JSON.parse(updateWl.result.content[0].text)
+		assert.equal(updatedWl.name, "AI & Semi Equities")
+		assert.deepEqual(updatedWl.channels, ["email", "webhook"])
+		assert.equal(updatedWl.webhook_url, "https://example.com/alerts")
+		assert.equal(updatedWl.min_delta, 0.12)
 
 		// Create custom topic via MCP
 		const createTopicCall = await handler.handleRpcMessage({

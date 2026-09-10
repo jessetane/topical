@@ -177,7 +177,7 @@ export function createHttpHandler (options = {}) {
 		logRequest(req, res, startTime, pathname)
 		try {
 			res.setHeader("access-control-allow-origin", "*")
-			res.setHeader("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS")
+			res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			res.setHeader("access-control-allow-headers", "authorization, content-type, mcp-session-id, x-api-key, accept")
 
 			if (method === "OPTIONS") {
@@ -657,7 +657,7 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			if (pathname.startsWith("/api/watchlists/") && method === "PUT") {
+			if (pathname.startsWith("/api/watchlists/") && (method === "PUT" || method === "PATCH")) {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized" })
@@ -679,7 +679,13 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				const updated = db.watchlists.update(listId, body)
+				let updated = null
+				try {
+					updated = db.watchlists.update(listId, body)
+				} catch (err) {
+					sendJson(res, 400, { error: err.message })
+					return
+				}
 				if (engine) {
 					if (typeof engine.reloadWatchlists === "function") {
 						engine.reloadWatchlists().catch(function(err) {

@@ -216,9 +216,22 @@ The system organizes market intelligence and sentiment tracking into four core c
 - **Response:** Created watchlist object.
 
 #### Update Watchlist
-- **Method:** `PUT`
+- **Method:** `PUT`, `PATCH`
 - **Path:** `/api/watchlists/:id`
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+- **Body:**
+  ```json
+  {
+    "name": "Updated Core Portfolio",
+    "topics": ["SPX", "NVDA", { "topic": "AAPL", "min_delta": 0.10 }],
+    "emails": ["analyst@example.com", "alerts@example.com"],
+    "channels": ["email", "webhook"],
+    "webhook_url": "https://api.example.com/v2/alerts",
+    "min_delta": 0.08,
+    "debounce_ms": 30000,
+    "is_active": true
+  }
+  ```
 - **Response:** Updated watchlist object.
 
 #### Delete Watchlist

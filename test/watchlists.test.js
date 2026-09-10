@@ -308,10 +308,29 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 
 		// 5. PUT /api/watchlists/:id
 		const updateRes = await makeReq("PUT", `/api/watchlists/${listId}`, {
-			name: "Tech Giants & Chips"
+			name: "Tech Giants & Chips",
+			channels: ["email", "webhook"],
+			webhook_url: "https://example.com/webhook",
+			min_delta: 0.15
 		})
 		assert.equal(updateRes.status, 200)
-		assert.equal(updateRes.json().name, "Tech Giants & Chips")
+		const updatedData = updateRes.json()
+		assert.equal(updatedData.name, "Tech Giants & Chips")
+		assert.deepEqual(updatedData.channels, ["email", "webhook"])
+		assert.equal(updatedData.webhook_url, "https://example.com/webhook")
+		assert.equal(updatedData.min_delta, 0.15)
+
+		// 5b. PATCH /api/watchlists/:id (partial update notification channels & emails)
+		const patchRes = await makeReq("PATCH", `/api/watchlists/${listId}`, {
+			channels: ["webhook"],
+			emails: ["new-alerts@example.com"]
+		})
+		assert.equal(patchRes.status, 200)
+		const patchedData = patchRes.json()
+		assert.equal(patchedData.name, "Tech Giants & Chips") // Preserved
+		assert.deepEqual(patchedData.channels, ["webhook"])
+		assert.deepEqual(patchedData.emails, ["new-alerts@example.com"])
+		assert.equal(patchedData.webhook_url, "https://example.com/webhook")
 
 		// 6. DELETE /api/watchlists/:id
 		const deleteRes = await makeReq("DELETE", `/api/watchlists/${listId}`)

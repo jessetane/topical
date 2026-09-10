@@ -123,6 +123,9 @@ export function update (db, id, data) {
 	if (!existing) return null
 
 	const name = data.name !== undefined ? data.name.trim() : existing.name
+	if (data.name !== undefined && !name) {
+		throw new Error("Watchlist name cannot be empty")
+	}
 	let topicsStr = JSON.stringify(existing.topics)
 	if (data.topics !== undefined) {
 		if (Array.isArray(data.topics) && data.topics.length > MAX_TOPICS_PER_WATCHLIST) {
@@ -131,8 +134,18 @@ export function update (db, id, data) {
 		topicsStr = JSON.stringify(Array.isArray(data.topics) ? data.topics : [])
 	}
 
-	const emailsStr = data.emails !== undefined ? JSON.stringify(data.emails) : JSON.stringify(existing.emails)
-	const channelsStr = data.channels !== undefined ? JSON.stringify(data.channels) : JSON.stringify(existing.channels)
+	let emailsStr = JSON.stringify(existing.emails)
+	if (data.emails !== undefined) {
+		emailsStr = JSON.stringify(Array.isArray(data.emails) ? data.emails : (data.emails ? [data.emails] : []))
+	} else if (data.email !== undefined) {
+		emailsStr = JSON.stringify(data.email ? [data.email] : [])
+	}
+
+	let channelsStr = JSON.stringify(existing.channels)
+	if (data.channels !== undefined) {
+		channelsStr = JSON.stringify(Array.isArray(data.channels) ? data.channels : (data.channels ? [data.channels] : ["email"]))
+	}
+
 	const webhookUrl = data.webhook_url !== undefined ? data.webhook_url : existing.webhook_url
 	const minDelta = data.min_delta !== undefined ? Number(data.min_delta) : existing.min_delta
 	const debounceMs = data.debounce_ms !== undefined ? Number(data.debounce_ms) : existing.debounce_ms

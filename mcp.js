@@ -606,6 +606,70 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
+			name: "update_watchlist",
+			description: "Update an existing alert watchlist (e.g. name, topics, notification channels, email recipients, webhook URL, delta threshold, or active status).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: {
+						type: "string",
+						description: "The watchlist ID to update."
+					},
+					name: {
+						type: "string",
+						description: "Optional updated name of the watchlist."
+					},
+					topics: {
+						type: "array",
+						description: "Optional updated array of topic symbols (or objects with custom min_delta thresholds)."
+					},
+					emails: {
+						type: "array",
+						items: { type: "string" },
+						description: "Optional updated array of email addresses to notify."
+					},
+					channels: {
+						type: "array",
+						items: { type: "string" },
+						description: "Optional updated alert notification channels (e.g. ['email', 'websocket', 'webhook'])."
+					},
+					webhook_url: {
+						type: ["string", "null"],
+						description: "Optional updated webhook URL for alert delivery (or null to clear)."
+					},
+					min_delta: {
+						type: "number",
+						description: "Optional updated minimum score delta required to trigger an alert."
+					},
+					debounce_ms: {
+						type: "integer",
+						description: "Optional updated debounce duration in milliseconds."
+					},
+					is_active: {
+						type: "boolean",
+						description: "Optional updated active status."
+					}
+				},
+				required: ["id"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					user_id: { type: "string" },
+					name: { type: "string" },
+					topics: { type: "array" },
+					emails: { type: "array", items: { type: "string" } },
+					channels: { type: "array", items: { type: "string" } },
+					webhook_url: { type: ["string", "null"] },
+					min_delta: { type: "number" },
+					debounce_ms: { type: "integer" },
+					is_active: { type: "boolean" }
+				},
+				required: ["id", "name"]
+			}
+		},
+		{
 			name: "delete_watchlist",
 			description: "Delete an existing watchlist by ID.",
 			inputSchema: {
@@ -1198,6 +1262,46 @@ export function createMcpHandler (options = {}) {
 				})
 			}
 			return { content: [{ type: "text", text: JSON.stringify(created, null, "\t") }] }
+		}
+
+		if (name === "update_watchlist") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations are restricted to admin users." }] }
+			}
+			if (!args.id) {
+				return { isError: true, content: [{ type: "text", text: "Watchlist ID is required." }] }
+			}
+			const existing = db.watchlists.get(args.id)
+			if (!existing || existing.user_id !== user.id) {
+				return { isError: true, content: [{ type: "text", text: "Watchlist not found." }] }
+			}
+			const updateData = {}
+			if (args.name !== undefined) updateData.name = args.name
+			if (args.topics !== undefined) updateData.topics = args.topics
+			if (args.emails !== undefined) updateData.emails = args.emails
+			if (args.email !== undefined && args.emails === undefined) updateData.emails = [args.email]
+			if (args.channels !== undefined) updateData.channels = args.channels
+			if (args.webhook_url !== undefined) updateData.webhook_url = args.webhook_url
+			if (args.min_delta !== undefined) updateData.min_delta = args.min_delta
+			if (args.debounce_ms !== undefined) updateData.debounce_ms = args.debounce_ms
+			if (args.is_active !== undefined) updateData.is_active = args.is_active
+
+			let updated = null
+			try {
+				updated = db.watchlists.update(args.id, updateData)
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: err.message }] }
+			}
+			if (engine && typeof engine.reloadWatchlists === "function") {
+				engine.reloadWatchlists().catch(function(err) {
+					console.error("[MCP] Engine reloadWatchlists error:", err.message)
+				})
+			}
+			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
 		}
 
 		if (name === "delete_watchlist") {
