@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from "node:crypto"
 import RpcEngine from "rpc-engine"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
 import { listTypeDefinitions, getTypeDefinition, getDefaultPromptsForType } from "./types.js"
@@ -14,8 +13,6 @@ export function createMcpHandler (options = {}) {
 	function getAdminKey () {
 		return options.adminKey || process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
 	}
-
-	const sessions = new Map()
 
 	function resolveAuth (token) {
 		if (!token) return null
@@ -1417,10 +1414,6 @@ export function createMcpHandler (options = {}) {
 		return null
 	}
 
-	function sendSseEvent (res, eventName, data) {
-		res.write(`event: ${eventName}\ndata: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`)
-	}
-
 	return {
 		tools,
 		prompts,
@@ -1430,82 +1423,32 @@ export function createMcpHandler (options = {}) {
 
 		async handleHttpRequest (req, res, defaultToken = null) {
 			const method = req.method.toUpperCase()
-			const parsedUrl = new URL(req.url, "http://localhost")
-			const sessionIdHeader = req.headers["mcp-session-id"] || parsedUrl.searchParams.get("sessionId") || null
-
-			if (method === "GET") {
-				// Streamable HTTP GET (SSE stream initialization or reconnect)
-				const sessionId = sessionIdHeader || randomUUID()
-				res.writeHead(200, {
-					"content-type": "text/event-stream",
-					"cache-control": "no-cache",
-					"connection": "keep-alive",
-					"mcp-session-id": sessionId
-				})
-				sessions.set(sessionId, { res, req })
-				req.on("close", function() {
-					sessions.delete(sessionId)
-				})
-				sendSseEvent(res, "endpoint", `/mcp?sessionId=${sessionId}`)
+			if (method !== "POST") {
+				res.statusCode = 405
+				res.setHeader("allow", "POST")
+				res.end("Method Not Allowed")
 				return
 			}
-
-			if (method === "POST") {
-				const bodyStr = await getBody(req)
-				let msg = null
-				try {
-					msg = JSON.parse(bodyStr)
-				} catch (e) {
-					res.statusCode = 400
-					res.setHeader("content-type", "application/json")
-					res.end(JSON.stringify({ error: "Invalid JSON" }))
-					return
-				}
-
-				const response = await handleRpcMessage(msg, defaultToken)
-
-				// If client sent Accept: text/event-stream, stream response chunks
-				if (req.headers.accept && req.headers.accept.includes("text/event-stream")) {
-					res.writeHead(200, {
-						"content-type": "text/event-stream",
-						"cache-control": "no-cache",
-						"connection": "keep-alive"
-					})
-					if (response) {
-						sendSseEvent(res, "message", response)
-					}
-					res.end()
-					return
-				}
-
-				// Standard Streamable HTTP JSON response
-				if (response) {
-					res.statusCode = 200
-					res.setHeader("content-type", "application/json; charset=utf-8")
-					res.end(JSON.stringify(response))
-				} else {
-					res.statusCode = 202
-					res.setHeader("content-type", "application/json; charset=utf-8")
-					res.end(JSON.stringify({ status: "accepted" }))
-				}
-				return
-			}
-
-			if (method === "DELETE") {
-				if (sessionIdHeader && sessions.has(sessionIdHeader)) {
-					const s = sessions.get(sessionIdHeader)
-					try { s.res.end() } catch (e) {}
-					sessions.delete(sessionIdHeader)
-				}
-				res.statusCode = 200
+			const bodyStr = await getBody(req)
+			let msg = null
+			try {
+				msg = JSON.parse(bodyStr)
+			} catch (e) {
+				res.statusCode = 400
 				res.setHeader("content-type", "application/json")
-				res.end(JSON.stringify({ ok: true }))
+				res.end(JSON.stringify({ error: "Invalid JSON" }))
 				return
 			}
-
-			res.statusCode = 405
-			res.setHeader("allow", "GET, POST, DELETE")
-			res.end("Method Not Allowed")
+			const response = await handleRpcMessage(msg, defaultToken)
+			if (response) {
+				res.statusCode = 200
+				res.setHeader("content-type", "application/json; charset=utf-8")
+				res.end(JSON.stringify(response))
+			} else {
+				res.statusCode = 202
+				res.setHeader("content-type", "application/json; charset=utf-8")
+				res.end(JSON.stringify({ status: "accepted" }))
+			}
 		}
 	}
 }

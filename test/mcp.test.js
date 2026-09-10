@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { createSentinelServer } from "../server.js"
 import { createDb } from "../db/index.js"
 
-test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function (t) {
+test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", async function (t) {
 	const testDb = createDb(":memory:")
 	const server = createSentinelServer({
 		db: testDb,
@@ -38,6 +38,10 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 
 	// Streamable HTTP Transport (/mcp)
 	await t.test("POST /mcp handles Streamable HTTP JSON-RPC directly and returns outputSchema for tools", async function () {
+		const getRes = await fetch(`${baseUrl}/mcp`)
+		assert.equal(getRes.status, 405)
+		assert.equal(getRes.headers.get("allow"), "POST")
+
 		const initRes = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },

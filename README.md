@@ -64,7 +64,7 @@ flowchart TD
 
     subgraph Distribution ["6. Real-Time Distribution & Clients"]
         WsServer["WebSocket Server (ws.js)"]
-        HttpServer["HTTP & SSE API (server.js, mcp.js)"]
+        HttpServer["HTTP API (server.js, mcp.js)"]
         NotifyService["Notifier (notify.js: Email, Webhook, WS)"]
         CLI["Direct SQLite CLI (bin/cli)"]
     end
