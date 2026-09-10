@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import RpcEngine from "rpc-engine"
-import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 
 export function createMcpHandler (options = {}) {
@@ -50,6 +50,42 @@ export function createMcpHandler (options = {}) {
 	function hasCapability (user, cap) {
 		if (!user || !Array.isArray(user.capabilities)) return false
 		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
+	}
+
+	function resolveTopicRef (topicRef, user) {
+		if (!topicRef) return null
+		const raw = typeof topicRef === "string" ? topicRef.trim() : ""
+		if (user && user.id && (raw.startsWith("~/") || raw.startsWith("~"))) {
+			const id = raw.startsWith("~/") ? raw.slice(2).trim() : raw.slice(1).trim()
+			if (!id) return null
+			return {
+				owner_id: user.id,
+				id: id,
+				full_id: `${user.id}/${id}`
+			}
+		}
+		const parsed = parseTopicId(topicRef)
+		if (parsed.owner_id === DEFAULT_OWNER) {
+			if (db.topics.get(parsed.id, DEFAULT_OWNER)) {
+				return parsed
+			}
+			if (user && user.id && db.topics.get(parsed.id, user.id)) {
+				return {
+					...parsed,
+					owner_id: user.id,
+					full_id: `${user.id}/${parsed.id}`
+				}
+			}
+			const publicTopic = db.topics.getPublic ? db.topics.getPublic(parsed.id) : null
+			if (publicTopic) {
+				return {
+					...parsed,
+					owner_id: publicTopic.owner_id,
+					full_id: `${publicTopic.owner_id}/${parsed.id}`
+				}
+			}
+		}
+		return parsed
 	}
 
 	const tools = [
@@ -145,13 +181,215 @@ export function createMcpHandler (options = {}) {
 						description: { type: "string" },
 						type: { type: "string" },
 						eval_mode: { type: "string" },
-						is_public: { type: "integer" },
+						is_public: { type: "boolean" },
+						keywords: { type: "array", items: { type: "string" } },
+						tickers: { type: "array", items: { type: "string" } },
+						sources: { type: ["array", "null"], items: { type: "string" } },
+						prompts: { type: "object" },
+						dependencies: { type: "object" },
+						config: { type: "object" },
 						score: { type: "number" },
 						confidence: { type: "number" },
 						updated_at: { type: "number" }
 					},
 					required: ["id", "type"]
 				}
+			}
+		},
+		{
+			name: "create_topic",
+			description: "Create or update a custom topic with keyword filters, specific RSS/news sources, evaluation mode (sentiment vs signal), and custom prompts.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: {
+						type: "string",
+						description: "Unique topic identifier / symbol (e.g. 'NYC_CONSTRUCTION', 'TECH_BASKET')."
+					},
+					name: {
+						type: "string",
+						description: "Optional human-readable display name."
+					},
+					description: {
+						type: "string",
+						description: "Optional summary of what this topic tracks."
+					},
+					type: {
+						type: "string",
+						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
+						description: "Topic type (default: 'CUSTOM')."
+					},
+					eval_mode: {
+						type: "string",
+						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
+						description: "Evaluation mode: 'sentiment' (-1.0 to +1.0 score) or 'signal' (binary yes/no lead detection with entity extraction)."
+					},
+					is_public: {
+						type: "boolean",
+						description: "Whether topic is visible to other users (default: false)."
+					},
+					sources: {
+						type: "array",
+						items: { type: "string" },
+						description: "Array of specific RSS feed URLs or source keys to restrict this topic to (e.g. ['https://newyorkyimby.com/feed', 'https://www.brownstoner.com/feed/'])."
+					},
+					keywords: {
+						type: "array",
+						items: { type: "string" },
+						description: "Keywords for article routing and trigger detection (e.g. ['Topping Out', 'Interior Renderings', 'Façade'])."
+					},
+					tickers: {
+						type: "array",
+						items: { type: "string" },
+						description: "Ticker symbols if topic tracks equities."
+					},
+					prompts: {
+						type: "object",
+						description: "Optional custom routing or scoring prompts."
+					},
+					dependencies: {
+						type: "object",
+						description: "Constituent topic weights if composite (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
+					},
+					config: {
+						type: "object",
+						description: "Optional extra config settings."
+					}
+				},
+				required: ["id"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					owner_id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					type: { type: "string" },
+					eval_mode: { type: "string" },
+					is_public: { type: "boolean" },
+					keywords: { type: "array", items: { type: "string" } },
+					tickers: { type: "array", items: { type: "string" } },
+					sources: { type: ["array", "null"], items: { type: "string" } },
+					prompts: { type: "object" },
+					dependencies: { type: "object" },
+					config: { type: "object" },
+					score: { type: "number" },
+					confidence: { type: "number" },
+					updated_at: { type: "number" }
+				},
+				required: ["id", "type"]
+			}
+		},
+		{
+			name: "update_topic",
+			description: "Update an existing custom topic's name, description, keywords, RSS/news sources, evaluation mode, or custom prompts.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					topic: {
+						type: "string",
+						description: "Topic identifier or qualified symbol (e.g. 'NYC_CONSTRUCTION' or 'alice/NYC_CONSTRUCTION')."
+					},
+					name: {
+						type: "string",
+						description: "Optional updated human-readable display name."
+					},
+					description: {
+						type: "string",
+						description: "Optional updated summary."
+					},
+					type: {
+						type: "string",
+						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
+						description: "Optional updated topic type."
+					},
+					eval_mode: {
+						type: "string",
+						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
+						description: "Optional updated evaluation mode ('sentiment' vs 'signal')."
+					},
+					is_public: {
+						type: "boolean",
+						description: "Optional updated visibility setting."
+					},
+					sources: {
+						type: "array",
+						items: { type: "string" },
+						description: "Optional updated array of RSS feed URLs or source keys."
+					},
+					keywords: {
+						type: "array",
+						items: { type: "string" },
+						description: "Optional updated keywords for article routing."
+					},
+					tickers: {
+						type: "array",
+						items: { type: "string" },
+						description: "Optional updated ticker symbols."
+					},
+					prompts: {
+						type: "object",
+						description: "Optional updated routing/scoring prompts."
+					},
+					dependencies: {
+						type: "object",
+						description: "Optional updated constituent dependencies if composite."
+					},
+					config: {
+						type: "object",
+						description: "Optional updated extra config settings."
+					}
+				},
+				required: ["topic"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					owner_id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					type: { type: "string" },
+					eval_mode: { type: "string" },
+					is_public: { type: "boolean" },
+					keywords: { type: "array", items: { type: "string" } },
+					tickers: { type: "array", items: { type: "string" } },
+					sources: { type: ["array", "null"], items: { type: "string" } },
+					prompts: { type: "object" },
+					dependencies: { type: "object" },
+					config: { type: "object" },
+					score: { type: "number" },
+					confidence: { type: "number" },
+					updated_at: { type: "number" }
+				},
+				required: ["id", "type"]
+			}
+		},
+		{
+			name: "delete_topic",
+			description: "Delete a custom topic and its associated narrative thesis.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					topic: {
+						type: "string",
+						description: "Topic symbol or ID (e.g. 'NYC_CONSTRUCTION' or 'alice/NYC_CONSTRUCTION')."
+					},
+					force: {
+						type: "boolean",
+						description: "Force delete even if referenced in an active watchlist (default: false)."
+					}
+				},
+				required: ["topic"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					deleted: { type: "string" }
+				},
+				required: ["ok", "deleted"]
 			}
 		},
 		{
@@ -162,7 +400,7 @@ export function createMcpHandler (options = {}) {
 				properties: {
 					topic: {
 						type: "string",
-						description: "Topic symbol or ID (e.g. 'SPX', 'global/NVDA', 'AAPL')."
+						description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', 'AAPL')."
 					}
 				},
 				required: ["topic"]
@@ -486,9 +724,7 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token or sign in first." }] }
 			}
-			const allTopics = db.topics.list().filter(function(t) {
-				return t.owner_id === DEFAULT_OWNER || t.owner_id === user.id || hasCapability(user, "admin")
-			})
+			const allTopics = hasCapability(user, "admin") ? db.topics.list() : db.topics.list({ owner_id: user.id })
 			const allTheses = db.theses.list()
 			const thesesMap = new Map()
 			for (const th of allTheses) {
@@ -503,7 +739,187 @@ export function createMcpHandler (options = {}) {
 					updated_at: th ? th.updated_at : t.updated_at
 				}
 			})
-			return { content: [{ type: "text", text: JSON.stringify(results, null, "\t") }] }
+			return { content: [{ type: "text", text: JSON.stringify(results.map(function(t) { return formatTopic(t) }), null, "\t") }] }
+		}
+
+		if (name === "create_topic") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
+			}
+			const rawId = (args.id || "").trim()
+			if (!rawId) {
+				return { isError: true, content: [{ type: "text", text: "Topic ID is required." }] }
+			}
+			let targetOwner = user.id
+			let topicId = rawId
+			if (rawId.startsWith("~/") || rawId.startsWith("~")) {
+				topicId = rawId.startsWith("~/") ? rawId.slice(2).trim() : rawId.slice(1).trim()
+				targetOwner = user.id
+			} else if (rawId.includes("/")) {
+				const parsed = parseTopicId(rawId)
+				topicId = parsed.id
+				targetOwner = parsed.owner_id
+			} else if (args.owner_id !== undefined) {
+				targetOwner = args.owner_id
+			}
+			if (targetOwner !== user.id && !hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Cannot create topic under namespace '${targetOwner}'` }] }
+			}
+			const ownerId = targetOwner
+			const queries = {
+				keywords: Array.isArray(args.keywords) ? args.keywords : [],
+				tickers: Array.isArray(args.tickers) ? args.tickers : []
+			}
+			const sources = Array.isArray(args.sources) ? args.sources : null
+			const prompts = (typeof args.prompts === "object" && args.prompts !== null) ? args.prompts : {}
+			const dependencies = (typeof args.dependencies === "object" && args.dependencies !== null) ? args.dependencies : {}
+			const config = (typeof args.config === "object" && args.config !== null) ? args.config : {}
+			const isPublic = args.is_public ? 1 : 0
+			const evalMode = args.eval_mode || "sentiment"
+			const topicType = args.type || "CUSTOM"
+			const topicDef = {
+				id: topicId,
+				owner_id: ownerId,
+				name: args.name || topicId,
+				description: args.description || "",
+				type: topicType,
+				eval_mode: evalMode,
+				is_public: isPublic,
+				keywords: queries.keywords,
+				tickers: queries.tickers,
+				sources: sources,
+				prompts: prompts,
+				dependencies: dependencies,
+				config: config,
+				queries_json: queries,
+				sources_json: sources,
+				prompts_json: prompts,
+				dependencies_json: dependencies,
+				config_json: config,
+				updated_at: Date.now()
+			}
+			try {
+				validateTopicDefinition(topicDef)
+				let resultTopic
+				if (engine && typeof engine.registerTopic === "function") {
+					const reg = await engine.registerTopic(topicDef)
+					resultTopic = reg.topic
+				} else {
+					resultTopic = db.topics.upsert(topicDef)
+				}
+				if (engine && engine.dagResolver?.clearCache) {
+					engine.dagResolver.clearCache()
+				}
+				return { content: [{ type: "text", text: JSON.stringify(formatTopic(resultTopic), null, "\t") }] }
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: `Failed to create topic: ${err.message}` }] }
+			}
+		}
+
+		if (name === "update_topic") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
+			}
+			const topicRef = args.topic
+			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
+			}
+			const parsed = resolveTopicRef(topicRef.trim(), user)
+			if (!parsed || !parsed.id) {
+				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
+			}
+			if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to topic denied: ${topicRef}` }] }
+			}
+			const existing = db.topics.get(parsed.id, parsed.owner_id)
+			if (!existing) {
+				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
+			}
+			const queries = {
+				keywords: Array.isArray(args.keywords) ? args.keywords : (existing.queries_json?.keywords || []),
+				tickers: Array.isArray(args.tickers) ? args.tickers : (existing.queries_json?.tickers || [])
+			}
+			const sources = args.sources !== undefined ? (Array.isArray(args.sources) ? args.sources : null) : existing.sources_json
+			const prompts = args.prompts !== undefined ? args.prompts : existing.prompts_json
+			const dependencies = args.dependencies !== undefined ? args.dependencies : existing.dependencies_json
+			const config = args.config !== undefined ? args.config : existing.config_json
+			const isPublic = args.is_public !== undefined ? (args.is_public ? 1 : 0) : existing.is_public
+			const evalMode = args.eval_mode !== undefined ? args.eval_mode : existing.eval_mode
+			const topicType = args.type !== undefined ? args.type : existing.type
+			const topicDef = {
+				id: parsed.id,
+				owner_id: parsed.owner_id,
+				name: args.name !== undefined ? args.name : existing.name,
+				description: args.description !== undefined ? args.description : existing.description,
+				type: topicType,
+				eval_mode: evalMode,
+				is_public: isPublic,
+				keywords: queries.keywords,
+				tickers: queries.tickers,
+				sources: sources,
+				prompts: prompts,
+				dependencies: dependencies,
+				config: config,
+				queries_json: queries,
+				sources_json: sources,
+				prompts_json: prompts,
+				dependencies_json: dependencies,
+				config_json: config,
+				updated_at: Date.now()
+			}
+			try {
+				validateTopicDefinition(topicDef)
+				let resultTopic
+				if (engine && typeof engine.registerTopic === "function") {
+					const reg = await engine.registerTopic(topicDef)
+					resultTopic = reg.topic
+				} else {
+					resultTopic = db.topics.upsert(topicDef)
+				}
+				if (engine && engine.dagResolver?.clearCache) {
+					engine.dagResolver.clearCache()
+				}
+				return { content: [{ type: "text", text: JSON.stringify(formatTopic(resultTopic), null, "\t") }] }
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: `Failed to update topic: ${err.message}` }] }
+			}
+		}
+
+		if (name === "delete_topic") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
+			}
+			const topicRef = args.topic
+			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
+			}
+			const parsed = resolveTopicRef(topicRef.trim(), user)
+			if (!parsed || !parsed.id) {
+				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
+			}
+			if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to delete topic denied: ${topicRef}` }] }
+			}
+			const existing = db.topics.get(parsed.id, parsed.owner_id)
+			if (!existing) {
+				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
+			}
+			try {
+				if (engine && typeof engine.deleteTopic === "function") {
+					await engine.deleteTopic(toQualifiedTopicId(parsed), { force: !!args.force })
+				} else {
+					db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: !!args.force })
+				}
+				if (engine && engine.dagResolver?.clearCache) {
+					engine.dagResolver.clearCache()
+				}
+				return { content: [{ type: "text", text: JSON.stringify({ ok: true, deleted: toQualifiedTopicId(parsed) }, null, "\t") }] }
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: err.message }] }
+			}
 		}
 
 		if (name === "get_topic_thesis") {
@@ -511,16 +927,24 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			const parsed = parseTopicId(args.topic)
-			if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
-				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
+			const topicRef = args.topic
+			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
+			}
+			const parsed = resolveTopicRef(topicRef.trim(), user)
+			if (!parsed || !parsed.id) {
+				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
 			}
 			const topic = db.topics.get(parsed.id, parsed.owner_id)
 			const thesis = db.theses.get(parsed.id, parsed.owner_id)
 			if (!topic && !thesis) {
-				return { isError: true, content: [{ type: "text", text: `Topic not found: ${args.topic}` }] }
+				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
 			}
-			return { content: [{ type: "text", text: JSON.stringify({ topic, thesis }, null, "\t") }] }
+			const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+			if (!isAllowed) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
+			}
+			return { content: [{ type: "text", text: JSON.stringify({ topic: formatTopic(topic), thesis }, null, "\t") }] }
 		}
 
 		if (name === "get_recent_shifts") {
@@ -531,13 +955,15 @@ export function createMcpHandler (options = {}) {
 			const limit = Math.min(100, parseInt(args.limit || "20", 10))
 			let shifts = []
 			if (args.topic) {
-				const parsed = parseTopicId(args.topic)
-				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+				const parsed = resolveTopicRef(args.topic, user)
+				const topic = db.topics.get(parsed.id, parsed.owner_id)
+				const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
 				shifts = db.shifts.getRecent(parsed.id, parsed.owner_id, limit)
 			} else {
-				shifts = db.shifts.getRecent(null, null, limit)
+				shifts = db.shifts.getRecent(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
 			}
 			return { content: [{ type: "text", text: JSON.stringify(shifts, null, "\t") }] }
 		}
@@ -550,13 +976,15 @@ export function createMcpHandler (options = {}) {
 			const limit = Math.min(100, parseInt(args.limit || "20", 10))
 			let articles = []
 			if (args.topic) {
-				const parsed = parseTopicId(args.topic)
-				if (parsed.owner_id !== DEFAULT_OWNER && parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
+				const parsed = resolveTopicRef(args.topic, user)
+				const topic = db.topics.get(parsed.id, parsed.owner_id)
+				const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
 				articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
 			} else {
-				articles = db.articles.getArticlesForTopic("SPY", DEFAULT_OWNER, limit)
+				articles = db.articles.getRecent ? db.articles.getRecent(limit, { userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
 			}
 			return { content: [{ type: "text", text: JSON.stringify(articles, null, "\t") }] }
 		}

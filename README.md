@@ -219,7 +219,7 @@ ws.on("open", function () {
 	ws.send(JSON.stringify({ action: "auth", token: process.env.SENTINEL_API_KEY }))
 
 	// 2. Subscribe to desired topics
-	ws.send(JSON.stringify({ action: "subscribe", topics: ["global/SPX", "global/NVDA"] }))
+	ws.send(JSON.stringify({ action: "subscribe", topics: ["SPX", "NVDA"] }))
 })
 
 ws.on("message", function (data) {
@@ -239,7 +239,7 @@ For local services with direct filesystem access, query the database with zero n
 import { Store } from "./store.js"
 
 const store = new Store()
-const thesis = store.theses.get("SPX", "global")
+const thesis = store.theses.get("SPX", "")
 
 console.log(`SPX Score: ${thesis.score} (Confidence: ${thesis.confidence})`)
 console.log("Attribution:", thesis.factor_attribution)

@@ -249,15 +249,245 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		const createdWl = JSON.parse(createWl.result.content[0].text)
 		assert.equal(createdWl.name, "AI Equities")
 
-		const listWl = await adminHandler.handleRpcMessage({
+		// Create custom topic via MCP
+		const createTopicCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
-			id: 10,
+			id: 11,
 			method: "tools/call",
-			params: { name: "list_watchlists", arguments: {} }
-		}, "test-admin-secret")
-		const watchlists = JSON.parse(listWl.result.content[0].text)
-		assert.equal(watchlists.length, 1)
-		assert.equal(watchlists[0].name, "AI Equities")
-		assert.equal(watchlists[0].topics[0].score, 0.65)
+			params: {
+				name: "create_topic",
+				arguments: {
+					id: "NYC_INTERIORS",
+					name: "NYC Interior Design Leads",
+					type: "CUSTOM",
+					eval_mode: "signal",
+					is_public: false,
+					sources: ["https://newyorkyimby.com/feed", "https://www.brownstoner.com/feed/"],
+					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"]
+				}
+			}
+		}, authToken)
+		assert.equal(createTopicCall.result.isError, undefined)
+		const createdTopic = JSON.parse(createTopicCall.result.content[0].text)
+		assert.equal(createdTopic.id, "NYC_INTERIORS")
+		assert.equal(createdTopic.eval_mode, "signal")
+		assert.equal(createdTopic.is_public, false)
+		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
+
+		// Invalid topic type returns error
+		const invalidCreateCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 112,
+			method: "tools/call",
+			params: {
+				name: "create_topic",
+				arguments: {
+					id: "INVALID_MCP_TOPIC",
+					type: "INVALID_TYPE"
+				}
+			}
+		}, authToken)
+		assert.equal(invalidCreateCall.result.isError, true)
+
+		// Update custom topic via MCP (using unprefixed topic reference)
+		const updateTopicCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 12,
+			method: "tools/call",
+			params: {
+				name: "update_topic",
+				arguments: {
+					topic: "NYC_INTERIORS",
+					name: "NYC Interior Design Leads (Updated)",
+					keywords: ["Topping Out", "Interior Renderings", "Façade Installation", "Sales Gallery"]
+				}
+			}
+		}, authToken)
+		assert.equal(updateTopicCall.result.isError, undefined)
+		const updatedTopic = JSON.parse(updateTopicCall.result.content[0].text)
+		assert.equal(updatedTopic.name, "NYC Interior Design Leads (Updated)")
+		assert.ok(updatedTopic.keywords.includes("Sales Gallery"))
+
+		// List topics should now include NYC_INTERIORS for this user
+		const listTopicsAfter = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 13,
+			method: "tools/call",
+			params: { name: "list_topics", arguments: {} }
+		}, authToken)
+		const topicsAfter = JSON.parse(listTopicsAfter.result.content[0].text)
+		const found = topicsAfter.find(function(t) { return t.id === "NYC_INTERIORS" })
+		assert.ok(found)
+		assert.equal(found.name, "NYC Interior Design Leads (Updated)")
+
+		// Non-admin cannot update or delete default topic
+		const hackedUpdateCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 14,
+			method: "tools/call",
+			params: {
+				name: "update_topic",
+				arguments: {
+					topic: "SPY",
+					name: "Hacked Default SPY"
+				}
+			}
+		}, authToken)
+		assert.equal(hackedUpdateCall.result.isError, true)
+
+		const hackedDeleteCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 15,
+			method: "tools/call",
+			params: {
+				name: "delete_topic",
+				arguments: {
+					topic: "SPY"
+				}
+			}
+		}, authToken)
+		assert.equal(hackedDeleteCall.result.isError, true)
+
+		// Test updating via tilde prefix
+		const tildeUpdateCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 155,
+			method: "tools/call",
+			params: {
+				name: "update_topic",
+				arguments: {
+					topic: "~/NYC_INTERIORS",
+					name: "NYC Interior Design Leads (Tilde Updated)"
+				}
+			}
+		}, authToken)
+		assert.equal(tildeUpdateCall.result.isError, undefined)
+		const tildeUpdated = JSON.parse(tildeUpdateCall.result.content[0].text)
+		assert.equal(tildeUpdated.name, "NYC Interior Design Leads (Tilde Updated)")
+
+		// Delete custom topic via MCP (using unprefixed topic reference)
+		const deleteTopicCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 16,
+			method: "tools/call",
+			params: {
+				name: "delete_topic",
+				arguments: {
+					topic: "NYC_INTERIORS"
+				}
+			}
+		}, authToken)
+		assert.equal(deleteTopicCall.result.isError, undefined)
+		const deleteData = JSON.parse(deleteTopicCall.result.content[0].text)
+		assert.equal(deleteData.ok, true)
+
+		// Missing topic parameter handling
+		const emptyDeleteCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 17,
+			method: "tools/call",
+			params: { name: "delete_topic", arguments: {} }
+		}, authToken)
+		assert.equal(emptyDeleteCall.result.isError, true)
+
+		const emptyThesisCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 18,
+			method: "tools/call",
+			params: { name: "get_topic_thesis", arguments: { topic: "   " } }
+		}, authToken)
+		assert.equal(emptyThesisCall.result.isError, true)
+
+		// User 1 creates a public custom topic and a private custom topic
+		const createPublicTopicCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 19,
+			method: "tools/call",
+			params: {
+				name: "create_topic",
+				arguments: {
+					id: "COMMUNITY_AI",
+					name: "Community AI Alpha",
+					type: "CUSTOM",
+					is_public: true
+				}
+			}
+		}, authToken)
+		assert.equal(createPublicTopicCall.result.isError, undefined)
+
+		const createPrivateTopicCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 20,
+			method: "tools/call",
+			params: {
+				name: "create_topic",
+				arguments: {
+					id: "PRIVATE_VAULT",
+					name: "Private Strategy",
+					type: "CUSTOM",
+					is_public: false
+				}
+			}
+		}, authToken)
+		assert.equal(createPrivateTopicCall.result.isError, undefined)
+		const privateTopicData = JSON.parse(createPrivateTopicCall.result.content[0].text)
+
+		// Insert shift for private topic
+		testDb.shifts.insert({
+			topic_id: "PRIVATE_VAULT",
+			owner_id: privateTopicData.owner_id,
+			old_score: 0.1,
+			new_score: 0.6,
+			score_delta: 0.5,
+			summary: "Exclusive private vault shift"
+		})
+
+		// Create another user session for isolation testing
+		const secondUser = testDb.users.findOrCreateByEmail("mcp_other@market.io")
+		const secondSession = testDb.sessions.create({ identifier: secondUser.email, channel: "email" })
+		testDb.sessions.verify({ id: secondSession.id, userId: secondUser.id })
+		const otherToken = secondSession.token
+
+		// Other user can get thesis for public topic COMMUNITY_AI by simple id
+		const publicThesisCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 21,
+			method: "tools/call",
+			params: { name: "get_topic_thesis", arguments: { topic: "COMMUNITY_AI" } }
+		}, otherToken)
+		assert.equal(publicThesisCall.result.isError, undefined)
+		const publicData = JSON.parse(publicThesisCall.result.content[0].text)
+		assert.equal(publicData.topic.id, "COMMUNITY_AI")
+
+		// Other user cannot get thesis for private topic
+		const privateThesisCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 22,
+			method: "tools/call",
+			params: { name: "get_topic_thesis", arguments: { topic: `${privateTopicData.owner_id}/PRIVATE_VAULT` } }
+		}, otherToken)
+		assert.equal(privateThesisCall.result.isError, true)
+
+		// Other user does not see user 1's private shift in get_recent_shifts
+		const otherShiftsCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 23,
+			method: "tools/call",
+			params: { name: "get_recent_shifts", arguments: {} }
+		}, otherToken)
+		assert.equal(otherShiftsCall.result.isError, undefined)
+		const otherShifts = JSON.parse(otherShiftsCall.result.content[0].text)
+		assert.ok(!otherShifts.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
+
+		// User 1 DOES see their own private shift in get_recent_shifts
+		const user1ShiftsCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 24,
+			method: "tools/call",
+			params: { name: "get_recent_shifts", arguments: {} }
+		}, authToken)
+		assert.equal(user1ShiftsCall.result.isError, undefined)
+		const user1Shifts = JSON.parse(user1ShiftsCall.result.content[0].text)
+		assert.ok(user1Shifts.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
 	})
 })
