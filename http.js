@@ -399,6 +399,169 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
+			// User & Capability Management API (Admin only)
+			if (pathname === "/api/users" && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				if (!hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: "Forbidden: User management is restricted to admin users", code: "FORBIDDEN" })
+					return
+				}
+				const usersList = db.users.list()
+				sendJson(res, 200, usersList)
+				return
+			}
+
+			if (pathname.startsWith("/api/users/")) {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				if (!hasCapability(user, "admin")) {
+					sendJson(res, 403, { error: "Forbidden: User management is restricted to admin users", code: "FORBIDDEN" })
+					return
+				}
+				const subPath = pathname.slice(11).trim()
+				if (!subPath) {
+					sendJson(res, 400, { error: "User ID or email is required" })
+					return
+				}
+				if (method === "GET") {
+					const target = decodeURIComponent(subPath)
+					const targetUser = db.users.get(target) || db.users.getByEmail(target)
+					if (!targetUser) {
+						sendJson(res, 404, { error: `User not found: ${target}` })
+						return
+					}
+					sendJson(res, 200, targetUser)
+					return
+				}
+				if (subPath.endsWith("/grant") && method === "POST") {
+					const target = decodeURIComponent(subPath.slice(0, -6).trim())
+					const bodyStr = await getBody(req)
+					let body = {}
+					try { body = JSON.parse(bodyStr) } catch (e) {
+						sendJson(res, 400, { error: "Invalid JSON body" })
+						return
+					}
+					const cap = body.capability || body.cap
+					if (!cap || typeof cap !== "string" || !cap.trim()) {
+						sendJson(res, 400, { error: "Capability name is required" })
+						return
+					}
+					const updated = db.users.grantCapability(target, cap.trim())
+					if (!updated) {
+						sendJson(res, 404, { error: `User not found: ${target}` })
+						return
+					}
+					sendJson(res, 200, updated)
+					return
+				}
+				if (subPath.endsWith("/revoke") && method === "POST") {
+					const target = decodeURIComponent(subPath.slice(0, -7).trim())
+					const bodyStr = await getBody(req)
+					let body = {}
+					try { body = JSON.parse(bodyStr) } catch (e) {
+						sendJson(res, 400, { error: "Invalid JSON body" })
+						return
+					}
+					const cap = body.capability || body.cap
+					if (!cap || typeof cap !== "string" || !cap.trim()) {
+						sendJson(res, 400, { error: "Capability name is required" })
+						return
+					}
+					const updated = db.users.revokeCapability(target, cap.trim())
+					if (!updated) {
+						sendJson(res, 404, { error: `User not found: ${target}` })
+						return
+					}
+					sendJson(res, 200, updated)
+					return
+				}
+				if (subPath.endsWith("/capabilities") && (method === "PUT" || method === "POST")) {
+					const target = decodeURIComponent(subPath.slice(0, -13).trim())
+					const bodyStr = await getBody(req)
+					let body = {}
+					try { body = JSON.parse(bodyStr) } catch (e) {
+						sendJson(res, 400, { error: "Invalid JSON body" })
+						return
+					}
+					let updated = null
+					if (body.action === "revoke" || body.revoke) {
+						const cap = body.capability || body.revoke
+						if (!cap) {
+							sendJson(res, 400, { error: "Capability name is required to revoke" })
+							return
+						}
+						updated = db.users.revokeCapability(target, cap)
+					} else if (body.action === "grant" || body.grant) {
+						const cap = body.capability || body.grant
+						if (!cap) {
+							sendJson(res, 400, { error: "Capability name is required to grant" })
+							return
+						}
+						updated = db.users.grantCapability(target, cap)
+					} else if (Array.isArray(body.capabilities)) {
+						updated = db.users.setCapabilities(target, body.capabilities)
+					} else if (body.capability) {
+						updated = db.users.grantCapability(target, body.capability)
+					} else {
+						sendJson(res, 400, { error: "Provide 'capabilities' array or 'capability' with optional action ('grant'/'revoke')" })
+						return
+					}
+					if (!updated) {
+						sendJson(res, 404, { error: `User not found: ${target}` })
+						return
+					}
+					sendJson(res, 200, updated)
+					return
+				}
+				if (method === "PUT" || method === "POST") {
+					const target = decodeURIComponent(subPath)
+					const bodyStr = await getBody(req)
+					let body = {}
+					try { body = JSON.parse(bodyStr) } catch (e) {
+						sendJson(res, 400, { error: "Invalid JSON body" })
+						return
+					}
+					let updated = null
+					if (body.action === "revoke" || body.revoke) {
+						const cap = body.capability || body.revoke
+						if (!cap) {
+							sendJson(res, 400, { error: "Capability name is required to revoke" })
+							return
+						}
+						updated = db.users.revokeCapability(target, cap)
+					} else if (body.action === "grant" || body.grant) {
+						const cap = body.capability || body.grant
+						if (!cap) {
+							sendJson(res, 400, { error: "Capability name is required to grant" })
+							return
+						}
+						updated = db.users.grantCapability(target, cap)
+					} else if (Array.isArray(body.capabilities)) {
+						updated = db.users.setCapabilities(target, body.capabilities)
+					} else if (body.capability) {
+						updated = db.users.grantCapability(target, body.capability)
+					} else {
+						sendJson(res, 400, { error: "Provide 'capabilities' array or 'capability' with optional action ('grant'/'revoke')" })
+						return
+					}
+					if (!updated) {
+						sendJson(res, 404, { error: `User not found: ${target}` })
+						return
+					}
+					sendJson(res, 200, updated)
+					return
+				}
+				sendJson(res, 405, { error: "Method Not Allowed" })
+				return
+			}
+
 			// 4. Watchlists API
 			if (pathname === "/api/watchlists" && method === "GET") {
 				const user = await getAuth(req)

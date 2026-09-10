@@ -591,6 +591,112 @@ export function createMcpHandler (options = {}) {
 				},
 				required: ["ok", "deleted"]
 			}
+		},
+		{
+			name: "list_users",
+			description: "List all registered users and their capabilities (admin only).",
+			inputSchema: {
+				type: "object",
+				properties: {}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						email: { type: "string" },
+						capabilities: { type: "array", items: { type: "string" } },
+						created: { type: "string" }
+					},
+					required: ["id", "email", "capabilities"]
+				}
+			}
+		},
+		{
+			name: "grant_capability",
+			description: "Grant a capability (e.g. 'admin') to a user by ID or email (admin only).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					user: {
+						type: "string",
+						description: "User ID or email address to grant capability to."
+					},
+					capability: {
+						type: "string",
+						description: "Capability name to grant (e.g. 'admin')."
+					}
+				},
+				required: ["user", "capability"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					email: { type: "string" },
+					capabilities: { type: "array", items: { type: "string" } },
+					created: { type: "string" }
+				},
+				required: ["id", "email", "capabilities"]
+			}
+		},
+		{
+			name: "revoke_capability",
+			description: "Revoke a capability (e.g. 'admin') from a user by ID or email (admin only).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					user: {
+						type: "string",
+						description: "User ID or email address to revoke capability from."
+					},
+					capability: {
+						type: "string",
+						description: "Capability name to revoke (e.g. 'admin')."
+					}
+				},
+				required: ["user", "capability"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					email: { type: "string" },
+					capabilities: { type: "array", items: { type: "string" } },
+					created: { type: "string" }
+				},
+				required: ["id", "email", "capabilities"]
+			}
+		},
+		{
+			name: "set_capabilities",
+			description: "Set or replace the full list of capabilities for a user by ID or email (admin only).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					user: {
+						type: "string",
+						description: "User ID or email address."
+					},
+					capabilities: {
+						type: "array",
+						items: { type: "string" },
+						description: "Array of capability names (e.g. ['admin'])."
+					}
+				},
+				required: ["user", "capabilities"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					email: { type: "string" },
+					capabilities: { type: "array", items: { type: "string" } },
+					created: { type: "string" }
+				},
+				required: ["id", "email", "capabilities"]
+			}
 		}
 	]
 
@@ -1064,6 +1170,87 @@ export function createMcpHandler (options = {}) {
 				})
 			}
 			return { content: [{ type: "text", text: JSON.stringify({ ok: true, deleted: args.id }, null, "\t") }] }
+		}
+
+		if (name === "list_users") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: User management is restricted to admin users." }] }
+			}
+			const usersList = db.users.list()
+			return { content: [{ type: "text", text: JSON.stringify(usersList, null, "\t") }] }
+		}
+
+		if (name === "grant_capability") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Capability management is restricted to admin users." }] }
+			}
+			const target = args.user || args.id || args.email || args.idOrEmail
+			const cap = args.capability || args.cap
+			if (!target || typeof target !== "string" || !target.trim()) {
+				return { isError: true, content: [{ type: "text", text: "User ID or email is required." }] }
+			}
+			if (!cap || typeof cap !== "string" || !cap.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Capability name is required." }] }
+			}
+			const updated = db.users.grantCapability(target.trim(), cap.trim())
+			if (!updated) {
+				return { isError: true, content: [{ type: "text", text: `User not found: ${target}` }] }
+			}
+			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
+		}
+
+		if (name === "revoke_capability") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Capability management is restricted to admin users." }] }
+			}
+			const target = args.user || args.id || args.email || args.idOrEmail
+			const cap = args.capability || args.cap
+			if (!target || typeof target !== "string" || !target.trim()) {
+				return { isError: true, content: [{ type: "text", text: "User ID or email is required." }] }
+			}
+			if (!cap || typeof cap !== "string" || !cap.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Capability name is required." }] }
+			}
+			const updated = db.users.revokeCapability(target.trim(), cap.trim())
+			if (!updated) {
+				return { isError: true, content: [{ type: "text", text: `User not found: ${target}` }] }
+			}
+			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
+		}
+
+		if (name === "set_capabilities") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Capability management is restricted to admin users." }] }
+			}
+			const target = args.user || args.id || args.email || args.idOrEmail
+			const capabilities = args.capabilities
+			if (!target || typeof target !== "string" || !target.trim()) {
+				return { isError: true, content: [{ type: "text", text: "User ID or email is required." }] }
+			}
+			if (!Array.isArray(capabilities)) {
+				return { isError: true, content: [{ type: "text", text: "Capabilities array is required." }] }
+			}
+			const updated = db.users.setCapabilities(target.trim(), capabilities)
+			if (!updated) {
+				return { isError: true, content: [{ type: "text", text: `User not found: ${target}` }] }
+			}
+			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
 		}
 
 		return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] }

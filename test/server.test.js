@@ -402,6 +402,114 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(emptyDeleteRes.status, 400)
 	})
 
+	await t.test("Admin User & Capability Management REST API Suite (GET, POST grant/revoke, PUT capabilities)", async function () {
+		// Create an admin user and session
+		const adminUser = testDb.users.findOrCreateByEmail("superadmin@example.com", { capabilities: ["admin"] })
+		testDb.users.grantCapability(adminUser.id, "admin")
+		const adminSession = testDb.sessions.create({ identifier: adminUser.email, channel: "email" })
+		testDb.sessions.verify({ id: adminSession.id, userId: adminUser.id })
+		const adminToken = adminSession.token
+
+		// Create a regular user
+		const regularUser = testDb.users.findOrCreateByEmail("regular@example.com")
+		const regSession = testDb.sessions.create({ identifier: regularUser.email, channel: "email" })
+		testDb.sessions.verify({ id: regSession.id, userId: regularUser.id })
+		const regToken = regSession.token
+
+		// 1. Unauthenticated request to GET /api/users returns 401
+		const unauthUsers = await fetch(`${baseUrl}/api/users`)
+		assert.equal(unauthUsers.status, 401)
+
+		// 2. Non-admin request to GET /api/users returns 403
+		const nonAdminUsers = await fetch(`${baseUrl}/api/users`, {
+			headers: { "authorization": `Bearer ${regToken}` }
+		})
+		assert.equal(nonAdminUsers.status, 403)
+
+		// 3. Admin request to GET /api/users returns 200 list
+		const listRes = await fetch(`${baseUrl}/api/users`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(listRes.status, 200)
+		const listData = await listRes.json()
+		assert.ok(Array.isArray(listData))
+		assert.ok(listData.some(function(u) { return u.email === "regular@example.com" }))
+
+		// 4. Admin GET /api/users/:id and /api/users/:email
+		const getUserRes = await fetch(`${baseUrl}/api/users/${regularUser.id}`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(getUserRes.status, 200)
+		const userData = await getUserRes.json()
+		assert.equal(userData.id, regularUser.id)
+		assert.equal(userData.email, "regular@example.com")
+		assert.deepEqual(userData.capabilities, [])
+
+		const getUserByEmailRes = await fetch(`${baseUrl}/api/users/regular@example.com`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(getUserByEmailRes.status, 200)
+		const userByEmailData = await getUserByEmailRes.json()
+		assert.equal(userByEmailData.id, regularUser.id)
+
+		// 5. Non-admin cannot grant capabilities (403)
+		const hackedGrant = await fetch(`${baseUrl}/api/users/${regularUser.id}/grant`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${regToken}`
+			},
+			body: JSON.stringify({ capability: "admin" })
+		})
+		assert.equal(hackedGrant.status, 403)
+
+		// 6. Admin grants capability via POST /api/users/:id/grant
+		const grantRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/grant`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${adminToken}`
+			},
+			body: JSON.stringify({ capability: "admin" })
+		})
+		assert.equal(grantRes.status, 200)
+		const grantedUser = await grantRes.json()
+		assert.ok(grantedUser.capabilities.includes("admin"))
+
+		// 7. Admin revokes capability via POST /api/users/:id/revoke
+		const revokeRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/revoke`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${adminToken}`
+			},
+			body: JSON.stringify({ capability: "admin" })
+		})
+		assert.equal(revokeRes.status, 200)
+		const revokedUser = await revokeRes.json()
+		assert.ok(!revokedUser.capabilities.includes("admin"))
+
+		// 8. Admin sets capabilities via PUT /api/users/:id/capabilities
+		const setCapsRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/capabilities`, {
+			method: "PUT",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${adminToken}`
+			},
+			body: JSON.stringify({ capabilities: ["admin", "analyst"] })
+		})
+		assert.equal(setCapsRes.status, 200)
+		const setCapsUser = await setCapsRes.json()
+		assert.ok(setCapsUser.capabilities.includes("admin"))
+		assert.ok(setCapsUser.capabilities.includes("analyst"))
+
+		// 9. Unknown user returns 404
+		const notFoundRes = await fetch(`${baseUrl}/api/users/nonexistent-user-id`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(notFoundRes.status, 404)
+	})
+
 	await t.test("WebSocket connection, authentication, subscription and shift broadcasting", async function () {
 		const ws = new WebSocket(wsUrl)
 

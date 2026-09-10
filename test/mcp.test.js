@@ -127,6 +127,10 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.ok(toolNames.includes("get_topic_thesis"))
 		assert.ok(toolNames.includes("list_watchlists"))
 		assert.ok(toolNames.includes("create_watchlist"))
+		assert.ok(toolNames.includes("list_users"))
+		assert.ok(toolNames.includes("grant_capability"))
+		assert.ok(toolNames.includes("revoke_capability"))
+		assert.ok(toolNames.includes("set_capabilities"))
 	})
 
 	let authToken = null
@@ -489,5 +493,105 @@ test("MCP Server Suite (SSE, JSON-RPC, Magic-Link Auth, Tools)", async function 
 		assert.equal(user1ShiftsCall.result.isError, undefined)
 		const user1Shifts = JSON.parse(user1ShiftsCall.result.content[0].text)
 		assert.ok(user1Shifts.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
+	})
+
+	await t.test("MCP User Capability Management Suite (list_users, grant_capability, revoke_capability, set_capabilities)", async function () {
+		const { createMcpHandler } = await import("../mcp.js")
+		process.env.ADMIN_API_KEY = "test-admin-secret"
+		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl, adminKey: "test-admin-secret" })
+
+		// Create target user
+		const targetUser = testDb.users.findOrCreateByEmail("mcp_target@market.io")
+
+		// 1. Non-admin cannot list users
+		const unauthList = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 30,
+			method: "tools/call",
+			params: { name: "list_users", arguments: {} }
+		}, authToken)
+		assert.equal(unauthList.result.isError, true)
+		assert.ok(unauthList.result.content[0].text.includes("Forbidden"))
+
+		// 2. Admin lists users
+		const adminList = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 31,
+			method: "tools/call",
+			params: { name: "list_users", arguments: {} }
+		}, "test-admin-secret")
+		assert.equal(adminList.result.isError, undefined)
+		const userList = JSON.parse(adminList.result.content[0].text)
+		assert.ok(Array.isArray(userList))
+		assert.ok(userList.some(function(u) { return u.email === "mcp_target@market.io" }))
+
+		// 3. Non-admin cannot grant capability
+		const nonAdminGrant = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 32,
+			method: "tools/call",
+			params: {
+				name: "grant_capability",
+				arguments: { user: "mcp_target@market.io", capability: "admin" }
+			}
+		}, authToken)
+		assert.equal(nonAdminGrant.result.isError, true)
+
+		// 4. Admin grants capability
+		const adminGrant = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 33,
+			method: "tools/call",
+			params: {
+				name: "grant_capability",
+				arguments: { user: "mcp_target@market.io", capability: "admin" }
+			}
+		}, "test-admin-secret")
+		assert.equal(adminGrant.result.isError, undefined)
+		const grantedData = JSON.parse(adminGrant.result.content[0].text)
+		assert.ok(grantedData.capabilities.includes("admin"))
+
+		// 5. Admin sets capabilities
+		const adminSet = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 34,
+			method: "tools/call",
+			params: {
+				name: "set_capabilities",
+				arguments: { user: targetUser.id, capabilities: ["admin", "analyst"] }
+			}
+		}, "test-admin-secret")
+		assert.equal(adminSet.result.isError, undefined)
+		const setData = JSON.parse(adminSet.result.content[0].text)
+		assert.ok(setData.capabilities.includes("admin"))
+		assert.ok(setData.capabilities.includes("analyst"))
+
+		// 6. Admin revokes capability
+		const adminRevoke = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 35,
+			method: "tools/call",
+			params: {
+				name: "revoke_capability",
+				arguments: { user: "mcp_target@market.io", capability: "admin" }
+			}
+		}, "test-admin-secret")
+		assert.equal(adminRevoke.result.isError, undefined)
+		const revokedData = JSON.parse(adminRevoke.result.content[0].text)
+		assert.ok(!revokedData.capabilities.includes("admin"))
+		assert.ok(revokedData.capabilities.includes("analyst"))
+
+		// 7. Non-existent user returns error
+		const notFoundCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 36,
+			method: "tools/call",
+			params: {
+				name: "grant_capability",
+				arguments: { user: "does-not-exist@example.com", capability: "admin" }
+			}
+		}, "test-admin-secret")
+		assert.equal(notFoundCall.result.isError, true)
+		assert.ok(notFoundCall.result.content[0].text.includes("User not found"))
 	})
 })

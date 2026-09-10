@@ -227,7 +227,44 @@ The system organizes market intelligence and sentiment tracking into four core c
 
 ---
 
-### 4. System Health
+### 4. User & Capability Management *(Admin Only)*
+
+#### List Users
+- **Method:** `GET`
+- **Path:** `/api/users`
+- **Headers:** `Authorization: Bearer <admin-token>`
+- **Response:** JSON array of registered users with assigned capabilities.
+
+#### Get User Details
+- **Method:** `GET`
+- **Path:** `/api/users/<user_id_or_email>`
+- **Headers:** `Authorization: Bearer <admin-token>`
+- **Response:** User object with ID, email, capabilities, and creation timestamp.
+
+#### Grant Capability
+- **Method:** `POST`
+- **Path:** `/api/users/<user_id_or_email>/grant`
+- **Headers:** `Authorization: Bearer <admin-token>`, `Content-Type: application/json`
+- **Body:** `{ "capability": "admin" }`
+- **Response:** Updated user object.
+
+#### Revoke Capability
+- **Method:** `POST`
+- **Path:** `/api/users/<user_id_or_email>/revoke`
+- **Headers:** `Authorization: Bearer <admin-token>`, `Content-Type: application/json`
+- **Body:** `{ "capability": "admin" }`
+- **Response:** Updated user object.
+
+#### Set Capabilities
+- **Method:** `PUT`
+- **Path:** `/api/users/<user_id_or_email>/capabilities`
+- **Headers:** `Authorization: Bearer <admin-token>`, `Content-Type: application/json`
+- **Body:** `{ "capabilities": ["admin"] }`
+- **Response:** Updated user object.
+
+---
+
+### 5. System Health
 
 #### Health Check
 - **Method:** `GET`
@@ -236,7 +273,7 @@ The system organizes market intelligence and sentiment tracking into four core c
 
 ---
 
-### 5. Real-Time WebSocket Stream
+### 6. Real-Time WebSocket Stream
 
 Connect via WebSocket to receive live shift notifications and score changes:
 
