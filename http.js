@@ -84,6 +84,11 @@ export function createHttpHandler (options = {}) {
 		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
 	}
 
+	function isSubscribed (user) {
+		if (!user) return false
+		return hasCapability(user, "tester") || hasCapability(user, "subscribed") || hasCapability(user, "pro")
+	}
+
 	function resolveTopicRef (topicRef, user) {
 		if (!topicRef) return null
 		const raw = typeof topicRef === "string" ? topicRef.trim() : ""
@@ -602,6 +607,10 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
+				if (!isSubscribed(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+					return
+				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
@@ -665,6 +674,10 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
+				if (!isSubscribed(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
+					return
+				}
 				const listId = pathname.slice(16)
 				const existing = db.watchlists.get(listId)
 				if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
@@ -701,6 +714,10 @@ export function createHttpHandler (options = {}) {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized" })
+					return
+				}
+				if (!isSubscribed(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
 					return
 				}
 				const listId = pathname.slice(16)
@@ -770,6 +787,10 @@ export function createHttpHandler (options = {}) {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				if (!isSubscribed(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
 					return
 				}
 				const bodyStr = await getBody(req)
@@ -860,6 +881,10 @@ export function createHttpHandler (options = {}) {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				if (!isSubscribed(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
 					return
 				}
 				const topicRef = pathname.slice(12).trim()
@@ -973,6 +998,10 @@ export function createHttpHandler (options = {}) {
 				const user = await getAuth(req)
 				if (!user) {
 					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				if (!isSubscribed(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require an active subscription or tester access", code: "FORBIDDEN" })
 					return
 				}
 				const topicRef = pathname.slice(12).trim()

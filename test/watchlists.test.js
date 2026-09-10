@@ -276,7 +276,19 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			})
 		}
 
-		// 1. Non-admin user can create their own watchlist -> 201 Created
+		// 1. Unsubscribed user attempts POST /api/watchlists -> 403 Forbidden
+		const forbiddenRes = await makeReq("POST", "/api/watchlists", {
+			name: "Tech Giants",
+			topics: ["NVDA", "MSFT"]
+		})
+		assert.equal(forbiddenRes.status, 403)
+		assert.equal(forbiddenRes.json().code, "FORBIDDEN")
+		assert.match(forbiddenRes.json().error, /subscription or tester access/)
+
+		// 2. Grant 'tester' capability to user -> write access enabled
+		db.users.grantCapability(user.id, "tester")
+
+		// 3. Tester user can create their own watchlist -> 201 Created
 		const createRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
 			topics: ["NVDA", "MSFT", { topic: "AAPL", min_delta: 0.12 }],
@@ -288,7 +300,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(createdData.user_id, user.id)
 		const listId = createdData.id
 
-		// 2. Another user cannot access or modify user's watchlist
+		// 4. Another user cannot access or modify user's watchlist
 		const otherUser = db.users.findOrCreateByEmail("other@example.com")
 		const otherSession = db.sessions.create({ identifier: otherUser.email })
 		db.sessions.verify({ id: otherSession.id, userId: otherUser.id })
@@ -323,6 +335,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				handler(req, res)
 			})
 		}
+		db.users.grantCapability(otherUser.id, "tester")
 		const otherGet = await makeOtherReq("GET", `/api/watchlists/${listId}`)
 		assert.equal(otherGet.status, 404)
 		const otherPatch = await makeOtherReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" })

@@ -48,6 +48,11 @@ export function createMcpHandler (options = {}) {
 		return user.capabilities.includes("admin") || user.capabilities.includes(cap)
 	}
 
+	function isSubscribed (user) {
+		if (!user) return false
+		return hasCapability(user, "tester") || hasCapability(user, "subscribed") || hasCapability(user, "pro")
+	}
+
 	function resolveTopicRef (topicRef, user) {
 		if (!topicRef) return null
 		const raw = typeof topicRef === "string" ? topicRef.trim() : ""
@@ -966,6 +971,9 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
+			if (!isSubscribed(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			}
 			const rawId = (args.id || "").trim()
 			if (!rawId) {
 				return { isError: true, content: [{ type: "text", text: "Topic ID is required." }] }
@@ -1041,6 +1049,9 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
+			if (!isSubscribed(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			}
 			const topicRef = args.topic
 			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
 				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
@@ -1110,6 +1121,9 @@ export function createMcpHandler (options = {}) {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
+			}
+			if (!isSubscribed(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
 			}
 			const topicRef = args.topic
 			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
@@ -1241,6 +1255,9 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
 			}
+			if (!isSubscribed(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
+			}
 			const emails = Array.isArray(args.emails) && args.emails.length > 0 ? args.emails : (user.email ? [user.email] : [])
 			let created = null
 			try {
@@ -1270,6 +1287,9 @@ export function createMcpHandler (options = {}) {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!isSubscribed(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
 			}
 			if (!args.id) {
 				return { isError: true, content: [{ type: "text", text: "Watchlist ID is required." }] }
@@ -1307,6 +1327,9 @@ export function createMcpHandler (options = {}) {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!isSubscribed(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require an active subscription or tester access." }] }
 			}
 			const existing = db.watchlists.get(args.id)
 			if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
