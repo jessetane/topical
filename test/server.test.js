@@ -65,7 +65,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(signinData.verifyUrl, undefined)
 
 		sessionId = signinData.pollUrl.split("/api/signin/")[1]
-
 		// GET should return the confirmation HTML form without verifying
 		const getVerifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`)
 		assert.equal(getVerifyRes.status, 200)
@@ -73,12 +72,9 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(getVerifyHtml.includes("<form method=\"POST\">"))
 		assert.ok(getVerifyHtml.includes("Verify &amp; Sign In"))
 		assert.ok(getVerifyHtml.includes("analyst@example.com"))
-
-		// Session should still not be verified
-		const pendingPollRes = await fetch(`${baseUrl}/api/signin/${sessionId}`)
-		assert.equal(pendingPollRes.status, 202)
-
-		// POST should execute the verification
+		// Start long-poll concurrently before verification
+		const pollPromise = fetch(`${baseUrl}/api/signin/${sessionId}`)
+		// POST should execute the verification and wake the concurrent waiter
 		const verifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`, {
 			method: "POST",
 			headers: { "accept": "application/json" }
@@ -88,6 +84,11 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(verifyData.token)
 		assert.equal(verifyData.user.email, "analyst@example.com")
 		authToken = verifyData.token
+		const pollRes = await pollPromise
+		assert.equal(pollRes.status, 200)
+		const pollData = await pollRes.json()
+		assert.equal(pollData.token, authToken)
+		assert.equal(pollData.email, "analyst@example.com")
 	})
 
 	await t.test("GET /api/sessions returns active sessions with Bearer token", async function () {
