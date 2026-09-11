@@ -1,5 +1,5 @@
 {
-	"user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+	"user_agent": "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)",
 	"max_age_ms": 86400000,
 	"ticker_feed_template": "https://news.google.com/rss/search?q={ticker}",
 	"keyword_feed_template": "https://news.google.com/rss/search?q={query}",
