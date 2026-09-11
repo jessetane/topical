@@ -1,6 +1,6 @@
 import { BaseSource, BoundedCache } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { resolveTopicSources } from "../resolver.js"
+import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
 import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
@@ -108,6 +108,7 @@ export class SecSource extends BaseSource {
 
 			if (rawTitle || url) {
 				const finalTitle = matchedTicker && rawTitle ? `[SEC: ${matchedTicker}] ${rawTitle}` : rawTitle
+				const originSources = ["sec"]
 				const item = {
 					id: `sec_${url || rawTitle}`,
 					url: url,
@@ -116,6 +117,7 @@ export class SecSource extends BaseSource {
 					source: "SEC_EDGAR",
 					published_at: isNaN(publishedAt) ? Date.now() : publishedAt,
 					is_sec_filing: true,
+					sources: originSources,
 					raw_json: { title: rawTitle, url, summary, updatedStr }
 				}
 				if (!this.isDuplicate(item, store, batch)) items.push(item)
@@ -125,25 +127,29 @@ export class SecSource extends BaseSource {
 	}
 
 	async fetchArticles(options = {}) {
-		const { store = null, leafTopics = [], symbols = [] } = options
+		const { store = null } = options
+		const leafTopics = options.leafTopics || []
+		if (!Array.isArray(leafTopics) || leafTopics.length === 0) {
+			return []
+		}
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
 		const batch = this.createBatchContext()
 		const articles = []
-
 		const tickersToEnsure = []
 		for (const topic of leafTopics) {
 			const sources = resolveTopicSources(topic)
 			if (!sources.some(function(s) { return typeof s === "string" && (s === "sec" || s.startsWith("sec:")) })) {
 				continue
 			}
-			const queries = topic.queries_json || {}
-			for (const t of queries.tickers || []) {
-				if (!tickersToEnsure.includes(t.toUpperCase())) tickersToEnsure.push(t.toUpperCase())
+			const tickers = extractTopicTickers(topic)
+			for (const t of tickers) {
+				const upper = t.toUpperCase()
+				if (!tickersToEnsure.includes(upper)) tickersToEnsure.push(upper)
 			}
 		}
-		for (const sym of symbols) {
-			if (!tickersToEnsure.includes(sym.toUpperCase())) tickersToEnsure.push(sym.toUpperCase())
+		if (tickersToEnsure.length === 0) {
+			return []
 		}
 
 		if (store && tickersToEnsure.length > 0) {

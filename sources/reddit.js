@@ -1,17 +1,15 @@
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { resolveTopicSources } from "../resolver.js"
+import { resolveTopicSources, interpolateTopicTemplate } from "../resolver.js"
 
 const socialConfig = loadSourceConfig("social")
-const appName = process.env.APP_NAME || "Sentinel"
-const appSlug = appName.toLowerCase().replace(/\s+/g, "_")
+
 export class RedditSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("Reddit")
 		const currentAppName = process.env.APP_NAME || "Sentinel"
 		const currentAppSlug = currentAppName.toLowerCase().replace(/\s+/g, "_")
 		this.userAgent = userAgent || process.env.REDDIT_USER_AGENT || (socialConfig.reddit && socialConfig.reddit.user_agent) || `${currentAppName}Bot/1.0 (by /u/${currentAppSlug}_bot)`
-		this.subreddits = (socialConfig.reddit && socialConfig.reddit.subreddits) || ["wallstreetbets", "stocks", "investing"]
 		this.lastSubredditPost = new Map() // sub -> newest fullname (e.g. t3_...)
 	}
 
@@ -19,29 +17,30 @@ export class RedditSource extends BaseSource {
 		const articles = []
 		const leafTopics = options.leafTopics || []
 		let subs = options.subreddits || null
+		const subToOriginTemplates = new Map()
 
 		if (!subs) {
+			if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
 			const activeSubs = new Set()
-			let hasSubscribedTopic = false
 			for (const topic of leafTopics) {
 				const sources = resolveTopicSources(topic)
 				for (const s of sources) {
-					if (typeof s === "string") {
-						if (s === "reddit") {
-							hasSubscribedTopic = true
-							for (const defaultSub of this.subreddits) activeSubs.add(defaultSub)
-						} else if (s.startsWith("reddit:")) {
-							hasSubscribedTopic = true
-							const customSub = s.slice(7).trim()
-							if (customSub) activeSubs.add(customSub)
+					if (typeof s === "string" && s.trim().toLowerCase().startsWith("reddit:")) {
+						const rawTemplate = s.trim().toLowerCase()
+						const interpolated = interpolateTopicTemplate(s, topic)
+						for (const item of interpolated) {
+							const sub = item.slice(7).trim().replace(/^r\//i, "").replace(/\/+$/, "").toLowerCase()
+							if (sub) {
+								activeSubs.add(sub)
+								if (!subToOriginTemplates.has(sub)) subToOriginTemplates.set(sub, new Set())
+								subToOriginTemplates.get(sub).add(rawTemplate)
+							}
 						}
 					}
 				}
 			}
-			if (leafTopics.length > 0 && !hasSubscribedTopic) {
-				return []
-			}
-			subs = activeSubs.size > 0 ? Array.from(activeSubs) : this.subreddits
+			subs = Array.from(activeSubs)
+			if (subs.length === 0) return []
 		}
 
 		const store = options.store || null
@@ -86,6 +85,9 @@ export class RedditSource extends BaseSource {
 							reachedCutoff = true
 							continue
 						}
+						const subLower = sub.toLowerCase()
+						const originTemplates = subToOriginTemplates.get(subLower) ? Array.from(subToOriginTemplates.get(subLower)) : []
+						const originSources = Array.from(new Set([`reddit:${subLower}`, ...originTemplates]))
 						const art = {
 							id: `reddit_${item.id}`,
 							url: item.url && item.url.startsWith("http") ? item.url : `https://reddit.com${item.permalink}`,
@@ -93,6 +95,7 @@ export class RedditSource extends BaseSource {
 							content: item.selftext || item.title,
 							source: `Reddit (r/${sub})`,
 							published_at: pubTime,
+							sources: originSources,
 							raw_json: item
 						}
 						if (this.isDuplicate(art, store, batch)) continue

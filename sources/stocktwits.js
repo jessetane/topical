@@ -1,6 +1,6 @@
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { resolveTopicSources } from "../resolver.js"
+import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
 import Queue from "queue"
 
 const socialConfig = loadSourceConfig("social")
@@ -11,7 +11,6 @@ export class StockTwitsSource extends BaseSource {
 		this.userAgent = userAgent || `${currentAppName}Bot/1.0`
 		this.history = new Map() // symbol -> array of timestamp counts
 		this.windowMs = 24 * 60 * 60 * 1000 // 24hr rolling baseline
-		this.defaultSymbols = (socialConfig.stocktwits && socialConfig.stocktwits.symbols) || ["SPY", "QQQ", "AAPL", "NVDA", "TSLA"]
 		this.lastMessageIds = new Map() // symbol -> max message id
 		this.concurrency = (socialConfig.stocktwits && socialConfig.stocktwits.concurrency) || 6
 	}
@@ -42,24 +41,22 @@ export class StockTwitsSource extends BaseSource {
 	}
 
 	async fetchArticles(options = {}) {
+		const leafTopics = options.leafTopics || []
+		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
 		const targetSymbols = []
-		if (Array.isArray(options.symbols)) {
-			for (const s of options.symbols) if (!targetSymbols.includes(s)) targetSymbols.push(s)
-		}
-		if (Array.isArray(options.leafTopics)) {
-			for (const topic of options.leafTopics) {
-				const sources = resolveTopicSources(topic)
-				if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:")) })) {
-					continue
-				}
-				const queries = topic.queries_json || {}
-				for (const t of queries.tickers || []) {
-					const upper = t.toUpperCase()
-					if (!targetSymbols.includes(upper)) targetSymbols.push(upper)
-				}
+		for (const topic of leafTopics) {
+			const sources = resolveTopicSources(topic)
+			if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:")) })) {
+				continue
+			}
+			const tickers = extractTopicTickers(topic)
+			for (const t of tickers) {
+				const upper = t.toUpperCase()
+				if (!targetSymbols.includes(upper)) targetSymbols.push(upper)
 			}
 		}
-		const symbols = targetSymbols.length > 0 ? targetSymbols : this.defaultSymbols
+		if (targetSymbols.length === 0) return []
+		const symbols = targetSymbols
 		const store = options.store || null
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
@@ -126,6 +123,7 @@ export class StockTwitsSource extends BaseSource {
 										published_at: pubTime,
 										is_chatter_spike: spikeInfo.isSpike,
 										chatter_ratio: spikeInfo.ratio,
+										sources: ["stocktwits"],
 										raw_json: msg
 									}
 									if (this.isDuplicate(art, store, batch)) continue
@@ -144,6 +142,7 @@ export class StockTwitsSource extends BaseSource {
 								published_at: Date.now(),
 								is_chatter_spike: true,
 								chatter_ratio: spikeInfo.ratio,
+								sources: ["stocktwits"],
 								raw_json: { symbol, volume, ratio: spikeInfo.ratio }
 							}
 							if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)

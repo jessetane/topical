@@ -1,54 +1,35 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { DEFAULT_OWNER, toQualifiedTopicId } from "../topic.js"
-import { resolveTopicSources } from "../resolver.js"
+import { DEFAULT_OWNER } from "../topic.js"
+import { resolveTopicSources, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import Queue from "queue"
 
 const rssConfig = loadSourceConfig("rss")
 
 export function cleanHtmlText(raw) {
-	if (!raw) return ""
+	if (!raw || typeof raw !== "string") return ""
 	let text = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
-	text = text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ")
+	text = text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ")
+	text = text.replace(/https?:\/\/[^\s"'>]+/g, " ")
 	text = text.replace(/<[^>]+>/g, " ")
-	text = text.replace(/https?:\/\/[^\s]+/g, " ")
 	return text.replace(/\s+/g, " ").trim()
 }
 
 export function expandTopicRssFeeds(topic) {
 	const sources = resolveTopicSources(topic)
 	const feedUrls = []
-	const queries = topic.queries_json || {}
-	const tickers = queries.tickers && queries.tickers.length > 0 ? queries.tickers : [topic.id]
-	const rawKeywords = queries.keywords || []
-	const cleanKeywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") })
-	const keywordQuery = cleanKeywords.length > 0 ? cleanKeywords.slice(0, 2).map(function(k) { return `"${k}"` }).join(" OR ") : ""
-
 	for (const src of sources) {
 		if (typeof src !== "string") continue
-		let rawUrl = src.trim()
-		if (rawUrl.startsWith("rss:")) {
-			rawUrl = rawUrl.slice(4).trim()
-		} else if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-			continue
-		}
-		if (!rawUrl) continue
-
-		if (rawUrl.includes("{ticker}")) {
-			for (const t of tickers) {
-				feedUrls.push(rawUrl.replace(/\{ticker\}/g, encodeURIComponent(t)))
-			}
-		} else if (rawUrl.includes("{keywords}") || rawUrl.includes("{query}")) {
-			if (keywordQuery) {
-				const interpolated = rawUrl.replace(/\{keywords\}|\{query\}/g, encodeURIComponent(keywordQuery))
-				feedUrls.push(interpolated)
-			}
-		} else {
-			feedUrls.push(rawUrl)
+		const trimmed = src.trim()
+		if (!trimmed.toLowerCase().startsWith("rss:")) continue
+		const rawUrl = trimmed.slice(4).trim()
+		if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
+		const expanded = interpolateTopicTemplate(rawUrl, topic)
+		for (const u of expanded) {
+			if (u && !feedUrls.includes(u)) feedUrls.push(u)
 		}
 	}
-
 	return feedUrls
 }
 
@@ -135,43 +116,36 @@ export class RssSource extends BaseSource {
 	}
 
 	async fetchArticles(options = {}) {
-		const { leafTopics = [], symbols = [], store = null } = options
-		const topicsToSearch = [...leafTopics]
-
-		for (const sym of symbols) {
-			const clean = sym.trim().toUpperCase()
-			const existing = topicsToSearch.find(function(t) { return t.id === clean })
-			if (!existing) {
-				const topic = store ? store.getTopic(clean, DEFAULT_OWNER) : null
-				if (topic) {
-					topicsToSearch.push(topic)
-				} else {
-					topicsToSearch.push({
-						id: clean,
-						owner_id: DEFAULT_OWNER,
-						type: "EQUITY",
-						queries_json: { tickers: [clean], keywords: [clean] }
-					})
-				}
-			}
-		}
-
-		if (topicsToSearch.length === 0) return []
+		const leafTopics = options.leafTopics || []
+		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
+		const topicsToSearch = leafTopics
+		const store = options.store || null
 
 		const now = Date.now()
 		const effectiveMaxAge = options.lookbackMs || options.maxAgeMs || this.maxAgeMs
 		const cutoff = now - effectiveMaxAge
 		const batch = this.createBatchContext()
 		const articles = []
-		const uniqueFeeds = new Map() // feedUrl -> array of associated topic qualified IDs
+		const uniqueFeeds = new Set()
+		const feedToOriginTemplates = new Map()
 
 		for (const topic of topicsToSearch) {
-			const qualified = toQualifiedTopicId(topic)
-			const urls = expandTopicRssFeeds(topic)
-			for (const feedUrl of urls) {
-				if (!uniqueFeeds.has(feedUrl)) uniqueFeeds.set(feedUrl, [])
-				const arr = uniqueFeeds.get(feedUrl)
-				if (!arr.includes(qualified)) arr.push(qualified)
+			const sources = resolveTopicSources(topic)
+			for (const src of sources) {
+				if (typeof src !== "string") continue
+				const trimmed = src.trim()
+				if (!trimmed.toLowerCase().startsWith("rss:")) continue
+				const rawUrl = trimmed.slice(4).trim()
+				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
+				const expanded = interpolateTopicTemplate(rawUrl, topic)
+				for (const u of expanded) {
+					if (!u) continue
+					uniqueFeeds.add(u)
+					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
+					feedToOriginTemplates.get(u).add(src.trim().toLowerCase())
+					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
+					feedToOriginTemplates.get(u).add(`rss:${rawUrl.toLowerCase()}`)
+				}
 			}
 		}
 
@@ -181,7 +155,7 @@ export class RssSource extends BaseSource {
 			concurrency: this.concurrency,
 			autostart: false
 		})
-		for (const [feedUrl, topicIds] of uniqueFeeds.entries()) {
+		for (const feedUrl of uniqueFeeds) {
 			feedQueue.push(async function() {
 				try {
 					const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, {
@@ -196,6 +170,9 @@ export class RssSource extends BaseSource {
 						if (item.publishedAt < cutoff) continue
 						if (this.isLowContent(item)) continue
 						const normalizedUrl = this.normalizeUrl(item.url)
+						const domainDescs = extractDomainDescriptors(feedUrl)
+						const templates = feedToOriginTemplates.get(feedUrl) ? Array.from(feedToOriginTemplates.get(feedUrl)) : []
+						const originSources = Array.from(new Set([feedUrl.toLowerCase(), ...domainDescs, ...templates]))
 						const art = {
 							id: this.hashId(normalizedUrl || item.title),
 							url: normalizedUrl || item.url,
@@ -203,14 +180,14 @@ export class RssSource extends BaseSource {
 							content: item.description || item.title,
 							source: item.source !== "RSS Feed" ? `RSS (${item.source})` : "RSS News",
 							published_at: item.publishedAt,
-							target_topic_ids: [...topicIds],
+							sources: originSources,
 							raw_json: item
 						}
 						if (this.isDuplicate(art, store, batch)) continue
 						articles.push(art)
 					}
 				} catch (err) {
-					console.error(`[RssSource] Error fetching RSS feed for [${topicIds.join(", ")}]:`, err.message)
+					console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]:`, err.message)
 				}
 			}.bind(this))
 		}
