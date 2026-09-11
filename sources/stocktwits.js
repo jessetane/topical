@@ -1,6 +1,7 @@
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 import { resolveTopicSources } from "../resolver.js"
+import Queue from "queue"
 
 const socialConfig = loadSourceConfig("social")
 export class StockTwitsSource extends BaseSource {
@@ -12,6 +13,7 @@ export class StockTwitsSource extends BaseSource {
 		this.windowMs = 24 * 60 * 60 * 1000 // 24hr rolling baseline
 		this.defaultSymbols = (socialConfig.stocktwits && socialConfig.stocktwits.symbols) || ["SPY", "QQQ", "AAPL", "NVDA", "TSLA"]
 		this.lastMessageIds = new Map() // symbol -> max message id
+		this.concurrency = (socialConfig.stocktwits && socialConfig.stocktwits.concurrency) || 6
 	}
 
 	recordVolumeAndCheckSpike(symbol, currentVolume) {
@@ -64,94 +66,102 @@ export class StockTwitsSource extends BaseSource {
 		const articles = []
 		const batch = this.createBatchContext()
 
+		const queue = new Queue({
+			concurrency: this.concurrency,
+			autostart: false
+		})
+
 		for (const symbol of symbols) {
-			let lastId = this.lastMessageIds.get(symbol)
-			if (!lastId && store && lookbackMs === 0) {
-				lastId = store.getKV(`stocktwits_lastId_${symbol}`, null)
-				if (lastId) this.lastMessageIds.set(symbol, lastId)
-			}
-			const sinceParam = (lastId && lookbackMs === 0) ? `?since=${encodeURIComponent(lastId)}` : ""
-			let maxCursor = null
-			const maxPages = lookbackMs > 0 ? 8 : 1
-			for (let page = 0; page < maxPages; page++) {
-				const pageParam = maxCursor ? `?max=${encodeURIComponent(maxCursor)}` : sinceParam
-				const url = `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol)}.json${pageParam}`
-				try {
-					const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
-						headers: { "User-Agent": this.userAgent }
-					})
-					if (notModified || !res || !res.ok) break
-					const data = await res.json()
-					const messages = data.messages || []
-					if (messages.length === 0) break
-					const volume = messages.length
-					let maxId = lastId || 0
-					let minId = null
-					let oldestPub = Date.now()
-					for (const msg of messages) {
-						if (msg.id && typeof msg.id === "number") {
-							if (msg.id > maxId) maxId = msg.id
-							if (minId === null || msg.id < minId) minId = msg.id
+			queue.push(async function() {
+				let lastId = this.lastMessageIds.get(symbol)
+				if (!lastId && store && lookbackMs === 0) {
+					lastId = store.getKV(`stocktwits_lastId_${symbol}`, null)
+					if (lastId) this.lastMessageIds.set(symbol, lastId)
+				}
+				const sinceParam = (lastId && lookbackMs === 0) ? `?since=${encodeURIComponent(lastId)}` : ""
+				let maxCursor = null
+				const maxPages = lookbackMs > 0 ? 8 : 1
+				for (let page = 0; page < maxPages; page++) {
+					const pageParam = maxCursor ? `?max=${encodeURIComponent(maxCursor)}` : sinceParam
+					const url = `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol)}.json${pageParam}`
+					try {
+						const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
+							headers: { "User-Agent": this.userAgent }
+						})
+						if (notModified || !res || !res.ok) break
+						const data = await res.json()
+						const messages = data.messages || []
+						if (messages.length === 0) break
+						const volume = messages.length
+						let maxId = lastId || 0
+						let minId = null
+						let oldestPub = Date.now()
+						for (const msg of messages) {
+							if (msg.id && typeof msg.id === "number") {
+								if (msg.id > maxId) maxId = msg.id
+								if (minId === null || msg.id < minId) minId = msg.id
+							}
+							const msgDate = new Date(msg.created_at).getTime()
+							if (msgDate < oldestPub) oldestPub = msgDate
 						}
-						const msgDate = new Date(msg.created_at).getTime()
-						if (msgDate < oldestPub) oldestPub = msgDate
-					}
-					if (maxId > (lastId || 0) && lookbackMs === 0) {
-						this.lastMessageIds.set(symbol, maxId)
-						if (store) store.setKV(`stocktwits_lastId_${symbol}`, maxId)
-					}
-					const spikeInfo = this.recordVolumeAndCheckSpike(symbol, volume)
-					let foundLink = false
-					for (const msg of messages) {
-						const pubTime = new Date(msg.created_at).getTime()
-						if (cutoff > 0 && pubTime < cutoff) continue
-						if (msg.links && msg.links.length > 0) {
-							for (let idx = 0; idx < msg.links.length; idx++) {
-								const link = msg.links[idx]
-								foundLink = true
-								const art = {
-									id: msg.links.length > 1 ? `stocktwits_${msg.id}_${idx}` : `stocktwits_${msg.id}`,
-									url: link.url || link.expanded_url,
-									title: `[StockTwits: ${symbol}] ${link.title || msg.body.slice(0, 100)}`,
-									content: msg.body,
-									source: "StockTwits",
-									published_at: pubTime,
-									is_chatter_spike: spikeInfo.isSpike,
-									chatter_ratio: spikeInfo.ratio,
-									raw_json: msg
+						if (maxId > (lastId || 0) && lookbackMs === 0) {
+							this.lastMessageIds.set(symbol, maxId)
+							if (store) store.setKV(`stocktwits_lastId_${symbol}`, maxId)
+						}
+						const spikeInfo = this.recordVolumeAndCheckSpike(symbol, volume)
+						let foundLink = false
+						for (const msg of messages) {
+							const pubTime = new Date(msg.created_at).getTime()
+							if (cutoff > 0 && pubTime < cutoff) continue
+							if (msg.links && msg.links.length > 0) {
+								for (let idx = 0; idx < msg.links.length; idx++) {
+									const link = msg.links[idx]
+									foundLink = true
+									const art = {
+										id: msg.links.length > 1 ? `stocktwits_${msg.id}_${idx}` : `stocktwits_${msg.id}`,
+										url: link.url || link.expanded_url,
+										title: `[StockTwits: ${symbol}] ${link.title || msg.body.slice(0, 100)}`,
+										content: msg.body,
+										source: "StockTwits",
+										published_at: pubTime,
+										is_chatter_spike: spikeInfo.isSpike,
+										chatter_ratio: spikeInfo.ratio,
+										raw_json: msg
+									}
+									if (this.isDuplicate(art, store, batch)) continue
+									articles.push(art)
 								}
-								if (this.isDuplicate(art, store, batch)) continue
-								articles.push(art)
 							}
 						}
-					}
-					if (spikeInfo.isSpike && !foundLink && lookbackMs === 0) {
-						const timeBucket = Math.floor(Date.now() / (15 * 60 * 1000))
-						const spikeArt = {
-							id: `stocktwits_spike_${symbol}_${timeBucket}`,
-							url: `https://stocktwits.com/symbol/${symbol}`,
-							title: `[Social Spike: ${symbol}] Message volume spike detected (${spikeInfo.ratio.toFixed(1)}x median)`,
-							content: `Social chatter volume for ${symbol} spiked to ${volume} messages in sample window (${spikeInfo.ratio.toFixed(1)}x baseline median).`,
-							source: "StockTwits",
-							published_at: Date.now(),
-							is_chatter_spike: true,
-							chatter_ratio: spikeInfo.ratio,
-							raw_json: { symbol, volume, ratio: spikeInfo.ratio }
+						if (spikeInfo.isSpike && !foundLink && lookbackMs === 0) {
+							const timeBucket = Math.floor(Date.now() / (15 * 60 * 1000))
+							const spikeArt = {
+								id: `stocktwits_spike_${symbol}_${timeBucket}`,
+								url: `https://stocktwits.com/symbol/${symbol}`,
+								title: `[Social Spike: ${symbol}] Message volume spike detected (${spikeInfo.ratio.toFixed(1)}x median)`,
+								content: `Social chatter volume for ${symbol} spiked to ${volume} messages in sample window (${spikeInfo.ratio.toFixed(1)}x baseline median).`,
+								source: "StockTwits",
+								published_at: Date.now(),
+								is_chatter_spike: true,
+								chatter_ratio: spikeInfo.ratio,
+								raw_json: { symbol, volume, ratio: spikeInfo.ratio }
+							}
+							if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)
 						}
-						if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)
-					}
-					if (minId && cutoff > 0 && oldestPub > cutoff) {
-						maxCursor = minId
-					} else {
+						if (minId && cutoff > 0 && oldestPub > cutoff) {
+							maxCursor = minId
+						} else {
+							break
+						}
+					} catch (err) {
+						console.error(`[StockTwitsSource] Error fetching ${symbol}:`, err.message)
 						break
 					}
-				} catch (err) {
-					console.error(`[StockTwitsSource] Error fetching ${symbol}:`, err.message)
-					break
 				}
-			}
+			}.bind(this))
 		}
 
+		await queue.start()
 		return articles
 	}
 }

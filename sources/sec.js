@@ -1,6 +1,7 @@
 import { BaseSource, BoundedCache } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 import { resolveTopicSources } from "../resolver.js"
+import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
 export class SecSource extends BaseSource {
@@ -73,7 +74,7 @@ export class SecSource extends BaseSource {
 		}
 	}
 
-	parseAtomFeed(atomXml, store, batch = null, cutoff = 0, ticker = null) {
+	parseAtomFeed(atomXml, store, batch = null, cutoff = 0, ticker = null, watchedCikMap = null) {
 		const items = []
 		const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi
 		let match
@@ -93,8 +94,20 @@ export class SecSource extends BaseSource {
 
 			if (cutoff > 0 && publishedAt < cutoff) continue
 
+			let matchedTicker = ticker
+			if (!matchedTicker && watchedCikMap && watchedCikMap.size > 0) {
+				const cikTitleMatch = /\((\d{1,10})\)/.exec(rawTitle)
+				const cikUrlMatch = /\/data\/(\d+)\//.exec(url)
+				const rawCik = cikTitleMatch ? cikTitleMatch[1] : (cikUrlMatch ? cikUrlMatch[1] : null)
+				if (rawCik) {
+					const paddedCik = rawCik.padStart(10, "0")
+					matchedTicker = watchedCikMap.get(paddedCik) || null
+				}
+				if (!matchedTicker) continue
+			}
+
 			if (rawTitle || url) {
-				const finalTitle = ticker && rawTitle ? `[SEC: ${ticker}] ${rawTitle}` : rawTitle
+				const finalTitle = matchedTicker && rawTitle ? `[SEC: ${matchedTicker}] ${rawTitle}` : rawTitle
 				const item = {
 					id: `sec_${url || rawTitle}`,
 					url: url,
@@ -146,35 +159,44 @@ export class SecSource extends BaseSource {
 		}
 		this.lastFetchTime = Date.now()
 
-		// 1. Ticker-specific company filings
-		if (tickersToEnsure.length > 0 && store) {
+		if (lookbackMs > 0 && tickersToEnsure.length > 0 && store) {
+			const cikQueue = new Queue({ concurrency: 5, autostart: false })
 			for (const ticker of tickersToEnsure) {
 				const cik = store.getCikForTicker(ticker)
 				if (!cik) continue
 				const companyUrl = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${encodeURIComponent(cik)}&type=8-K&count=40&output=atom`
-				try {
-					const { notModified, status, response: res } = await this.fetchWithConditionalCache(companyUrl, {
-						headers: {
-							"User-Agent": this.userAgent,
-							"Accept": "application/atom+xml, application/xml, text/xml"
+				cikQueue.push(async function() {
+					try {
+						const { notModified, status, response: res } = await this.fetchWithConditionalCache(companyUrl, {
+							headers: {
+								"User-Agent": this.userAgent,
+								"Accept": "application/atom+xml, application/xml, text/xml"
+							}
+						})
+						if (notModified || !res || !res.ok) {
+							if (res && !res.ok && res.status !== 304) {
+								console.error(`[SecSource] HTTP error fetching company filings for CIK ${cik}: ${res.statusText}`)
+							}
+							return
 						}
-					})
-					if (notModified || !res || !res.ok) {
-						if (res && !res.ok && res.status !== 304) {
-							console.error(`[SecSource] HTTP error fetching company filings for CIK ${cik}: ${res.statusText}`)
-						}
-						continue
+						const xmlText = await res.text()
+						const parsed = this.parseAtomFeed(xmlText, store, batch, cutoff, ticker)
+						for (const art of parsed) articles.push(art)
+					} catch (err) {
+						console.error(`[SecSource] Fetch error for CIK ${cik} (${ticker}):`, err.message)
 					}
-					const xmlText = await res.text()
-					const parsed = this.parseAtomFeed(xmlText, store, batch, cutoff, ticker)
-					for (const art of parsed) articles.push(art)
-				} catch (err) {
-					console.error(`[SecSource] Fetch error for CIK ${cik} (${ticker}):`, err.message)
+				}.bind(this))
+			}
+			await cikQueue.start()
+		} else {
+			const watchedCikMap = new Map()
+			if (store && tickersToEnsure.length > 0) {
+				for (const ticker of tickersToEnsure) {
+					const cik = store.getCikForTicker(ticker)
+					if (cik) watchedCikMap.set(cik, ticker)
 				}
 			}
-		} else {
-			// 2. General 8-K stream (only if no tickers to watch)
-			const url = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&company=&datea=&dateb=&owner=include&start=0&count=40&output=atom"
+			const url = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&company=&datea=&dateb=&owner=include&start=0&count=100&output=atom"
 			try {
 				const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
 					headers: {
@@ -184,7 +206,7 @@ export class SecSource extends BaseSource {
 				})
 				if (!notModified && res && res.ok) {
 					const xmlText = await res.text()
-					const generalArticles = this.parseAtomFeed(xmlText, store, batch, cutoff)
+					const generalArticles = this.parseAtomFeed(xmlText, store, batch, cutoff, null, watchedCikMap)
 					for (const art of generalArticles) articles.push(art)
 				} else if (res && !res.ok && res.status !== 304) {
 					console.error(`[SecSource] HTTP error ${res.status}: ${res.statusText}`)

@@ -314,25 +314,31 @@ export class SentinelEngine extends EventTarget {
 				return
 			}
 
+			const symbols = activeLeafTopics.map(function(t) { return t.id })
 			const newlyIngested = []
-			for (const source of this.sources) {
+			const results = await Promise.allSettled(this.sources.map(async function(source) {
 				try {
-					const articles = await source.fetchArticles({
+					return await source.fetchArticles({
 						store: this.store,
 						leafTopics: activeLeafTopics,
-						symbols: activeLeafTopics.map(function(t) { return t.id })
+						symbols: symbols
 					})
-					for (const art of articles) {
-						if (!art || (!art.title && !art.url && !art.id)) continue
-						const res = this.store.insertArticle(art)
-						if (res.inserted) {
-							art.id = res.id
-							newlyIngested.push(art)
-							this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
-						}
-					}
 				} catch (err) {
 					console.error(`[Engine] Error running feed ${source.name}:`, err.message)
+					return []
+				}
+			}.bind(this)))
+			for (const res of results) {
+				if (res.status === "fulfilled" && Array.isArray(res.value)) {
+					for (const art of res.value) {
+						if (!art || (!art.title && !art.url && !art.id)) continue
+						const insertedRes = this.store.insertArticle(art)
+						if (insertedRes.inserted) {
+							art.id = insertedRes.id
+							newlyIngested.push(art)
+							this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
+						}
+					}
 				}
 			}
 

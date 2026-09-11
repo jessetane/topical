@@ -57,7 +57,7 @@ export class RssSource extends BaseSource {
 		super("RSS_News")
 		this.maxAgeMs = rssConfig.max_age_ms || (24 * 60 * 60 * 1000)
 		this.userAgent = rssConfig.user_agent || "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-		this.concurrency = rssConfig.concurrency || 6
+		this.concurrency = rssConfig.concurrency || 20
 		this.minWords = rssConfig.min_words !== undefined ? rssConfig.min_words : 25
 	}
 
