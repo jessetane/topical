@@ -235,7 +235,7 @@ export function createMcpHandler (options = {}) {
 					sources: {
 						type: "array",
 						items: { type: "string" },
-						description: "Optional array of specific RSS feed URLs or source keys to monitor for this topic. If omitted, routes from global feeds."
+						description: "Array of specific sources with explicit type prefix to monitor for this topic (e.g. 'rss:https://...', 'reddit:stocks', 'finnhub', 'sec', 'stocktwits')."
 					},
 					prompts: {
 						type: "object",
@@ -320,7 +320,7 @@ export function createMcpHandler (options = {}) {
 					sources: {
 						type: "array",
 						items: { type: "string" },
-						description: "Optional updated array of RSS feed URLs or source keys."
+						description: "Optional updated array of sources with explicit type prefix (e.g. 'rss:https://...', 'reddit:stocks', 'finnhub', 'sec', 'stocktwits')."
 					},
 					prompts: {
 						type: "object",

@@ -88,6 +88,25 @@ export function formatTopic(t) {
 	}
 }
 
+export function validateTopicSource(src) {
+	if (typeof src !== "string" || !src.trim()) {
+		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string.`)
+	}
+	const s = src.trim().toLowerCase()
+	if (s === "finnhub" || s.startsWith("finnhub:")) return true
+	if (s === "sec" || s.startsWith("sec:")) return true
+	if (s === "stocktwits" || s.startsWith("stocktwits:")) return true
+	if (s.startsWith("reddit:")) return true
+	if (s.startsWith("rss:")) {
+		const feed = s.slice(4).trim()
+		if (!feed.startsWith("http://") && !feed.startsWith("https://") && !feed.includes("{")) {
+			throw new Error(`Invalid RSS source: "${src}". RSS sources must target an HTTP/HTTPS URL (e.g. "rss:https://example.com/feed").`)
+		}
+		return true
+	}
+	throw new Error(`Invalid source: "${src}". All sources must explicitly specify a recognized source type (e.g. "rss:https://...", "reddit:<subreddit>", "finnhub", "sec", "stocktwits").`)
+}
+
 export function validateTopicDefinition(topic) {
 	if (!topic || typeof topic !== "object") {
 		throw new Error("Topic definition must be an object")
@@ -117,6 +136,21 @@ export function validateTopicDefinition(topic) {
 	const cfg = topic.config || (typeof topic.config_json === "object" ? topic.config_json : (function() { try { return JSON.parse(topic.config_json) } catch (e) { return null } })())
 	if (cfg && cfg.eval_mode !== undefined) {
 		throw new Error("eval_mode must be declared at the topic top-level, not nested in config")
+	}
+	const rawSources = topic.sources !== undefined ? topic.sources : topic.sources_json
+	if (rawSources !== undefined && rawSources !== null) {
+		let sourcesList = rawSources
+		if (typeof sourcesList === "string") {
+			try { sourcesList = JSON.parse(sourcesList) } catch (e) {
+				throw new Error("Topic sources_json must be valid JSON array")
+			}
+		}
+		if (!Array.isArray(sourcesList)) {
+			throw new Error("Topic sources must be an array of strings")
+		}
+		for (const src of sourcesList) {
+			validateTopicSource(src)
+		}
 	}
 	if (topic.type === TopicType.COMPOSITE) {
 		const queries = typeof topic.queries_json === "string" ? (function() { try { return JSON.parse(topic.queries_json) } catch (e) { return {} } })() : (topic.queries_json || {})
