@@ -163,7 +163,21 @@ export class RssSource extends BaseSource {
 							"User-Agent": userAgent
 						}
 					})
-					if (notModified || !res || !res.ok) return
+					if (notModified) {
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, "RSS")
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, "RSS")
+						return
+					}
+					if (!res || !res.ok) {
+						const httpStatus = res?.status || status || 0
+						const statusText = res?.statusText || "Unknown"
+						console.error(`[RssSource] HTTP ${httpStatus} (${statusText}) fetching RSS feed [${feedUrl}]`)
+						if (store?.recordSourceError) store.recordSourceError(feedUrl, "RSS", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, "RSS", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						return
+					}
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, "RSS")
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, "RSS")
 					const xmlText = await res.text()
 					const parsed = parseXml(xmlText)
 					for (const item of parsed) {
@@ -188,6 +202,8 @@ export class RssSource extends BaseSource {
 					}
 				} catch (err) {
 					console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]:`, err.message)
+					if (store?.recordSourceError) store.recordSourceError(feedUrl, "RSS", 0, err.message)
+					else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, "RSS", 0, err.message)
 				}
 			}.bind(this))
 		}

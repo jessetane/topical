@@ -66,7 +66,21 @@ export class RedditSource extends BaseSource {
 					const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
 						headers: { "User-Agent": this.userAgent }
 					})
-					if (notModified || !res || !res.ok) break
+					if (notModified) {
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(`reddit:${sub}`, "Reddit")
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(`reddit:${sub}`, "Reddit")
+						break
+					}
+					if (!res || !res.ok) {
+						const httpStatus = res?.status || status || 0
+						const statusText = res?.statusText || "Unknown"
+						console.error(`[RedditSource] HTTP ${httpStatus} (${statusText}) fetching r/${sub}`)
+						if (store?.recordSourceError) store.recordSourceError(`reddit:${sub}`, "Reddit", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(`reddit:${sub}`, "Reddit", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						break
+					}
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(`reddit:${sub}`, "Reddit")
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(`reddit:${sub}`, "Reddit")
 					const data = await res.json()
 					const posts = data.data?.children || []
 					if (posts.length === 0) break
@@ -108,6 +122,8 @@ export class RedditSource extends BaseSource {
 					}
 				} catch (err) {
 					console.error(`[RedditSource] Error fetching r/${sub}:`, err.message)
+					if (store?.recordSourceError) store.recordSourceError(`reddit:${sub}`, "Reddit", 0, err.message)
+					else if (store?.sourceHealth) store.sourceHealth.recordError(`reddit:${sub}`, "Reddit", 0, err.message)
 					break
 				}
 			}

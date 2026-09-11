@@ -13,6 +13,7 @@ import * as routingModule from "./routing.js"
 import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
+import * as sourceHealthModule from "./source_health.js"
 import { runMigrations } from "./migrate.js"
 
 export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
@@ -35,6 +36,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const cache = cacheModule.createCache(sqlite)
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
+	const sourceHealth = sourceHealthModule.createSourceHealth(sqlite)
 
 	topics.seedStandardTopics()
 
@@ -55,6 +57,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		cache,
 		kv,
 		watchlists,
+		sourceHealth,
 		close
 	}
 }
@@ -74,6 +77,7 @@ export const routing = defaultBundle.routing
 export const cache = defaultBundle.cache
 export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists
+export const sourceHealth = defaultBundle.sourceHealth
 export const close = defaultBundle.close
 export const openDb = createDb
 export { runMigrations }

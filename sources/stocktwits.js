@@ -85,7 +85,21 @@ export class StockTwitsSource extends BaseSource {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
 							headers: { "User-Agent": this.userAgent }
 						})
-						if (notModified || !res || !res.ok) break
+						if (notModified) {
+							if (store?.recordSourceSuccess) store.recordSourceSuccess(`stocktwits:${symbol}`, "StockTwits")
+							else if (store?.sourceHealth) store.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
+							break
+						}
+						if (!res || !res.ok) {
+							const httpStatus = res?.status || status || 0
+							const statusText = res?.statusText || "Unknown"
+							console.error(`[StockTwitsSource] HTTP ${httpStatus} (${statusText}) fetching ${symbol}`)
+							if (store?.recordSourceError) store.recordSourceError(`stocktwits:${symbol}`, "StockTwits", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+							else if (store?.sourceHealth) store.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+							break
+						}
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(`stocktwits:${symbol}`, "StockTwits")
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
 						const data = await res.json()
 						const messages = data.messages || []
 						if (messages.length === 0) break
@@ -154,6 +168,8 @@ export class StockTwitsSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[StockTwitsSource] Error fetching ${symbol}:`, err.message)
+						if (store?.recordSourceError) store.recordSourceError(`stocktwits:${symbol}`, "StockTwits", 0, err.message)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", 0, err.message)
 						break
 					}
 				}

@@ -92,11 +92,20 @@ export class FinnhubSource extends BaseSource {
 			const url = `https://finnhub.io/api/v1/news?category=${encodeURIComponent(category)}&minId=${effectiveMinId}&token=${encodeURIComponent(this.apiKey)}`
 			try {
 				const { notModified, status, response: res } = await this.fetchWithConditionalCache(url)
-				if (status === 429) {
-					console.warn("[FinnhubSource] Finnhub rate limit exceeded (429).")
+				if (notModified) {
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "Finnhub")
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "Finnhub")
 					return []
 				}
-				if (!notModified && res && res.ok) {
+				if (status === 429) {
+					console.warn("[FinnhubSource] Finnhub rate limit exceeded (429).")
+					if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", 429, "Rate limit exceeded (429)")
+					else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 429, "Rate limit exceeded (429)")
+					return []
+				}
+				if (res && res.ok) {
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "Finnhub")
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "Finnhub")
 					const rawData = await res.json()
 					if (Array.isArray(rawData)) {
 						let maxId = effectiveMinId
@@ -127,9 +136,13 @@ export class FinnhubSource extends BaseSource {
 				} else if (res && !res.ok) {
 					const errBody = await res.text().catch(function() { return "" })
 					console.error(`[FinnhubSource] General news fetch error: HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
+					if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
+					else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
 				}
 			} catch (err) {
 				console.error("[FinnhubSource] General news fetch error:", err.message)
+				if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", 0, err.message)
+				else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 0, err.message)
 			}
 		}
 		// 2. Targeted per-ticker historical company news (only on historical backfill with lookbackMs > 0)
@@ -142,7 +155,12 @@ export class FinnhubSource extends BaseSource {
 				const companyUrl = `https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(ticker)}&from=${defaultFromStr}&to=${todayStr}&token=${encodeURIComponent(this.apiKey)}`
 				try {
 					const { notModified, status, response: res } = await this.fetchWithConditionalCache(companyUrl)
-					if (!notModified && res && res.ok) {
+					if (notModified) {
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(companyUrl, "Finnhub")
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "Finnhub")
+					} else if (res && res.ok) {
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(companyUrl, "Finnhub")
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "Finnhub")
 						const companyData = await res.json()
 						if (Array.isArray(companyData)) {
 							for (const item of companyData) {
@@ -164,13 +182,19 @@ export class FinnhubSource extends BaseSource {
 						}
 					} else if (status === 429) {
 						console.warn(`[FinnhubSource] Rate limit reached while fetching company news for ${ticker}.`)
+						if (store?.recordSourceError) store.recordSourceError(companyUrl, "Finnhub", 429, "Rate limit exceeded (429)")
+						else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "Finnhub", 429, "Rate limit exceeded (429)")
 						break
 					} else if (res && !res.ok) {
 						const errBody = await res.text().catch(function() { return "" })
 						console.error(`[FinnhubSource] Company news fetch error for ${ticker}: HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
+						if (store?.recordSourceError) store.recordSourceError(companyUrl, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
 					}
 				} catch (err) {
 					console.error(`[FinnhubSource] Company news fetch error for ${ticker}:`, err.message)
+					if (store?.recordSourceError) store.recordSourceError(companyUrl, "Finnhub", 0, err.message)
+					else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "Finnhub", 0, err.message)
 				}
 			}
 		}

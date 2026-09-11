@@ -179,17 +179,28 @@ export class SecSource extends BaseSource {
 								"Accept": "application/atom+xml, application/xml, text/xml"
 							}
 						})
-						if (notModified || !res || !res.ok) {
-							if (res && !res.ok && res.status !== 304) {
-								console.error(`[SecSource] HTTP error fetching company filings for CIK ${cik}: ${res.statusText}`)
-							}
+						if (notModified) {
+							if (store?.recordSourceSuccess) store.recordSourceSuccess(companyUrl, "SEC")
+							else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "SEC")
 							return
 						}
+						if (!res || !res.ok) {
+							const httpStatus = res?.status || status || 0
+							const statusText = res?.statusText || "Unknown"
+							console.error(`[SecSource] HTTP error fetching company filings for CIK ${cik}: HTTP ${httpStatus} (${statusText})`)
+							if (store?.recordSourceError) store.recordSourceError(companyUrl, "SEC", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+							else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "SEC", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+							return
+						}
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(companyUrl, "SEC")
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "SEC")
 						const xmlText = await res.text()
 						const parsed = this.parseAtomFeed(xmlText, store, batch, cutoff, ticker)
 						for (const art of parsed) articles.push(art)
 					} catch (err) {
 						console.error(`[SecSource] Fetch error for CIK ${cik} (${ticker}):`, err.message)
+						if (store?.recordSourceError) store.recordSourceError(companyUrl, "SEC", 0, err.message)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "SEC", 0, err.message)
 					}
 				}.bind(this))
 			}
@@ -210,15 +221,26 @@ export class SecSource extends BaseSource {
 						"Accept": "application/atom+xml, application/xml, text/xml"
 					}
 				})
-				if (!notModified && res && res.ok) {
+				if (notModified) {
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "SEC")
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "SEC")
+				} else if (res && res.ok) {
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "SEC")
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "SEC")
 					const xmlText = await res.text()
 					const generalArticles = this.parseAtomFeed(xmlText, store, batch, cutoff, null, watchedCikMap)
 					for (const art of generalArticles) articles.push(art)
-				} else if (res && !res.ok && res.status !== 304) {
-					console.error(`[SecSource] HTTP error ${res.status}: ${res.statusText}`)
+				} else {
+					const httpStatus = res?.status || status || 0
+					const statusText = res?.statusText || "Unknown"
+					console.error(`[SecSource] HTTP error ${httpStatus}: ${statusText}`)
+					if (store?.recordSourceError) store.recordSourceError(url, "SEC", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+					else if (store?.sourceHealth) store.sourceHealth.recordError(url, "SEC", httpStatus, `HTTP ${httpStatus} (${statusText})`)
 				}
 			} catch (err) {
 				console.error("[SecSource] Fetch error:", err.message)
+				if (store?.recordSourceError) store.recordSourceError(url, "SEC", 0, err.message)
+				else if (store?.sourceHealth) store.sourceHealth.recordError(url, "SEC", 0, err.message)
 			}
 		}
 

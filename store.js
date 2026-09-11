@@ -17,6 +17,7 @@ export class Store {
 		this.users = this.bundle.users
 		this.sessions = this.bundle.sessions
 		this.watchlists = this.bundle.watchlists
+		this.sourceHealth = this.bundle.sourceHealth
 
 		this.prepareStatements()
 	}
@@ -287,6 +288,25 @@ export class Store {
 
 	getRecentEvaluationLogsForSymbol(symbol, limit = 3) {
 		return this.getRecentEvaluationLogsForTopic(symbol, DEFAULT_OWNER, limit)
+	}
+
+	// Source health methods
+	recordSourceSuccess(url, source = "RSS") {
+		if (this.sourceHealth) return this.sourceHealth.recordSuccess(url, source)
+	}
+
+	recordSourceError(url, source = "RSS", status = 0, error = null) {
+		if (this.sourceHealth) return this.sourceHealth.recordError(url, source, status, error)
+	}
+
+	getSourceHealth(url) {
+		if (this.sourceHealth) return this.sourceHealth.get(url)
+		return null
+	}
+
+	listSourceHealth(filter = {}) {
+		if (this.sourceHealth) return this.sourceHealth.list(filter)
+		return []
 	}
 
 	close() {
