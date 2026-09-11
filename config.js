@@ -58,7 +58,7 @@ export function getSourceConfig(sourceName, configDir = CONFIG_DIR) {
 	if (normalized.includes("rss")) {
 		return loadSourceConfig("rss", configDir)
 	}
-	if (normalized === "reddit" || normalized === "stocktwits" || normalized === "social") {
+	if (normalized === "stocktwits" || normalized === "social") {
 		const socialCfg = loadSourceConfig("social", configDir)
 		if (socialCfg && socialCfg[normalized]) {
 			return { ...socialCfg, ...socialCfg[normalized] }

@@ -96,7 +96,6 @@ export function validateTopicSource(src) {
 	if (s === "finnhub" || s.startsWith("finnhub:")) return true
 	if (s === "sec" || s.startsWith("sec:")) return true
 	if (s === "stocktwits" || s.startsWith("stocktwits:")) return true
-	if (s.startsWith("reddit:")) return true
 	if (s.startsWith("rss:")) {
 		const feed = s.slice(4).trim()
 		if (!feed.startsWith("http://") && !feed.startsWith("https://") && !feed.includes("{")) {
@@ -104,7 +103,7 @@ export function validateTopicSource(src) {
 		}
 		return true
 	}
-	throw new Error(`Invalid source: "${src}". All sources must explicitly specify a recognized source type (e.g. "rss:https://...", "reddit:<subreddit>", "finnhub", "sec", "stocktwits").`)
+	throw new Error(`Invalid source: "${src}". All sources must explicitly specify a recognized source type (e.g. "rss:https://...", "finnhub", "sec", "stocktwits").`)
 }
 
 export function validateTopicDefinition(topic) {

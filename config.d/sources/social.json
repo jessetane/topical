@@ -1,11 +1,8 @@
 {
-	"reddit": {
-		"subreddits": ["stocks", "wallstreetbets", "investing"],
-		"max_scorer_words": 300
-	},
 	"stocktwits": {
 		"symbols": ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "MSFT", "AMZN", "GOOGL", "META"],
 		"max_scorer_words": 200
 	},
-	"max_scorer_words": 300
+	"max_scorer_words": 200
 }
+

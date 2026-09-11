@@ -241,8 +241,6 @@ export function expandTopicSourceDescriptors(topic) {
 			expanded.push("finnhub")
 		} else if (raw === "sec" || raw.startsWith("sec:")) {
 			expanded.push("sec")
-		} else if (raw.startsWith("reddit:")) {
-			expanded.push(raw)
 		} else if (raw.startsWith("rss:")) {
 			const url = raw.slice(4).trim()
 			expanded.push(url, `rss:${url}`)
@@ -283,19 +281,17 @@ export function isArticleSourceAllowedForTopic(topic, article) {
 	const rawSource = (article.source || "").toLowerCase().trim()
 	const artId = (article.id || "").toLowerCase()
 	if (!rawSource || rawSource === "test" || rawSource === "mock" || rawSource === "synthetic") {
-		if (!artId.startsWith("stocktwits_") && !artId.startsWith("reddit_") && !artId.startsWith("sec_") && !artId.startsWith("finnhub_") && !artId.startsWith("rss_")) {
+		if (!artId.startsWith("stocktwits_") && !artId.startsWith("sec_") && !artId.startsWith("finnhub_") && !artId.startsWith("rss_")) {
 			return true
 		}
 	}
 	const isStockTwits = rawSource.includes("stocktwits") || artId.startsWith("stocktwits_")
-	const isReddit = rawSource.includes("reddit") || artId.startsWith("reddit_")
 	const isSec = rawSource.includes("sec") || Boolean(article.is_sec_filing) || artId.startsWith("sec_")
 	const isFinnhub = rawSource.includes("finnhub") || artId.startsWith("finnhub_")
 	const isRss = rawSource.startsWith("rss") || artId.startsWith("rss_")
 	for (const s of topicSources) {
 		const sLower = s.toLowerCase()
 		if (isStockTwits && sLower === "stocktwits") return true
-		if (isReddit && sLower.startsWith("reddit")) return true
 		if (isSec && sLower === "sec") return true
 		if (isFinnhub && sLower === "finnhub") return true
 		if (isRss && sLower.startsWith("rss:")) return true

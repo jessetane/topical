@@ -5,7 +5,6 @@ import { resolveTopic } from "./resolver.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { SecSource } from "./sources/sec.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
-import { RedditSource } from "./sources/reddit.js"
 import { RssSource } from "./sources/rss.js"
 
 export function parseDurationMs(windowStr = "3d") {
@@ -72,7 +71,6 @@ export async function backfillHistoricalArticles(options = {}) {
 			new FinnhubSource(),
 			new SecSource(),
 			new StockTwitsSource(),
-			new RedditSource(),
 			new RssSource()
 		]
 

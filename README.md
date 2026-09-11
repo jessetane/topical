@@ -24,7 +24,7 @@ Sentinel is an autonomous, multi-tenant, dependency-aware financial intelligence
 ```mermaid
 flowchart TD
     subgraph Ingestion ["1. Ingestion & Deduplication"]
-        Feeds["Finnhub, SEC EDGAR, Reddit, StockTwits, RSS"]
+        Feeds["Finnhub, SEC EDGAR, StockTwits, RSS"]
         Dedup["Dual-Layer SHA-256 Deduplication"]
         Feeds --> Dedup
     end

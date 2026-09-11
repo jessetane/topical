@@ -4,7 +4,6 @@ import { BaseSource } from "../sources/base.js"
 import { RssSource } from "../sources/rss.js"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
-import { RedditSource } from "../sources/reddit.js"
 import { SecSource } from "../sources/sec.js"
 import { Store } from "../store.js"
 import { unlinkSync } from "node:fs"
@@ -160,40 +159,6 @@ test("StockTwitsSource: tracks since message ID per symbol", async function() {
 		// Next fetch should pass ?since=5010
 		await source.fetchArticles({ leafTopics })
 		assert.ok(queriedUrls[1].includes("since=5010"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("RedditSource: tracks before cursor per subreddit", async function() {
-	const source = new RedditSource()
-	const originalFetch = globalThis.fetch
-
-	const queriedUrls = []
-	globalThis.fetch = async function(url) {
-		queriedUrls.push(url)
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: () => null },
-			json: async () => ({
-				data: {
-					children: [
-						{ data: { id: "post_999", name: "t3_post_999", title: "Market Discussion", selftext: "Daily thread", created_utc: 1700000000 } }
-					]
-				}
-			})
-		}
-	}
-
-	try {
-		await source.fetchArticles({ subreddits: ["stocks"] })
-		assert.equal(source.lastSubredditPost.get("stocks"), "t3_post_999")
-		assert.ok(!queriedUrls[0].includes("before="))
-
-		// Next fetch should pass &before=t3_post_999
-		await source.fetchArticles({ subreddits: ["stocks"] })
-		assert.ok(queriedUrls[1].includes("before=t3_post_999"))
 	} finally {
 		globalThis.fetch = originalFetch
 	}

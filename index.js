@@ -6,7 +6,6 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { SecSource } from "./sources/sec.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
-import { RedditSource } from "./sources/reddit.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
@@ -52,7 +51,6 @@ export class SentinelEngine extends EventTarget {
 			new FinnhubSource(),
 			new SecSource(),
 			new StockTwitsSource(),
-			new RedditSource(),
 			new RssSource()
 		]
 

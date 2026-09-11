@@ -748,7 +748,7 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	assert.ok(secCfg.watched_forms.includes("8-K"))
 
 	const socialCfg = loadSourceConfig("social")
-	assert.ok(socialCfg.reddit.subreddits.includes("wallstreetbets"))
+	assert.ok(socialCfg.stocktwits.symbols.includes("NVDA"))
 
 	const types = loadTopicTypes()
 	assert.ok(types.prompts.EQUITY)

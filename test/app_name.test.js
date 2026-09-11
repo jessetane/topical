@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { createHttpHandler } from "../http.js"
-import { RedditSource } from "../sources/reddit.js"
 import { SecSource } from "../sources/sec.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 
@@ -70,9 +69,6 @@ test("APP_NAME environment variable and option configurability suite", async fun
 	})
 
 	await t.test("Source default User-Agents derive dynamically from APP_NAME", function () {
-		const reddit = new RedditSource()
-		assert.ok(reddit.userAgent.includes("CustomAppBot/1.0"))
-
 		const stocktwits = new StockTwitsSource()
 		assert.ok(stocktwits.userAgent.includes("CustomAppBot/1.0"))
 	})

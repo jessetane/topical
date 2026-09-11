@@ -430,10 +430,7 @@ test("getScorerMaxWords respects article suggestions, source-level JSON config, 
 	const rssArticle = { source: "yahoo_rss" }
 	assert.equal(getScorerMaxWords(rssArticle), 600)
 
-	// 4. Source-level config lookup: Social (300 for reddit, 200 for stocktwits from config.d/sources/social.json)
-	const redditArticle = { source: "reddit" }
-	assert.equal(getScorerMaxWords(redditArticle), 300)
-
+	// 4. Source-level config lookup: Social (200 for stocktwits from config.d/sources/social.json)
 	const stocktwitsArticle = { source: "stocktwits" }
 	assert.equal(getScorerMaxWords(stocktwitsArticle), 200)
 

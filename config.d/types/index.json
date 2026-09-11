@@ -4,9 +4,6 @@
 		"finnhub",
 		"sec",
 		"stocktwits",
-		"reddit:wallstreetbets",
-		"reddit:stocks",
-		"reddit:investing",
 		"rss:https://news.google.com/rss/search?q={tickers}",
 		"rss:https://news.google.com/rss/search?q={keywords}"
 	],

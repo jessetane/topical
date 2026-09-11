@@ -235,7 +235,7 @@ export function createMcpHandler (options = {}) {
 					sources: {
 						type: "array",
 						items: { type: "string" },
-						description: "Array of specific sources with explicit type prefix to monitor for this topic (e.g. 'rss:https://...', 'reddit:stocks', 'finnhub', 'sec', 'stocktwits')."
+						description: "Array of specific sources with explicit type prefix to monitor for this topic (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
 					},
 					prompts: {
 						type: "object",
@@ -320,7 +320,7 @@ export function createMcpHandler (options = {}) {
 					sources: {
 						type: "array",
 						items: { type: "string" },
-						description: "Optional updated array of sources with explicit type prefix (e.g. 'rss:https://...', 'reddit:stocks', 'finnhub', 'sec', 'stocktwits')."
+						description: "Optional updated array of sources with explicit type prefix (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
 					},
 					prompts: {
 						type: "object",

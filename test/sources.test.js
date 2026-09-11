@@ -1,7 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { FinnhubSource } from "../sources/finnhub.js"
-import { RedditSource } from "../sources/reddit.js"
 import { RssSource } from "../sources/rss.js"
 import { SecSource } from "../sources/sec.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
@@ -109,64 +108,6 @@ test("FinnhubSource: returns empty array when API key is not configured", async 
 	const articles = await source.fetchArticles()
 	assert.ok(Array.isArray(articles))
 	assert.equal(articles.length, 0)
-})
-
-test("RedditSource: handles 503 and parses Reddit JSON format", async function() {
-	const source = new RedditSource()
-	const originalFetch = globalThis.fetch
-
-	globalThis.fetch = async function() {
-		return {
-			status: 503,
-			ok: false,
-			statusText: "Service Unavailable",
-			headers: { get: function() { return null } },
-			text: async function() { return "Service Unavailable" }
-		}
-	}
-
-	try {
-		const errArticles = await source.fetchArticles({ subreddits: ["wallstreetbets"] })
-		assert.ok(Array.isArray(errArticles))
-		assert.equal(errArticles.length, 0)
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-
-	globalThis.fetch = async function() {
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				return {
-					data: {
-						children: [
-							{
-								data: {
-									id: "wsb123",
-									title: "Weekly Discussion Thread",
-									selftext: "Daily discussions on equities and derivatives.",
-									url: "https://reddit.com/r/wallstreetbets/comments/wsb123",
-									permalink: "/r/wallstreetbets/comments/wsb123",
-									created_utc: Math.floor(Date.now() / 1000)
-								}
-							}
-						]
-					}
-				}
-			}
-		}
-	}
-
-	try {
-		const articles = await source.fetchArticles({ subreddits: ["wallstreetbets"] })
-		assert.equal(articles.length, 1)
-		validateArticleShape(articles[0])
-		assert.equal(articles[0].id, "reddit_wsb123")
-	} finally {
-		globalThis.fetch = originalFetch
-	}
 })
 
 test("StockTwitsSource: handles 503 and parses stream messages", async function() {
@@ -346,7 +287,7 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	const equityTopic = {
 		id: "NVDA",
 		type: "EQUITY",
-		sources: ["finnhub", "sec", "stocktwits", "reddit:stocks", "rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["finnhub", "sec", "stocktwits", "rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
@@ -362,25 +303,21 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	const stocktwitsArt = { id: "stocktwits_123", source: "StockTwits", title: "NVDA looking strong" }
 	const finnhubArt = { id: "finnhub_456", source: "Finnhub", title: "Market wrap" }
 	const secArt = { id: "sec_789", source: "SEC_EDGAR", title: "8-K Filing", is_sec_filing: true }
-	const redditArt = { id: "reddit_101", source: "Reddit", title: "Thoughts on NVDA?" }
 	const rssArt = { id: "rss_202", source: "RSS News", title: "New condo development" }
 
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, stocktwitsArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, finnhubArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, secArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(equityTopic, redditArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, rssArt), true)
 
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, stocktwitsArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, finnhubArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, secArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, redditArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, rssArt), true)
 
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, stocktwitsArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, redditArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), false)
 })
 
@@ -569,59 +506,6 @@ test("Database persists and hydrates article sources_json", function() {
 	db.sqlite.close()
 })
 
-test("RedditSource: interpolates {tickers} in topic sources descriptor", async function() {
-	const source = new RedditSource()
-	const originalFetch = globalThis.fetch
-	const queriedUrls = []
-
-	globalThis.fetch = async function(url) {
-		queriedUrls.push(url.toString())
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				return {
-					data: {
-						children: [
-							{
-								kind: "t3",
-								data: {
-									id: "reddit_post_1",
-									name: "t3_reddit_post_1",
-									title: "Deep dive on NVDA margins",
-									selftext: "Analysis of datacenter gross margins.",
-									permalink: "/r/nvda/comments/123/deep_dive/",
-									url: "https://reddit.com/r/nvda/comments/123/deep_dive/",
-									created_utc: Math.floor(Date.now() / 1000)
-								}
-							}
-						]
-					}
-				}
-			}
-		}
-	}
-
-	try {
-		const leafTopics = [
-			{
-				id: "NVDA",
-				type: "EQUITY",
-				sources: ["reddit:{tickers}"],
-				queries_json: { tickers: ["NVDA"] }
-			}
-		]
-		const articles = await source.fetchArticles({ leafTopics: leafTopics })
-		assert.equal(articles.length, 1)
-		assert.ok(queriedUrls.some(function(u) { return u.includes("/r/nvda/") }))
-		assert.ok(articles[0].sources.includes("reddit:{tickers}"))
-		assert.ok(articles[0].sources.includes("reddit:nvda"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
 test("Store.getArticle returns hydrated article with sources", function() {
 	const store = new Store(":memory:")
 	const inserted = store.insertArticle({
@@ -771,15 +655,16 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic and queries
 		name: "NYC Restaurant Week",
 		queries_json: {
 			borough: "brooklyn",
-			subreddits: ["FoodNYC", "nyc"],
 			tickers: ["FOOD", "DINE"],
 			keywords: ["restaurant week", "michelin"]
 		}
 	}
 	assert.deepEqual(interpolateTopicTemplate("rss:https://eater.com/{borough}/feed", customTopic), ["rss:https://eater.com/brooklyn/feed"])
-	assert.deepEqual(interpolateTopicTemplate("reddit:{id}", customTopic), ["reddit:NYC_REST_WEEK"])
-	assert.deepEqual(interpolateTopicTemplate("reddit:{subreddits}", customTopic), ["reddit:FoodNYC", "reddit:nyc"])
-	assert.deepEqual(interpolateTopicTemplate("reddit:{tickers}", customTopic), ["reddit:FOOD", "reddit:DINE"])
+	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={id}", customTopic), ["rss:https://news.google.com/rss/search?q=NYC_REST_WEEK"])
+	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={tickers}", customTopic), [
+		"rss:https://news.google.com/rss/search?q=FOOD",
+		"rss:https://news.google.com/rss/search?q=DINE"
+	])
 	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={keywords}", customTopic), [
 		"rss:https://news.google.com/rss/search?q=restaurant%20week",
 		"rss:https://news.google.com/rss/search?q=michelin"
@@ -804,32 +689,32 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic and queries
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {
-	const nvdaTopic = { id: "NVDA", type: "EQUITY", sources: ["reddit:{tickers}"], queries_json: { tickers: ["NVDA"] } }
-	const amdTopic = { id: "AMD", type: "EQUITY", sources: ["reddit:{tickers}"], queries_json: { tickers: ["AMD"] } }
-	const restTopic = { id: "REST_WEEK", type: "CUSTOM", sources: ["reddit:foodnyc"] }
+	const nvdaTopic = { id: "NVDA", type: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], queries_json: { tickers: ["NVDA"] } }
+	const amdTopic = { id: "AMD", type: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], queries_json: { tickers: ["AMD"] } }
+	const restTopic = { id: "REST_WEEK", type: "CUSTOM", sources: ["rss:https://foodnyc.com/feed"] }
 
-	// Post fetched on behalf of NVDA via reddit:{tickers} carries both its un-expanded template descriptor and concrete origin
-	const nvdaRedditPost = {
-		id: "reddit_post_nvda",
-		source: "Reddit (r/nvda)",
+	// Post fetched on behalf of NVDA via template carries both its un-expanded template descriptor and concrete origin
+	const nvdaPost = {
+		id: "rss_post_nvda",
+		source: "RSS News",
 		title: "Nvidia GPU pricing cuts vs AMD",
-		sources: ["reddit:nvda", "reddit:{tickers}"]
+		sources: ["rss:https://news.google.com/rss/search?q=NVDA", "rss:https://news.google.com/rss/search?q={tickers}"]
 	}
 
-	// Post fetched for Restaurant Week via literal reddit:foodnyc
+	// Post fetched for Restaurant Week via literal rss:https://foodnyc.com/feed
 	const restPost = {
-		id: "reddit_post_food",
-		source: "Reddit (r/FoodNYC)",
+		id: "rss_post_food",
+		source: "RSS News",
 		title: "Top 10 Restaurant Week spots",
-		sources: ["reddit:foodnyc"]
+		sources: ["rss:https://foodnyc.com/feed"]
 	}
 
-	// Both NVDA and AMD match the shared reddit:{tickers} template
-	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, nvdaRedditPost), true)
-	assert.equal(isArticleSourceAllowedForTopic(amdTopic, nvdaRedditPost), true)
-	assert.equal(isArticleSourceAllowedForTopic(restTopic, nvdaRedditPost), false)
+	// Both NVDA and AMD match the shared template
+	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, nvdaPost), true)
+	assert.equal(isArticleSourceAllowedForTopic(amdTopic, nvdaPost), true)
+	assert.equal(isArticleSourceAllowedForTopic(restTopic, nvdaPost), false)
 
-	// Only Restaurant Week matches literal reddit:foodnyc
+	// Only Restaurant Week matches literal rss:https://foodnyc.com/feed
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, restPost), true)
@@ -865,7 +750,6 @@ test("Topic source validation enforces explicit source type prefixes", async fun
 	assert.equal(validateTopicSource("sec:filings"), true)
 	assert.equal(validateTopicSource("stocktwits"), true)
 	assert.equal(validateTopicSource("stocktwits:NVDA"), true)
-	assert.equal(validateTopicSource("reddit:wallstreetbets"), true)
 	assert.equal(validateTopicSource("rss:https://newyorkyimby.com/feed/"), true)
 	assert.equal(validateTopicSource("rss:http://example.com/rss"), true)
 	assert.equal(validateTopicSource("rss:https://news.google.com/rss/search?q={keywords}"), true)
@@ -887,7 +771,7 @@ test("Topic source validation enforces explicit source type prefixes", async fun
 	assert.ok(validateTopicDefinition({
 		id: "TEST_TOPIC",
 		type: "CUSTOM",
-		sources: ["rss:https://example.com/feed", "reddit:stocks"]
+		sources: ["rss:https://example.com/feed", "stocktwits"]
 	}))
 
 	assert.throws(function() {
@@ -905,7 +789,7 @@ test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async f
 	
 	db.sqlite.prepare(`
 		INSERT INTO topics (id, owner_id, name, type, sources_json, updated_at)
-		VALUES ('NYC_LEADS', '', 'NYC Leads', 'CUSTOM', '["https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/", "reddit:stocks"]', 1700000000000)
+		VALUES ('NYC_LEADS', '', 'NYC Leads', 'CUSTOM', '["https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/", "stocktwits:stocks"]', 1700000000000)
 	`).run()
 
 	await up({ sqlite: db.sqlite })
@@ -915,7 +799,7 @@ test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async f
 	assert.deepEqual(parsed, [
 		"rss:https://newyorkyimby.com/feed/",
 		"rss:https://www.brownstoner.com/feed/",
-		"reddit:stocks"
+		"stocktwits:stocks"
 	])
 	db.sqlite.close()
 })
