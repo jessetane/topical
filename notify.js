@@ -165,12 +165,14 @@ export const defaultEventHandlers = {
 			return true
 		},
 		formatEmail: function(event, ctx) {
-			const topicLabel = toQualifiedTopicId(ctx.topicRef)
+			const parsed = parseTopicId(ctx.topicRef)
+			const bareTopic = parsed.id
+			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const deltaFormatted = (event.score_delta > 0 ? "+" : "") + Number(event.score_delta).toFixed(2)
 			const oldScore = Number(event.old_score || 0).toFixed(2)
 			const newScore = Number(event.new_score || 0).toFixed(2)
 			const tagHeader = ctx.watchlist?.name || ctx.appName
-			const subject = `[${tagHeader}] ${topicLabel} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${event.significance || "INFO"}]`
+			const subject = `[${tagHeader}] ${bareTopic} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${event.significance || "INFO"}]`
 			let triggerIds = []
 			if (Array.isArray(event.trigger_article_ids)) {
 				triggerIds = event.trigger_article_ids
@@ -192,7 +194,7 @@ export const defaultEventHandlers = {
 			const body = `
 ${ctx.appName} Intelligence Alert
 
-Topic:        ${topicLabel}
+Topic:        ${qualifiedTopic}
 Score Shift:  ${deltaFormatted} (${oldScore} → ${newScore})
 Significance: ${event.significance || "INFO"}
 Timestamp:    ${new Date(event.created_at || Date.now()).toISOString()}
@@ -246,14 +248,15 @@ ${event.summary || "No summary provided."}${triggerSection}
 			return true
 		},
 		formatEmail: function(event, ctx) {
-			const topicLabel = toQualifiedTopicId(ctx.topicRef)
+			const parsed = parseTopicId(ctx.topicRef)
+			const bareTopic = parsed.id
+			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const result = event.result || event
 			const article = event.article || (result && result.article) || null
 			const tagHeader = ctx.watchlist?.name || ctx.appName
 			const confidenceStr = result.confidence !== undefined ? `${Math.round(result.confidence * 100)}%` : null
-			const significance = result.significance || (result.confidence >= 0.8 ? "HIGH" : "MODERATE")
 			const confTag = confidenceStr ? ` (${confidenceStr} Conf)` : ""
-			const subject = `[${tagHeader}] ${topicLabel} - Signal Detected${confTag} [${significance}]`
+			const subject = `[${tagHeader}] ${bareTopic} - Signal Detected${confTag}`
 			let entitiesSection = ""
 			if (result.entities && typeof result.entities === "object" && Object.keys(result.entities).length > 0) {
 				const lines = []
@@ -270,10 +273,9 @@ ${event.summary || "No summary provided."}${triggerSection}
 			const body = `
 ${ctx.appName} Intelligence Alert
 
-Topic:        ${topicLabel}
+Topic:        ${qualifiedTopic}
 Event:        Signal Detected
 Confidence:   ${confidenceStr || "N/A"}
-Significance: ${significance}
 Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}
 
 Summary / Reason:
