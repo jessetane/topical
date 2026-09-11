@@ -742,7 +742,7 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	assert.ok(synthPrompt.includes("top-tier quantitative intelligence strategist"))
 
 	const rssCfg = loadSourceConfig("rss")
-	assert.ok(rssCfg.ticker_feed_template.includes("finance.yahoo.com"))
+	assert.ok(rssCfg.ticker_feed_template.includes("news.google.com"))
 
 	const secCfg = loadSourceConfig("sec")
 	assert.ok(secCfg.watched_forms.includes("8-K"))

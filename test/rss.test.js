@@ -164,7 +164,7 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 		}
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
-	assert.ok(equityFeeds.some(f => f.includes("headline?s=NVDA")))
+	assert.ok(equityFeeds.some(f => f.includes("search?q=NVDA")))
 	assert.ok(equityFeeds.some(f => f.includes("search?q=") && f.includes("NVIDIA")))
 
 	// 2. Custom topic with explicit static feeds
@@ -194,8 +194,8 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 		}
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
-	assert.ok(multiFeeds.some(f => f.includes("headline?s=GOOGL")))
-	assert.ok(multiFeeds.some(f => f.includes("headline?s=GOOG")))
+	assert.ok(multiFeeds.some(f => f.includes("search?q=GOOGL")))
+	assert.ok(multiFeeds.some(f => f.includes("search?q=GOOG")))
 })
 
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {

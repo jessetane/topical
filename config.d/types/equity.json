@@ -7,8 +7,7 @@
 		"reddit:wallstreetbets",
 		"reddit:stocks",
 		"reddit:investing",
-		"reddit:{tickers}",
-		"rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		"rss:https://news.google.com/rss/search?q={tickers}",
 		"rss:https://news.google.com/rss/search?q={keywords}"
 	],
 	"prompts": {
