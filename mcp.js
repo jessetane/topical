@@ -565,7 +565,11 @@ export function createMcpHandler (options = {}) {
 					},
 					min_delta: {
 						type: "number",
-						description: "Minimum score delta required to trigger an alert (default: 0.05). Applies to continuous sentiment evaluations; discrete signal-mode topics trigger directly on detected events and ignore this setting."
+						description: "Optional minimum score shift required to trigger an alert (default: null = notify on all shifts). Applies to continuous sentiment evaluations; discrete signal-mode topics trigger directly on detected events."
+					},
+					min_confidence: {
+						type: "number",
+						description: "Optional minimum confidence threshold (0.0 to 1.0) required to trigger an alert (default: null = notify on all detections)."
 					}
 				},
 				required: ["name"]
@@ -578,14 +582,15 @@ export function createMcpHandler (options = {}) {
 					name: { type: "string" },
 					topics: { type: "array" },
 					emails: { type: "array", items: { type: "string" } },
-					min_delta: { type: "number" },
+					min_delta: { type: ["number", "null"] },
+					min_confidence: { type: ["number", "null"] },
 					is_active: { type: "boolean" }
 				}
 			}
 		},
 		{
 			name: "update_watchlist",
-			description: "Update an existing alert watchlist (e.g. name, topics, notification channels, email recipients, webhook URL, delta threshold, or active status).",
+			description: "Update an existing alert watchlist (e.g. name, topics, notification channels, email recipients, webhook URL, delta threshold, confidence threshold, or active status).",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -599,7 +604,7 @@ export function createMcpHandler (options = {}) {
 					},
 					topics: {
 						type: "array",
-						description: "Optional updated array of topic symbols (or objects with custom min_delta thresholds for sentiment topics)."
+						description: "Optional updated array of topic symbols (or objects with custom min_delta or min_confidence thresholds)."
 					},
 					emails: {
 						type: "array",
@@ -616,8 +621,12 @@ export function createMcpHandler (options = {}) {
 						description: "Optional updated webhook URL for alert delivery (or null to clear)."
 					},
 					min_delta: {
-						type: "number",
-						description: "Optional updated minimum score delta required to trigger an alert (default: 0.05). Applies to continuous sentiment evaluations; ignored for discrete signal-mode topics."
+						type: ["number", "null"],
+						description: "Optional updated minimum score delta required to trigger an alert (or null to clear filter)."
+					},
+					min_confidence: {
+						type: ["number", "null"],
+						description: "Optional updated minimum confidence threshold required to trigger an alert (or null to clear filter)."
 					},
 					debounce_ms: {
 						type: "integer",
@@ -640,7 +649,8 @@ export function createMcpHandler (options = {}) {
 					emails: { type: "array", items: { type: "string" } },
 					channels: { type: "array", items: { type: "string" } },
 					webhook_url: { type: ["string", "null"] },
-					min_delta: { type: "number" },
+					min_delta: { type: ["number", "null"] },
+					min_confidence: { type: ["number", "null"] },
 					debounce_ms: { type: "integer" },
 					is_active: { type: "boolean" }
 				},
@@ -1207,7 +1217,7 @@ export function createMcpHandler (options = {}) {
 			}
 			const enriched = lists.map(function(list) {
 				const enrichedTopics = list.topics.map(function(item) {
-					const normalized = db.watchlists.normalizeTopicItem(item, list.min_delta)
+					const normalized = db.watchlists.normalizeTopicItem(item, list.min_delta, list.min_confidence)
 					if (!normalized) return item
 					const thesis = thesesMap.get(normalized.topic)
 					return {
@@ -1241,7 +1251,8 @@ export function createMcpHandler (options = {}) {
 					emails: emails,
 					channels: args.channels || ["email"],
 					webhook_url: args.webhook_url || null,
-					min_delta: args.min_delta !== undefined ? args.min_delta : 0.05,
+					min_delta: args.min_delta !== undefined ? args.min_delta : null,
+					min_confidence: args.min_confidence !== undefined ? args.min_confidence : null,
 					debounce_ms: args.debounce_ms !== undefined ? args.debounce_ms : 15000,
 					is_active: true
 				})
@@ -1285,6 +1296,7 @@ export function createMcpHandler (options = {}) {
 			if (args.channels !== undefined) updateData.channels = args.channels
 			if (args.webhook_url !== undefined) updateData.webhook_url = args.webhook_url
 			if (args.min_delta !== undefined) updateData.min_delta = args.min_delta
+			if (args.min_confidence !== undefined) updateData.min_confidence = args.min_confidence
 			if (args.debounce_ms !== undefined) updateData.debounce_ms = args.debounce_ms
 			if (args.is_active !== undefined) updateData.is_active = args.is_active
 

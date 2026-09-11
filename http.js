@@ -555,7 +555,7 @@ export function createHttpHandler (options = {}) {
 
 				const enriched = lists.map(function(list) {
 					const enrichedTopics = list.topics.map(function(item) {
-						const normalized = db.watchlists.normalizeTopicItem(item, list.min_delta)
+						const normalized = db.watchlists.normalizeTopicItem(item, list.min_delta, list.min_confidence)
 						if (!normalized) return item
 						const thesis = thesesMap.get(normalized.topic)
 						return {
@@ -605,7 +605,8 @@ export function createHttpHandler (options = {}) {
 						emails: emails,
 						channels: body.channels || ["email"],
 						webhook_url: body.webhook_url || null,
-						min_delta: body.min_delta !== undefined ? body.min_delta : 0.05,
+						min_delta: body.min_delta !== undefined ? body.min_delta : null,
+						min_confidence: body.min_confidence !== undefined ? body.min_confidence : null,
 						debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
 						is_active: body.is_active !== undefined ? body.is_active : true
 					})

@@ -288,7 +288,8 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					name: "AI & Semi Equities",
 					channels: ["email", "webhook"],
 					webhook_url: "https://example.com/alerts",
-					min_delta: 0.12
+					min_delta: 0.12,
+					min_confidence: 0.88
 				}
 			}
 		}, authToken)
@@ -297,6 +298,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.deepEqual(updatedWl.channels, ["email", "webhook"])
 		assert.equal(updatedWl.webhook_url, "https://example.com/alerts")
 		assert.equal(updatedWl.min_delta, 0.12)
+		assert.equal(updatedWl.min_confidence, 0.88)
 
 		// Create custom topic via MCP
 		const createTopicCall = await handler.handleRpcMessage({

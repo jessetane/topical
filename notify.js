@@ -153,9 +153,16 @@ export const defaultEventHandlers = {
 			}
 		},
 		shouldNotify: function(event, targetConfig, defaults) {
-			const absDelta = Math.abs(event.score_delta || 0)
-			const minDelta = targetConfig.min_delta !== undefined ? targetConfig.min_delta : (targetConfig.minDelta !== undefined ? targetConfig.minDelta : defaults.minDelta)
-			return absDelta >= minDelta
+			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : (targetConfig.minDelta !== undefined && targetConfig.minDelta !== null ? targetConfig.minDelta : defaults?.minDelta)
+			if (minDelta !== null && minDelta !== undefined) {
+				const absDelta = Math.abs(event.score_delta || 0)
+				if (absDelta < minDelta) return false
+			}
+			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
+			if (minConfidence !== null && minConfidence !== undefined && event.confidence !== undefined) {
+				if (event.confidence < minConfidence) return false
+			}
+			return true
 		},
 		formatEmail: function(event, ctx) {
 			const topicLabel = toQualifiedTopicId(ctx.topicRef)
@@ -229,10 +236,13 @@ ${event.summary || "No summary provided."}${triggerSection}
 				owner: parsed.owner_id
 			}
 		},
-		shouldNotify: function(event, targetConfig) {
+		shouldNotify: function(event, targetConfig, defaults) {
 			const result = event.result || event
 			if (result.match === false) return false
-			if (targetConfig.min_confidence !== undefined && (result.confidence || 0) < targetConfig.min_confidence) return false
+			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
+			if (minConfidence !== null && minConfidence !== undefined) {
+				if ((result.confidence || 0) < minConfidence) return false
+			}
 			return true
 		},
 		formatEmail: function(event, ctx) {
@@ -400,7 +410,7 @@ export function createNotifier (options = {}) {
 			})
 			if (!match) continue
 
-			const shouldNotify = handler.shouldNotify(eventData, match, { minDelta: list.min_delta })
+			const shouldNotify = handler.shouldNotify(eventData, match, { minDelta: list.min_delta, minConfidence: list.min_confidence })
 			if (!shouldNotify) continue
 
 			const debounceTime = list.debounce_ms || defaultDebounceMs
@@ -444,7 +454,7 @@ export function createNotifier (options = {}) {
 			})
 			if (!matches) continue
 
-			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: defaultMinDelta })
+			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: target.min_delta || target.minDelta || null, minConfidence: target.min_confidence || target.minConfidence || null })
 			if (!shouldNotify) continue
 
 			const emails = target.emails || (target.email ? [target.email] : [])

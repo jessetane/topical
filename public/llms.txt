@@ -215,8 +215,9 @@ The system organizes market intelligence and sentiment tracking into four core c
   ```
 - **Parameters:**
   - `name` (required, string): Name of the watchlist.
-  - `topics` (optional, array): Array of topic IDs/symbols (e.g. `["SPX", "alex/NYC_RE_PROJECTS"]`) or topic override objects with custom `min_delta` (e.g. `[{"topic": "NVDA", "min_delta": 0.20}]`).
-  - `min_delta` (optional, number, default: `0.05`): Minimum score change threshold required to trigger an alert on continuous sentiment topics. Ignored for discrete `signal`-mode topics.
+  - `topics` (optional, array): Array of topic IDs/symbols (e.g. `["SPX", "alex/NYC_RE_PROJECTS"]`) or topic override objects with custom thresholds (e.g. `[{"topic": "NVDA", "min_delta": 0.20}, {"topic": "NYC_RE_PROJECTS", "min_confidence": 0.85}]`).
+  - `min_delta` (optional, number, default: `null`): Minimum score change threshold required to trigger an alert on continuous sentiment topics. If unset (`null`), all detected score shifts trigger alerts. Ignored for discrete `signal`-mode topics.
+  - `min_confidence` (optional, number, default: `null`): Minimum model confidence threshold ($0.0 \to 1.0$) required to trigger an alert. If unset (`null`), all detected matching signals trigger alerts.
   - `emails` (optional, array): Recipient email addresses (defaults to user's account email).
   - `channels` (optional, array, default: `["email"]`): Delivery channels (`"email"`, `"websocket"`, `"webhook"`).
   - `webhook_url` (optional, string): Destination URL for webhook notifications.

@@ -540,5 +540,77 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			validateAndQualifyWatchlistTopics(["NYC_RE_PROJECTS"], regularUser, testDb)
 		}, /Topic not found/)
 	})
+
+	await t.test("Watchlists support min_confidence and nullable min_delta at list and topic levels", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("signals@example.com", { capabilities: ["paid"] })
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "CRE Leads & Shifts",
+			topics: [
+				"alex/nyc_commercial_leads",
+				{ topic: "SPX", min_delta: 0.20 },
+				{ topic: "boston_leads", min_confidence: 0.95 }
+			],
+			emails: ["signals@example.com"],
+			min_confidence: 0.85,
+			min_delta: null,
+			debounce_ms: 10
+		})
+		assert.equal(list.min_confidence, 0.85)
+		assert.equal(list.min_delta, null)
+		const active = testDb.watchlists.listActive()
+		assert.equal(active.length, 1)
+		const normTopics = active[0].normalized_topics
+		const alexNorm = normTopics.find(function(t) { return t.id === "nyc_commercial_leads" })
+		assert.equal(alexNorm.min_confidence, 0.85)
+		assert.equal(alexNorm.min_delta, null)
+		const spxNorm = normTopics.find(function(t) { return t.id === "SPX" })
+		assert.equal(spxNorm.min_delta, 0.20)
+		assert.equal(spxNorm.min_confidence, 0.85)
+		const bostonNorm = normTopics.find(function(t) { return t.id === "boston_leads" })
+		assert.equal(bostonNorm.min_confidence, 0.95)
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 5,
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleSignal({
+			topic: "alex/nyc_commercial_leads",
+			result: { match: true, confidence: 0.80, entities: {} }
+		})
+		notifier.handleSignal({
+			topic: "alex/nyc_commercial_leads",
+			result: { match: true, confidence: 0.90, entities: {} }
+		})
+		notifier.handleSignal({
+			topic: "boston_leads",
+			result: { match: true, confidence: 0.90, entities: {} }
+		})
+		notifier.handleSignal({
+			topic: "boston_leads",
+			result: { match: true, confidence: 0.96, entities: {} }
+		})
+		notifier.handleShift({
+			topic_id: "SPX",
+			owner_id: "",
+			score_delta: 0.10,
+			significance: "INFO"
+		})
+		notifier.handleShift({
+			topic_id: "SPX",
+			owner_id: "",
+			score_delta: 0.25,
+			significance: "MAJOR"
+		})
+		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 3)
+		assert.ok(dispatched.some(function(d) { return d.subject.includes("alex/nyc_commercial_leads") }))
+		assert.ok(dispatched.some(function(d) { return d.subject.includes("boston_leads") }))
+		assert.ok(dispatched.some(function(d) { return d.subject.includes("SPX") }))
+	})
 })
 

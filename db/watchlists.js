@@ -13,7 +13,8 @@ export function init (db) {
 			emails TEXT NOT NULL DEFAULT '[]',
 			channels TEXT NOT NULL DEFAULT '["email"]',
 			webhook_url TEXT,
-			min_delta REAL NOT NULL DEFAULT 0.05,
+			min_delta REAL,
+			min_confidence REAL,
 			debounce_ms INTEGER NOT NULL DEFAULT 15000,
 			is_active INTEGER NOT NULL DEFAULT 1,
 			created_at INTEGER NOT NULL,
@@ -24,7 +25,7 @@ export function init (db) {
 	`)
 }
 
-export function normalizeTopicItem (item, defaultMinDelta = 0.05) {
+export function normalizeTopicItem (item, defaultMinDelta = null, defaultMinConfidence = null) {
 	if (!item) return null
 	if (typeof item === "string") {
 		const parsed = parseTopicId(item)
@@ -32,16 +33,20 @@ export function normalizeTopicItem (item, defaultMinDelta = 0.05) {
 			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
 			owner_id: parsed.owner_id,
-			min_delta: defaultMinDelta
+			min_delta: defaultMinDelta,
+			min_confidence: defaultMinConfidence
 		}
 	}
 	if (typeof item === "object" && item.topic) {
 		const parsed = parseTopicId(item.topic)
+		const itemDelta = (item.min_delta !== undefined && item.min_delta !== null) ? Number(item.min_delta) : defaultMinDelta
+		const itemConf = (item.min_confidence !== undefined && item.min_confidence !== null) ? Number(item.min_confidence) : defaultMinConfidence
 		return {
 			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
 			owner_id: parsed.owner_id,
-			min_delta: item.min_delta !== undefined ? Number(item.min_delta) : defaultMinDelta
+			min_delta: itemDelta,
+			min_confidence: itemConf
 		}
 	}
 	return null
@@ -54,7 +59,8 @@ export function hydrate (row) {
 	try { out.emails = JSON.parse(row.emails || "[]") } catch (e) { out.emails = [] }
 	try { out.channels = JSON.parse(row.channels || "[]") } catch (e) { out.channels = ["email"] }
 	out.is_active = out.is_active === 1
-	out.min_delta = Number(out.min_delta)
+	out.min_delta = row.min_delta !== null && row.min_delta !== undefined ? Number(row.min_delta) : null
+	out.min_confidence = row.min_confidence !== null && row.min_confidence !== undefined ? Number(row.min_confidence) : null
 	out.debounce_ms = Number(out.debounce_ms)
 	return out
 }
@@ -87,14 +93,15 @@ export function create (db, data) {
 	const topicsStr = JSON.stringify(rawTopics)
 	const emailsStr = Array.isArray(data.emails) ? JSON.stringify(data.emails) : (data.email ? JSON.stringify([data.email]) : "[]")
 	const channelsStr = Array.isArray(data.channels) ? JSON.stringify(data.channels) : JSON.stringify(["email"])
-	const minDelta = data.min_delta !== undefined ? Number(data.min_delta) : 0.05
+	const minDelta = (data.min_delta !== undefined && data.min_delta !== null) ? Number(data.min_delta) : null
+	const minConfidence = (data.min_confidence !== undefined && data.min_confidence !== null) ? Number(data.min_confidence) : null
 	const debounceMs = data.debounce_ms !== undefined ? Number(data.debounce_ms) : 15000
 	const webhookUrl = data.webhook_url || null
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
 
 	db.prepare(`
-		INSERT INTO watchlists (id, user_id, name, topics, emails, channels, webhook_url, min_delta, debounce_ms, is_active, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO watchlists (id, user_id, name, topics, emails, channels, webhook_url, min_delta, min_confidence, debounce_ms, is_active, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`).run(
 		id,
 		data.user_id,
@@ -104,6 +111,7 @@ export function create (db, data) {
 		channelsStr,
 		webhookUrl,
 		minDelta,
+		minConfidence,
 		debounceMs,
 		isActive,
 		now,
@@ -147,7 +155,8 @@ export function update (db, id, data) {
 	}
 
 	const webhookUrl = data.webhook_url !== undefined ? data.webhook_url : existing.webhook_url
-	const minDelta = data.min_delta !== undefined ? Number(data.min_delta) : existing.min_delta
+	const minDelta = data.min_delta !== undefined ? (data.min_delta !== null ? Number(data.min_delta) : null) : existing.min_delta
+	const minConfidence = data.min_confidence !== undefined ? (data.min_confidence !== null ? Number(data.min_confidence) : null) : existing.min_confidence
 	const debounceMs = data.debounce_ms !== undefined ? Number(data.debounce_ms) : existing.debounce_ms
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : (existing.is_active ? 1 : 0)
 	const now = Date.now()
@@ -160,6 +169,7 @@ export function update (db, id, data) {
 			channels = ?,
 			webhook_url = ?,
 			min_delta = ?,
+			min_confidence = ?,
 			debounce_ms = ?,
 			is_active = ?,
 			updated_at = ?
@@ -171,6 +181,7 @@ export function update (db, id, data) {
 		channelsStr,
 		webhookUrl,
 		minDelta,
+		minConfidence,
 		debounceMs,
 		isActive,
 		now,
@@ -195,7 +206,7 @@ export function listActive (db) {
 	return rows.map(function(row) {
 		const hydrated = hydrate(row)
 		hydrated.normalized_topics = hydrated.topics.map(function(t) {
-			return normalizeTopicItem(t, hydrated.min_delta)
+			return normalizeTopicItem(t, hydrated.min_delta, hydrated.min_confidence)
 		}).filter(Boolean)
 		return hydrated
 	})
