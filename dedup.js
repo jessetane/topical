@@ -187,6 +187,9 @@ export class SemanticDeduplicator {
 			}
 
 			if (maxSim >= effThreshold && matched) {
+				if (Array.isArray(art.sources) && art.sources.length > 0) {
+					matched.sources = Array.from(new Set([...(matched.sources || []), ...art.sources]))
+				}
 				duplicates.push({
 					article: art,
 					matchedArticle: matched,

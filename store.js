@@ -55,16 +55,16 @@ export class Store {
 		return this.articles.insert(article)
 	}
 
+	getArticle(id) {
+		return this.articles.get(id)
+	}
+
 	getLatestPublishedAt(source = null) {
 		return this.articles.getLatestPublishedAt(source)
 	}
 
-	updateArticleSymbols(id, symbols) {
-		return this.articles.updateSymbols(id, symbols)
-	}
-
-	getUnevaluatedArticlesForSymbol(symbol, limit = 50) {
-		return this.articles.getUnevaluatedArticlesForSymbol(symbol, limit)
+	updateArticleSources(id, sources) {
+		return this.articles.updateSources(id, sources)
 	}
 
 	getArticlesForTopic(topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {

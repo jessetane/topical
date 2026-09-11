@@ -19,7 +19,7 @@ export function init (db) {
 			title TEXT,
 			content TEXT,
 			source TEXT,
-			symbols TEXT,
+			sources_json TEXT,
 			published_at INTEGER,
 			ingested_at INTEGER,
 			raw_json TEXT
@@ -46,6 +46,16 @@ export function computeUrlHash (url) {
 	return createHash("sha256").update(url.trim()).digest("hex")
 }
 
+export function hydrateArticleRow (row) {
+	if (!row) return null
+	try {
+		row.sources = JSON.parse(row.sources_json || "[]")
+	} catch {
+		row.sources = []
+	}
+	return row
+}
+
 export function createArticles (db) {
 	init(db)
 	return {
@@ -55,8 +65,7 @@ export function createArticles (db) {
 		insert: function(article) { return insert(db, article) },
 		get: function(id) { return get(db, id) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
-		updateSymbols: function(id, symbols) { return updateSymbols(db, id, symbols) },
-		getUnevaluatedArticlesForSymbol: function(symbol, limit) { return getUnevaluatedArticlesForSymbol(db, symbol, limit) },
+		updateSources: function(id, sources) { return updateSources(db, id, sources) },
 		getArticlesForTopic: function(topicId, ownerId, limit, since) { return getArticlesForTopic(db, topicId, ownerId, limit, since) },
 		getRecent: function(limit, options) { return getRecent(db, limit, options) }
 	}
@@ -67,27 +76,22 @@ export function insert (db, article) {
 		const existingById = db.prepare("SELECT id FROM articles WHERE id = ?").get(article.id)
 		if (existingById) return { inserted: false, reason: "duplicate_id", id: existingById.id }
 	}
-
 	const urlHash = computeUrlHash(article.url)
 	const fingerprint = computeFingerprint(article.title, article.content)
-
 	if (urlHash) {
 		const existingByUrl = db.prepare("SELECT id FROM articles WHERE url_hash = ?").get(urlHash)
 		if (existingByUrl) return { inserted: false, reason: "duplicate_url", id: existingByUrl.id }
 	}
-
 	if (fingerprint) {
 		const existingByFp = db.prepare("SELECT id FROM articles WHERE fingerprint = ?").get(fingerprint)
 		if (existingByFp) return { inserted: false, reason: "duplicate_fingerprint", id: existingByFp.id }
 	}
-
 	const id = article.id || createHash("sha256").update(fingerprint + ":" + (article.published_at || Date.now())).digest("hex").slice(0, 16)
 	const now = Date.now()
-	const symbolsStr = Array.isArray(article.symbols) ? JSON.stringify(article.symbols) : (article.symbols || "[]")
+	const sourcesStr = JSON.stringify(article.sources || [])
 	const rawJsonStr = typeof article.raw_json === "object" ? JSON.stringify(article.raw_json) : (article.raw_json || "{}")
-
 	const res = db.prepare(`
-		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, symbols, published_at, ingested_at, raw_json)
+		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, sources_json, published_at, ingested_at, raw_json)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING
 	`).run(
@@ -98,21 +102,20 @@ export function insert (db, article) {
 		article.title || "",
 		article.content || "",
 		article.source || "unknown",
-		symbolsStr,
+		sourcesStr,
 		article.published_at || now,
 		now,
 		rawJsonStr
 	)
-
 	if (res.changes === 0) {
 		return { inserted: false, reason: "duplicate_conflict", id }
 	}
-
 	return { inserted: true, id }
 }
 
 export function get (db, id) {
-	return db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+	const row = db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+	return hydrateArticleRow(row)
 }
 
 export function getLatestPublishedAt (db, source = null) {
@@ -124,34 +127,17 @@ export function getLatestPublishedAt (db, source = null) {
 	return row ? row.max_pub : null
 }
 
-export function updateSymbols (db, id, symbols) {
-	if (!id || !Array.isArray(symbols)) return
-	const str = JSON.stringify(symbols)
-	db.prepare("UPDATE articles SET symbols = ? WHERE id = ?").run(str, id)
-}
-
-export function getUnevaluatedArticlesForSymbol (db, symbol, limit = 50) {
-	const rows = db.prepare(`
-		SELECT a.* FROM articles a
-		LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.topic_id = ?
-		WHERE a.symbols LIKE ? AND e.id IS NULL
-		ORDER BY a.published_at ASC
-		LIMIT ?
-	`).all(symbol, `%"${symbol}"%`, limit)
-	return rows.map(function(row) {
-		try {
-			row.symbols = JSON.parse(row.symbols)
-		} catch (err) {
-			row.symbols = []
-		}
-		return row
-	})
+export function updateSources (db, id, sources) {
+	if (!id || !Array.isArray(sources)) return
+	const str = JSON.stringify(sources)
+	db.prepare("UPDATE articles SET sources_json = ? WHERE id = ?").run(str, id)
 }
 
 export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {
 	const parsed = normalizeKey(topicId, ownerId)
+	let rows
 	if (since !== null && since !== undefined) {
-		return db.prepare(`
+		rows = db.prepare(`
 			SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
 			FROM evaluation_logs e
 			JOIN articles a ON e.article_id = a.id
@@ -159,15 +145,17 @@ export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit
 			ORDER BY e.created_at DESC
 			LIMIT ?
 		`).all(parsed.owner_id, parsed.id, Number(since), limit)
+	} else {
+		rows = db.prepare(`
+			SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
+			FROM evaluation_logs e
+			JOIN articles a ON e.article_id = a.id
+			WHERE e.owner_id = ? AND e.topic_id = ?
+			ORDER BY e.created_at DESC
+			LIMIT ?
+		`).all(parsed.owner_id, parsed.id, limit)
 	}
-	return db.prepare(`
-		SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
-		FROM evaluation_logs e
-		JOIN articles a ON e.article_id = a.id
-		WHERE e.owner_id = ? AND e.topic_id = ?
-		ORDER BY e.created_at DESC
-		LIMIT ?
-	`).all(parsed.owner_id, parsed.id, limit)
+	return rows.map(hydrateArticleRow)
 }
 
 export function getRecent (db, limit = 50, options = {}) {
@@ -202,6 +190,6 @@ export function getRecent (db, limit = 50, options = {}) {
 			LIMIT ?
 		`).all(limit)
 	}
-	return rows
+	return rows.map(hydrateArticleRow)
 }
 

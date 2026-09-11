@@ -1,4 +1,5 @@
 import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
+import { hydrateArticleRow } from "./articles.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -90,7 +91,7 @@ export function getUnroutedArticlesForTopic (db, topic, maxArticles = 15, lookba
 		ORDER BY a.published_at DESC
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
-	return raw.reverse()
+	return raw.map(hydrateArticleRow).reverse()
 }
 
 export function getMatchedUnscoredArticlesForTopic (db, topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
@@ -103,7 +104,7 @@ export function getMatchedUnscoredArticlesForTopic (db, topic, maxArticles = 15,
 		ORDER BY a.published_at DESC
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
-	return raw.reverse()
+	return raw.map(hydrateArticleRow).reverse()
 }
 
 export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
