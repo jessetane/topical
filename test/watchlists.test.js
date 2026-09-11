@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { createNotifier } from "../notify.js"
 import { createHttpHandler } from "../http.js"
+import { validateAndQualifyWatchlistTopics } from "../resolver.js"
 
 test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 	const db = createDb(":memory:")
@@ -518,6 +519,26 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Triggering Article:"))
 		assert.ok(dispatched[0].text.includes("Major Gowanus Project Reaches Topping Out"))
 		assert.ok(dispatched[0].text.includes("https://example.com/gowanus-topout"))
+	})
+
+	await t.test("Admin can create watchlist using unqualified ID for another user's private topic", async function () {
+		const testDb = createDb(":memory:")
+		const alex = testDb.users.findOrCreateByEmail("alex@example.com")
+		const admin = testDb.users.findOrCreateByEmail("ops@example.com", { capabilities: ["admin", "paid"] })
+		testDb.topics.upsert({
+			id: "NYC_RE_PROJECTS",
+			owner_id: alex.id,
+			name: "NYC Real Estate Projects",
+			type: "CUSTOM",
+			eval_mode: "signal",
+			is_public: 0
+		})
+		const topics = validateAndQualifyWatchlistTopics(["NYC_RE_PROJECTS"], admin, testDb)
+		assert.deepEqual(topics, [`${alex.id}/NYC_RE_PROJECTS`])
+		const regularUser = testDb.users.findOrCreateByEmail("regular@example.com", { capabilities: ["paid"] })
+		assert.throws(function () {
+			validateAndQualifyWatchlistTopics(["NYC_RE_PROJECTS"], regularUser, testDb)
+		}, /Topic not found/)
 	})
 })
 

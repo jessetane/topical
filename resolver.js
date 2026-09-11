@@ -15,6 +15,12 @@ export function cleanCompanyName(rawName) {
 	}).join(" ")
 }
 
+export function hasAdminCapability(user) {
+	if (!user) return false
+	const caps = Array.isArray(user.capabilities) ? user.capabilities : (function() { try { return JSON.parse(user.capabilities || "[]") } catch(e) { return [] } })()
+	return Boolean(caps && caps.includes("admin"))
+}
+
 export function resolveTopicRef(topicRef, user = null, db = null) {
 	if (!topicRef) return null
 	const raw = typeof topicRef === "string" ? topicRef.trim() : ""
@@ -48,6 +54,17 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 					full_id: `${publicTopic.owner_id}/${parsed.id}`
 				}
 			}
+			if (hasAdminCapability(user) && typeof db.topics.list === "function") {
+				const allTopics = db.topics.list()
+				const matches = allTopics.filter(function(t) { return t.id === parsed.id })
+				if (matches.length === 1) {
+					return {
+						...parsed,
+						owner_id: matches[0].owner_id,
+						full_id: `${matches[0].owner_id}/${parsed.id}`
+					}
+				}
+			}
 		}
 	}
 	return parsed
@@ -70,8 +87,7 @@ export function validateAndQualifyWatchlistTopics(topics, user = null, db = null
 			if (!topicObj) {
 				throw new Error(`Topic not found: ${itemRef}`)
 			}
-			const userCaps = user ? (Array.isArray(user.capabilities) ? user.capabilities : (function() { try { return JSON.parse(user.capabilities || "[]") } catch(e) { return [] } })()) : []
-			const isAdmin = userCaps.includes("admin")
+			const isAdmin = hasAdminCapability(user)
 			const isAllowed = topicObj.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${itemRef}`)
