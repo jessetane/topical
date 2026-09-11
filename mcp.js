@@ -547,7 +547,7 @@ export function createMcpHandler (options = {}) {
 					},
 					topics: {
 						type: "array",
-						description: "Array of topic symbols (or objects with custom min_delta thresholds)."
+						description: "Array of topic symbols (e.g. ['AAPL', 'alex/NYC_RE_PROJECTS']). Can also include objects with custom min_delta thresholds for sentiment topics: [{ topic: 'NVDA', min_delta: 0.20 }]."
 					},
 					emails: {
 						type: "array",
@@ -565,7 +565,7 @@ export function createMcpHandler (options = {}) {
 					},
 					min_delta: {
 						type: "number",
-						description: "Minimum score delta required to trigger an alert."
+						description: "Minimum score delta required to trigger an alert (default: 0.05). Applies to continuous sentiment evaluations; discrete signal-mode topics trigger directly on detected events and ignore this setting."
 					}
 				},
 				required: ["name"]
@@ -599,7 +599,7 @@ export function createMcpHandler (options = {}) {
 					},
 					topics: {
 						type: "array",
-						description: "Optional updated array of topic symbols (or objects with custom min_delta thresholds)."
+						description: "Optional updated array of topic symbols (or objects with custom min_delta thresholds for sentiment topics)."
 					},
 					emails: {
 						type: "array",
@@ -617,7 +617,7 @@ export function createMcpHandler (options = {}) {
 					},
 					min_delta: {
 						type: "number",
-						description: "Optional updated minimum score delta required to trigger an alert."
+						description: "Optional updated minimum score delta required to trigger an alert (default: 0.05). Applies to continuous sentiment evaluations; ignored for discrete signal-mode topics."
 					},
 					debounce_ms: {
 						type: "integer",
