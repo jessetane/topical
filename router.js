@@ -5,6 +5,7 @@ import { NativeHybridRouter } from "./routers/native_hybrid.js"
 import { MockRouter } from "./routers/mock.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
+import { isArticleSourceAllowedForTopic } from "./resolver.js"
 
 export function createDefaultRouterProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()
@@ -61,6 +62,11 @@ export class Router {
 			if (Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0) {
 				const targetSet = new Set(art.target_topic_ids.map(toQualifiedTopicId))
 				candidateRefs = leafTopicRefs.filter(function(ref) { return targetSet.has(ref) })
+			} else {
+				candidateRefs = leafTopicRefs.filter(function(ref) {
+					const topic = leafTopicsMap.get(ref)
+					return isArticleSourceAllowedForTopic(topic, art)
+				})
 			}
 			const groupKey = candidateRefs.slice().sort().join(",")
 			if (!scopeGroups.has(groupKey)) {

@@ -1,5 +1,6 @@
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { TopicType, DefaultTypeSources } from "./types.js"
+import { loadSourceConfig } from "./config.js"
 
 export function cleanCompanyName(rawName) {
 	if (!rawName) return ""
@@ -140,10 +141,178 @@ export function resolveTopicSources(topic) {
 	return DefaultTypeSources[type] || []
 }
 
+export function extractTopicTickers(topic) {
+	if (!topic) return []
+	let queries = topic.queries_json || topic.queries || {}
+	if (typeof queries === "string") {
+		try { queries = JSON.parse(queries) } catch { queries = {} }
+	}
+	return Array.isArray(queries.tickers) ? queries.tickers : []
+}
+
+export function extractDomainDescriptors(urlOrDomain) {
+	if (!urlOrDomain || typeof urlOrDomain !== "string") return []
+	let raw = urlOrDomain.trim()
+	if (raw.startsWith("rss:")) raw = raw.slice(4).trim()
+	let host = ""
+	try {
+		if (raw.startsWith("http://") || raw.startsWith("https://")) {
+			const parsed = new URL(raw)
+			host = parsed.hostname.toLowerCase()
+		} else {
+			host = raw.split("/")[0].toLowerCase()
+		}
+	} catch {
+		host = raw.toLowerCase()
+	}
+	host = host.replace(/^www\./, "")
+	if (!host || !host.includes(".")) return []
+	const descriptors = [`rss:${host}`]
+	const parts = host.split(".")
+	if (parts.length > 2) {
+		const rootDomain = parts.slice(-2).join(".")
+		descriptors.push(`rss:${rootDomain}`)
+	}
+	return Array.from(new Set(descriptors))
+}
+
+export function getTopicTemplateContext(topic) {
+	if (!topic) return {}
+	let queries = topic.queries_json || topic.queries || {}
+	if (typeof queries === "string") {
+		try { queries = JSON.parse(queries) } catch { queries = {} }
+	}
+	return {
+		id: topic.id || "",
+		name: topic.name || "",
+		type: topic.type || "",
+		owner_id: topic.owner_id || "",
+		...queries
+	}
+}
+
+export function interpolateTopicTemplate(templateStr, topic) {
+	if (!templateStr || typeof templateStr !== "string" || !topic) return []
+	if (!templateStr.includes("{")) return [templateStr]
+	const ctx = getTopicTemplateContext(topic)
+	const rawMatches = templateStr.match(/\{([a-zA-Z0-9_]+)\}/g) || []
+	if (rawMatches.length === 0) return [templateStr]
+	const uniqueVars = Array.from(new Set(rawMatches.map(function(m) { return m.slice(1, -1) })))
+	let results = [templateStr]
+	for (const varName of uniqueVars) {
+		const val = ctx[varName]
+		if (val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0)) {
+			return []
+		}
+		const regex = new RegExp(`\\{${varName}\\}`, "g")
+		if (Array.isArray(val)) {
+			const nextResults = []
+			for (const r of results) {
+				for (const item of val) {
+					if (item !== null && item !== undefined && item !== "") {
+						const encoded = encodeURIComponent(item)
+						nextResults.push(r.replace(regex, function() { return encoded }))
+					}
+				}
+			}
+			results = nextResults
+		} else {
+			const encoded = encodeURIComponent(val)
+			results = results.map(function(r) {
+				return r.replace(regex, function() { return encoded })
+			})
+		}
+	}
+	return Array.from(new Set(results))
+}
+
+export function expandTopicSourceDescriptors(topic) {
+	if (!topic) return []
+	const sources = resolveTopicSources(topic)
+	if (!sources || sources.length === 0) return []
+	const expanded = []
+	for (const src of sources) {
+		if (typeof src !== "string") continue
+		const raw = src.trim().toLowerCase()
+		if (!raw) continue
+		if (raw === "stocktwits" || raw.startsWith("stocktwits:")) {
+			expanded.push("stocktwits")
+		} else if (raw === "finnhub" || raw.startsWith("finnhub:")) {
+			expanded.push("finnhub")
+		} else if (raw === "sec" || raw.startsWith("sec:")) {
+			expanded.push("sec")
+		} else if (raw.startsWith("reddit:")) {
+			expanded.push(raw)
+		} else if (raw.startsWith("rss:")) {
+			const url = raw.slice(4).trim()
+			expanded.push(url, `rss:${url}`)
+			const domainDescs = extractDomainDescriptors(url)
+			for (const d of domainDescs) expanded.push(d)
+		} else {
+			expanded.push(raw)
+		}
+	}
+	return Array.from(new Set(expanded))
+}
+
+export function isArticleSourceAllowedForTopic(topic, article) {
+	if (!topic) return false
+	if (!article) return true
+	const topicSources = expandTopicSourceDescriptors(topic)
+	if (topicSources.length === 0) return false
+	const topicSourceSet = new Set(topicSources)
+	const artSources = Array.isArray(article.sources) ? article.sources : (typeof article.sources_json === "string" ? (function() { try { return JSON.parse(article.sources_json) } catch { return [] } })() : [])
+	if (artSources.length > 0) {
+		return artSources.some(function(s) {
+			if (typeof s !== "string") return false
+			const sLower = s.toLowerCase().trim()
+			if (topicSourceSet.has(sLower)) return true
+			const domainDescs = extractDomainDescriptors(sLower)
+			for (const d of domainDescs) {
+				if (topicSourceSet.has(d)) return true
+			}
+			return false
+		})
+	}
+	if (Array.isArray(article.target_topic_ids) && article.target_topic_ids.length > 0) {
+		const targetSet = new Set(article.target_topic_ids.map(toQualifiedTopicId))
+		const topicQualified = toQualifiedTopicId(topic)
+		const topicId = topic.id || ""
+		return targetSet.has(topicQualified) || targetSet.has(topicId)
+	}
+	const rawSource = (article.source || "").toLowerCase().trim()
+	const artId = (article.id || "").toLowerCase()
+	if (!rawSource || rawSource === "test" || rawSource === "mock" || rawSource === "synthetic") {
+		if (!artId.startsWith("stocktwits_") && !artId.startsWith("reddit_") && !artId.startsWith("sec_") && !artId.startsWith("finnhub_") && !artId.startsWith("rss_")) {
+			return true
+		}
+	}
+	const isStockTwits = rawSource.includes("stocktwits") || artId.startsWith("stocktwits_")
+	const isReddit = rawSource.includes("reddit") || artId.startsWith("reddit_")
+	const isSec = rawSource.includes("sec") || Boolean(article.is_sec_filing) || artId.startsWith("sec_")
+	const isFinnhub = rawSource.includes("finnhub") || artId.startsWith("finnhub_")
+	const isRss = rawSource.startsWith("rss") || artId.startsWith("rss_")
+	for (const s of topicSources) {
+		const sLower = s.toLowerCase()
+		if (isStockTwits && sLower === "stocktwits") return true
+		if (isReddit && sLower.startsWith("reddit")) return true
+		if (isSec && sLower === "sec") return true
+		if (isFinnhub && sLower === "finnhub") return true
+		if (isRss && sLower.startsWith("rss:")) return true
+		if (rawSource && (sLower === rawSource || sLower.startsWith(rawSource + ":") || rawSource.startsWith(sLower + ":"))) {
+			return true
+		}
+	}
+	return false
+}
+
 export async function resolveSymbolMetadata(symbol, store = null) {
 	const topic = await resolveTopic(symbol, store)
 	if (!topic) return null
-	const queries = topic.queries_json || {}
+	let queries = topic.queries_json || {}
+	if (typeof queries === "string") {
+		try { queries = JSON.parse(queries) } catch { queries = {} }
+	}
 	return {
 		symbol: topic.id,
 		company_name: topic.name,
@@ -174,7 +343,10 @@ export function isArticleRelevantToTopic(article, topic) {
 	if (!topic) return false
 
 	const text = `${article.title || ""} ${article.content || ""}`
-	const queries = topic.queries_json || {}
+	let queries = topic.queries_json || {}
+	if (typeof queries === "string") {
+		try { queries = JSON.parse(queries) } catch { queries = {} }
+	}
 	const keywords = queries.keywords || []
 	const tickers = (queries.tickers || []).map(function(t) { return t.toUpperCase() })
 
