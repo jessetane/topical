@@ -15,18 +15,6 @@ export class DAGResolver {
 		const qualified = toQualifiedTopicId(parsed)
 		const topic = await getTopicFn(parsed.id, parsed.owner_id)
 		if (topic) return topic
-		if (parsed.owner_id === DEFAULT_OWNER) {
-			return {
-				id: parsed.id,
-				owner_id: DEFAULT_OWNER,
-				type: TopicType.EQUITY,
-				is_public: 1,
-				queries_json: { tickers: [parsed.id], keywords: [parsed.id] },
-				prompts_json: {},
-				dependencies_json: {},
-				config_json: {}
-			}
-		}
 		return null
 	}
 

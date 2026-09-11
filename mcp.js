@@ -2,6 +2,7 @@ import RpcEngine from "rpc-engine"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
 import { listTypeDefinitions, getTypeDefinition, getDefaultPromptsForType } from "./types.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
+import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
 
 export function createMcpHandler (options = {}) {
 	const db = options.db
@@ -54,39 +55,11 @@ export function createMcpHandler (options = {}) {
 	}
 
 	function resolveTopicRef (topicRef, user) {
-		if (!topicRef) return null
-		const raw = typeof topicRef === "string" ? topicRef.trim() : ""
-		if (user && user.id && (raw.startsWith("~/") || raw.startsWith("~"))) {
-			const id = raw.startsWith("~/") ? raw.slice(2).trim() : raw.slice(1).trim()
-			if (!id) return null
-			return {
-				owner_id: user.id,
-				id: id,
-				full_id: `${user.id}/${id}`
-			}
-		}
-		const parsed = parseTopicId(topicRef)
-		if (parsed.owner_id === DEFAULT_OWNER) {
-			if (db.topics.get(parsed.id, DEFAULT_OWNER)) {
-				return parsed
-			}
-			if (user && user.id && db.topics.get(parsed.id, user.id)) {
-				return {
-					...parsed,
-					owner_id: user.id,
-					full_id: `${user.id}/${parsed.id}`
-				}
-			}
-			const publicTopic = db.topics.getPublic ? db.topics.getPublic(parsed.id) : null
-			if (publicTopic) {
-				return {
-					...parsed,
-					owner_id: publicTopic.owner_id,
-					full_id: `${publicTopic.owner_id}/${parsed.id}`
-				}
-			}
-		}
-		return parsed
+		return resolveTopicRefUtil(topicRef, user, db)
+	}
+
+	function validateAndQualifyWatchlistTopics (topics, user) {
+		return validateAndQualifyWatchlistTopicsUtil(topics, user, db)
 	}
 
 	const tools = [
@@ -1260,10 +1233,11 @@ export function createMcpHandler (options = {}) {
 			const emails = Array.isArray(args.emails) && args.emails.length > 0 ? args.emails : (user.email ? [user.email] : [])
 			let created = null
 			try {
+				const topics = args.topics !== undefined ? validateAndQualifyWatchlistTopics(args.topics, user) : []
 				created = db.watchlists.create({
 					user_id: user.id,
 					name: args.name,
-					topics: args.topics || [],
+					topics: topics,
 					emails: emails,
 					channels: args.channels || ["email"],
 					webhook_url: args.webhook_url || null,
@@ -1299,7 +1273,13 @@ export function createMcpHandler (options = {}) {
 			}
 			const updateData = {}
 			if (args.name !== undefined) updateData.name = args.name
-			if (args.topics !== undefined) updateData.topics = args.topics
+			if (args.topics !== undefined) {
+				try {
+					updateData.topics = validateAndQualifyWatchlistTopics(args.topics, user)
+				} catch (err) {
+					return { isError: true, content: [{ type: "text", text: err.message }] }
+				}
+			}
 			if (args.emails !== undefined) updateData.emails = args.emails
 			if (args.email !== undefined && args.emails === undefined) updateData.emails = [args.email]
 			if (args.channels !== undefined) updateData.channels = args.channels

@@ -4,8 +4,8 @@ import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
-import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
+import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
 import { listTypeDefinitions, getTypeDefinition, TopicType } from "./types.js"
 import { createMcpHandler } from "./mcp.js"
 import { createOAuthHandler } from "./oauth.js"
@@ -23,6 +23,14 @@ export function createHttpHandler (options = {}) {
 	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
 	const mcpHandler = createMcpHandler({ db, engine, appName, appUrl })
 	const oauthHandler = createOAuthHandler({ db, appName, appUrl })
+
+	function resolveTopicRef (topicRef, user) {
+		return resolveTopicRefUtil(topicRef, user, db)
+	}
+
+	function validateAndQualifyWatchlistTopics (topics, user) {
+		return validateAndQualifyWatchlistTopicsUtil(topics, user, db)
+	}
 
 	const statics = ecstatic(publicDir, {
 		cache: "no-cache",
@@ -87,42 +95,6 @@ export function createHttpHandler (options = {}) {
 	function isPaid (user) {
 		if (!user) return false
 		return hasCapability(user, "paid")
-	}
-
-	function resolveTopicRef (topicRef, user) {
-		if (!topicRef) return null
-		const raw = typeof topicRef === "string" ? topicRef.trim() : ""
-		if (user && user.id && (raw.startsWith("~/") || raw.startsWith("~"))) {
-			const id = raw.startsWith("~/") ? raw.slice(2).trim() : raw.slice(1).trim()
-			if (!id) return null
-			return {
-				owner_id: user.id,
-				id: id,
-				full_id: `${user.id}/${id}`
-			}
-		}
-		const parsed = parseTopicId(topicRef)
-		if (parsed.owner_id === DEFAULT_OWNER) {
-			if (db.topics.get(parsed.id, DEFAULT_OWNER)) {
-				return parsed
-			}
-			if (user && user.id && db.topics.get(parsed.id, user.id)) {
-				return {
-					...parsed,
-					owner_id: user.id,
-					full_id: `${user.id}/${parsed.id}`
-				}
-			}
-			const publicTopic = db.topics.getPublic ? db.topics.getPublic(parsed.id) : null
-			if (publicTopic) {
-				return {
-					...parsed,
-					owner_id: publicTopic.owner_id,
-					full_id: `${publicTopic.owner_id}/${parsed.id}`
-				}
-			}
-		}
-		return parsed
 	}
 
 	function sendJson (res, statusCode, data) {
@@ -624,10 +596,11 @@ export function createHttpHandler (options = {}) {
 				const emails = Array.isArray(body.emails) && body.emails.length > 0 ? body.emails : (user.email ? [user.email] : [])
 				let created = null
 				try {
+					const topics = body.topics !== undefined ? validateAndQualifyWatchlistTopics(body.topics, user) : []
 					created = db.watchlists.create({
 						user_id: user.id,
 						name: body.name,
-						topics: body.topics || [],
+						topics: topics,
 						emails: emails,
 						channels: body.channels || ["email"],
 						webhook_url: body.webhook_url || null,
@@ -692,6 +665,9 @@ export function createHttpHandler (options = {}) {
 				}
 				let updated = null
 				try {
+					if (body.topics !== undefined) {
+						body.topics = validateAndQualifyWatchlistTopics(body.topics, user)
+					}
 					updated = db.watchlists.update(listId, body)
 				} catch (err) {
 					sendJson(res, 400, { error: err.message })

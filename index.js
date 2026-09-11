@@ -72,7 +72,8 @@ export class SentinelEngine extends EventTarget {
 					if (Array.isArray(list.topics)) {
 						for (const item of list.topics) {
 							try {
-								next.add(toQualifiedTopicId(item))
+								const ref = (typeof item === "object" && item !== null && item.topic) ? item.topic : item
+								if (ref) next.add(toQualifiedTopicId(ref))
 							} catch (e) {}
 						}
 					}
@@ -292,9 +293,6 @@ export class SentinelEngine extends EventTarget {
 		for (const ref of leafRefs) {
 			const parsed = parseTopicId(ref)
 			let topic = this.store.getTopic(parsed.id, parsed.owner_id)
-			if (!topic && parsed.owner_id === DEFAULT_OWNER) {
-				topic = await resolveTopic(parsed.id, this.store)
-			}
 			if (topic) leafObjects.push(topic)
 		}
 		return leafObjects

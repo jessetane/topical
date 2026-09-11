@@ -26,8 +26,13 @@ export function expandTopicRssFeeds(topic) {
 	const keywordQuery = cleanKeywords.length > 0 ? cleanKeywords.slice(0, 2).map(function(k) { return `"${k}"` }).join(" OR ") : ""
 
 	for (const src of sources) {
-		if (typeof src !== "string" || !src.startsWith("rss:")) continue
-		const rawUrl = src.slice(4).trim()
+		if (typeof src !== "string") continue
+		let rawUrl = src.trim()
+		if (rawUrl.startsWith("rss:")) {
+			rawUrl = rawUrl.slice(4).trim()
+		} else if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+			continue
+		}
 		if (!rawUrl) continue
 
 		if (rawUrl.includes("{ticker}")) {
