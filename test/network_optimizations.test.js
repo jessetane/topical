@@ -117,13 +117,14 @@ test("FinnhubSource: tracks minId across polling cycles", async function() {
 	}
 
 	try {
+		const leafTopics = [{ id: "SPX", type: "INDEX", sources: ["finnhub"] }]
 		assert.equal(source.lastMinId, 0)
-		await source.fetchArticles()
+		await source.fetchArticles({ leafTopics })
 		assert.equal(source.lastMinId, 105)
 		assert.ok(queriedUrls[0].includes("minId=0"))
 
 		// Next call should use minId=105
-		await source.fetchArticles()
+		await source.fetchArticles({ leafTopics })
 		assert.ok(queriedUrls[1].includes("minId=105"))
 	} finally {
 		globalThis.fetch = originalFetch
@@ -151,12 +152,13 @@ test("StockTwitsSource: tracks since message ID per symbol", async function() {
 	}
 
 	try {
-		await source.fetchArticles({ symbols: ["AAPL"] })
+		const leafTopics = [{ id: "AAPL", type: "EQUITY", queries_json: { tickers: ["AAPL"] } }]
+		await source.fetchArticles({ leafTopics })
 		assert.equal(source.lastMessageIds.get("AAPL"), 5010)
 		assert.ok(!queriedUrls[0].includes("since="))
 
 		// Next fetch should pass ?since=5010
-		await source.fetchArticles({ symbols: ["AAPL"] })
+		await source.fetchArticles({ leafTopics })
 		assert.ok(queriedUrls[1].includes("since=5010"))
 	} finally {
 		globalThis.fetch = originalFetch

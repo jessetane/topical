@@ -83,7 +83,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	assert.equal(res.totalDuplicates, 0)
 	assert.equal(mockSource.fetchCallCount, 1)
 	assert.equal(mockSource.lastOptions.lookbackMs, 3 * 86400000)
-	assert.equal(mockSource.lastOptions.symbols[0], "ACI")
+	assert.equal(mockSource.lastOptions.leafTopics[0].id, "ACI")
 
 	const art1 = store.db.prepare("SELECT * FROM articles WHERE id = ?").get("mock_art_1")
 	assert.ok(art1)

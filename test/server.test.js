@@ -173,8 +173,8 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				eval_mode: "signal",
 				is_public: false,
 				sources: [
-					"https://newyorkyimby.com/feed",
-					"https://www.brownstoner.com/feed/"
+					"rss:https://newyorkyimby.com/feed",
+					"rss:https://www.brownstoner.com/feed/"
 				],
 				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
 				description: "Tracks NYC residential developments for interior design art curation leads."
@@ -185,7 +185,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(createdTopic.id, "NYC_CONSTRUCTION")
 		assert.equal(createdTopic.eval_mode, "signal")
 		assert.equal(createdTopic.is_public, false)
-		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
+		assert.ok(createdTopic.sources.includes("rss:https://newyorkyimby.com/feed"))
 		assert.ok(createdTopic.keywords.includes("Topping Out"))
 
 		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)

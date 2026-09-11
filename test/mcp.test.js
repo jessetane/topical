@@ -313,7 +313,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					type: "CUSTOM",
 					eval_mode: "signal",
 					is_public: false,
-					sources: ["https://newyorkyimby.com/feed", "https://www.brownstoner.com/feed/"],
+					sources: ["rss:https://newyorkyimby.com/feed", "rss:https://www.brownstoner.com/feed/"],
 					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"]
 				}
 			}
@@ -323,7 +323,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(createdTopic.id, "NYC_INTERIORS")
 		assert.equal(createdTopic.eval_mode, "signal")
 		assert.equal(createdTopic.is_public, false)
-		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
+		assert.ok(createdTopic.sources.includes("rss:https://newyorkyimby.com/feed"))
 
 		// Inspect topic types via list_topic_types tool (all types)
 		const listTypesCall = await handler.handleRpcMessage({

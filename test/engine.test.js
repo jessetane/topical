@@ -121,14 +121,15 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 test("SentinelEngine backfill skips non-relevant articles without scoring", async function() {
 	const dbPath = "tmp/test_sentinel_backfill.db"
 	rmSync(dbPath, { force: true })
-	const engine = new SentinelEngine({ dbPath: dbPath, symbols: ["WU"] })
+	const engine = new SentinelEngine({ dbPath: dbPath, topics: ["WU"] })
 	engine.router = new Router(new VectorRouter())
 
-	engine.store.upsertSymbolMetadata({
-		symbol: "WU",
-		company_name: "Western Union",
-		search_query: '"Western Union" OR "$WU"',
-		keywords: ["Western Union", "$WU"]
+	engine.store.upsertTopic({
+		id: "WU",
+		owner_id: "",
+		name: "Western Union",
+		type: "EQUITY",
+		queries_json: { tickers: ["WU"], keywords: ["Western Union", "$WU"] }
 	})
 
 	engine.store.insertArticle({
@@ -137,7 +138,6 @@ test("SentinelEngine backfill skips non-relevant articles without scoring", asyn
 		title: "Jasper Wu Seeks Rezoning For 214-Unit Astoria Project",
 		content: "Jasper Wu announced plans...",
 		source: "Test",
-		symbols: ["WU"],
 		published_at: Date.now() - 1000
 	})
 
@@ -147,7 +147,6 @@ test("SentinelEngine backfill skips non-relevant articles without scoring", asyn
 		title: "Western Union Reports Strong Earnings",
 		content: "The Western Union Company published earnings report.",
 		source: "Test",
-		symbols: ["WU"],
 		published_at: Date.now()
 	})
 
@@ -182,14 +181,16 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 	const dbPath = "tmp/test_sentinel_context.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
-	store.upsertSymbolMetadata({
-		symbol: "AAPL",
-		company_name: "Apple Inc.",
-		search_query: '"Apple Inc" OR "$AAPL"',
-		keywords: ["Apple Inc", "$AAPL"]
+	store.upsertTopic({
+		id: "AAPL",
+		owner_id: "",
+		name: "Apple Inc.",
+		type: "EQUITY",
+		queries_json: { tickers: ["AAPL"], keywords: ["Apple Inc", "$AAPL"] }
 	})
-	store.upsertSymbolThesis({
-		symbol: "AAPL",
+	store.upsertThesis({
+		topic_id: "AAPL",
+		owner_id: "",
 		score: 0.3,
 		confidence: 0.8,
 		thesis_summary: "Initial bullish setup",
@@ -203,7 +204,6 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		title: "Apple Reports Strong Services Revenue",
 		content: "Services revenue grew 12%",
 		source: "Bloomberg",
-		symbols: ["AAPL"],
 		published_at: Date.now() - 3600000
 	})
 	store.insertEvaluationLog({
@@ -245,7 +245,6 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		title: "Apple Supplier Foxconn Boosts Output",
 		content: "Foxconn announced overtime shifts",
 		source: "Reuters",
-		symbols: ["AAPL"],
 		published_at: Date.now()
 	}
 	const result = await scorer.processArticle(store, "AAPL", newArticle)
@@ -332,7 +331,6 @@ test("Store.insertArticle gracefully handles duplicate IDs without throwing erro
 		title: "[StockTwits: AAPL] Apple earnings preview",
 		content: "Looking forward to Apple earnings",
 		source: "StockTwits",
-		symbols: ["AAPL"],
 		published_at: Date.now()
 	})
 	assert.equal(res1.inserted, true)
@@ -345,7 +343,6 @@ test("Store.insertArticle gracefully handles duplicate IDs without throwing erro
 		title: "[StockTwits: MSFT] Microsoft announcement",
 		content: "Different content",
 		source: "StockTwits",
-		symbols: ["MSFT"],
 		published_at: Date.now()
 	})
 	assert.equal(res2.inserted, false)
@@ -383,14 +380,18 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 	}
 
 	try {
+		const leafTopics = [
+			{ id: "SPY", type: "INDEX", queries_json: { tickers: ["SPY"] } },
+			{ id: "QQQ", type: "INDEX", queries_json: { tickers: ["QQQ"] } }
+		]
 		const articles = await source.fetchArticles({
-			symbols: ["SPY", "QQQ"],
+			leafTopics: leafTopics,
 			store: store
 		})
 
-		// For 2 symbols with 2 links in the same message:
-		// First symbol yields link 0 (id: stocktwits_99999_0) and link 1 (id: stocktwits_99999_1)
-		// Second symbol's duplicate links are skipped by URL/ID deduplication
+		// For 2 topics with 2 links in the same message:
+		// First topic yields link 0 (id: stocktwits_99999_0) and link 1 (id: stocktwits_99999_1)
+		// Second topic's duplicate links are skipped by URL/ID deduplication
 		assert.equal(articles.length, 2)
 		assert.equal(articles[0].id, "stocktwits_99999_0")
 		assert.equal(articles[1].id, "stocktwits_99999_1")
@@ -403,7 +404,7 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 
 		// Subsequent fetch with store populated should return 0 (skipped by isKnownArticle)
 		const secondFetch = await source.fetchArticles({
-			symbols: ["SPY", "QQQ"],
+			leafTopics: leafTopics,
 			store: store
 		})
 		assert.equal(secondFetch.length, 0)
