@@ -40,7 +40,7 @@ export class SentinelEngine extends EventTarget {
 		this.appName = options.appName || process.env.APP_NAME || "Sentinel"
 		this.explicitTopics = new Set()
 		this.watchedTopics = new Set()
-		const initialTopics = options.topics || options.symbols || []
+		const initialTopics = options.topics || []
 		for (const t of initialTopics) {
 			try {
 				this.explicitTopics.add(toQualifiedTopicId(t))
@@ -314,14 +314,13 @@ export class SentinelEngine extends EventTarget {
 				return
 			}
 
-			const symbols = activeLeafTopics.map(function(t) { return t.id })
 			const newlyIngested = []
+			const ingestedById = new Map()
 			const results = await Promise.allSettled(this.sources.map(async function(source) {
 				try {
 					return await source.fetchArticles({
 						store: this.store,
-						leafTopics: activeLeafTopics,
-						symbols: symbols
+						leafTopics: activeLeafTopics
 					})
 				} catch (err) {
 					console.error(`[Engine] Error running feed ${source.name}:`, err.message)
@@ -335,8 +334,26 @@ export class SentinelEngine extends EventTarget {
 						const insertedRes = this.store.insertArticle(art)
 						if (insertedRes.inserted) {
 							art.id = insertedRes.id
-							newlyIngested.push(art)
+							if (!ingestedById.has(art.id)) {
+								ingestedById.set(art.id, art)
+								newlyIngested.push(art)
+							}
 							this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
+						} else if (insertedRes.id && Array.isArray(art.sources) && art.sources.length > 0) {
+							let existingSources = []
+							if (ingestedById.has(insertedRes.id)) {
+								const existing = ingestedById.get(insertedRes.id)
+								existing.sources = Array.from(new Set([...(existing.sources || []), ...art.sources]))
+								existingSources = existing.sources
+							} else if (this.store && typeof this.store.getArticle === "function") {
+								const existingDb = this.store.getArticle(insertedRes.id)
+								if (existingDb) {
+									existingSources = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+								}
+							}
+							if (existingSources.length > 0 && this.store && typeof this.store.updateArticleSources === "function") {
+								this.store.updateArticleSources(insertedRes.id, existingSources)
+							}
 						}
 					}
 				}
@@ -368,6 +385,13 @@ export class SentinelEngine extends EventTarget {
 			articlesToRoute = batchDedup.uniqueArticles
 			if (batchDedup.duplicates && batchDedup.duplicates.length > 0) {
 				console.log(`[Engine] Suppressed ${batchDedup.duplicates.length} raw ingest near-duplicates [0 LLM tokens]`)
+				if (this.store && typeof this.store.updateArticleSources === "function") {
+					for (const d of batchDedup.duplicates) {
+						if (d.matchedArticle && d.matchedArticle.id && Array.isArray(d.matchedArticle.sources)) {
+							this.store.updateArticleSources(d.matchedArticle.id, d.matchedArticle.sources)
+						}
+					}
+				}
 			}
 		}
 
@@ -797,12 +821,12 @@ export class SentinelEngine extends EventTarget {
 		console.log(`[Engine] Starting 7-day historical backfill from feeds for [${topicRefs}] (max ${maxArticles} articles)...`)
 
 		const newlyIngested = []
+		const ingestedById = new Map()
 		for (const source of this.sources) {
 			try {
 				const articles = await source.fetchArticles({
 					store: this.store,
 					leafTopics: newLeaves,
-					symbols: newLeaves.map(function(t) { return t.id }),
 					lookbackMs: lookbackMs,
 					maxTickers: newLeaves.length
 				})
@@ -812,9 +836,27 @@ export class SentinelEngine extends EventTarget {
 					const res = this.store.insertArticle(art)
 					if (res.inserted) {
 						art.id = res.id
-						newlyIngested.push(art)
+						if (!ingestedById.has(art.id)) {
+							ingestedById.set(art.id, art)
+							newlyIngested.push(art)
+						}
 						srcCount++
 						this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
+					} else if (res.id && Array.isArray(art.sources) && art.sources.length > 0) {
+						let existingSources = []
+						if (ingestedById.has(res.id)) {
+							const existing = ingestedById.get(res.id)
+							existing.sources = Array.from(new Set([...(existing.sources || []), ...art.sources]))
+							existingSources = existing.sources
+						} else if (this.store && typeof this.store.getArticle === "function") {
+							const existingDb = this.store.getArticle(res.id)
+							if (existingDb) {
+								existingSources = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+							}
+						}
+						if (existingSources.length > 0 && this.store && typeof this.store.updateArticleSources === "function") {
+							this.store.updateArticleSources(res.id, existingSources)
+						}
 					}
 				}
 				if (srcCount > 0) {

@@ -446,7 +446,7 @@ export function createNotifier (options = {}) {
 
 		// 2. Evaluate Static Config Targets (legacy/fallback)
 		for (const target of staticTargets) {
-			const targetTopics = target.symbols || target.topics || []
+			const targetTopics = target.topics || []
 			const matches = targetTopics.length === 0 || targetTopics.some(function(t) {
 				const parsed = parseTopicId(t)
 				const targetQualified = toQualifiedTopicId(parsed)

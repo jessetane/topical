@@ -86,7 +86,6 @@ export async function backfillHistoricalArticles(options = {}) {
 				const articles = await source.fetchArticles({
 					store: store,
 					leafTopics: leafObjects,
-					symbols: leafObjects.map(function(t) { return t.id }),
 					lookbackMs: lookbackMs
 				})
 				let srcInserted = 0
@@ -101,6 +100,13 @@ export async function backfillHistoricalArticles(options = {}) {
 					} else {
 						srcDups++
 						totalDuplicates++
+						if (res.id && Array.isArray(art.sources) && art.sources.length > 0 && typeof store.updateArticleSources === "function") {
+							const existing = typeof store.getArticle === "function" ? store.getArticle(res.id) : null
+							if (existing) {
+								const merged = Array.from(new Set([...(existing.sources || []), ...art.sources]))
+								store.updateArticleSources(res.id, merged)
+							}
+						}
 					}
 				}
 				breakdown[source.name] = { fetched: articles.length, inserted: srcInserted, duplicates: srcDups }
