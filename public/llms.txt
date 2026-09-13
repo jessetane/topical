@@ -120,7 +120,7 @@ The system organizes market intelligence and sentiment tracking into four core c
 - **Method:** `GET`
 - **Path:** `/api/types` (or `/api/types/<type>?eval_mode=<sentiment|signal>`)
 - **Response:** Array or object containing supported topic archetypes (`CUSTOM`, `EQUITY`, `MACRO`, `COMPOSITE`, `INDEX`) with their default `routing_rules`, `evaluation_rules`, default `config`, and `sources`.
-- **Note on Prompts:** Sentinel uses system prompt templates that are customized by topic-level rule snippets passed in the `prompts` object:
+- **Note on Prompts:** {{APP_NAME}} uses system prompt templates that are customized by topic-level rule snippets passed in the `prompts` object:
   - `routing_rules`: Guidance for whether an incoming article matches this topic during the router phase.
   - `evaluation_rules`: Guidance for score impact in `sentiment` mode (-1.0 to +1.0) or detection criteria in `signal` mode.
   - `extract` *(signal mode only)*: Target JSON schema for structured entity extraction.
@@ -314,7 +314,7 @@ The service uses capabilities to control resource creation and administration:
 #### Health Check
 - **Method:** `GET`
 - **Path:** `/api/health`
-- **Response:** `{ "status": "ok", "service": "sentinel" }`
+- **Response:** `{ "status": "ok", "service": "{{APP_SLUG_LOWER}}" }`
 
 ---
 

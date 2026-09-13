@@ -870,7 +870,7 @@ export function createMcpHandler (options = {}) {
 							status: "verified",
 							token: session.token,
 							email: session.email || session.identifier,
-							message: "Authentication successful. Use this token in subsequent MCP tool calls or set SENTINEL_TOKEN."
+							message: `Authentication successful. Use this token in subsequent MCP tool calls or set ${appSlugUpper}_TOKEN.`
 						}, null, "\t")
 					}]
 				}
