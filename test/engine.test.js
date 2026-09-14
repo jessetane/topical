@@ -732,9 +732,10 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 		}
 	}
 
-	// Watching new topic should trigger the 7-day network history backfill
+	// Watching new topic should trigger the 7-day network history backfill and evaluation backfill
 	const leaf = engine.store.getTopic("TSLA", "")
 	await engine.backfillNetworkArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+	await engine.backfillUnevaluatedArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 
 	assert.equal(capturedLookbackMs, 7 * 24 * 3600000)
 	assert.equal(scoredArticles.length, 10, "Should only score the latest 10 historical articles")

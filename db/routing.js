@@ -32,6 +32,7 @@ export function createRouting (db) {
 		insertBatch: function(logs) { return insertBatch(db, logs) },
 		get: function(articleId, topicId, ownerId) { return get(db, articleId, topicId, ownerId) },
 		getLogs: function(options) { return getLogs(db, options) },
+		getIncompleteArticlesForTopic: function(topic, stage, options) { return getIncompleteArticlesForTopic(db, topic, stage, options) },
 		getUnroutedArticlesForTopic: function(topic, maxArticles, lookbackCutoff) { return getUnroutedArticlesForTopic(db, topic, maxArticles, lookbackCutoff) },
 		getMatchedUnscoredArticlesForTopic: function(topic, maxArticles, lookbackCutoff) { return getMatchedUnscoredArticlesForTopic(db, topic, maxArticles, lookbackCutoff) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
@@ -83,29 +84,38 @@ export function get (db, articleId, topicId, ownerId = DEFAULT_OWNER) {
 	return row || null
 }
 
-export function getUnroutedArticlesForTopic (db, topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
+export function getIncompleteArticlesForTopic (db, topic, stage = "routing", options = {}) {
 	const parsed = normalizeKey(topic.id, topic.owner_id)
-	const raw = db.prepare(`
-		SELECT a.* FROM articles a
-		LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ?
-		WHERE a.published_at >= ? AND r.article_id IS NULL
-		ORDER BY a.published_at DESC
-		LIMIT ?
-	`).all(parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
+	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 15)
+	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
+	let raw = []
+	if (stage === "routing") {
+		raw = db.prepare(`
+			SELECT a.* FROM articles a
+			LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ?
+			WHERE a.published_at >= ? AND r.article_id IS NULL
+			ORDER BY a.published_at DESC
+			LIMIT ?
+		`).all(parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
+	} else if (stage === "evaluation") {
+		raw = db.prepare(`
+			SELECT a.* FROM articles a
+			JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
+			LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ?
+			WHERE a.published_at >= ? AND e.id IS NULL
+			ORDER BY a.published_at DESC
+			LIMIT ?
+		`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
+	}
 	return raw.map(hydrateArticleRow).reverse()
 }
 
+export function getUnroutedArticlesForTopic (db, topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
+	return getIncompleteArticlesForTopic(db, topic, "routing", { maxArticles, lookbackCutoff })
+}
+
 export function getMatchedUnscoredArticlesForTopic (db, topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
-	const parsed = normalizeKey(topic.id, topic.owner_id)
-	const raw = db.prepare(`
-		SELECT a.* FROM articles a
-		JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
-		LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ?
-		WHERE a.published_at >= ? AND e.id IS NULL
-		ORDER BY a.published_at DESC
-		LIMIT ?
-	`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
-	return raw.map(hydrateArticleRow).reverse()
+	return getIncompleteArticlesForTopic(db, topic, "evaluation", { maxArticles, lookbackCutoff })
 }
 
 export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {

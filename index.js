@@ -227,6 +227,7 @@ export class SentinelEngine extends EventTarget {
 		if (newLeavesToBackfill.length > 0) {
 			try {
 				await this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+				await this.backfillUnevaluatedArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 			} catch (err) {
 				console.error("[Engine] Network backfill error:", err.message)
 			}
@@ -268,6 +269,7 @@ export class SentinelEngine extends EventTarget {
 			if (newLeavesToBackfill.length > 0) {
 				try {
 					await this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+					await this.backfillUnevaluatedArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 				} catch (err) {
 					console.error("[Engine] Network backfill error:", err.message)
 				}
@@ -929,12 +931,10 @@ export class SentinelEngine extends EventTarget {
 		if (!newLeaves || newLeaves.length === 0) return
 		const startMs = Date.now()
 		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
-		const maxArticles = options.maxArticles || 10
 		const topicRefs = newLeaves.map(toQualifiedTopicId).join(", ")
-		console.log(`[Engine] Starting 7-day historical backfill from feeds for [${topicRefs}] (max ${maxArticles} articles)...`)
+		console.log(`[Engine] Starting 7-day historical backfill from feeds for [${topicRefs}]...`)
 
-		const newlyIngested = []
-		const ingestedById = new Map()
+		let totalIngested = 0
 		for (const source of this.sources) {
 			try {
 				const articles = await source.fetchArticles({
@@ -948,27 +948,16 @@ export class SentinelEngine extends EventTarget {
 					if (!art || (!art.title && !art.url && !art.id)) continue
 					const res = this.store.insertArticle(art)
 					if (res.inserted) {
-						art.id = res.id
-						if (!ingestedById.has(art.id)) {
-							ingestedById.set(art.id, art)
-							newlyIngested.push(art)
-						}
 						srcCount++
+						totalIngested++
 						this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
 					} else if (res.id && Array.isArray(art.sources) && art.sources.length > 0) {
-						let existingSources = []
-						if (ingestedById.has(res.id)) {
-							const existing = ingestedById.get(res.id)
-							existing.sources = Array.from(new Set([...(existing.sources || []), ...art.sources]))
-							existingSources = existing.sources
-						} else if (this.store && typeof this.store.getArticle === "function") {
+						if (this.store && typeof this.store.getArticle === "function" && typeof this.store.updateArticleSources === "function") {
 							const existingDb = this.store.getArticle(res.id)
 							if (existingDb) {
-								existingSources = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+								const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+								this.store.updateArticleSources(res.id, combined)
 							}
-						}
-						if (existingSources.length > 0 && this.store && typeof this.store.updateArticleSources === "function") {
-							this.store.updateArticleSources(res.id, existingSources)
 						}
 					}
 				}
@@ -980,19 +969,8 @@ export class SentinelEngine extends EventTarget {
 			}
 		}
 
-		if (newlyIngested.length > 0) {
-			newlyIngested.sort(function(a, b) {
-				return ((b && b.published_at) || 0) - ((a && a.published_at) || 0)
-			})
-			const articlesToProcess = newlyIngested.slice(0, maxArticles)
-			console.log(`[Engine] Scoring latest ${articlesToProcess.length} historical article(s) for [${topicRefs}]...`)
-			await this.processIngestedArticles(articlesToProcess, newLeaves)
-			const elapsedMs = Date.now() - startMs
-			console.log(`[Engine] 7-day historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${newlyIngested.length} fetched, ${articlesToProcess.length} scored).`)
-		} else {
-			const elapsedMs = Date.now() - startMs
-			console.log(`[Engine] 7-day historical backfill completed for [${topicRefs}] in ${elapsedMs}ms: 0 new articles found in past 7 days.`)
-		}
+		const elapsedMs = Date.now() - startMs
+		console.log(`[Engine] 7-day historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${totalIngested} new article(s) ingested).`)
 	}
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {

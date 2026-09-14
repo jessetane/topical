@@ -242,6 +242,10 @@ export class Store {
 		return this.routing.get(articleId, topicId, ownerId)
 	}
 
+	getIncompleteArticlesForTopic(topic, stage = "routing", options = {}) {
+		return this.routing.getIncompleteArticlesForTopic(topic, stage, options)
+	}
+
 	getUnroutedArticlesForTopic(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
 		return this.routing.getUnroutedArticlesForTopic(topic, maxArticles, lookbackCutoff)
 	}
