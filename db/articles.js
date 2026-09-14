@@ -143,23 +143,18 @@ export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit
 	const lim = Math.min(200, Math.max(1, parseInt(limit || 50, 10)))
 	const off = Math.max(0, parseInt(offset || 0, 10))
 	let query = `
-		SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
+		SELECT DISTINCT a.*
 		FROM articles a
-		LEFT JOIN (
-			SELECT article_id, created_at, significance, reason, score_delta,
-			       ROW_NUMBER() OVER (PARTITION BY article_id ORDER BY created_at DESC) as rn
-			FROM evaluation_logs
-			WHERE owner_id = ? AND topic_id = ?
-		) e ON a.id = e.article_id AND e.rn = 1
 		LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
+		LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ?
 		WHERE (r.article_id IS NOT NULL OR e.article_id IS NOT NULL)
 	`
 	const params = [parsed.owner_id, parsed.id, parsed.owner_id, parsed.id]
 	if (since !== null && since !== undefined) {
-		query += ` AND COALESCE(e.created_at, r.created_at, a.published_at, a.ingested_at, 0) >= ?`
+		query += ` AND COALESCE(a.ingested_at, a.published_at, 0) >= ?`
 		params.push(Number(since))
 	}
-	query += ` ORDER BY COALESCE(e.created_at, r.created_at, a.published_at, a.ingested_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+	query += ` ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
 	params.push(lim, off)
 	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)
@@ -171,7 +166,7 @@ export function getRecent (db, limit = 50, options = {}) {
 	const rows = db.prepare(`
 		SELECT a.*
 		FROM articles a
-		ORDER BY COALESCE(a.published_at, a.ingested_at, 0) DESC, a.id DESC
+		ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC
 		LIMIT ? OFFSET ?
 	`).all(lim, off)
 	return rows.map(hydrateArticleRow)

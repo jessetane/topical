@@ -604,7 +604,7 @@ export function createMcpHandler (options = {}) {
 		},
 		{
 			name: "get_articles",
-			description: "Get ingested news articles and evaluated sentiment impact scores.",
+			description: "Get ingested news articles with optional topic routing filter and pagination.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -629,12 +629,12 @@ export function createMcpHandler (options = {}) {
 					properties: {
 						id: { type: "string" },
 						title: { type: "string" },
-						source: { type: "string" },
+						content: { type: "string" },
 						url: { type: "string" },
+						source: { type: "string" },
+						sources: { type: "array", items: { type: "string" } },
 						published_at: { type: "number" },
-						score_delta: { type: "number" },
-						significance: { type: "string" },
-						reason: { type: "string" }
+						ingested_at: { type: "number" }
 					}
 				}
 			}

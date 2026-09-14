@@ -116,7 +116,8 @@ export class SemanticDeduplicator {
 			const targetKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
 			if (artKey === targetKey || seenIds.has(artKey)) return false
 			seenIds.add(artKey)
-			return !a.evaluated_at || a.evaluated_at >= cutoff
+			const timestamp = a.ingested_at || a.published_at || a.evaluated_at
+			return !timestamp || timestamp >= cutoff
 		})
 		if (candidates.length === 0) return null
 
