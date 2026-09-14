@@ -128,8 +128,9 @@ test("SentinelEngine backfill skips non-relevant articles without scoring", asyn
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
-		type: "EQUITY",
-		queries_json: { tickers: ["WU"], keywords: ["Western Union", "$WU"] }
+		extends: "EQUITY",
+		tickers: ["WU"],
+		keywords: ["Western Union", "$WU"]
 	})
 
 	engine.store.insertArticle({
@@ -185,8 +186,9 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		type: "EQUITY",
-		queries_json: { tickers: ["AAPL"], keywords: ["Apple Inc", "$AAPL"] }
+		extends: "EQUITY",
+		tickers: ["AAPL"],
+		keywords: ["Apple Inc", "$AAPL"]
 	})
 	store.upsertThesis({
 		topic_id: "AAPL",
@@ -268,8 +270,9 @@ test("Scorer preserves thesis_summary, top_drivers, and last_article_id on zero-
 		id: "ABNB",
 		owner_id: "",
 		name: "Airbnb",
-		type: "EQUITY",
-		queries_json: { tickers: ["ABNB"], keywords: ["Airbnb"] }
+		extends: "EQUITY",
+		tickers: ["ABNB"],
+		keywords: ["Airbnb"]
 	})
 	store.upsertThesis({
 		topic_id: "ABNB",
@@ -381,8 +384,8 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 
 	try {
 		const leafTopics = [
-			{ id: "SPY", type: "INDEX", queries_json: { tickers: ["SPY"] } },
-			{ id: "QQQ", type: "INDEX", queries_json: { tickers: ["QQQ"] } }
+			{ id: "SPY", extends: "EQUITY", tickers: ["SPY"] },
+			{ id: "QQQ", extends: "EQUITY", tickers: ["QQQ"] }
 		]
 		const articles = await source.fetchArticles({
 			leafTopics: leafTopics,
@@ -471,7 +474,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		type: "EQUITY"
+		extends: "EQUITY"
 	})
 
 	const mockProvider = {
@@ -510,13 +513,13 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		type: "EQUITY"
+		extends: "EQUITY"
 	})
 	store.upsertTopic({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons",
-		type: "EQUITY"
+		extends: "EQUITY"
 	})
 
 	store.insertArticle({
@@ -582,8 +585,8 @@ test("Store supports insertRoutingLogsBatch in a transaction", async function() 
 	const dbPath = "tmp/test_sentinel_routing_logs_batch.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
-	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", type: "EQUITY" })
-	store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", type: "EQUITY" })
+	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "EQUITY" })
+	store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "EQUITY" })
 
 	store.insertArticle({
 		id: "art_batch_1",
@@ -621,7 +624,7 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 		id: "CVX",
 		owner_id: "",
 		name: "Chevron",
-		type: "EQUITY"
+		extends: "EQUITY"
 	})
 	store.upsertThesis({
 		topic_id: "CVX",
@@ -673,8 +676,9 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 		id: "TSLA",
 		owner_id: "",
 		name: "Tesla Inc",
-		type: "EQUITY",
-		queries_json: { tickers: ["TSLA"], keywords: ["Tesla"] }
+		extends: "EQUITY",
+		tickers: ["TSLA"],
+		keywords: ["Tesla"]
 	})
 
 	const remoteArticles = []
@@ -737,6 +741,138 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 	assert.ok(scoredArticles.includes("art_remote_tsla_15"), "Should include latest article")
 	assert.ok(!scoredArticles.includes("art_remote_tsla_1"), "Should exclude oldest overflow article")
 
+	engine.stop()
+	rmSync(dbPath, { force: true })
+})
+
+test("SentinelEngine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and standard articles", async function() {
+	const dbPath = "tmp/test_ingest_formats.db"
+	rmSync(dbPath, { force: true })
+	const engine = new SentinelEngine({ dbPath: dbPath })
+	const eventsCaptured = []
+	engine.on("article_ingested", function(detail) {
+		eventsCaptured.push(detail)
+	})
+	const cloudEvent = {
+		specversion: "1.0",
+		id: "ce-1001",
+		source: "https://github.com/cloudevents",
+		type: "com.example.news",
+		time: "2026-09-14T00:00:00.000Z",
+		data: {
+			title: "CloudEvent Ingested Article",
+			content: "Payload text from CloudEvent",
+			url: "https://example.com/ce-1001"
+		}
+	}
+	const jsonFeed = {
+		version: "https://jsonfeed.org/version/1.1",
+		title: "Sample Feed",
+		items: [
+			{
+				id: "jf-2001",
+				url: "https://example.com/jf-2001",
+				title: "JSON Feed Ingested Article",
+				content_text: "Payload text from JSON Feed",
+				date_published: "2026-09-14T01:00:00.000Z"
+			}
+		]
+	}
+	const standardArticle = {
+		id: "std-3001",
+		url: "https://example.com/std-3001",
+		title: "Standard Ingested Article",
+		content: "Payload text from standard article",
+		source: "rss",
+		published_at: Date.now()
+	}
+	const resCE = await engine.ingestArticles([cloudEvent])
+	assert.equal(resCE.ingested, 1)
+	const resJF = await engine.ingestArticles(jsonFeed)
+	assert.equal(resJF.ingested, 1)
+	const resStd = await engine.ingestArticles(standardArticle)
+	assert.equal(resStd.ingested, 1)
+	assert.equal(eventsCaptured.length, 3)
+	const artCE = engine.store.getArticle("ce-1001")
+	assert.ok(artCE)
+	assert.equal(artCE.title, "CloudEvent Ingested Article")
+	const artJF = engine.store.getArticle("jf-2001")
+	assert.ok(artJF)
+	assert.equal(artJF.title, "JSON Feed Ingested Article")
+	const artStd = engine.store.getArticle("std-3001")
+	assert.ok(artStd)
+	assert.equal(artStd.title, "Standard Ingested Article")
+	engine.stop()
+	rmSync(dbPath, { force: true })
+})
+
+test("SentinelEngine progressive funnel: routing-only topic emits routed and writes eval log, topic with analysis enqueues to scoring", async function() {
+	const dbPath = "tmp/test_progressive_funnel.db"
+	rmSync(dbPath, { force: true })
+	const engine = new SentinelEngine({ dbPath: dbPath })
+	engine.store.upsertTopic({
+		id: "ROUTING_ONLY",
+		owner_id: "",
+		name: "Routing Only Topic",
+		routing: { threshold: 0.3 }
+	})
+	engine.store.upsertTopic({
+		id: "SCORING_TOPIC",
+		owner_id: "",
+		name: "Scoring Topic",
+		routing: { threshold: 0.3 },
+		analysis: { rules: "Score impact" }
+	})
+	engine.explicitTopics.add("ROUTING_ONLY")
+	engine.explicitTopics.add("SCORING_TOPIC")
+	engine.watchedTopics.add("ROUTING_ONLY")
+	engine.watchedTopics.add("SCORING_TOPIC")
+	engine.router = {
+		provider: { name: "MockRouter" },
+		routeArticles: async function(articles) {
+			const matches = new Map()
+			for (const a of articles) {
+				matches.set(a.id, ["ROUTING_ONLY", "SCORING_TOPIC"])
+			}
+			return matches
+		}
+	}
+	const scored = []
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		processArticle: async function(store, topicRef, article) {
+			scored.push({ topic: topicRef, articleId: article.id })
+			return {
+				topicId: "SCORING_TOPIC",
+				ownerId: "",
+				analyzed: { reason: "Scored" },
+				score_delta: 0.1,
+				isShift: true
+			}
+		}
+	}
+	const routedEvents = []
+	engine.on("routed", function(detail) {
+		routedEvents.push(detail)
+	})
+	const testArt = {
+		id: "art_funnel_1",
+		url: "https://example.com/funnel1",
+		title: "Progressive Funnel Test",
+		content: "Testing funnel progression",
+		source: "mock",
+		published_at: Date.now()
+	}
+	await engine.ingestArticles([testArt])
+	assert.equal(routedEvents.length, 1)
+	assert.equal(routedEvents[0].topic, "ROUTING_ONLY")
+	assert.equal(routedEvents[0].article.id, "art_funnel_1")
+	const routingOnlyLogs = engine.store.getRecentEvaluationLogsForTopic("ROUTING_ONLY", "", 10)
+	assert.equal(routingOnlyLogs.length, 1)
+	assert.equal(routingOnlyLogs[0].reason, "Routing match")
+	assert.equal(scored.length, 1)
+	assert.equal(scored[0].topic, "SCORING_TOPIC")
+	assert.equal(scored[0].articleId, "art_funnel_1")
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })

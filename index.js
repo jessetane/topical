@@ -4,17 +4,66 @@ import { Scorer } from "./scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
 import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
-import { SecSource } from "./sources/sec.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
-import { resolveTopic } from "./resolver.js"
+import { resolveTopic, resolveEffectiveTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
-import { TopicType, Significance } from "./types.js"
+import { Significance } from "./types.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
 
 const engineConfig = loadEngineConfig()
+
+function isCompositeTopic(topic) {
+	return Boolean(topic && topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0)
+}
+
+function normalizeArticle(raw) {
+	if (!raw || typeof raw !== "object") return null
+	if (raw.specversion || (raw.type && raw.data && typeof raw.data === "object")) {
+		const data = raw.data || {}
+		const publishedTime = raw.time ? (typeof raw.time === "number" ? raw.time : Date.parse(raw.time)) : (data.published_at ? (typeof data.published_at === "number" ? data.published_at : Date.parse(data.published_at)) : Date.now())
+		return {
+			id: raw.id || data.id,
+			url: data.url || data.link || null,
+			title: data.title || raw.subject || data.headline || "",
+			content: data.content || data.content_text || data.content_html || data.summary || data.text || data.body || "",
+			source: raw.source || data.source || "cloudevent",
+			sources: raw.sources || data.sources,
+			published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
+			author: data.author || (Array.isArray(data.authors) ? data.authors.map(function(a) { return a.name || a }).join(", ") : null),
+			metadata: data.metadata || null
+		}
+	}
+	if (raw.content_text || raw.content_html || raw.date_published) {
+		const publishedTime = raw.date_published ? Date.parse(raw.date_published) : (typeof raw.published_at === "number" ? raw.published_at : Date.now())
+		return {
+			id: raw.id ? String(raw.id) : undefined,
+			url: raw.url || raw.external_url || null,
+			title: raw.title || "",
+			content: raw.content_text || raw.content_html || raw.summary || "",
+			source: raw.source || "json_feed",
+			sources: raw.sources,
+			published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
+			author: raw.authors ? (Array.isArray(raw.authors) ? raw.authors.map(function(a) { return a.name || a }).join(", ") : String(raw.authors)) : (raw.author || null),
+			metadata: raw.metadata || null
+		}
+	}
+	const pub = typeof raw.published_at === "number" ? raw.published_at : (raw.published_at ? Date.parse(raw.published_at) : (raw.datetime ? raw.datetime * 1000 : Date.now()))
+	return {
+		id: raw.id,
+		url: raw.url || raw.link || null,
+		title: raw.title || raw.headline || "",
+		content: raw.content || raw.summary || raw.body || raw.text || "",
+		source: raw.source || "unknown",
+		sources: raw.sources,
+		published_at: isNaN(pub) ? Date.now() : pub,
+		author: raw.author || null,
+		metadata: raw.metadata || null,
+		raw: raw.raw
+	}
+}
 
 export class SentinelEngine extends EventTarget {
 	constructor(options = {}) {
@@ -49,7 +98,6 @@ export class SentinelEngine extends EventTarget {
 
 		this.sources = [
 			new FinnhubSource(),
-			new SecSource(),
 			new StockTwitsSource(),
 			new RssSource()
 		]
@@ -129,7 +177,7 @@ export class SentinelEngine extends EventTarget {
 		const stored = this.store.upsertTopic(topicData)
 		const qualified = toQualifiedTopicId(stored)
 
-		if (stored.type === TopicType.COMPOSITE) {
+		if (isCompositeTopic(stored)) {
 			await this.hydrateCompositeMath(stored)
 		}
 
@@ -165,7 +213,7 @@ export class SentinelEngine extends EventTarget {
 			if (!this.watchedTopics.has(qualified)) {
 				this.watchedTopics.add(qualified)
 				const topic = await resolveTopic(qualified, this.store)
-				if (topic && topic.type === TopicType.COMPOSITE) {
+				if (topic && isCompositeTopic(topic)) {
 					await this.hydrateCompositeMath(topic)
 				} else if (topic) {
 					newLeavesToBackfill.push(topic)
@@ -211,7 +259,7 @@ export class SentinelEngine extends EventTarget {
 			const newLeavesToBackfill = []
 			for (const qualified of newlyAdded) {
 				const topic = await resolveTopic(qualified, this.store)
-				if (topic && topic.type === TopicType.COMPOSITE) {
+				if (topic && isCompositeTopic(topic)) {
 					await this.hydrateCompositeMath(topic)
 				} else if (topic) {
 					newLeavesToBackfill.push(topic)
@@ -251,7 +299,7 @@ export class SentinelEngine extends EventTarget {
 
 	async hydrateCompositeMath(compositeTopic) {
 		const parsed = parseTopicId(compositeTopic)
-		const rawDeps = typeof compositeTopic.dependencies_json === "string" ? JSON.parse(compositeTopic.dependencies_json || "{}") : (compositeTopic.dependencies_json || {})
+		const rawDeps = typeof compositeTopic.dependencies === "string" ? JSON.parse(compositeTopic.dependencies || "{}") : (compositeTopic.dependencies || {})
 		const constituentThesesMap = new Map()
 
 		for (const depRef of Object.keys(rawDeps)) {
@@ -296,6 +344,50 @@ export class SentinelEngine extends EventTarget {
 		return leafObjects
 	}
 
+	async ingestArticles(rawArticles) {
+		if (!rawArticles) return { ingested: 0, articles: [] }
+		const rawList = Array.isArray(rawArticles) ? rawArticles : (rawArticles?.items && Array.isArray(rawArticles.items) ? rawArticles.items : [rawArticles])
+		if (rawList.length === 0) return { ingested: 0, articles: [] }
+		const newlyIngested = []
+		const ingestedById = new Map()
+		for (const raw of rawList) {
+			if (!raw) continue
+			const art = normalizeArticle(raw)
+			if (!art || (!art.title && !art.url && !art.id)) continue
+			const insertedRes = this.store.insertArticle(art)
+			if (insertedRes.inserted) {
+				art.id = insertedRes.id
+				if (!ingestedById.has(art.id)) {
+					ingestedById.set(art.id, art)
+					newlyIngested.push(art)
+				}
+				this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
+			} else if (insertedRes.id && Array.isArray(art.sources) && art.sources.length > 0) {
+				let existingSources = []
+				if (ingestedById.has(insertedRes.id)) {
+					const existing = ingestedById.get(insertedRes.id)
+					existing.sources = Array.from(new Set([...(existing.sources || []), ...art.sources]))
+					existingSources = existing.sources
+				} else if (this.store && typeof this.store.getArticle === "function") {
+					const existingDb = this.store.getArticle(insertedRes.id)
+					if (existingDb) {
+						existingSources = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+					}
+				}
+				if (existingSources.length > 0 && this.store && typeof this.store.updateArticleSources === "function") {
+					this.store.updateArticleSources(insertedRes.id, existingSources)
+				}
+			}
+		}
+		if (newlyIngested.length > 0) {
+			const activeLeafTopics = await this.getActiveLeafTopics()
+			if (activeLeafTopics.length > 0) {
+				await this.processIngestedArticles(newlyIngested, activeLeafTopics)
+			}
+		}
+		return { ingested: newlyIngested.length, articles: newlyIngested }
+	}
+
 	async runPollCycle() {
 		if (this.isPolling) {
 			console.log("[Engine] Previous poll cycle still running. Skipping concurrent run.")
@@ -306,14 +398,11 @@ export class SentinelEngine extends EventTarget {
 		try {
 			const activeLeafTopics = await this.getActiveLeafTopics()
 			console.log(`[Engine] Poll cycle ${this.cycleCounter + 1} started (${this.watchedTopics.size} watched topics, ${activeLeafTopics.length} active leaf topics)...`)
-
 			if (activeLeafTopics.length === 0) {
 				console.log("[Engine] No active leaf topics. Polling deferred.")
 				return
 			}
-
-			const newlyIngested = []
-			const ingestedById = new Map()
+			const allArticles = []
 			const results = await Promise.allSettled(this.sources.map(async function(source) {
 				try {
 					return await source.fetchArticles({
@@ -328,42 +417,14 @@ export class SentinelEngine extends EventTarget {
 			for (const res of results) {
 				if (res.status === "fulfilled" && Array.isArray(res.value)) {
 					for (const art of res.value) {
-						if (!art || (!art.title && !art.url && !art.id)) continue
-						const insertedRes = this.store.insertArticle(art)
-						if (insertedRes.inserted) {
-							art.id = insertedRes.id
-							if (!ingestedById.has(art.id)) {
-								ingestedById.set(art.id, art)
-								newlyIngested.push(art)
-							}
-							this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
-						} else if (insertedRes.id && Array.isArray(art.sources) && art.sources.length > 0) {
-							let existingSources = []
-							if (ingestedById.has(insertedRes.id)) {
-								const existing = ingestedById.get(insertedRes.id)
-								existing.sources = Array.from(new Set([...(existing.sources || []), ...art.sources]))
-								existingSources = existing.sources
-							} else if (this.store && typeof this.store.getArticle === "function") {
-								const existingDb = this.store.getArticle(insertedRes.id)
-								if (existingDb) {
-									existingSources = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
-								}
-							}
-							if (existingSources.length > 0 && this.store && typeof this.store.updateArticleSources === "function") {
-								this.store.updateArticleSources(insertedRes.id, existingSources)
-							}
-						}
+						allArticles.push(art)
 					}
 				}
 			}
-
-			if (newlyIngested.length > 0) {
-				await this.processIngestedArticles(newlyIngested, activeLeafTopics)
-			}
-
+			const ingestResult = await this.ingestArticles(allArticles)
 			this.cycleCounter++
 			const elapsedMs = Date.now() - startMs
-			console.log(`[Engine] Poll cycle ${this.cycleCounter} completed in ${elapsedMs}ms (${newlyIngested.length} new article(s) ingested).`)
+			console.log(`[Engine] Poll cycle ${this.cycleCounter} completed in ${elapsedMs}ms (${ingestResult.ingested} new article(s) ingested).`)
 		} finally {
 			this.isPolling = false
 			if (this.running) {
@@ -376,7 +437,6 @@ export class SentinelEngine extends EventTarget {
 		articles.sort(function(a, b) {
 			return ((a && a.published_at) || 0) - ((b && b.published_at) || 0)
 		})
-
 		let articlesToRoute = articles
 		if (this.scorer && this.scorer.deduplicator && typeof this.scorer.deduplicator.deduplicateArticleBatch === "function") {
 			const batchDedup = await this.scorer.deduplicator.deduplicateArticleBatch(articles)
@@ -392,10 +452,8 @@ export class SentinelEngine extends EventTarget {
 				}
 			}
 		}
-
 		console.log(`[Engine] Ingested ${articles.length} new article(s) (${articlesToRoute.length} unique). Running Router...`)
 		const routingResults = await this.router.routeArticles(articlesToRoute, activeLeafTopics, this.store)
-
 		const providerName = this.router?.provider?.name || "Router"
 		const routingLogsToInsert = []
 		for (const art of articlesToRoute) {
@@ -418,13 +476,42 @@ export class SentinelEngine extends EventTarget {
 		if (routingLogsToInsert.length > 0) {
 			this.store.insertRoutingLogsBatch(routingLogsToInsert)
 		}
-
+		const effectiveCache = new Map()
 		const topicToArticles = new Map()
 		for (const art of articlesToRoute) {
 			const artId = art.id
 			const matchedTopics = routingResults.get(artId) || []
 			for (const tRef of matchedTopics) {
 				const qualified = toQualifiedTopicId(tRef)
+				let effective = effectiveCache.get(qualified)
+				if (effective === undefined) {
+					const parsed = parseTopicId(qualified)
+					const stored = this.store.getTopic(parsed.id, parsed.owner_id)
+					effective = stored ? await resolveEffectiveTopic(stored, this.store) : null
+					effectiveCache.set(qualified, effective)
+				}
+				if (!effective || effective.is_template) continue
+				const hasProcessing = Boolean(effective.processing)
+				const hasAnalysis = Boolean(effective.analysis)
+				if (!hasProcessing && !hasAnalysis) {
+					const parsed = parseTopicId(qualified)
+					this.store.insertEvaluationLog({
+						article_id: artId,
+						topic_id: parsed.id,
+						owner_id: parsed.owner_id,
+						old_score: 0,
+						new_score: 0,
+						score_delta: 0,
+						significance: "MODERATE",
+						reason: "Routing match",
+						created_at: Date.now()
+					})
+					this.broadcastEvent("routed", {
+						topic: qualified,
+						article: art
+					})
+					continue
+				}
 				if (!topicToArticles.has(qualified)) topicToArticles.set(qualified, [])
 				topicToArticles.get(qualified).push(art)
 			}
@@ -471,32 +558,39 @@ export class SentinelEngine extends EventTarget {
 						const res = await this.scorer.processArticle(this.store, topicQualified, article, inMemoryProcessed)
 						inMemoryProcessed.push(article)
 						if (res && !res.alreadyEvaluated && !res.duplicate) {
-							switch (res.evalMode) {
-								case "signal":
-									if (res.signalEvent) {
-										console.log(`[Engine] SIGNAL DETECTED for ${topicQualified}: match=${res.signalEvent.match} (confidence: ${res.signalEvent.confidence})`)
-										this.broadcastEvent("signal", {
-											topic: topicQualified,
-											result: res.signalEvent,
-											article: article
-										})
-									}
-									break
-								case "sentiment":
-								default:
-									if (res.thesis) {
-										if (modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
-										console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
-									}
-									if (res.shiftEvent) {
-										console.log(`[Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
-										const shiftPayload = {
-											...res.shiftEvent,
-											article: article
-										}
-										this.broadcastEvent("shift_event", shiftPayload)
-									}
-									break
+							if (res.processed) {
+								this.broadcastEvent("processed", {
+									topic: topicQualified,
+									result: res.processed,
+									article: article
+								})
+								this.broadcastEvent("signal", {
+									topic: topicQualified,
+									result: res.processed,
+									article: article
+								})
+							}
+							if (res.analyzed) {
+								this.broadcastEvent("analyzed", {
+									topic: topicQualified,
+									result: res.analyzed,
+									thesis: res.thesis,
+									score_delta: res.score_delta,
+									article: article
+								})
+							}
+							const isShift = res.isShift !== undefined ? res.isShift : Boolean(res.shiftEvent || (res.score_delta !== undefined ? res.score_delta !== 0 : true))
+							if (res.thesis) {
+								if (isShift && modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
+								console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
+							}
+							if (res.shiftEvent) {
+								console.log(`[Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
+								const shiftPayload = {
+									...res.shiftEvent,
+									article: article
+								}
+								this.broadcastEvent("shift_event", shiftPayload)
 							}
 						}
 					} catch (err) {
@@ -523,16 +617,17 @@ export class SentinelEngine extends EventTarget {
 			const leafParsed = parseTopicId(leafRef)
 			const leafTopic = this.store.getTopic(leafParsed.id, leafParsed.owner_id)
 			const leafThesis = this.store.getThesis(leafParsed.id, leafParsed.owner_id)
-			if (leafTopic && leafThesis && leafTopic.eval_mode !== "signal") {
+			const effectiveLeaf = leafTopic ? await resolveEffectiveTopic(leafTopic, this.store) : null
+			if (effectiveLeaf && leafThesis && effectiveLeaf.synthesis) {
 				const isFirst = leafThesis.score_at_last_synthesis === null || leafThesis.score_at_last_synthesis === undefined
 				const drift = Math.abs(leafThesis.score - (leafThesis.score_at_last_synthesis !== null ? leafThesis.score_at_last_synthesis : leafThesis.score))
-				const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
-				const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
+				const ttlMs = effectiveLeaf.synthesis?.ttl_ms || effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
+				const driftThresh = effectiveLeaf.synthesis?.drift_threshold ?? effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
 				const isStale = (Date.now() - (leafThesis.updated_at || 0)) > ttlMs
 				const needsSynth = isFirst || drift >= driftThresh || isStale
 				if (needsSynth && typeof this.synthesizer?.synthesizeLeafTopic === "function") {
 					const materialLogs = this.store.getMaterialEvaluationLogsForTopic(leafParsed.id, leafParsed.owner_id, 14 * 86400000, 15)
-					const synthRes = await this.synthesizer.synthesizeLeafTopic(leafTopic, leafThesis, materialLogs)
+					const synthRes = await this.synthesizer.synthesizeLeafTopic(effectiveLeaf, leafThesis, materialLogs)
 					if (synthRes && !synthRes.failed) {
 						leafThesis.thesis_summary = synthRes.thesis_summary
 						leafThesis.top_drivers = synthRes.top_drivers
@@ -540,6 +635,7 @@ export class SentinelEngine extends EventTarget {
 						this.store.upsertThesis(leafThesis)
 						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
 						this.broadcastEvent("thesis_updated", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, thesis: leafThesis })
+						this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, thesis: leafThesis })
 					}
 				}
 			}
@@ -599,11 +695,10 @@ export class SentinelEngine extends EventTarget {
 				evaluated: compThesis !== null && compThesis !== undefined,
 				updated_at: compThesis ? compThesis.updated_at : 0
 			})
-			let rawDeps = compInfo.topic.dependencies_json
+			let rawDeps = compInfo.topic.dependencies || {}
 			if (typeof rawDeps === "string") {
 				try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
 			}
-			rawDeps = rawDeps || {}
 			for (const depRef of Object.keys(rawDeps)) {
 				const depParsed = parseTopicId(depRef)
 				const depQualified = toQualifiedTopicId(depParsed)
@@ -656,7 +751,17 @@ export class SentinelEngine extends EventTarget {
 				damping_enabled: effectiveConfig.damping_enabled
 			})
 			for (const shift of shifts) {
-				shift.id = this.store.insertShiftEvent(shift)
+				shift.id = this.store.insertEvaluationLog({
+					article_id: null,
+					topic_id: shift.topic_id,
+					owner_id: shift.owner_id,
+					old_score: shift.old_score,
+					new_score: shift.new_score,
+					score_delta: shift.score_delta,
+					significance: shift.significance,
+					reason: shift.summary || "Composite score shift",
+					created_at: shift.created_at || Date.now()
+				})
 				this.broadcastEvent("shift_event", shift)
 				emittedShiftsCompSet.add(toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id }))
 			}
@@ -666,11 +771,10 @@ export class SentinelEngine extends EventTarget {
 			const parsed = parseTopicId(compInfo.id)
 			const compQualified = toQualifiedTopicId(parsed)
 			const compState = stateMap.get(compInfo.id)
-			let rawDeps = compTopic.dependencies_json
+			let rawDeps = compTopic.dependencies || {}
 			if (typeof rawDeps === "string") {
 				try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
 			}
-			rawDeps = rawDeps || {}
 			const constituentThesesMap = new Map()
 			for (const depRef of Object.keys(rawDeps)) {
 				const depParsed = parseTopicId(depRef)
@@ -702,7 +806,17 @@ export class SentinelEngine extends EventTarget {
 					trigger_article_ids: null,
 					created_at: Date.now()
 				}
-				shiftEvent.id = this.store.insertShiftEvent(shiftEvent)
+				shiftEvent.id = this.store.insertEvaluationLog({
+					article_id: null,
+					topic_id: parsed.id,
+					owner_id: parsed.owner_id,
+					old_score: lastShiftScore,
+					new_score: finalRollup.score,
+					score_delta: cumulativeDelta,
+					significance: shiftEvent.significance,
+					reason: shiftEvent.summary,
+					created_at: Date.now()
+				})
 				this.broadcastEvent("shift_event", shiftEvent)
 				compState.last_shift_score = finalRollup.score
 			}
@@ -728,6 +842,7 @@ export class SentinelEngine extends EventTarget {
 			}
 			this.store.upsertThesis(updatedThesis)
 			this.broadcastEvent("thesis_updated", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
+			this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
 			if (compState) {
 				compState.score = finalRollup.score
 				compState.base_score = finalRollup.score
@@ -776,7 +891,7 @@ export class SentinelEngine extends EventTarget {
 						console.log(`[Engine] Synthesizing composite ${compQualified} (Rank ${rank})... [Queue: ${pendingCount} pending | Concurrency: ${synthConcurrency}]`)
 						const baselineCutoff = Date.now() - 86400000
 						const baselineScoresMap = new Map()
-						let rawDeps = compTopic.dependencies_json
+						let rawDeps = compTopic.dependencies || {}
 						if (typeof rawDeps === "string") {
 							try {
 								rawDeps = JSON.parse(rawDeps)
@@ -784,7 +899,6 @@ export class SentinelEngine extends EventTarget {
 								rawDeps = {}
 							}
 						}
-						rawDeps = rawDeps || {}
 						for (const depRef of Object.keys(rawDeps)) {
 							const depParsed = parseTopicId(depRef)
 							const baseScore = this.store.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
@@ -800,6 +914,7 @@ export class SentinelEngine extends EventTarget {
 							compThesis.updated_at = Date.now()
 							this.store.upsertThesis(compThesis)
 							this.broadcastEvent("thesis_updated", { topic_id: compTopic.id, owner_id: compTopic.owner_id, thesis: compThesis })
+							this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, thesis: compThesis })
 						}
 						const remaining = Math.max(0, waveQueue.length - 1)
 						console.log(`[Engine] Finished synthesis for composite ${compQualified} (Rank ${rank}). [Queue: ${remaining} remaining]`)
@@ -897,7 +1012,7 @@ export class SentinelEngine extends EventTarget {
 			}
 		}
 
-		const leafTopics = topicsToCheck.filter(function(t) { return t.type !== TopicType.COMPOSITE })
+		const leafTopics = topicsToCheck.filter(function(t) { return !isCompositeTopic(t) && !t.is_template })
 		if (leafTopics.length === 0) return
 
 		const providerName = this.router?.provider?.name || "Router"

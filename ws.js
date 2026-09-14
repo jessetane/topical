@@ -167,7 +167,6 @@ export function createWsServer (options = {}) {
 			}
 			broadcast(topicRef, msg)
 		})
-
 		engine.addEventListener("signal", function(event) {
 			const d = event.detail || event
 			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
@@ -190,7 +189,91 @@ export function createWsServer (options = {}) {
 			}
 			broadcast(topicRef, msg)
 		})
-
+		engine.addEventListener("routed", function(event) {
+			const d = event.detail || event
+			const topicRef = d.topic || (d.topic_id ? (d.owner_id ? `${d.owner_id}/${d.topic_id}` : d.topic_id) : null)
+			const art = d.article || null
+			const msg = {
+				event: "routed",
+				topic: toQualifiedTopicId(topicRef),
+				confidence: d.confidence !== undefined ? d.confidence : 1.0,
+				threshold: d.threshold !== undefined ? d.threshold : null,
+				rule: d.rule || null,
+				match: true,
+				article: art ? {
+					id: art.id,
+					title: art.title,
+					url: art.url || null,
+					source: art.source,
+					published_at: art.published_at || null
+				} : null,
+				created_at: Date.now()
+			}
+			broadcast(topicRef, msg)
+		})
+		engine.addEventListener("processed", function(event) {
+			const d = event.detail || event
+			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
+			const res = d.result || d
+			const art = d.article || null
+			const msg = {
+				event: "processed",
+				topic: toQualifiedTopicId(topicRef),
+				match: res.match !== false,
+				confidence: res.confidence !== undefined ? res.confidence : 1.0,
+				reason: res.reason || "",
+				entities: res.entities !== undefined ? res.entities : null,
+				article: art ? {
+					id: art.id,
+					title: art.title,
+					url: art.url || null,
+					source: art.source,
+					published_at: art.published_at || null
+				} : null,
+				created_at: Date.now()
+			}
+			broadcast(topicRef, msg)
+		})
+		engine.addEventListener("analyzed", function(event) {
+			const d = event.detail || event
+			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
+			const res = d.result || d
+			const art = d.article || null
+			const msg = {
+				event: "analyzed",
+				topic: toQualifiedTopicId(topicRef),
+				score_delta: d.score_delta !== undefined ? d.score_delta : res.score_delta,
+				score: d.thesis ? d.thesis.score : (res.score !== undefined ? res.score : null),
+				confidence: res.confidence !== undefined ? res.confidence : (d.thesis ? d.thesis.confidence : null),
+				significance: res.significance || null,
+				reason: res.reason || "",
+				thesis: d.thesis || null,
+				article: art ? {
+					id: art.id,
+					title: art.title,
+					url: art.url || null,
+					source: art.source,
+					published_at: art.published_at || null
+				} : null,
+				created_at: Date.now()
+			}
+			broadcast(topicRef, msg)
+		})
+		engine.addEventListener("synthesized", function(event) {
+			const d = event.detail || event
+			const topicRef = (d.owner_id && !String(d.topic_id).includes("/")) ? `${d.owner_id}/${d.topic_id}` : (d.topic_id || d.topic)
+			const th = d.thesis || {}
+			const msg = {
+				event: "synthesized",
+				topic: toQualifiedTopicId(topicRef),
+				score: th.score !== undefined ? th.score : null,
+				confidence: th.confidence !== undefined ? th.confidence : null,
+				thesis_summary: th.thesis_summary || "",
+				top_drivers: th.top_drivers || [],
+				updated_at: th.updated_at || Date.now()
+			}
+			broadcast(topicRef, msg)
+		})
 		engine.addEventListener("thesis_update", function(event) {
 			const u = event.detail || event
 			const topicRef = (u.owner_id && !String(u.topic_id).includes("/")) ? `${u.owner_id}/${u.topic_id}` : u.topic_id
