@@ -21,6 +21,39 @@ export function hasAdminCapability(user) {
 	return Boolean(caps && caps.includes("admin"))
 }
 
+export function getTopicsRepo(db) {
+	if (!db) return null
+	if (db.topics && typeof db.topics.get === "function") return db.topics
+	if (db.bundle && db.bundle.topics && typeof db.bundle.topics.get === "function") return db.bundle.topics
+	if (db.db && db.db.topics && typeof db.db.topics.get === "function") return db.db.topics
+	return null
+}
+
+export function getSourcesRepo(db) {
+	if (!db) return null
+	if (db.sources && typeof db.sources.get === "function") return db.sources
+	if (db.bundle && db.bundle.sources && typeof db.bundle.sources.get === "function") return db.bundle.sources
+	if (db.db && db.db.sources && typeof db.db.sources.get === "function") return db.db.sources
+	return null
+}
+
+export function getUsersRepo(db) {
+	if (!db) return null
+	if (db.users && typeof db.users.get === "function") return db.users
+	if (db.bundle && db.bundle.users && typeof db.bundle.users.get === "function") return db.bundle.users
+	if (db.db && db.db.users && typeof db.db.users.get === "function") return db.db.users
+	return null
+}
+
+export function getRawSqlite(db) {
+	if (!db) return null
+	if (typeof db.prepare === "function") return db
+	if (db.sqlite && typeof db.sqlite.prepare === "function") return db.sqlite
+	if (db.db && typeof db.db.prepare === "function") return db.db
+	if (db.db && db.db.sqlite && typeof db.db.sqlite.prepare === "function") return db.db.sqlite
+	return null
+}
+
 export function resolveTopicRef(topicRef, user = null, db = null) {
 	if (!topicRef) return null
 	const raw = typeof topicRef === "string" ? topicRef.trim() : ""
@@ -38,9 +71,10 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 	if (slashIdx !== -1) {
 		const prefix = raw.slice(0, slashIdx).trim()
 		const id = raw.slice(slashIdx + 1).trim()
-		if (db && db.users) {
-			const u = (typeof db.users.getByUsername === "function" ? db.users.getByUsername(prefix) : null) ||
-			          (typeof db.users.get === "function" ? db.users.get(prefix) : null)
+		const usersRepo = getUsersRepo(db)
+		if (usersRepo) {
+			const u = (typeof usersRepo.getByUsername === "function" ? usersRepo.getByUsername(prefix) : null) ||
+			          (typeof usersRepo.get === "function" ? usersRepo.get(prefix) : null)
 			if (u && u.id) {
 				return {
 					owner_id: u.id,
@@ -58,18 +92,19 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 
 	const parsed = parseTopicId(topicRef)
 	if (parsed.owner_id === DEFAULT_OWNER) {
-		if (db && db.topics && typeof db.topics.get === "function") {
-			if (db.topics.get(parsed.id, DEFAULT_OWNER)) {
+		const topicsRepo = getTopicsRepo(db)
+		if (topicsRepo && typeof topicsRepo.get === "function") {
+			if (topicsRepo.get(parsed.id, DEFAULT_OWNER)) {
 				return parsed
 			}
-			if (user && user.id && db.topics.get(parsed.id, user.id)) {
+			if (user && user.id && topicsRepo.get(parsed.id, user.id)) {
 				return {
 					...parsed,
 					owner_id: user.id,
 					full_id: `${user.id}/${parsed.id}`
 				}
 			}
-			const publicTopic = db.topics.getPublic ? db.topics.getPublic(parsed.id) : null
+			const publicTopic = topicsRepo.getPublic ? topicsRepo.getPublic(parsed.id) : null
 			if (publicTopic) {
 				return {
 					...parsed,
@@ -77,8 +112,8 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 					full_id: `${publicTopic.owner_id}/${parsed.id}`
 				}
 			}
-			if (hasAdminCapability(user) && typeof db.topics.list === "function") {
-				const allTopics = db.topics.list()
+			if (hasAdminCapability(user) && typeof topicsRepo.list === "function") {
+				const allTopics = topicsRepo.list()
 				const matches = allTopics.filter(function(t) { return t.id === parsed.id })
 				if (matches.length === 1) {
 					return {
@@ -99,8 +134,9 @@ export function formatTopicDisplay(topicRef, db = null) {
 	if (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) {
 		return parsed.id
 	}
-	if (db && db.users && typeof db.users.get === "function") {
-		const u = db.users.get(parsed.owner_id)
+	const usersRepo = getUsersRepo(db)
+	if (usersRepo && typeof usersRepo.get === "function") {
+		const u = usersRepo.get(parsed.owner_id)
 		if (u && u.username) {
 			return `${u.username}/${parsed.id}`
 		}
@@ -115,7 +151,17 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	}
 	const parentRef = resolveTopicRef(topic.extends, null, db)
 	if (!parentRef) return topic
-	let parent = (db && db.topics && typeof db.topics.get === "function") ? db.topics.get(parentRef.id, parentRef.owner_id) : null
+	const topicsRepo = getTopicsRepo(db)
+	let parent = (topicsRepo && typeof topicsRepo.get === "function") ? topicsRepo.get(parentRef.id, parentRef.owner_id) : null
+	const rawSqlite = getRawSqlite(db)
+	if (!parent && rawSqlite) {
+		try {
+			const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parentRef.id, parentRef.owner_id || "")
+			if (row) {
+				parent = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, keywords: row.keywords ? JSON.parse(row.keywords) : [], tickers: row.tickers ? JSON.parse(row.tickers) : [] }
+			}
+		} catch (e) {}
+	}
 	if (!parent) {
 		try {
 			const templatePath = `config.d/topics/templates/${parentRef.id.toLowerCase()}.json`
@@ -208,20 +254,33 @@ export function resolveTopicSources(topic, db = null) {
 	}
 	const rawSources = Array.isArray(effective?.sources) ? effective.sources : (Array.isArray(topic.sources) ? topic.sources : [])
 	const resolved = []
+	const sourcesRepo = getSourcesRepo(db)
+	const rawSqlite = getRawSqlite(db)
 	for (const src of rawSources) {
 		if (typeof src !== "string") continue
 		const s = src.trim()
 		if (!s) continue
 		if (s.startsWith("http://") || s.startsWith("https://")) {
 			resolved.push(s)
-		} else if (db && db.sources && typeof db.sources.get === "function") {
-			let sourceRow = db.sources.get(s, topic.owner_id || "")
+		} else if (sourcesRepo) {
+			let sourceRow = sourcesRepo.get(s, topic.owner_id || "")
 			if (!sourceRow && topic.owner_id) {
-				sourceRow = db.sources.get(s, "")
+				sourceRow = sourcesRepo.get(s, "")
 			}
 			if (sourceRow && sourceRow.mode === "pull" && sourceRow.url) {
 				resolved.push(sourceRow.url)
 			} else {
+				resolved.push(s)
+			}
+		} else if (rawSqlite) {
+			try {
+				const row = rawSqlite.prepare("SELECT * FROM sources WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(s, topic.owner_id || "")
+				if (row && row.mode === "pull" && row.url) {
+					resolved.push(row.url)
+				} else {
+					resolved.push(s)
+				}
+			} catch (e) {
 				resolved.push(s)
 			}
 		} else {
@@ -323,6 +382,8 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		}
 	} catch (e) {}
 	const artSourcesList = Array.isArray(article.sources) ? article.sources.map(function(s) { return String(s).toLowerCase().trim() }) : []
+	const sourcesRepo = getSourcesRepo(db)
+	const rawSqlite = getRawSqlite(db)
 	for (const src of sources) {
 		if (typeof src !== "string") continue
 		const rawS = src.trim().toLowerCase()
@@ -354,8 +415,8 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 			if (article.is_sec_filing && (s === "sec" || rawS === "sec")) {
 				return true
 			}
-			if (db && db.sources && typeof db.sources.get === "function") {
-				const sourceRow = db.sources.get(src, topic.owner_id || "") || db.sources.get(src, "")
+			if (sourcesRepo) {
+				const sourceRow = sourcesRepo.get(src, topic.owner_id || "") || sourcesRepo.get(src, "")
 				if (sourceRow && sourceRow.url) {
 					try {
 						const srcHost = new URL(sourceRow.url).hostname.toLowerCase().replace(/^www\./, "")
@@ -364,6 +425,16 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 						}
 					} catch (e) {}
 				}
+			} else if (rawSqlite) {
+				try {
+					const sourceRow = rawSqlite.prepare("SELECT * FROM sources WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(src, topic.owner_id || "")
+					if (sourceRow && sourceRow.url) {
+						const srcHost = new URL(sourceRow.url).hostname.toLowerCase().replace(/^www\./, "")
+						if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
+							return true
+						}
+					}
+				} catch (e) {}
 			}
 		}
 	}
