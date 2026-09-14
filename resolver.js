@@ -325,7 +325,7 @@ export function getTopicTemplateContext(topic) {
 	return {
 		...topic,
 		id: topic.id || "",
-		name: topic.name || "",
+		name: topic.name || topic.id || "",
 		owner_id: topic.owner_id || "",
 		tickers: topic.tickers || [],
 		keywords: topic.keywords || []
