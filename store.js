@@ -131,6 +131,24 @@ export class Store {
 		return this.evaluations.getBaselineScore(topicId, ownerId, cutoffMs)
 	}
 
+	getLogs(options = {}) {
+		const stage = options.stage || "all"
+		if (stage === "routing") {
+			return this.routing.getLogs(options)
+		}
+		if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
+			return this.evaluations.getLogs(options)
+		}
+		const routingLogs = this.routing.getLogs({ ...options, limit: (options.limit || 50) + (options.offset || 0), offset: 0 })
+		const evalLogs = this.evaluations.getLogs({ ...options, limit: (options.limit || 50) + (options.offset || 0), offset: 0 })
+		const merged = [...routingLogs, ...evalLogs].sort(function (a, b) {
+			return (b.created_at || 0) - (a.created_at || 0)
+		})
+		const offset = Math.max(0, parseInt(options.offset || 0, 10))
+		const limit = Math.min(200, Math.max(1, parseInt(options.limit || 50, 10)))
+		return merged.slice(offset, offset + limit)
+	}
+
 	// Evaluation methods
 	insertEvaluationLog(log) {
 		return this.evaluations.insert(log)

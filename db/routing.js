@@ -31,6 +31,7 @@ export function createRouting (db) {
 		insert: function(log) { return insert(db, log) },
 		insertBatch: function(logs) { return insertBatch(db, logs) },
 		get: function(articleId, topicId, ownerId) { return get(db, articleId, topicId, ownerId) },
+		getLogs: function(options) { return getLogs(db, options) },
 		getUnroutedArticlesForTopic: function(topic, maxArticles, lookbackCutoff) { return getUnroutedArticlesForTopic(db, topic, maxArticles, lookbackCutoff) },
 		getMatchedUnscoredArticlesForTopic: function(topic, maxArticles, lookbackCutoff) { return getMatchedUnscoredArticlesForTopic(db, topic, maxArticles, lookbackCutoff) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
@@ -111,3 +112,72 @@ export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare("DELETE FROM routing_logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }
+
+export function getLogs (db, options = {}) {
+	const params = []
+	const conditions = []
+	if (options.topicId) {
+		const parsed = normalizeKey(options.topicId, options.ownerId)
+		conditions.push("r.owner_id = ? AND r.topic_id = ?")
+		params.push(parsed.owner_id, parsed.id)
+	} else if (options.ownerId !== undefined && options.ownerId !== null) {
+		conditions.push("r.owner_id = ?")
+		params.push(options.ownerId)
+	} else if (!options.isAdmin) {
+		const userId = options.userId || ""
+		conditions.push("(r.owner_id = '' OR r.owner_id = ? OR t.is_public = 1)")
+		params.push(userId)
+	}
+	if (options.articleId) {
+		conditions.push("r.article_id = ?")
+		params.push(options.articleId)
+	}
+	if (options.matched !== undefined && options.matched !== null) {
+		conditions.push("r.matched = ?")
+		params.push(options.matched ? 1 : 0)
+	}
+	if (options.since) {
+		conditions.push("r.created_at >= ?")
+		params.push(Number(options.since))
+	}
+	if (options.until) {
+		conditions.push("r.created_at <= ?")
+		params.push(Number(options.until))
+	}
+	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
+	const limit = Math.min(200, Math.max(1, parseInt(options.limit || 50, 10)))
+	const offset = Math.max(0, parseInt(options.offset || 0, 10))
+	params.push(limit, offset)
+	const query = `
+		SELECT r.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
+		FROM routing_logs r
+		LEFT JOIN topics t ON r.owner_id = t.owner_id AND r.topic_id = t.id
+		LEFT JOIN articles a ON r.article_id = a.id
+		${whereClause}
+		ORDER BY r.created_at DESC
+		LIMIT ? OFFSET ?
+	`
+	const rows = db.prepare(query).all(...params)
+	return rows.map(function (row) {
+		const out = {
+			stage: "routing",
+			article_id: row.article_id,
+			article_title: row.article_title || null,
+			article_source: row.article_source || null,
+			topic_id: row.topic_id,
+			owner_id: row.owner_id,
+			matched: Boolean(row.matched),
+			meta: null,
+			created_at: row.created_at
+		}
+		if (row.meta_json) {
+			try {
+				out.meta = typeof row.meta_json === "string" ? JSON.parse(row.meta_json) : row.meta_json
+			} catch (e) {
+				out.meta = row.meta_json
+			}
+		}
+		return out
+	})
+}
+

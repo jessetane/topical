@@ -558,27 +558,27 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, otherToken)
 		assert.equal(privateThesisCall.result.isError, true)
 
-		// Other user does not see user 1's private shift in get_recent_shifts
-		const otherShiftsCall = await handler.handleRpcMessage({
+		// Other user does not see user 1's private log in get_logs
+		const otherLogsCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 23,
 			method: "tools/call",
-			params: { name: "get_recent_shifts", arguments: {} }
+			params: { name: "get_logs", arguments: {} }
 		}, otherToken)
-		assert.equal(otherShiftsCall.result.isError, undefined)
-		const otherShifts = JSON.parse(otherShiftsCall.result.content[0].text)
-		assert.ok(!otherShifts.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
+		assert.equal(otherLogsCall.result.isError, undefined)
+		const otherLogs = JSON.parse(otherLogsCall.result.content[0].text)
+		assert.ok(!otherLogs.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
 
-		// User 1 DOES see their own private shift in get_recent_shifts
-		const user1ShiftsCall = await handler.handleRpcMessage({
+		// User 1 DOES see their own private log in get_logs
+		const user1LogsCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 24,
 			method: "tools/call",
-			params: { name: "get_recent_shifts", arguments: {} }
+			params: { name: "get_logs", arguments: {} }
 		}, authToken)
-		assert.equal(user1ShiftsCall.result.isError, undefined)
-		const user1Shifts = JSON.parse(user1ShiftsCall.result.content[0].text)
-		assert.ok(user1Shifts.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
+		assert.equal(user1LogsCall.result.isError, undefined)
+		const user1Logs = JSON.parse(user1LogsCall.result.content[0].text)
+		assert.ok(user1Logs.some(function(s) { return s.topic_id === "PRIVATE_VAULT" }))
 	})
 
 	await t.test("MCP User Capability Management Suite (list_users, grant_capability, revoke_capability, set_capabilities)", async function () {
@@ -779,4 +779,170 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, authToken)
 		assert.equal(delSrc.result.isError, undefined)
 	})
+
+	await t.test("MCP get_logs Lifecycle Stage Inspection Suite", async function () {
+		const { createMcpHandler } = await import("../mcp.js")
+		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl, adminKey: "test-admin-secret" })
+
+		// Populate logs across different stages
+		const articleId = "art_trace_123"
+		const now = Date.now()
+
+		// Ingest article
+		testDb.articles.insert({
+			id: articleId,
+			title: "Quantum Leap in AI Acceleration",
+			url: "https://news.example.com/ai-accel",
+			source: "tech_feed",
+			content: "Breakthrough quantum accelerator improves LLM compute by 10x.",
+			published_at: now
+		})
+
+		// Stage 1: Routing log
+		testDb.routing.insert({
+			article_id: articleId,
+			topic_id: "NVDA",
+			owner_id: "",
+			matched: 1,
+			meta_json: { score: 0.92, reason: "Keyword AI and accelerator matched" },
+			created_at: now - 3000
+		})
+
+		// Stage 2 & 3: Evaluation log (processing entities + analysis delta)
+		testDb.evaluations.insert({
+			article_id: articleId,
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.5,
+			new_score: 0.8,
+			score_delta: 0.3,
+			significance: "HIGH",
+			reason: "Strong commercial impact for datacenter market",
+			entities: [{ name: "Quantum-1", type: "HARDWARE" }],
+			created_at: now - 1000
+		})
+
+		// Another article for processing gate test
+		const gatedArtId = "art_gated_456"
+		testDb.articles.insert({
+			id: gatedArtId,
+			title: "Unrelated Consumer Article",
+			url: "https://news.example.com/unrelated",
+			source: "tech_feed",
+			content: "Smart electric kettle announcement.",
+			published_at: now
+		})
+		testDb.routing.insert({
+			article_id: gatedArtId,
+			topic_id: "NVDA",
+			owner_id: "",
+			matched: 1,
+			meta_json: { score: 0.5 },
+			created_at: now - 2500
+		})
+		testDb.evaluations.insert({
+			article_id: gatedArtId,
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.5,
+			new_score: 0.5,
+			score_delta: 0,
+			significance: "LOW",
+			reason: "Processing: criteria not matched for datacenter topic",
+			entities: null,
+			created_at: now - 2000
+		})
+
+		// Stage 4: Synthesis log (composite rollup / thesis update)
+		testDb.evaluations.insert({
+			article_id: null,
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.5,
+			new_score: 0.8,
+			score_delta: 0.3,
+			significance: "HIGH",
+			reason: "Drift threshold exceeded (+0.30) triggering thesis synthesis",
+			entities: null,
+			created_at: now
+		})
+
+		// 1. Query all stages for the specific article
+		const traceRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 50,
+			method: "tools/call",
+			params: {
+				name: "get_logs",
+				arguments: { article_id: articleId, stage: "all" }
+			}
+		}, authToken)
+		assert.equal(traceRes.result.isError, undefined)
+		const traceLogs = JSON.parse(traceRes.result.content[0].text)
+		assert.ok(traceLogs.length >= 2)
+		assert.ok(traceLogs.some(function (l) { return l.stage === "routing" && l.matched === true }))
+		assert.ok(traceLogs.some(function (l) { return l.article_id === articleId && l.score_delta === 0.3 }))
+
+		// 2. Query routing logs specifically
+		const routingRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 51,
+			method: "tools/call",
+			params: {
+				name: "get_logs",
+				arguments: { topic: "NVDA", stage: "routing" }
+			}
+		}, authToken)
+		assert.equal(routingRes.result.isError, undefined)
+		const routingLogs = JSON.parse(routingRes.result.content[0].text)
+		assert.ok(routingLogs.length > 0)
+		assert.equal(routingLogs[0].stage, "routing")
+		assert.equal(routingLogs[0].topic_id, "NVDA")
+
+		// 3. Query analysis logs with min_delta filter
+		const deltaRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 52,
+			method: "tools/call",
+			params: {
+				name: "get_logs",
+				arguments: { topic: "NVDA", stage: "analysis", min_delta: 0.2 }
+			}
+		}, authToken)
+		assert.equal(deltaRes.result.isError, undefined)
+		const deltaLogs = JSON.parse(deltaRes.result.content[0].text)
+		assert.ok(deltaLogs.length > 0)
+		assert.ok(deltaLogs.every(function (l) { return Math.abs(l.score_delta) >= 0.2 }))
+
+		// 4. Query synthesis logs specifically
+		const synthRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 53,
+			method: "tools/call",
+			params: {
+				name: "get_logs",
+				arguments: { topic: "NVDA", stage: "synthesis" }
+			}
+		}, authToken)
+		assert.equal(synthRes.result.isError, undefined)
+		const synthLogs = JSON.parse(synthRes.result.content[0].text)
+		assert.ok(synthLogs.length > 0)
+		assert.equal(synthLogs[0].stage, "synthesis")
+		assert.equal(synthLogs[0].article_id, null)
+
+		// 5. Pagination (limit and offset)
+		const pagedRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 54,
+			method: "tools/call",
+			params: {
+				name: "get_logs",
+				arguments: { topic: "NVDA", limit: 2, offset: 0 }
+			}
+		}, authToken)
+		assert.equal(pagedRes.result.isError, undefined)
+		const pagedLogs = JSON.parse(pagedRes.result.content[0].text)
+		assert.equal(pagedLogs.length, 2)
+	})
 })
+

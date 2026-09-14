@@ -529,18 +529,51 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
-			name: "get_recent_shifts",
-			description: "Get recent sentiment shift events and material delta triggers across topics.",
+			name: "get_logs",
+			description: "Query execution logs across topic lifecycle stages: routing, processing, analysis, and synthesis.",
 			inputSchema: {
 				type: "object",
 				properties: {
 					topic: {
 						type: "string",
-						description: "Optional topic symbol or ID to filter by."
+						description: "Optional topic symbol or ID (e.g. 'NVDA', 'alex/real_estate')."
+					},
+					stage: {
+						type: "string",
+						enum: ["all", "routing", "processing", "analysis", "synthesis"],
+						description: "Filter by execution stage. Options: 'all', 'routing', 'processing', 'analysis', 'synthesis' (default: 'all')."
+					},
+					article_id: {
+						type: "string",
+						description: "Optional article ID to trace execution across stages for a single article."
+					},
+					min_delta: {
+						type: "number",
+						description: "Optional minimum score delta threshold (filters analysis/synthesis logs where |score_delta| >= min_delta)."
+					},
+					significance: {
+						type: "string",
+						description: "Optional significance level to filter by (e.g. 'LOW', 'MODERATE', 'HIGH', 'CRITICAL')."
+					},
+					matched: {
+						type: "boolean",
+						description: "Optional match status filter (applicable to routing stage)."
 					},
 					limit: {
 						type: "number",
-						description: "Maximum number of shift records to return (default: 20)."
+						description: "Maximum number of logs to return (default: 50)."
+					},
+					offset: {
+						type: "number",
+						description: "Pagination offset (default: 0)."
+					},
+					since: {
+						type: "number",
+						description: "Unix timestamp in ms lower bound."
+					},
+					until: {
+						type: "number",
+						description: "Unix timestamp in ms upper bound."
 					}
 				}
 			},
@@ -549,13 +582,21 @@ export function createMcpHandler (options = {}) {
 				items: {
 					type: "object",
 					properties: {
+						id: { type: "number" },
+						stage: { type: "string" },
 						topic_id: { type: "string" },
 						owner_id: { type: "string" },
+						article_id: { type: ["string", "null"] },
+						article_title: { type: ["string", "null"] },
+						article_source: { type: ["string", "null"] },
+						matched: { type: "boolean" },
 						old_score: { type: "number" },
 						new_score: { type: "number" },
 						score_delta: { type: "number" },
 						significance: { type: "string" },
-						summary: { type: "string" },
+						reason: { type: "string" },
+						entities: { type: "array" },
+						meta: { type: "object" },
 						created_at: { type: "number" }
 					}
 				}
@@ -1455,13 +1496,16 @@ export function createMcpHandler (options = {}) {
 			return { content: [{ type: "text", text: JSON.stringify(entities, null, "\t") }] }
 		}
 
-		if (name === "get_recent_shifts") {
+		if (name === "get_logs") {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			const limit = Math.min(100, parseInt(args.limit || "20", 10))
-			let shifts = []
+			const stage = args.stage || "all"
+			const limit = Math.min(200, Math.max(1, parseInt(args.limit || "50", 10)))
+			const offset = Math.max(0, parseInt(args.offset || "0", 10))
+			let topicId = null
+			let ownerId = null
 			if (args.topic) {
 				const parsed = resolveTopicRef(args.topic, user)
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
@@ -1469,11 +1513,38 @@ export function createMcpHandler (options = {}) {
 				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
-				shifts = db.evaluations.getShifts(parsed.id, parsed.owner_id, limit)
-			} else {
-				shifts = db.evaluations.getShifts(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
+				topicId = parsed.id
+				ownerId = parsed.owner_id
 			}
-			return { content: [{ type: "text", text: JSON.stringify(shifts, null, "\t") }] }
+			const options = {
+				topicId,
+				ownerId,
+				stage,
+				articleId: args.article_id || null,
+				minDelta: args.min_delta !== undefined ? args.min_delta : null,
+				significance: args.significance || null,
+				matched: args.matched !== undefined ? args.matched : null,
+				since: args.since || null,
+				until: args.until || null,
+				limit,
+				offset,
+				userId: user.id,
+				isAdmin: hasCapability(user, "admin")
+			}
+			let logs = []
+			if (stage === "routing") {
+				logs = db.routing ? db.routing.getLogs(options) : []
+			} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
+				logs = db.evaluations ? db.evaluations.getLogs(options) : []
+			} else {
+				const routingLogs = db.routing ? db.routing.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
+				const evalLogs = db.evaluations ? db.evaluations.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
+				const merged = [...routingLogs, ...evalLogs].sort(function (a, b) {
+					return (b.created_at || 0) - (a.created_at || 0)
+				})
+				logs = merged.slice(offset, offset + limit)
+			}
+			return { content: [{ type: "text", text: JSON.stringify(logs, null, "\t") }] }
 		}
 
 		if (name === "get_articles") {

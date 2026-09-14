@@ -65,6 +65,7 @@ export function createEvaluations (db) {
 		hasLog: function(articleId, topicId, ownerId) { return hasLog(db, articleId, topicId, ownerId) },
 		getEntitiesForTopic: function(topicId, ownerId, options) { return getEntitiesForTopic(db, topicId, ownerId, options) },
 		getShifts: function(topicId, ownerId, limit, options) { return getShifts(db, topicId, ownerId, limit, options) },
+		getLogs: function(options) { return getLogs(db, options) },
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
@@ -254,3 +255,84 @@ export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare("DELETE FROM evaluation_logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }
+
+export function getLogs (db, options = {}) {
+	const params = []
+	const conditions = []
+	if (options.topicId) {
+		const parsed = normalizeKey(options.topicId, options.ownerId)
+		conditions.push("e.owner_id = ? AND e.topic_id = ?")
+		params.push(parsed.owner_id, parsed.id)
+	} else if (options.ownerId !== undefined && options.ownerId !== null) {
+		conditions.push("e.owner_id = ?")
+		params.push(options.ownerId)
+	} else if (!options.isAdmin) {
+		const userId = options.userId || ""
+		conditions.push("(e.owner_id = '' OR e.owner_id = ? OR t.is_public = 1)")
+		params.push(userId)
+	}
+	if (options.articleId) {
+		conditions.push("e.article_id = ?")
+		params.push(options.articleId)
+	}
+	if (options.stage === "processing") {
+		conditions.push("(e.entities IS NOT NULL AND e.entities != '[]' OR e.reason LIKE '%processing%' OR (e.score_delta = 0 AND e.article_id IS NOT NULL))")
+	} else if (options.stage === "analysis") {
+		conditions.push("e.article_id IS NOT NULL")
+	} else if (options.stage === "synthesis") {
+		conditions.push("e.article_id IS NULL")
+	}
+	if (options.minDelta !== undefined && options.minDelta !== null) {
+		conditions.push("ABS(e.score_delta) >= ?")
+		params.push(Math.abs(Number(options.minDelta)))
+	}
+	if (options.significance) {
+		conditions.push("e.significance = ?")
+		params.push(String(options.significance).toUpperCase())
+	}
+	if (options.since) {
+		conditions.push("e.created_at >= ?")
+		params.push(Number(options.since))
+	}
+	if (options.until) {
+		conditions.push("e.created_at <= ?")
+		params.push(Number(options.until))
+	}
+	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
+	const limit = Math.min(200, Math.max(1, parseInt(options.limit || 50, 10)))
+	const offset = Math.max(0, parseInt(options.offset || 0, 10))
+	params.push(limit, offset)
+	const query = `
+		SELECT e.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
+		FROM evaluation_logs e
+		LEFT JOIN topics t ON e.owner_id = t.owner_id AND e.topic_id = t.id
+		LEFT JOIN articles a ON e.article_id = a.id
+		${whereClause}
+		ORDER BY e.created_at DESC
+		LIMIT ? OFFSET ?
+	`
+	const rows = db.prepare(query).all(...params)
+	return rows.map(function (r) {
+		const hydrated = hydrate(r)
+		const isProcessing = hydrated.entities && hydrated.entities.length > 0 && hydrated.score_delta === 0
+		const isSynthesis = !hydrated.article_id
+		const stage = isSynthesis ? "synthesis" : (isProcessing ? "processing" : "analysis")
+		return {
+			id: hydrated.id,
+			stage: options.stage && options.stage !== "all" ? options.stage : stage,
+			article_id: hydrated.article_id || null,
+			article_title: hydrated.article_title || null,
+			article_source: hydrated.article_source || null,
+			topic_id: hydrated.topic_id,
+			owner_id: hydrated.owner_id,
+			old_score: hydrated.old_score,
+			new_score: hydrated.new_score,
+			score_delta: hydrated.score_delta,
+			significance: hydrated.significance,
+			reason: hydrated.reason || hydrated.summary || "",
+			entities: hydrated.entities,
+			created_at: hydrated.created_at
+		}
+	})
+}
+
