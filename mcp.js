@@ -1096,6 +1096,86 @@ export function createMcpHandler (options = {}) {
 				},
 				required: ["id", "email", "capabilities"]
 			}
+		},
+		{
+			name: "get_pipeline_errors",
+			description: "Query quarantined or failed pipeline errors across routing, processing, analysis, and synthesis (admin or topic owner).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					stage: {
+						type: "string",
+						enum: ["all", "routing", "processing", "analysis", "synthesis"],
+						description: "Pipeline stage to filter by (default: 'all')."
+					},
+					topic: {
+						type: "string",
+						description: "Optional topic symbol (e.g. 'AAPL' or 'alex/leads') to filter errors."
+					},
+					article_id: {
+						type: "string",
+						description: "Optional specific article ID to filter by."
+					},
+					limit: {
+						type: "integer",
+						description: "Maximum number of error records to return (default: 50, max: 200)."
+					},
+					offset: {
+						type: "integer",
+						description: "Pagination offset."
+					}
+				}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "integer" },
+						stage: { type: "string" },
+						article_id: { type: ["string", "null"] },
+						article_title: { type: ["string", "null"] },
+						topic_id: { type: "string" },
+						owner_id: { type: "string" },
+						significance: { type: "string" },
+						reason: { type: "string" },
+						metadata_json: { type: ["object", "null"] },
+						created_at: { type: "number" }
+					}
+				}
+			}
+		},
+		{
+			name: "retry_pipeline_errors",
+			description: "Clear error logs and retry failed pipeline tasks across routing, processing, analysis, or synthesis (admin or topic owner).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					topic: {
+						type: "string",
+						description: "Topic symbol to retry errors for."
+					},
+					stage: {
+						type: "string",
+						enum: ["all", "routing", "processing", "analysis", "synthesis"],
+						description: "Pipeline stage to retry (default: 'all')."
+					},
+					article_id: {
+						type: "string",
+						description: "Optional specific article ID to retry. If omitted, retries all failed errors for the topic."
+					}
+				},
+				required: ["topic"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					retried: { type: "integer" },
+					message: { type: "string" }
+				},
+				required: ["ok", "retried"]
+			}
 		}
 	]
 
@@ -1883,6 +1963,89 @@ export function createMcpHandler (options = {}) {
 				return { isError: true, content: [{ type: "text", text: `User not found: ${target}` }] }
 			}
 			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
+		}
+
+		if (name === "get_pipeline_errors") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			const limit = Math.min(200, Math.max(1, parseInt(args.limit || "50", 10)))
+			const offset = Math.max(0, parseInt(args.offset || "0", 10))
+			const stage = args.stage || "all"
+			let topicId = null
+			let ownerId = null
+			if (args.topic) {
+				const parsed = resolveTopicRef(args.topic, user)
+				const topic = db.topics.get(parsed.id, parsed.owner_id)
+				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				if (!isAllowed) {
+					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
+				}
+				topicId = parsed.id
+				ownerId = parsed.owner_id
+			}
+			const options = {
+				topicId,
+				ownerId,
+				stage: stage !== "all" ? stage : undefined,
+				significance: "ERROR",
+				articleId: args.article_id || null,
+				limit,
+				offset,
+				userId: user.id,
+				isAdmin: hasCapability(user, "admin")
+			}
+			let logs = []
+			if (stage === "routing") {
+				logs = db.routing ? db.routing.getLogs(options) : []
+			} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
+				logs = db.evaluations ? db.evaluations.getLogs(options) : []
+			} else {
+				const routingErrors = db.routing ? db.routing.getLogs({ ...options, matched: 0 }) : []
+				const evalErrors = db.evaluations ? db.evaluations.getLogs(options) : []
+				logs = evalErrors
+			}
+			return { content: [{ type: "text", text: JSON.stringify(logs, null, "\t") }] }
+		}
+
+		if (name === "retry_pipeline_errors") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!args.topic) {
+				return { isError: true, content: [{ type: "text", text: "Topic is required." }] }
+			}
+			const parsed = resolveTopicRef(args.topic, user)
+			const topic = db.topics.get(parsed.id, parsed.owner_id)
+			const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+			if (!isAllowed) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
+			}
+			let retriedCount = 0
+			if (args.article_id) {
+				const res = db.evaluations.deleteForArticleTopic(args.article_id, parsed.id, parsed.owner_id)
+				retriedCount = res ? res.changes : 0
+			} else {
+				const res = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
+				retriedCount = res ? res.changes : 0
+			}
+			if (engine && typeof engine.clearPipelineErrors === "function") {
+				engine.clearPipelineErrors(toQualifiedTopicId(parsed), args.article_id || null)
+			} else if (engine && typeof engine.clearEvaluationFailure === "function") {
+				engine.clearEvaluationFailure(toQualifiedTopicId(parsed), args.article_id || null)
+			}
+			return {
+				content: [{
+					type: "text",
+					text: JSON.stringify({
+						ok: true,
+						retried: retriedCount,
+						message: `Cleared ${retriedCount} pipeline error(s) for ${toQualifiedTopicId(parsed)}. Re-processing will occur on the next poll cycle.`
+					}, null, "\t")
+				}]
+			}
 		}
 
 		return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] }
