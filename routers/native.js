@@ -7,7 +7,7 @@ import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { loadPromptTemplate, loadEngineConfig } from "../config.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const PROJECT_ROOT = resolve(__dirname, "..", "..")
+const PROJECT_ROOT = resolve(__dirname, "..")
 const engineConfig = loadEngineConfig()
 const MAX_CANDIDATE_TOPICS = 30
 
@@ -15,9 +15,9 @@ export class NativeRouter extends BaseRouter {
 	constructor(options = {}) {
 		super("NativeRouter")
 		const cfg = options.engineConfig || engineConfig
-		const envEndpoint = process.env.SENTINEL_ROUTER_ENDPOINT || process.env.SENTINEL_SCORER_ENDPOINT || process.env.SCORER_ENDPOINT
-		const envModel = process.env.SENTINEL_ROUTER_MODEL || process.env.SENTINEL_SCORER_MODEL || process.env.SCORER_MODEL
-		const envBatchSize = process.env.SENTINEL_ROUTER_BATCH_SIZE || process.env.ROUTER_BATCH_SIZE
+		const envEndpoint = process.env.ROUTER_ENDPOINT || process.env.SCORER_ENDPOINT
+		const envModel = process.env.ROUTER_MODEL || process.env.SCORER_MODEL
+		const envBatchSize = process.env.ROUTER_BATCH_SIZE
 		this.endpoint = options.endpoint || envEndpoint || cfg.router?.endpoint || cfg.scorer?.endpoint || "http://127.0.0.1:5347/v1/chat/completions"
 		this.model = options.model || envModel || cfg.router?.model || cfg.scorer?.model || "qwen2.5-1.5b-instruct"
 		this.batchSize = options.batchSize || options.chunkSize || (envBatchSize ? parseInt(envBatchSize, 10) : (cfg.router?.batch_size || cfg.batch_sizes?.router || 2))
@@ -55,9 +55,9 @@ export class NativeRouter extends BaseRouter {
 			return
 		}
 
-		const serverScript = join(PROJECT_ROOT, "sentinel", "bin", "native-server")
+		const serverScript = join(PROJECT_ROOT, "bin", "native-server")
 		if (!existsSync(serverScript)) {
-			console.error(`[NativeRouter] Launcher script not found at ${serverScript}. Please run ./sentinel/bin/setup-native-model.`)
+			console.error(`[NativeRouter] Launcher script not found at ${serverScript}. Please run ./bin/setup-native-model.`)
 			return
 		}
 
@@ -194,7 +194,7 @@ export class NativeRouter extends BaseRouter {
 		const template = loadPromptTemplate("router")
 		const prompt = template
 			? template.replace("{{topic_list}}", topicListStr).replace("{{formatted_articles}}", formattedArticles)
-			: `You are ${(process.env.APP_NAME || "Sentinel")}'s high-precision financial intelligence news router.\nActive Topics:\n${topicListStr}\n\nNews Articles:\n${formattedArticles}`
+			: `You are a high-precision financial intelligence news router.\nActive Topics:\n${topicListStr}\n\nNews Articles:\n${formattedArticles}`
 
 		this.logBatchStart(articles.length, qualifiedTopics.length, this.model)
 

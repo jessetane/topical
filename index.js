@@ -66,7 +66,7 @@ function normalizeArticle(raw) {
 	}
 }
 
-export class SentinelEngine extends EventTarget {
+export class Engine extends EventTarget {
 	constructor(options = {}) {
 		super()
 		this.dbPath = options.dbPath || process.env.DB_PATH || "var/data.db"
@@ -79,14 +79,14 @@ export class SentinelEngine extends EventTarget {
 		this.synthesizer = options.synthesizer || createDefaultSynthesizer(options.engineConfig)
 		this.dagResolver = new DAGResolver()
 
-		const envConcurrency = process.env.SENTINEL_SCORER_CONCURRENCY || process.env.SCORER_CONCURRENCY
+		const envConcurrency = process.env.SCORER_CONCURRENCY
 		this.scoringConcurrency = Math.max(1, parseInt(options.scoringConcurrency || options.scorerConcurrency || envConcurrency || this.engineConfig.scorer?.concurrency || this.scorer?.provider?.concurrency || 1, 10))
 		this.scoringQueue = new Queue({
 			concurrency: this.scoringConcurrency,
 			autostart: true
 		})
 
-		this.appName = options.appName || process.env.APP_NAME || "Sentinel"
+		this.appName = options.appName || process.env.APP_NAME || ""
 		this.explicitTopics = new Set()
 		this.watchedTopics = new Set()
 		const initialTopics = options.topics || []
@@ -1344,4 +1344,4 @@ export class SentinelEngine extends EventTarget {
 	}
 }
 
-export { SentinelEngine as Engine }
+export default Engine

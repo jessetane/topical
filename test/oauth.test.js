@@ -1,12 +1,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createHash, randomBytes } from "node:crypto"
-import { createSentinelServer } from "../server.js"
+import { createServer } from "../server.js"
 import { createDb } from "../db/index.js"
 
 test("OAuth 2.1 RFC 8414 & PKCE Authorization Suite for MCP", async function (t) {
 	const testDb = createDb(":memory:")
-	const server = createSentinelServer({
+	const server = createServer({
 		db: testDb,
 		appName: "Sentinel Test",
 		appUrl: "http://127.0.0.1:9299",

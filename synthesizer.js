@@ -8,15 +8,15 @@ const engineConfig = loadEngineConfig()
 export class Synthesizer {
 	constructor(options = {}) {
 		const cfg = loadEngineConfig()
-		const envProvider = process.env.SENTINEL_SYNTHESIZER_PROVIDER || process.env.SYNTHESIZER_PROVIDER
+		const envProvider = process.env.SYNTHESIZER_PROVIDER
 		const synthCfg = cfg.synthesizer || {}
 		const defaultProvider = synthCfg.provider || "native"
 		this.provider = (typeof options === "string" ? "gemini" : (options.provider || envProvider || defaultProvider)).toLowerCase().trim()
-		const envModel = process.env.SENTINEL_SYNTHESIZER_MODEL || process.env.SYNTHESIZER_MODEL
+		const envModel = process.env.SYNTHESIZER_MODEL
 		this.model = (typeof options === "object" && options.model) ? options.model : (envModel || synthCfg.model || (this.provider === "native" ? "qwen2.5-1.5b-instruct" : "gemini-3.1-flash-lite"))
-		const envEndpoint = process.env.SENTINEL_SYNTHESIZER_ENDPOINT || process.env.SYNTHESIZER_ENDPOINT
+		const envEndpoint = process.env.SYNTHESIZER_ENDPOINT
 		this.endpoint = (typeof options === "object" && options.endpoint) ? options.endpoint : (envEndpoint || synthCfg.endpoint || "http://127.0.0.1:5347/v1/chat/completions")
-		const envConcurrency = process.env.SENTINEL_SYNTHESIZER_CONCURRENCY || process.env.SYNTHESIZER_CONCURRENCY
+		const envConcurrency = process.env.SYNTHESIZER_CONCURRENCY
 		const defaultConcurrency = this.provider === "native" ? 1 : 3
 		this.concurrency = (typeof options === "object" && typeof options.concurrency === "number") ? options.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : (synthCfg.concurrency || defaultConcurrency))
 		this.apiKey = typeof options === "string" ? options : (options.apiKey || process.env.GEMINI_API_KEY)
@@ -220,17 +220,17 @@ export class Synthesizer {
 
 export function createDefaultSynthesizer(cfg = null) {
 	const configObj = cfg || loadEngineConfig()
-	const envProvider = process.env.SENTINEL_SYNTHESIZER_PROVIDER || process.env.SYNTHESIZER_PROVIDER
+	const envProvider = process.env.SYNTHESIZER_PROVIDER
 	const synthCfg = configObj.synthesizer || {}
 	let provider = (envProvider || synthCfg.provider || "native").toLowerCase().trim()
-	if (process.env.NODE_ENV === "test" && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !cfg) {
+	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !cfg) {
 		provider = "mock"
 	}
-	const envModel = process.env.SENTINEL_SYNTHESIZER_MODEL || process.env.SYNTHESIZER_MODEL
+	const envModel = process.env.SYNTHESIZER_MODEL
 	const model = envModel || synthCfg.model || (provider === "native" ? "qwen2.5-1.5b-instruct" : (provider === "mock" ? "mock-model" : "gemini-3.1-flash-lite"))
-	const envEndpoint = process.env.SENTINEL_SYNTHESIZER_ENDPOINT || process.env.SYNTHESIZER_ENDPOINT
+	const envEndpoint = process.env.SYNTHESIZER_ENDPOINT
 	const endpoint = envEndpoint || synthCfg.endpoint || "http://127.0.0.1:5347/v1/chat/completions"
-	const envConcurrency = process.env.SENTINEL_SYNTHESIZER_CONCURRENCY || process.env.SYNTHESIZER_CONCURRENCY
+	const envConcurrency = process.env.SYNTHESIZER_CONCURRENCY
 	const defaultConcurrency = provider === "native" ? 1 : (provider === "mock" ? 1 : 3)
 	const concurrency = (typeof synthCfg.concurrency === "number") ? synthCfg.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : defaultConcurrency)
 	const apiKey = process.env.GEMINI_API_KEY

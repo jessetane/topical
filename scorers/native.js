@@ -6,16 +6,16 @@ import { BaseScorer, calculateSignificance } from "./base.js"
 import { loadEngineConfig } from "../config.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const PROJECT_ROOT = resolve(__dirname, "..", "..")
+const PROJECT_ROOT = resolve(__dirname, "..")
 const engineConfig = loadEngineConfig()
 
 export class NativeScorer extends BaseScorer {
 	constructor(endpoint = null, model = null, options = {}) {
 		super("NativeScorer")
 		const cfg = options.engineConfig || engineConfig
-		const envEndpoint = process.env.SENTINEL_SCORER_ENDPOINT || process.env.SCORER_ENDPOINT
-		const envModel = process.env.SENTINEL_SCORER_MODEL || process.env.SCORER_MODEL
-		const envConcurrency = process.env.SENTINEL_SCORER_CONCURRENCY || process.env.SCORER_CONCURRENCY
+		const envEndpoint = process.env.SCORER_ENDPOINT
+		const envModel = process.env.SCORER_MODEL
+		const envConcurrency = process.env.SCORER_CONCURRENCY
 		this.endpoint = endpoint || envEndpoint || cfg.scorer?.endpoint || "http://127.0.0.1:5347/v1/chat/completions"
 		this.model = model || envModel || cfg.scorer?.model || "qwen2.5-1.5b-instruct"
 		this.concurrency = (typeof options.concurrency === "number") ? options.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : (cfg.scorer?.concurrency || 1))
@@ -52,9 +52,9 @@ export class NativeScorer extends BaseScorer {
 			console.warn(`[NativeScorer] Native inference server is not reachable at ${this.endpoint} and autoSpawn is disabled.`)
 			return
 		}
-		const serverScript = join(PROJECT_ROOT, "sentinel", "bin", "native-server")
+		const serverScript = join(PROJECT_ROOT, "bin", "native-server")
 		if (!existsSync(serverScript)) {
-			console.error(`[NativeScorer] Launcher script not found at ${serverScript}. Please run ./sentinel/bin/setup-native-model.`)
+			console.error(`[NativeScorer] Launcher script not found at ${serverScript}. Please run ./bin/setup-native-model.`)
 			return
 		}
 		console.log(`[NativeScorer] Native server not detected. Spawning supervised child process: ${serverScript}...`)
@@ -183,7 +183,7 @@ export class NativeScorer extends BaseScorer {
 			messages: [
 				{
 					role: "system",
-					content: `You are ${process.env.APP_NAME || "SENTINEL"}, an expert quantitative intelligence engine and stateful sentiment analyst. Respond ONLY with valid JSON matching the requested schema.`
+					content: "You are an expert quantitative intelligence engine and stateful sentiment analyst. Respond ONLY with valid JSON matching the requested schema."
 				},
 				{
 					role: "user",

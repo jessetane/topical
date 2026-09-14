@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 process.loadEnvFile()
 
-import { SentinelEngine } from "../index.js"
+import { Engine } from "../index.js"
 import { Store } from "../store.js"
-import { createSentinelServer } from "../server.js"
+import { createServer } from "../server.js"
 import { Significance } from "../types.js"
 import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
 import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
@@ -14,9 +14,9 @@ import { backfillHistoricalArticles } from "../backfill.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 
 function printHelp() {
-	const appName = process.env.APP_NAME || "Sentinel"
+	const appName = process.env.APP_NAME || ""
 	console.log(`
-${appName} Unified Topic & Composite Intelligence Engine CLI
+${appName ? `${appName} ` : ""}Unified Topic & Composite Intelligence Engine CLI
 
 Usage:
   bin/cli --serve [--port 8080] [--topics SPY,NVDA]
@@ -338,12 +338,12 @@ if (flags.help) {
 }
 
 if (flags.showTypes) {
-	const appName = process.env.APP_NAME || "Sentinel"
+	const appName = process.env.APP_NAME || ""
 	const templates = listTemplates()
 	if (flags.json) {
 		console.log(JSON.stringify(templates, null, 2))
 	} else {
-		console.log(`\n=== ${appName.toUpperCase()} TOPIC BLUEPRINTS & TEMPLATES ===`)
+		console.log(`\n=== ${appName ? `${appName.toUpperCase()} ` : ""}TOPIC BLUEPRINTS & TEMPLATES ===`)
 		for (const t of templates) {
 			console.log(`\n[Template: ${t.id}] - ${t.name || ""}`)
 			if (t.description) console.log(`  Description:  ${t.description}`)
@@ -733,15 +733,15 @@ if (flags.pruneTopics) {
 	process.exit(0)
 }
 
-const appName = process.env.APP_NAME || "Sentinel"
+const appName = process.env.APP_NAME || ""
 
 if (flags.serve && !flags.noEngine) {
 	const initTopics = flags.topicRef ? [flags.topicRef] : []
 	if (!flags.quiet) console.log(`[CLI] Launching All-in-One Service (initial topics: [${initTopics.join(", ")}])...`)
-	const engine = new SentinelEngine({ topics: initTopics })
+	const engine = new Engine({ topics: initTopics })
 	engine.start()
 
-	const server = createSentinelServer({
+	const server = createServer({
 		engine: engine,
 		port: flags.port,
 		host: flags.host
@@ -759,7 +759,7 @@ if (flags.serve && !flags.noEngine) {
 	process.on("SIGTERM", shutdown)
 } else if (flags.serverOnly || (flags.serve && flags.noEngine)) {
 	if (!flags.quiet) console.log("[CLI] Launching HTTP & WebSocket Server (standalone, engine disabled)...")
-	const server = createSentinelServer({
+	const server = createServer({
 		port: flags.port,
 		host: flags.host
 	})
@@ -776,7 +776,7 @@ if (flags.serve && !flags.noEngine) {
 } else if (flags.daemon) {
 	const initTopics = flags.topicRef ? [flags.topicRef] : []
 	if (!flags.quiet) console.log(`[CLI] Launching Background Daemon (initial topics: [${initTopics.join(", ")}])...`)
-	const engine = new SentinelEngine({ topics: initTopics })
+	const engine = new Engine({ topics: initTopics })
 	engine.start()
 
 	function shutdown() {
@@ -811,7 +811,7 @@ if (flags.serve && !flags.noEngine) {
 			console.log(`Total Articles Fetched: ${res.totalFetched}`)
 			console.log(`New Articles Inserted:  ${res.totalInserted}`)
 			console.log(`Duplicates Skipped:     ${res.totalDuplicates}`)
-			console.log(`Articles are saved in local DB. ${appName} daemon will automatically route and score them.`)
+			console.log(`Articles are saved in local DB. The daemon will automatically route and score them.`)
 		}
 	} catch (err) {
 		console.error("[CLI Error] Backfill failed:", err.message)
@@ -824,7 +824,7 @@ if (flags.serve && !flags.noEngine) {
 	if (flags.watchList) targetTopicRefs.push(...flags.watchList)
 	const lookbackMs = flags.evaluateWindow ? parseWindowMs(flags.evaluateWindow) : 0
 	const maxArticles = Number.isInteger(flags.maxArticles) && flags.maxArticles > 0 ? flags.maxArticles : 100
-	const engine = new SentinelEngine({ topics: targetTopicRefs })
+	const engine = new Engine({ topics: targetTopicRefs })
 	try {
 		if (engine.scorer && typeof engine.scorer.init === "function") {
 			await engine.scorer.init()
@@ -1108,7 +1108,7 @@ if (flags.serve && !flags.noEngine) {
 		if (flags.json) {
 			console.log(JSON.stringify(allTopics))
 		} else {
-			console.log(`\n=== REGISTERED ${(process.env.APP_NAME || "SENTINEL").toUpperCase()} TOPICS (${allTopics.length}) ===`)
+			console.log(`\n=== REGISTERED TOPICS (${allTopics.length}) ===`)
 			console.log(`${"Topic Key".padEnd(24)} ${"Type".padEnd(12)} ${"Score".padEnd(8)} ${"Conf".padEnd(8)} ${"Owner".padEnd(10)} ${"Name / Description"}`)
 			console.log("-".repeat(88))
 			for (const t of allTopics) {

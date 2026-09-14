@@ -8,7 +8,7 @@ const publicDir = join(__dirname, "public")
 
 export function createOAuthHandler (options = {}) {
 	const db = options.db
-	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appName = options.appName || process.env.APP_NAME || ""
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 

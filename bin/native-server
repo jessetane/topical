@@ -19,7 +19,7 @@ if [ ! -f "${model_path}" ]; then
 fi
 
 context_size="${CONTEXT_SIZE:-8192}"
-parallel_slots="${PARALLEL_SLOTS:-${SCORING_CONCURRENCY:-${SENTINEL_SCORING_CONCURRENCY:-1}}}"
+parallel_slots="${PARALLEL_SLOTS:-${SCORING_CONCURRENCY:-1}}"
 
 os_type="$(uname -s)"
 arch_type="$(uname -m)"
@@ -38,7 +38,7 @@ if [ "${LLAMA_DEBUG:-0}" != "1" ] && [ "${LLAMA_DEBUG:-false}" != "true" ]; then
 	extra_args+=("--log-disable")
 fi
 
-echo "Starting ${APP_NAME:-Sentinel} Native Inference Server on http://${host}:${port}..."
+echo "Starting Native Inference Server on http://${host}:${port}..."
 echo "Binary: ${server_bin}"
 echo "Model:  ${model_path}"
 echo "Flags:  ${extra_args[*]} -c ${context_size} --parallel ${parallel_slots}"

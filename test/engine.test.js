@@ -5,7 +5,7 @@ import { Store } from "../store.js"
 import { resolveSymbolMetadata, isArticleRelevantToSymbol, buildSearchQuery, formatSymbolLabel } from "../resolver.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
-import { SentinelEngine } from "../index.js"
+import { Engine } from "../index.js"
 import { Router } from "../router.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { NativeScorer } from "../scorers/native.js"
@@ -118,10 +118,10 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 	store.close()
 })
 
-test("SentinelEngine backfill skips non-relevant articles without scoring", async function() {
-	const dbPath = "tmp/test_sentinel_backfill.db"
+test("Engine backfill skips non-relevant articles without scoring", async function() {
+	const dbPath = "tmp/test_engine_backfill.db"
 	rmSync(dbPath, { force: true })
-	const engine = new SentinelEngine({ dbPath: dbPath, topics: ["WU"] })
+	const engine = new Engine({ dbPath: dbPath, topics: ["WU"] })
 	engine.router = new Router(new VectorRouter())
 
 	engine.store.upsertTopic({
@@ -667,10 +667,10 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 	store.close()
 })
 
-test("SentinelEngine: watchTopics triggers 7-day network history backfill and scores latest 10 articles", async function() {
+test("Engine: watchTopics triggers 7-day network history backfill and scores latest 10 articles", async function() {
 	const dbPath = "tmp/test_watch_topic_backfill.db"
 	rmSync(dbPath, { force: true })
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: dbPath })
 
 	engine.store.upsertTopic({
 		id: "TSLA",
@@ -746,10 +746,10 @@ test("SentinelEngine: watchTopics triggers 7-day network history backfill and sc
 	rmSync(dbPath, { force: true })
 })
 
-test("SentinelEngine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and standard articles", async function() {
+test("Engine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and standard articles", async function() {
 	const dbPath = "tmp/test_ingest_formats.db"
 	rmSync(dbPath, { force: true })
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: dbPath })
 	const eventsCaptured = []
 	engine.on("article_ingested", function(detail) {
 		eventsCaptured.push(detail)
@@ -807,10 +807,10 @@ test("SentinelEngine.ingestArticles ingests and normalizes CloudEvents, JSON Fee
 	rmSync(dbPath, { force: true })
 })
 
-test("SentinelEngine progressive funnel: routing-only topic emits routed and writes eval log, topic with analysis enqueues to scoring", async function() {
+test("Engine progressive funnel: routing-only topic emits routed and writes eval log, topic with analysis enqueues to scoring", async function() {
 	const dbPath = "tmp/test_progressive_funnel.db"
 	rmSync(dbPath, { force: true })
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: dbPath })
 	engine.store.upsertTopic({
 		id: "ROUTING_ONLY",
 		owner_id: "",

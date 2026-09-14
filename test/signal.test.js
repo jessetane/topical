@@ -123,7 +123,7 @@ test("Scorer: processArticle aborts Stage 3 analysis when Stage 2 processing mat
 	assert.equal(analysisCalled, false, "Stage 3 analysis must not be evaluated when Stage 2 gate returns match=false")
 })
 
-test("SentinelEngine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesis stage is omitted", async function() {
+test("Engine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesis stage is omitted", async function() {
 	let synthesized = false
 	const mockStore = {
 		db: { topics: { get() { return null } } },
@@ -149,7 +149,7 @@ test("SentinelEngine: executeCascadeRollupAndSynthesis bypasses synthesis when s
 		synthesizer: mockSynthesizer,
 		dagResolver: mockDagResolver,
 		engineConfig: {},
-		executeCascadeRollupAndSynthesis: (await import("../index.js")).SentinelEngine.prototype.executeCascadeRollupAndSynthesis
+		executeCascadeRollupAndSynthesis: (await import("../index.js")).Engine.prototype.executeCascadeRollupAndSynthesis
 	}
 	await engine.executeCascadeRollupAndSynthesis(["sig1"])
 	assert.equal(synthesized, false)

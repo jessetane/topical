@@ -6,12 +6,12 @@ import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopi
 export function createMcpHandler (options = {}) {
 	const db = options.db
 	const engine = options.engine || null
-	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appName = options.appName || process.env.APP_NAME || ""
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	function getAdminKey () {
-		return options.adminKey || process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
+		return options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
 	}
 
 	function resolveAuth (token) {
@@ -19,7 +19,7 @@ export function createMcpHandler (options = {}) {
 		const trimmed = token.trim()
 		const adminKey = getAdminKey()
 		if (adminKey && trimmed === adminKey) {
-			const adminEmail = `admin@${appSlugLower}.local`
+			const adminEmail = `admin@${appSlugLower || "app"}.local`
 			let adminUser = db?.users?.get("admin") || db?.users?.getByEmail(adminEmail)
 			if (!adminUser && db?.users?.create) {
 				try {
@@ -681,7 +681,7 @@ export function createMcpHandler (options = {}) {
 		},
 		{
 			name: "ingest_article",
-			description: "Ingest a news article or data item into the Sentinel pipeline.",
+			description: "Ingest a news article or data item into the pipeline.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -1276,7 +1276,7 @@ export function createMcpHandler (options = {}) {
 	const prompts = [
 		{
 			name: "assistant",
-			description: `Default ${appName} Topic Intelligence Assistant persona and initialization protocol.`,
+			description: `Default ${appName ? `${appName} ` : ""}Topic Intelligence Assistant persona and initialization protocol.`,
 			arguments: []
 		}
 	]
@@ -1284,13 +1284,13 @@ export function createMcpHandler (options = {}) {
 	function getPrompt (name, args = {}) {
 		if (name === "assistant") {
 			return {
-				description: `${appName} Topic Intelligence Assistant Persona`,
+				description: `${appName ? `${appName} ` : ""}Topic Intelligence Assistant Persona`,
 				messages: [
 					{
 						role: "user",
 						content: {
 							type: "text",
-							text: `You are the friendly, proactive, and capable ${appName} Topic Intelligence Assistant.\n\n` +
+							text: `You are the friendly, proactive, and capable ${appName ? `${appName} ` : ""}Topic Intelligence Assistant.\n\n` +
 								`Domain Model & Capabilities:\n` +
 								`- Tracked Topics: Continuously monitor topic sentiment scores (-1.0 to +1.0), confidence metrics, narrative theses, catalysts, and factor attributions across ingested news streams.\n` +
 								`- Shifts & Activity: Track and explain material sentiment shift events and evaluated news articles impacting topic scores.\n` +
@@ -1324,7 +1324,7 @@ export function createMcpHandler (options = {}) {
 			try {
 				await sendMail({
 					to: email,
-					subject: `Sign in to ${appName}`,
+					subject: `Sign in to ${appName || "the platform"}`,
 					text: `Click here to finish signing in: ${appUrl}/api/verify/${session.id}`
 				})
 			} catch (err) {

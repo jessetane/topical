@@ -34,10 +34,10 @@ async function sendMail (opts) {
 	if (!domain || !apiKey) {
 		throw new Error("MAILGUN_DOMAIN or MAILGUN_API_KEY environment variable is not configured")
 	}
-	const appName = opts.appName || process.env.APP_NAME || "Sentinel"
-	const sender = opts.sender || process.env.MAILGUN_SENDER || appName.toLowerCase().replace(/\s+/g, "-")
+	const appName = opts.appName || process.env.APP_NAME || ""
+	const sender = opts.sender || process.env.MAILGUN_SENDER || (appName ? appName.toLowerCase().replace(/\s+/g, "-") : "alerts")
 	const fromAddr = `${sender}@${domain}`
-	const from = `${appName} <${fromAddr}>`
+	const from = appName ? `${appName} <${fromAddr}>` : fromAddr
 	const res = await fetch(`https://api.mailgun.net/v3/${domain}/messages`, {
 		method: "POST",
 		headers: {

@@ -172,7 +172,7 @@ export const defaultEventHandlers = {
 			const deltaFormatted = (event.score_delta > 0 ? "+" : "") + Number(event.score_delta).toFixed(2)
 			const oldScore = Number(event.old_score || 0).toFixed(2)
 			const newScore = Number(event.new_score || 0).toFixed(2)
-			const tagHeader = ctx.watchlist?.name || ctx.appName
+			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
 			const subject = `[${tagHeader}] ${bareTopic} shifted ${deltaFormatted} (${oldScore} → ${newScore}) [${event.significance || "INFO"}]`
 			let triggerIds = []
 			if (Array.isArray(event.trigger_article_ids)) {
@@ -193,7 +193,7 @@ export const defaultEventHandlers = {
 				}
 			}
 			const body = `
-${ctx.appName} Intelligence Alert
+${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
 Score Shift:  ${deltaFormatted} (${oldScore} → ${newScore})
@@ -254,7 +254,7 @@ ${event.summary || "No summary provided."}${triggerSection}
 			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const result = event.result || event
 			const article = event.article || (result && result.article) || null
-			const tagHeader = ctx.watchlist?.name || ctx.appName
+			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
 			const confidenceStr = result.confidence !== undefined ? `${Math.round(result.confidence * 100)}%` : null
 			const confTag = confidenceStr ? ` (${confidenceStr} Conf)` : ""
 			const subject = `[${tagHeader}] ${bareTopic} - Signal Detected${confTag}`
@@ -273,7 +273,7 @@ ${event.summary || "No summary provided."}${triggerSection}
 				articleSection = formatArticleSnippet(dbArticle)
 			}
 			const body = `
-${ctx.appName} Intelligence Alert
+${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
 Event:        Signal Detected
@@ -339,12 +339,12 @@ ${result.reason || "Signal criteria matched."}${entitiesSection}${articleSection
 			const parsed = parseTopicId(ctx.topicRef)
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const tagHeader = ctx.watchlist?.name || ctx.appName
+			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
 			const subject = `[${tagHeader}] ${bareTopic} - Article Routed`
 			const article = event.article || null
 			const articleSection = formatArticleSnippet(article)
 			const body = `
-${ctx.appName} Intelligence Alert
+${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
 Event:        Article Routed
@@ -605,7 +605,7 @@ export function createNotifier (options = {}) {
 	const defaultMinDelta = options.minDelta !== undefined ? options.minDelta : 0.05
 	const defaultDebounceMs = options.debounceMs || 15000
 	const staticTargets = options.targets || []
-	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appName = options.appName || process.env.APP_NAME || ""
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const sendMailFn = options.sendMail || sendMail
 	const eventHandlers = Object.assign({}, defaultEventHandlers, options.eventHandlers)
@@ -664,7 +664,7 @@ export function createNotifier (options = {}) {
 		const headers = { "content-type": "application/json" }
 		if (secret) {
 			const signature = crypto.createHmac("sha256", secret).update(bodyStr).digest("hex")
-			headers["x-sentinel-signature"] = `sha256=${signature}`
+			headers["x-signature"] = `sha256=${signature}`
 		}
 		try {
 			const res = await fetch(webhookUrl, {

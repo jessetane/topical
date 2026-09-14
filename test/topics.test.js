@@ -8,7 +8,7 @@ import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, loadTopicsFromDir
 import { Significance } from "../types.js"
 import { resolveEffectiveTopic } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
-import { SentinelEngine } from "../index.js"
+import { Engine } from "../index.js"
 import { Router } from "../router.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
@@ -430,10 +430,10 @@ test("Router: routes articles through provider across active leaf topics", async
 })
 
 test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy", async function() {
-	const dbPath = "tmp/test_sentinel_waves.db"
+	const dbPath = "tmp/test_waves.db"
 	rmSync(dbPath, { force: true })
 
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: dbPath })
 
 	// Build 3-tier hierarchy:
 	// Leaf: FED_RATES (rank 0)
@@ -515,10 +515,10 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 })
 
 test("Wave Synthesis Resilience: sub-composite synthesis failure retains previous thesis", async function() {
-	const dbPath = "tmp/test_sentinel_resilience.db"
+	const dbPath = "tmp/test_resilience.db"
 	rmSync(dbPath, { force: true })
 
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: dbPath })
 
 	engine.store.upsertTopic({
 		id: "LEAF_A",
@@ -577,10 +577,10 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 })
 
 test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative drift across scorer updates", async function() {
-	const dbPath = "tmp/test_sentinel_leaf_synth.db"
+	const dbPath = "tmp/test_leaf_synth.db"
 	rmSync(dbPath, { force: true })
 
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: dbPath })
 	engine.store.upsertTopic({
 		id: "ABNB",
 		owner_id: "",
@@ -916,18 +916,18 @@ test("Provider concurrency defaults: Native uses 1, Gemini uses 3, with override
 	assert.equal(customSynth.concurrency, 4)
 })
 
-test("SentinelEngine configures scoring and synthesis queues from provider defaults", function() {
+test("Engine configures scoring and synthesis queues from provider defaults", function() {
 	const testDb = "tmp/test_engine_concurrency.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
-	const engineNative = new SentinelEngine({
+	const engineNative = new Engine({
 		dbPath: testDb,
 		scorer: new Scorer(new NativeScorer(null, null, { engineConfig: { scorer: {} } })),
 		synthesizer: new Synthesizer({ provider: "native" })
 	})
 	assert.equal(engineNative.scoringQueue.concurrency, 1)
 
-	const engineGemini = new SentinelEngine({
+	const engineGemini = new Engine({
 		dbPath: testDb,
 		scorer: new Scorer(new GeminiScorer("dummy-key", null, { engineConfig: { scorer: {} } })),
 		synthesizer: new Synthesizer({ provider: "gemini" })
@@ -937,7 +937,7 @@ test("SentinelEngine configures scoring and synthesis queues from provider defau
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 })
 
-test("SentinelEngine: cumulative composite shift tracking guarantees continuity with zero open/close gaps", async function() {
+test("Engine: cumulative composite shift tracking guarantees continuity with zero open/close gaps", async function() {
 	const testDb = "tmp/test_engine_cumulative_shifts.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
@@ -955,7 +955,7 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 		}
 	}
 
-	const engine = new SentinelEngine({
+	const engine = new Engine({
 		dbPath: testDb,
 		scorer: new Scorer(mockScorerBackend),
 		synthesizer: new Synthesizer({
@@ -1123,11 +1123,11 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 	assert.ok(rollup.factor_attribution["AAPL"])
 })
 
-test("SentinelEngine: multi-topic routed article dampens composite rollup preventing cascading amplification", async function() {
+test("Engine: multi-topic routed article dampens composite rollup preventing cascading amplification", async function() {
 	const testDb = "tmp/test_engine_multi_topic_dampening.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
-	const engine = new SentinelEngine({
+	const engine = new Engine({
 		dbPath: testDb,
 		scorer: new Scorer({
 			concurrency: 1,

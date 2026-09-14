@@ -112,7 +112,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	store.close()
 })
 
-test("SentinelEngine.backfillUnevaluatedArticles routes and scores unrouted articles when lookbackMs is 0", async function() {
+test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles when lookbackMs is 0", async function() {
 	const dbPath = "tmp/test_sentinel_eval_unrouted.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
@@ -136,8 +136,8 @@ test("SentinelEngine.backfillUnevaluatedArticles routes and scores unrouted arti
 	}
 	store.insertArticle(oldArt)
 
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({ dbPath: dbPath })
 
 	engine.router = {
 		provider: { name: "MockRouter" },
@@ -217,8 +217,8 @@ test("SentinelEngine.backfillTopic processes articles in strictly ascending chro
 	store.insertArticle(artOldest)
 	store.insertArticle(artMiddle)
 
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({ dbPath: dbPath })
 
 	engine.router = {
 		provider: { name: "MockRouter" },
@@ -349,8 +349,8 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 	store.insertArticle(artDiscovered)
 	store.insertRoutingLog({ article_id: "art_discovered_2d", topic_id: "ACI", owner_id: "", matched: 1 })
 
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({ dbPath: dbPath })
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({ dbPath: dbPath })
 
 	const scoringSequence = []
 	let currentSimulatedScore = 0

@@ -188,7 +188,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 	})
 })
 
-test("SentinelEngine: batch cascade rollup processes articles chronologically with per-article damping and rank propagation", async function(t) {
+test("Engine: batch cascade rollup processes articles chronologically with per-article damping and rank propagation", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-batch-cascade-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
@@ -232,8 +232,8 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 	store.upsertThesis({ topic_id: "OIL", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "art_oil_strike" })
 	store.upsertThesis({ topic_id: "XOM", owner_id: "", score: 0.80, confidence: 0.9, last_article_id: "art_xom_earnings" })
 	store.upsertThesis({ topic_id: "GEO", owner_id: "", score: 0.0, confidence: 0.8, last_article_id: null })
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
@@ -265,7 +265,7 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 	assert.equal(allCompShifts[0].new_score, 0.56)
 })
 
-test("SentinelEngine: backfillNetworkArticles passes candidate articles through cascade rollup", async function(t) {
+test("Engine: backfillNetworkArticles passes candidate articles through cascade rollup", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-backfill-cascade-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
@@ -291,8 +291,8 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 		{ article_id: "art_bf_1", topic_id: "OIL", owner_id: "", matched: 1, meta_json: {} },
 		{ article_id: "art_bf_1", topic_id: "GEO", owner_id: "", matched: 1, meta_json: {} }
 	])
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({
 		dbPath: dbPath,
 		scorer: {
 			concurrency: 1,
@@ -408,7 +408,7 @@ test("recomposeTopic: zero-delta noise evaluation on secondary constituent does 
 	assert.equal(result.final_score, 0.30)
 })
 
-test("SentinelEngine: cascade rollup does not let historical evaluations on untouched leaves clobber current scores", async function(t) {
+test("Engine: cascade rollup does not let historical evaluations on untouched leaves clobber current scores", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-stale-eval-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
@@ -433,8 +433,8 @@ test("SentinelEngine: cascade rollup does not let historical evaluations on unto
 	store.insertArticle(artShared)
 	store.insertEvaluationLog({ article_id: "art_shared_hist", topic_id: "LEAF_UNTOUCHED", owner_id: "", old_score: 0.05, new_score: 0.10, score_delta: 0.05, created_at: 1700000001000 })
 	store.insertEvaluationLog({ article_id: "art_shared_hist", topic_id: "LEAF_FRESH", owner_id: "", old_score: 0.20, new_score: 0.40, score_delta: 0.20, created_at: 1700000001000 })
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
@@ -448,7 +448,7 @@ test("SentinelEngine: cascade rollup does not let historical evaluations on unto
 	assert.equal(compThesis.score, 0.60)
 })
 
-test("SentinelEngine: cascade rollup broadcasts thesis_updated event when composite thesis is updated", async function(t) {
+test("Engine: cascade rollup broadcasts thesis_updated event when composite thesis is updated", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-thesis-event-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
@@ -467,8 +467,8 @@ test("SentinelEngine: cascade rollup broadcasts thesis_updated event when compos
 	store.insertArticle(art)
 	store.insertEvaluationLog({ article_id: "art_event_1", topic_id: "LEAF_X", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: 1700000001000 })
 	store.upsertThesis({ topic_id: "LEAF_X", owner_id: "", score: 0.50, confidence: 0.9, last_article_id: "art_event_1" })
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
@@ -524,7 +524,7 @@ test("recomposeTopic: zero-delta historical evaluation does not leak modern pres
 	assert.equal(result.final_score, 0.30)
 })
 
-test("SentinelEngine: live cascade rollup prevents future batch evaluations from leaking backward into earlier zero-delta evaluations", async function(t) {
+test("Engine: live cascade rollup prevents future batch evaluations from leaking backward into earlier zero-delta evaluations", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-live-future-leak-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
@@ -556,8 +556,8 @@ test("SentinelEngine: live cascade rollup prevents future batch evaluations from
 	// Store theses represent end-of-batch snapshot after Stage 1 scoring completes
 	store.upsertThesis({ topic_id: "LEAF_EARLY_ZERO", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "art_2_batch" })
 	store.upsertThesis({ topic_id: "LEAF_MOVER", owner_id: "", score: 0.50, confidence: 0.9, last_article_id: "art_1_batch" })
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({
 		dbPath: dbPath,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
@@ -612,11 +612,11 @@ test("recomposeTopic: nested child composite zero-delta move does not cause pare
 	assert.equal(result.final_score, 0.30)
 })
 
-test("SentinelEngine: live cascade rollup preserves existing damping when an article evaluates a constituent with zero delta", async function(t) {
+test("Engine: live cascade rollup preserves existing damping when an article evaluates a constituent with zero delta", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-damping-preservation-"))
 	const dbPath = join(tempDir, "test.db")
-	const { SentinelEngine } = await import("../index.js")
-	const engine = new SentinelEngine({
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({
 		dbPath: dbPath,
 		engineConfig: { damping: true }
 	})

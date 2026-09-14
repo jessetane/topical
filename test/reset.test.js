@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 
 test("Reset topic evaluations and MCP tool", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-reset-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "reset-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	store.seedStandardTopics()

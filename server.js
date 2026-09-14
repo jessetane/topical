@@ -4,9 +4,9 @@ import { createWsServer } from "./ws.js"
 import { createNotifier } from "./notify.js"
 import * as dbModule from "./db/index.js"
 
-export function createSentinelServer (options = {}) {
+export function createServer (options = {}) {
 	const db = options.db || dbModule
-	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appName = options.appName || process.env.APP_NAME || ""
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const host = options.host || process.env.HOST || "::"
 	const port = options.port || parseInt(process.env.PORT || "8080", 10)
@@ -69,4 +69,4 @@ export function createSentinelServer (options = {}) {
 	}
 }
 
-export { createSentinelServer as createServer }
+export default createServer

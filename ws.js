@@ -4,10 +4,10 @@ import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 
 export function createWsServer (options = {}) {
 	const db = options.db || dbModule
-	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appName = options.appName || process.env.APP_NAME || ""
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
-	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
+	const adminKey = options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
 	const wss = new WebSocketServer({ noServer: true })
 
 	const clients = new Map()
@@ -15,7 +15,7 @@ export function createWsServer (options = {}) {
 	function authenticateToken (token) {
 		if (!token) return null
 		if (adminKey && token === adminKey) {
-			return { id: "admin", email: `admin@${appSlugLower}.local`, capabilities: ["admin"] }
+			return { id: "admin", email: `admin@${appSlugLower || "app"}.local`, capabilities: ["admin"] }
 		}
 		const session = db.sessions.getByToken(token)
 		if (session && session.verified) {
@@ -45,7 +45,7 @@ export function createWsServer (options = {}) {
 			}
 		}
 
-		send(ws, { event: "connected", message: `Connected to ${appName} WebSocket stream`, time: Date.now() })
+		send(ws, { event: "connected", message: appName ? `Connected to ${appName} WebSocket stream` : "Connected to WebSocket stream", time: Date.now() })
 
 		ws.on("message", function(messageData) {
 			let data

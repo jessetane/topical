@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import { SentinelEngine as Engine } from "../index.js"
+import { Engine } from "../index.js"
 import { createMcpHandler } from "../mcp.js"
 
 test("Poison Pill Quarantine: persistent evaluation errors log significance ERROR and prevent infinite loops", async function() {

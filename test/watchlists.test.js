@@ -376,10 +376,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 	})
 
 	await t.test("Engine dynamically updates and recomputes watched topics when watchlists change", async function () {
-		const { SentinelEngine } = await import("../index.js")
+		const { Engine } = await import("../index.js")
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("analyst@example.com")
-		const engine = new SentinelEngine({
+		const engine = new Engine({
 			topics: ["SPX"],
 			dbPath: ":memory:"
 		})
@@ -571,7 +571,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("SPX") }))
 	})
 
-	await t.test("Webhook delivery dispatches HMAC-SHA256 signature in X-Sentinel-Signature", async function () {
+	await t.test("Webhook delivery dispatches HMAC-SHA256 signature in X-Signature", async function () {
 		const webhookSecret = "whsec_test_secret_123"
 		let receivedReq = null
 		const server = http.createServer(function(req, res) {
@@ -616,8 +616,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(receivedReq.body.event, "shift")
 		assert.equal(receivedReq.body.topic, "AAPL")
 		assert.equal(receivedReq.body.score_delta, 0.15)
-		const signatureHeader = receivedReq.headers["x-sentinel-signature"]
-		assert.ok(signatureHeader, "X-Sentinel-Signature header should be present")
+		const signatureHeader = receivedReq.headers["x-signature"]
+		assert.ok(signatureHeader, "X-Signature header should be present")
 		const expectedHmac = crypto.createHmac("sha256", webhookSecret).update(JSON.stringify(receivedReq.body)).digest("hex")
 		assert.equal(signatureHeader, `sha256=${expectedHmac}`)
 		server.close()

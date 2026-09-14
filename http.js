@@ -16,11 +16,11 @@ const publicDir = join(__dirname, "public")
 export function createHttpHandler (options = {}) {
 	const db = options.db || dbModule
 	const engine = options.engine || null
-	const appName = options.appName || process.env.APP_NAME || "Sentinel"
+	const appName = options.appName || process.env.APP_NAME || ""
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
-	const adminKey = process.env.ADMIN_API_KEY || process.env.SENTINEL_API_KEY || process.env[`${appSlugUpper}_API_KEY`]
+	const adminKey = options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
 	const mcpHandler = createMcpHandler({ db, engine, appName, appUrl })
 	const oauthHandler = createOAuthHandler({ db, appName, appUrl })
 

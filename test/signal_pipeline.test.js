@@ -5,11 +5,11 @@ import http from "node:http"
 import { WebSocket } from "ws"
 import { Store } from "../store.js"
 import { Scorer } from "../scorer.js"
-import { SentinelEngine } from "../index.js"
+import { Engine } from "../index.js"
 import { createWsServer } from "../ws.js"
 
 test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips theses/shifts, emits WebSocket event", async function() {
-	const dbPath = "tmp/test_sentinel_processing_pipeline.db"
+	const dbPath = "tmp/test_processing_pipeline.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	const processingTopic = {
@@ -77,12 +77,12 @@ test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips the
 	assert.deepEqual(log.entities, mockExtraction.entities)
 
 	// 2. Engine and WebSocket event broadcast
-	const engine = new SentinelEngine({
+	const engine = new Engine({
 		dbPath: dbPath,
 		scorer: scorer
 	})
 	const httpServer = http.createServer()
-	const wsServer = createWsServer({ db: engine.store.bundle, appName: "Sentinel" })
+	const wsServer = createWsServer({ db: engine.store.bundle })
 	httpServer.on("upgrade", function(req, socket, head) {
 		wsServer.handleUpgrade(req, socket, head)
 	})

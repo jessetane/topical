@@ -220,7 +220,7 @@ const ws = new WebSocket("ws://localhost:8080/ws")
 
 ws.on("open", function () {
 	// 1. Authenticate with session token or admin API key
-	ws.send(JSON.stringify({ action: "auth", token: process.env.SENTINEL_API_KEY }))
+	ws.send(JSON.stringify({ action: "auth", token: process.env.ADMIN_API_KEY }))
 
 	// 2. Subscribe to desired topics
 	ws.send(JSON.stringify({ action: "subscribe", topics: ["SPX", "NVDA"] }))
@@ -251,11 +251,15 @@ console.log("Attribution:", thesis.factor_attribution)
 
 ## 6. Environment Configuration
 
-Sentinel reads configuration from `.env` or the process environment:
+The engine reads configuration from `.env` or the process environment:
 
-* `GEMINI_API_KEY`: API key for Gemini inference when using Gemini scorer or synthesizer.
-* `SENTINEL_SCORER_PROVIDER`: Sentiment scoring provider (`native` or `gemini`, default `native`).
-* `SENTINEL_SYNTHESIZER_PROVIDER`: Narrative thesis synthesis provider (`native` or `gemini`, default `native`).
-* `SENTINEL_SCORER_ENDPOINT`: HTTP completions endpoint for native inference (default `http://127.0.0.1:5347/v1/chat/completions`).
+* `APP_NAME`: Application display name for UI, MCP prompts, and alerts (e.g. `Sentinel`).
+* `APP_URL`: Base HTTP URL for the service (default `http://localhost:8080`).
+* `ADMIN_API_KEY`: Master API key for administrative authentication.
+* `GEMINI_API_KEY`: API key for Gemini inference when using Gemini scorer, router, or synthesizer.
+* `SCORER_PROVIDER`: Sentiment scoring provider (`native`, `gemini`, or `mock`, default `native`).
+* `SYNTHESIZER_PROVIDER`: Narrative thesis synthesis provider (`native`, `gemini`, or `mock`, default `native`).
+* `ROUTER_PROVIDER`: Ingestion router provider (`vector`, `native`, `gemini`, or `mock`, default `vector`).
+* `SCORER_ENDPOINT`: HTTP completions endpoint for native inference (default `http://127.0.0.1:5347/v1/chat/completions`).
 * `FINNHUB_API_KEY`: Finnhub financial market news API key.
-* `SEC_USER_AGENT`: User-Agent header for SEC EDGAR 8-K feeds (e.g. `SentinelBot admin@example.com`).
+* `SEC_USER_AGENT`: User-Agent header for SEC EDGAR 8-K feeds (e.g. `admin@localhost`).

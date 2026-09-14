@@ -92,7 +92,7 @@ export class GeminiRouter extends BaseRouter {
 		const template = loadPromptTemplate("router")
 		const prompt = template
 			? template.replace("{{topic_list}}", topicListStr).replace("{{formatted_articles}}", formattedArticles)
-			: `You are ${(process.env.APP_NAME || "Sentinel")}'s high-precision topic intelligence news and event router.\nActive Topics:\n${topicListStr}\n\nNews Articles:\n${formattedArticles}`
+			: `You are a high-precision topic intelligence news and event router.\nActive Topics:\n${topicListStr}\n\nNews Articles:\n${formattedArticles}`
 
 		this.logBatchStart(articles.length, qualifiedTopics.length, this.model)
 

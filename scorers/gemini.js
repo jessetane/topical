@@ -8,8 +8,8 @@ export class GeminiScorer extends BaseScorer {
 	constructor(apiKey = null, model = null, options = {}) {
 		super("GeminiScorer")
 		const cfg = options.engineConfig || engineConfig
-		const envModel = process.env.SENTINEL_SCORER_MODEL || process.env.SCORER_MODEL
-		const envConcurrency = process.env.SENTINEL_SCORER_CONCURRENCY || process.env.SCORER_CONCURRENCY
+		const envModel = process.env.SCORER_MODEL
+		const envConcurrency = process.env.SCORER_CONCURRENCY
 		this.apiKey = apiKey || process.env.GEMINI_API_KEY
 		this.model = model || envModel || cfg.scorer?.model || "gemini-3.1-flash-lite"
 		this.concurrency = (typeof options.concurrency === "number") ? options.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : (cfg.scorer?.concurrency || 3))

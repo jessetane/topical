@@ -1,12 +1,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { WebSocket } from "ws"
-import { createSentinelServer } from "../server.js"
+import { createServer } from "../server.js"
 import { createDb } from "../db/index.js"
 
 test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t) {
 	const testDb = createDb(":memory:")
-	const server = createSentinelServer({
+	const server = createServer({
 		db: testDb,
 		appName: "Sentinel Test",
 		appUrl: "http://127.0.0.1:8999",
@@ -662,7 +662,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	})
 
 	await t.test("server.close() terminates active WebSocket connections immediately", async function () {
-		const tempServer = createSentinelServer({
+		const tempServer = createServer({
 			db: testDb,
 			appName: "Sentinel Shutdown Test",
 			port: 0,
