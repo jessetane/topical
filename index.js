@@ -85,6 +85,7 @@ export class Engine extends EventTarget {
 			concurrency: this.scoringConcurrency,
 			autostart: true
 		})
+		this.pendingScoringCount = 0
 
 		this.appName = options.appName || process.env.APP_NAME || ""
 		this.explicitTopics = new Set()
@@ -535,13 +536,13 @@ export class Engine extends EventTarget {
 				this.scorer.deduplicator.trackInFlightArticle(topicQualified, art)
 			}
 		}
-
+		this.pendingScoringCount = (this.pendingScoringCount || 0) + sortedArticles.length
 		return new Promise(function(resolveTopic) {
 			this.scoringQueue.push(async function() {
-				const pendingCount = this.scoringQueue.length
 				const inMemoryProcessed = []
 				for (const article of sortedArticles) {
 					const failKey = `${topicQualified}:${article.id || ""}`
+					const pendingCount = this.pendingScoringCount
 					console.log(`[Engine] ${logPrefix} "${article.title || article.id}" for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${this.scoringConcurrency}]`)
 					try {
 						const res = await this.scorer.processArticle(this.store, topicQualified, article, inMemoryProcessed)
@@ -628,13 +629,13 @@ export class Engine extends EventTarget {
 							})
 						}
 					} finally {
+						this.pendingScoringCount = Math.max(0, (this.pendingScoringCount || 1) - 1)
 						if (this.scorer?.deduplicator?.untrackInFlightArticle) {
 							this.scorer.deduplicator.untrackInFlightArticle(topicQualified, article)
 						}
 					}
 				}
-				const remaining = Math.max(0, this.scoringQueue.length - 1)
-				console.log(`[Engine] Finished scoring for topic ${topicQualified}. [Queue: ${remaining} remaining]`)
+				console.log(`[Engine] Finished scoring for topic ${topicQualified}. [Queue: ${this.pendingScoringCount} remaining]`)
 				resolveTopic()
 			}.bind(this))
 		}.bind(this))
