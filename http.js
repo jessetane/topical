@@ -1307,7 +1307,8 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const topicRef = parsedUrl.searchParams.get("topic")
-				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
+				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "20", 10)))
+				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))
 				let articles = []
 				if (topicRef) {
 					const parsed = resolveTopicRef(topicRef, user)
@@ -1317,9 +1318,9 @@ export function createHttpHandler (options = {}) {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
-					articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
+					articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit, null, offset)
 				} else {
-					articles = db.articles.getRecent ? db.articles.getRecent(limit, { userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
+					articles = db.articles.getRecent ? db.articles.getRecent(limit, { offset, userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
 				}
 				sendJson(res, 200, articles)
 				return

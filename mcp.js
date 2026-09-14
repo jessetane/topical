@@ -615,6 +615,10 @@ export function createMcpHandler (options = {}) {
 					limit: {
 						type: "number",
 						description: "Maximum number of articles to return (default: 20)."
+					},
+					offset: {
+						type: "number",
+						description: "Pagination offset (default: 0)."
 					}
 				}
 			},
@@ -1552,7 +1556,8 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			const limit = Math.min(100, parseInt(args.limit || "20", 10))
+			const limit = Math.min(200, Math.max(1, parseInt(args.limit || "20", 10)))
+			const offset = Math.max(0, parseInt(args.offset || "0", 10))
 			let articles = []
 			if (args.topic) {
 				const parsed = resolveTopicRef(args.topic, user)
@@ -1561,9 +1566,9 @@ export function createMcpHandler (options = {}) {
 				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
-				articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit)
+				articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit, null, offset)
 			} else {
-				articles = db.articles.getRecent ? db.articles.getRecent(limit, { userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
+				articles = db.articles.getRecent ? db.articles.getRecent(limit, { offset, userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
 			}
 			return { content: [{ type: "text", text: JSON.stringify(articles, null, "\t") }] }
 		}

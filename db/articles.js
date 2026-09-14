@@ -71,7 +71,7 @@ export function createArticles (db) {
 		get: function(id) { return get(db, id) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
-		getArticlesForTopic: function(topicId, ownerId, limit, since) { return getArticlesForTopic(db, topicId, ownerId, limit, since) },
+		getArticlesForTopic: function(topicId, ownerId, limit, since, offset) { return getArticlesForTopic(db, topicId, ownerId, limit, since, offset) },
 		getRecent: function(limit, options) { return getRecent(db, limit, options) }
 	}
 }
@@ -138,62 +138,41 @@ export function updateSources (db, id, sources) {
 	db.prepare("UPDATE articles SET sources = ? WHERE id = ?").run(str, id)
 }
 
-export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {
+export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null, offset = 0) {
 	const parsed = normalizeKey(topicId, ownerId)
-	let rows
+	const lim = Math.min(200, Math.max(1, parseInt(limit || 50, 10)))
+	const off = Math.max(0, parseInt(offset || 0, 10))
+	let query = `
+		SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
+		FROM articles a
+		LEFT JOIN (
+			SELECT article_id, created_at, significance, reason, score_delta,
+			       ROW_NUMBER() OVER (PARTITION BY article_id ORDER BY created_at DESC) as rn
+			FROM evaluation_logs
+			WHERE owner_id = ? AND topic_id = ?
+		) e ON a.id = e.article_id AND e.rn = 1
+		LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
+		WHERE (r.article_id IS NOT NULL OR e.article_id IS NOT NULL)
+	`
+	const params = [parsed.owner_id, parsed.id, parsed.owner_id, parsed.id]
 	if (since !== null && since !== undefined) {
-		rows = db.prepare(`
-			SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
-			FROM evaluation_logs e
-			JOIN articles a ON e.article_id = a.id
-			WHERE e.owner_id = ? AND e.topic_id = ? AND e.created_at >= ?
-			ORDER BY e.created_at DESC
-			LIMIT ?
-		`).all(parsed.owner_id, parsed.id, Number(since), limit)
-	} else {
-		rows = db.prepare(`
-			SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta
-			FROM evaluation_logs e
-			JOIN articles a ON e.article_id = a.id
-			WHERE e.owner_id = ? AND e.topic_id = ?
-			ORDER BY e.created_at DESC
-			LIMIT ?
-		`).all(parsed.owner_id, parsed.id, limit)
+		query += ` AND COALESCE(e.created_at, r.created_at, a.published_at, a.ingested_at, 0) >= ?`
+		params.push(Number(since))
 	}
+	query += ` ORDER BY COALESCE(e.created_at, r.created_at, a.published_at, a.ingested_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+	params.push(lim, off)
+	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)
 }
 
 export function getRecent (db, limit = 50, options = {}) {
-	let rows
-	if (options && (options.userId !== undefined || options.isAdmin !== undefined)) {
-		if (options.isAdmin) {
-			rows = db.prepare(`
-				SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta, e.topic_id, e.owner_id
-				FROM evaluation_logs e
-				JOIN articles a ON e.article_id = a.id
-				ORDER BY e.created_at DESC
-				LIMIT ?
-			`).all(limit)
-		} else {
-			const userId = options.userId || ""
-			rows = db.prepare(`
-				SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta, e.topic_id, e.owner_id
-				FROM evaluation_logs e
-				JOIN articles a ON e.article_id = a.id
-				LEFT JOIN topics t ON e.owner_id = t.owner_id AND e.topic_id = t.id
-				WHERE e.owner_id = ? OR e.owner_id = ? OR t.is_public = 1
-				ORDER BY e.created_at DESC
-				LIMIT ?
-			`).all(DEFAULT_OWNER, userId, limit)
-		}
-	} else {
-		rows = db.prepare(`
-			SELECT a.*, e.created_at as evaluated_at, e.significance, e.reason, e.score_delta, e.topic_id, e.owner_id
-			FROM evaluation_logs e
-			JOIN articles a ON e.article_id = a.id
-			ORDER BY e.created_at DESC
-			LIMIT ?
-		`).all(limit)
-	}
+	const lim = Math.min(200, Math.max(1, parseInt(limit || 50, 10)))
+	const off = Math.max(0, parseInt((options && options.offset) || 0, 10))
+	const rows = db.prepare(`
+		SELECT a.*
+		FROM articles a
+		ORDER BY COALESCE(a.published_at, a.ingested_at, 0) DESC, a.id DESC
+		LIMIT ? OFFSET ?
+	`).all(lim, off)
 	return rows.map(hydrateArticleRow)
 }

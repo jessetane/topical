@@ -68,8 +68,8 @@ export class Store {
 		return this.articles.updateSources(id, sources)
 	}
 
-	getArticlesForTopic(topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {
-		return this.articles.getArticlesForTopic(topicId, ownerId, limit, since)
+	getArticlesForTopic(topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null, offset = 0) {
+		return this.articles.getArticlesForTopic(topicId, ownerId, limit, since, offset)
 	}
 
 	getRecentArticles(limit = 50, options = {}) {

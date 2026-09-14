@@ -944,5 +944,68 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const pagedLogs = JSON.parse(pagedRes.result.content[0].text)
 		assert.equal(pagedLogs.length, 2)
 	})
+
+	await t.test("get_articles tool returns all ingested articles by default with pagination, and filters by topic", async function () {
+		const { createMcpHandler } = await import("../mcp.js")
+		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
+		testDb.articles.insert({
+			id: "art_unrouted_mcp_1",
+			title: "Unrouted Global Macro Story",
+			content: "General economy notes",
+			published_at: 1700000000000,
+			source: "Reuters"
+		})
+		testDb.articles.insert({
+			id: "art_nvda_mcp_2",
+			title: "NVIDIA Next Gen AI Chips",
+			content: "Blackwell chip details",
+			published_at: 1700000005000,
+			source: "Bloomberg"
+		})
+		testDb.routing.insert({
+			article_id: "art_nvda_mcp_2",
+			topic_id: "NVDA",
+			owner_id: "",
+			matched: 1,
+			created_at: 1700000005000
+		})
+		const allRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 60,
+			method: "tools/call",
+			params: {
+				name: "get_articles",
+				arguments: { limit: 10 }
+			}
+		}, authToken)
+		assert.equal(allRes.result.isError, undefined)
+		const allArticles = JSON.parse(allRes.result.content[0].text)
+		assert.ok(allArticles.some(function (a) { return a.id === "art_unrouted_mcp_1" }))
+		assert.ok(allArticles.some(function (a) { return a.id === "art_nvda_mcp_2" }))
+		const page1Res = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 61,
+			method: "tools/call",
+			params: {
+				name: "get_articles",
+				arguments: { limit: 1, offset: 0 }
+			}
+		}, authToken)
+		const page1 = JSON.parse(page1Res.result.content[0].text)
+		assert.equal(page1.length, 1)
+		const topicRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 62,
+			method: "tools/call",
+			params: {
+				name: "get_articles",
+				arguments: { topic: "NVDA", limit: 10 }
+			}
+		}, authToken)
+		assert.equal(topicRes.result.isError, undefined)
+		const topicArticles = JSON.parse(topicRes.result.content[0].text)
+		assert.ok(topicArticles.some(function (a) { return a.id === "art_nvda_mcp_2" }))
+		assert.ok(!topicArticles.some(function (a) { return a.id === "art_unrouted_mcp_1" }))
+	})
 })
 
