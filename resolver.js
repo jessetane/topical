@@ -370,7 +370,7 @@ export function interpolateTopicTemplate(templateStr, topic) {
 export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 	if (!topic) return false
 	if (!article) return true
-	const sources = Array.isArray(topic.sources) ? topic.sources : []
+	const sources = resolveTopicSources(topic, db)
 	if (sources.length === 0) return true
 	const artSource = (article.source || "").toLowerCase().trim()
 	const artUrl = (article.url || "").toLowerCase().trim()
@@ -381,8 +381,6 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		}
 	} catch (e) {}
 	const artSourcesList = Array.isArray(article.sources) ? article.sources.map(function(s) { return String(s).toLowerCase().trim() }) : []
-	const sourcesRepo = getSourcesRepo(db)
-	const rawSqlite = getRawSqlite(db)
 	for (const src of sources) {
 		if (typeof src !== "string") continue
 		const s = src.trim().toLowerCase()
@@ -408,30 +406,6 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		} else {
 			if (artSource === s || artSource.startsWith(s + ":") || artSource.startsWith(s + "_") || s.startsWith(artSource + ":") || s.startsWith(artSource + "_") || artSource.endsWith("/" + s)) {
 				return true
-			}
-			if (article.is_sec_filing && s === "sec") {
-				return true
-			}
-			if (sourcesRepo) {
-				const sourceRow = sourcesRepo.get(src, topic.owner_id || "") || sourcesRepo.get(src, "")
-				if (sourceRow && sourceRow.url) {
-					try {
-						const srcHost = new URL(sourceRow.url).hostname.toLowerCase().replace(/^www\./, "")
-						if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
-							return true
-						}
-					} catch (e) {}
-				}
-			} else if (rawSqlite) {
-				try {
-					const sourceRow = rawSqlite.prepare("SELECT * FROM sources WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(src, topic.owner_id || "")
-					if (sourceRow && sourceRow.url) {
-						const srcHost = new URL(sourceRow.url).hostname.toLowerCase().replace(/^www\./, "")
-						if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
-							return true
-						}
-					}
-				} catch (e) {}
 			}
 		}
 	}
