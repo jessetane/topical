@@ -1,10 +1,8 @@
 {
 	"id": "QQQ",
 	"name": "Nasdaq 100 Tech Composite",
-	"type": "COMPOSITE",
-	"is_public": 1,
-	"queries": {},
-	"prompts": {},
+	"description": "Nasdaq 100 Tech Composite tracking large-cap growth drivers.",
+	"is_public": true,
 	"dependencies": {
 		"MSFT": 0.2,
 		"AAPL": 0.2,
@@ -14,5 +12,9 @@
 		"META": 0.1,
 		"FED_RATES": -0.1
 	},
-	"config": {}
+	"synthesis": {
+		"rules": "Analyze constituent performance and sector weight drivers for broad index trajectory.",
+		"drift_threshold": 0.1,
+		"ttl_ms": 86400000
+	}
 }

@@ -1,25 +1,20 @@
 {
 	"id": "AAPL",
 	"name": "Apple Inc.",
-	"type": "EQUITY",
 	"description": "Consumer electronics, iPhone smartphone ecosystem, Mac personal computers, iPad tablets, Apple Watch wearables, iOS App Store services, Apple Silicon processors, and Apple Intelligence software platforms.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"AAPL"
-		],
-		"keywords": [
-			"Apple",
-			"Tim Cook",
-			"iPhone",
-			"MacBook",
-			"iPad",
-			"Services",
-			"App Store",
-			"Apple Intelligence"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"AAPL"
+	],
+	"keywords": [
+		"Apple",
+		"Tim Cook",
+		"iPhone",
+		"MacBook",
+		"iPad",
+		"Services",
+		"App Store",
+		"Apple Intelligence"
+	]
 }

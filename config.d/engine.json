@@ -4,7 +4,7 @@
 		"model": "gemini-3.1-flash-lite",
 		"quantized": true,
 		"relevance_threshold": 0.38,
-		"max_words": 250,
+		"max_words": 150,
 		"batch_size": 15
 	},
 	"vector": {

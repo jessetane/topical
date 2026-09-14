@@ -1,24 +1,19 @@
 {
 	"id": "JNJ",
 	"name": "Johnson & Johnson",
-	"type": "EQUITY",
 	"description": "Healthcare conglomerate focused on innovative pharmaceuticals (oncology, immunology, neuroscience) and medical technology devices (orthopedics, cardiovascular, general surgery).",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"JNJ"
-		],
-		"keywords": [
-			"Johnson & Johnson",
-			"Joaquin Duato",
-			"innovative medicine",
-			"medtech",
-			"Darzalex",
-			"Stelara",
-			"orthopedic surgery devices"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"JNJ"
+	],
+	"keywords": [
+		"Johnson & Johnson",
+		"Joaquin Duato",
+		"innovative medicine",
+		"medtech",
+		"Darzalex",
+		"Stelara",
+		"orthopedic surgery devices"
+	]
 }

@@ -1,24 +1,19 @@
 {
 	"id": "UNP",
 	"name": "Union Pacific Corporation",
-	"type": "EQUITY",
 	"description": "Class I freight railroad transportation company operating western United States rail freight networks, transporting intermodal shipping containers, agricultural goods, industrial chemicals, energy commodities, and automotive shipments.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"UNP"
-		],
-		"keywords": [
-			"Union Pacific",
-			"Jim Vena",
-			"freight railroad",
-			"rail volume",
-			"carloads",
-			"intermodal freight",
-			"operating ratio"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"UNP"
+	],
+	"keywords": [
+		"Union Pacific",
+		"Jim Vena",
+		"freight railroad",
+		"rail volume",
+		"carloads",
+		"intermodal freight",
+		"operating ratio"
+	]
 }

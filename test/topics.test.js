@@ -5,7 +5,8 @@ import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
-import { TopicType, Significance, loadTopicTypes, getDefaultPromptsForType } from "../types.js"
+import { Significance } from "../types.js"
+import { resolveEffectiveTopic } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { SentinelEngine } from "../index.js"
 import { Router } from "../router.js"
@@ -33,88 +34,127 @@ test("Topic parsing: handles bare, qualified, and custom tenant topics", functio
 	assert.equal(toQualifiedTopicId("bob/ALPHA"), "bob/ALPHA")
 })
 
-test("Topic validation: validateTopicDefinition enforces top-level eval_mode across config and config_json", function() {
+test("Topic validation: validateTopicDefinition enforces ID, extends, composite mutual exclusion, and stage structure", function() {
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "TEST_TOPIC",
-			type: "CUSTOM",
-			config: { eval_mode: "signal" }
-		})
-	}, /eval_mode must be declared at the topic top-level/)
-
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "TEST_TOPIC",
-			type: "CUSTOM",
-			config_json: { eval_mode: "signal" }
-		})
-	}, /eval_mode must be declared at the topic top-level/)
-
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "TEST_TOPIC",
-			type: "CUSTOM",
-			config_json: JSON.stringify({ eval_mode: "signal" })
-		})
-	}, /eval_mode must be declared at the topic top-level/)
-
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "INVALID/SLASH/TOPIC",
-			type: "CUSTOM"
+			id: "INVALID/SLASH/TOPIC"
 		})
 	}, /Invalid topic ID/)
 
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "TOPIC WITH SPACES",
-			type: "CUSTOM"
+			id: "TOPIC WITH SPACES"
 		})
 	}, /Invalid topic ID/)
 
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "TOPIC?BAD=CHARS#1",
-			type: "CUSTOM"
+			id: "TOPIC?BAD=CHARS#1"
 		})
 	}, /Invalid topic ID/)
 
-	const lowerCaseTopic = {
-		id: "MyTopic_v1.0",
-		type: "custom",
-		eval_mode: "SIGNAL",
-		config: { some_setting: true }
-	}
-	assert.ok(validateTopicDefinition(lowerCaseTopic))
-	assert.equal(lowerCaseTopic.id, "MyTopic_v1.0")
-	assert.equal(lowerCaseTopic.type, "CUSTOM")
-	assert.equal(lowerCaseTopic.eval_mode, "signal")
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "VALID_ID",
+			extends: "   "
+		})
+	}, /extends' must be a non-empty string/)
+
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "INVALID_COMPOSITE",
+			dependencies: { "NVDA": 1.0 },
+			keywords: ["Nvidia"]
+		})
+	}, /Composite topics cannot declare direct keywords or tickers/)
+
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "BAD_STAGE",
+			routing: "not an object"
+		})
+	}, /routing' stage must be an object/)
+
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "BAD_RULES",
+			routing: { rules: 12345 }
+		})
+	}, /routing.rules' must be a string/)
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_TOPIC-1.0",
-		type: "CUSTOM",
-		eval_mode: "signal",
-		config: { some_setting: true }
+		extends: "EQUITY",
+		keywords: ["keyword1"],
+		routing: { rules: "some rules", threshold: 0.3 }
 	}))
+})
+
+test("resolveEffectiveTopic: template inheritance, stage merging, and recursion depth protection", function() {
+	const mockDb = {
+		topics: {
+			get: function(id, ownerId) {
+				if (id === "EQUITY_BASE") {
+					return {
+						id: "EQUITY_BASE",
+						owner_id: "",
+						is_template: 1,
+						sources: ["sec", "finnhub"],
+						keywords: ["stock", "equity"],
+						routing: { threshold: 0.25, rules: "Match company news" },
+						analysis: { rules: "Score price pressure" }
+					}
+				}
+				if (id === "CYCLIC_A") {
+					return { id: "CYCLIC_A", extends: "CYCLIC_B" }
+				}
+				if (id === "CYCLIC_B") {
+					return { id: "CYCLIC_B", extends: "CYCLIC_A" }
+				}
+				return null
+			}
+		}
+	}
+
+	const childTopic = {
+		id: "NVDA",
+		owner_id: "",
+		extends: "EQUITY_BASE",
+		tickers: ["NVDA"],
+		keywords: ["Nvidia", "GPU"],
+		routing: { threshold: 0.40 }
+	}
+
+	const effective = resolveEffectiveTopic(childTopic, mockDb)
+	assert.equal(effective.id, "NVDA")
+	assert.deepEqual(effective.sources, ["sec", "finnhub"])
+	assert.deepEqual(effective.tickers, ["NVDA"])
+	assert.deepEqual(effective.keywords, ["Nvidia", "GPU"])
+	assert.equal(effective.routing.threshold, 0.40)
+	assert.equal(effective.routing.rules, "Match company news")
+	assert.equal(effective.analysis.rules, "Score price pressure")
+	assert.equal(effective.is_template, false)
+
+	assert.throws(function() {
+		resolveEffectiveTopic({ id: "CYCLIC_A", extends: "CYCLIC_B" }, mockDb)
+	}, /Cyclic or excessive template inheritance/)
 })
 
 test("DAGResolver: computes topological ranks and extracts flat leaf dependencies", async function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
-		["NVDA", { id: "NVDA", owner_id: "", type: TopicType.EQUITY, dependencies_json: {} }],
-		["MSFT", { id: "MSFT", owner_id: "", type: TopicType.EQUITY, dependencies_json: {} }],
-		["FED_RATES", { id: "FED_RATES", owner_id: "", type: TopicType.MACRO, dependencies_json: {} }],
+		["NVDA", { id: "NVDA", owner_id: "", dependencies: {} }],
+		["MSFT", { id: "MSFT", owner_id: "", dependencies: {} }],
+		["FED_RATES", { id: "FED_RATES", owner_id: "", dependencies: {} }],
 		["TECH_SUB", {
 			id: "TECH_SUB",
 			owner_id: "",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "NVDA": 0.6, "MSFT": 0.4 }
+			dependencies: { "NVDA": 0.6, "MSFT": 0.4 }
 		}],
 		["MEGA_COMPOSITE", {
 			id: "MEGA_COMPOSITE",
 			owner_id: "",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "TECH_SUB": 0.7, "FED_RATES": -0.3 }
+			dependencies: { "TECH_SUB": 0.7, "FED_RATES": -0.3 }
 		}]
 	])
 
@@ -142,9 +182,9 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 test("DAGResolver: cycle detection rejects recursive loops", async function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
-		["A", { id: "A", owner_id: "", type: TopicType.COMPOSITE, dependencies_json: { "B": 0.5 } }],
-		["B", { id: "B", owner_id: "", type: TopicType.COMPOSITE, dependencies_json: { "C": 0.5 } }],
-		["C", { id: "C", owner_id: "", type: TopicType.COMPOSITE, dependencies_json: { "A": 0.5 } }]
+		["A", { id: "A", owner_id: "", dependencies: { "B": 0.5 } }],
+		["B", { id: "B", owner_id: "", dependencies: { "C": 0.5 } }],
+		["C", { id: "C", owner_id: "", dependencies: { "A": 0.5 } }]
 	])
 
 	const getTopicFn = function(id, owner = "") {
@@ -160,8 +200,8 @@ test("DAGResolver: cycle detection rejects recursive loops", async function() {
 test("DAGResolver: rejects unauthorized dependencies on private topics", async function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
-		["bob/PRIVATE_ALPHA", { id: "PRIVATE_ALPHA", owner_id: "bob", type: TopicType.CUSTOM, is_public: 0 }],
-		["PUBLIC_MACRO", { id: "PUBLIC_MACRO", owner_id: "", type: TopicType.MACRO, is_public: 1 }]
+		["bob/PRIVATE_ALPHA", { id: "PRIVATE_ALPHA", owner_id: "bob", is_public: 0 }],
+		["PUBLIC_MACRO", { id: "PUBLIC_MACRO", owner_id: "", is_public: 1 }]
 	])
 
 	const getTopicFn = function(id, owner) {
@@ -171,8 +211,7 @@ test("DAGResolver: rejects unauthorized dependencies on private topics", async f
 	const aliceTopic = {
 		id: "ALICE_PORTFOLIO",
 		owner_id: "alice",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "bob/PRIVATE_ALPHA": 0.5, "PUBLIC_MACRO": 0.5 }
+		dependencies: { "bob/PRIVATE_ALPHA": 0.5, "PUBLIC_MACRO": 0.5 }
 	}
 
 	await assert.rejects(async function() {
@@ -184,8 +223,7 @@ test("Composite Math: deterministic rollup, normalization, and coverage discount
 	const compositeDef = {
 		id: "TECH_BASKET",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"NVDA": 0.5,
 			"AMD": 0.3,
 			"INTC": 0.2
@@ -241,8 +279,7 @@ test("Composite Math: multi-topic article dampening scales composite multipliers
 	const compositeDef = {
 		id: "SPX",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"OIL_ENERGY": 0.25,
 			"GEOPOLITICS": 0.25,
 			"XOM": 0.25,
@@ -321,15 +358,13 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	store.upsertTopic({
 		id: "LEAF_X",
 		owner_id: "",
-		type: TopicType.EQUITY,
-		queries_json: { tickers: ["LEAF_X"] }
+		tickers: ["LEAF_X"]
 	})
 
 	store.upsertTopic({
 		id: "PARENT_COMP",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "LEAF_X": 1.0 }
+		dependencies: { "LEAF_X": 1.0 }
 	})
 
 	// Deleting LEAF_X must fail because PARENT_COMP depends on it
@@ -341,8 +376,7 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	store.upsertTopic({
 		id: "WATCHED_LEAF",
 		owner_id: "",
-		type: TopicType.EQUITY,
-		queries_json: { tickers: ["WATCHED_LEAF"] }
+		tickers: ["WATCHED_LEAF"]
 	})
 	const testUser = store.users.findOrCreateByEmail("watcher@example.com")
 	const wl = store.watchlists.create({
@@ -378,8 +412,8 @@ test("Router: routes articles through provider across active leaf topics", async
 
 	const router = new Router(mockProvider)
 	const activeLeafTopics = [
-		{ id: "NVDA", owner_id: "", type: TopicType.EQUITY, queries_json: { tickers: ["NVDA"], keywords: ["Nvidia"] } },
-		{ id: "AMD", owner_id: "", type: TopicType.EQUITY, queries_json: { tickers: ["AMD"], keywords: ["Advanced Micro Devices", "AMD"] } }
+		{ id: "NVDA", owner_id: "", tickers: ["NVDA"], keywords: ["Nvidia"] },
+		{ id: "AMD", owner_id: "", tickers: ["AMD"], keywords: ["Advanced Micro Devices", "AMD"] }
 	]
 
 	const art = {
@@ -408,29 +442,25 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 	engine.store.upsertTopic({
 		id: "FED_RATES",
 		owner_id: "",
-		type: TopicType.MACRO,
-		queries_json: { keywords: ["Federal Reserve", "FOMC"] }
+		keywords: ["Federal Reserve", "FOMC"]
 	})
 
 	engine.store.upsertTopic({
 		id: "SPY_DIRECT",
 		owner_id: "",
-		type: TopicType.MACRO,
-		queries_json: { keywords: ["S&P 500", "SPY"] }
+		keywords: ["S&P 500", "SPY"]
 	})
 
 	engine.store.upsertTopic({
 		id: "MACRO_REGIME",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "FED_RATES": 1.0 }
+		dependencies: { "FED_RATES": 1.0 }
 	})
 
 	engine.store.upsertTopic({
 		id: "SPY_COMPOSITE",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "MACRO_REGIME": 0.6, "SPY_DIRECT": 0.4 }
+		dependencies: { "MACRO_REGIME": 0.6, "SPY_DIRECT": 0.4 }
 	})
 
 	// Seed leaf theses
@@ -493,15 +523,13 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 	engine.store.upsertTopic({
 		id: "LEAF_A",
 		owner_id: "",
-		type: TopicType.MACRO,
-		queries_json: { keywords: ["Rates"] }
+		keywords: ["Rates"]
 	})
 
 	engine.store.upsertTopic({
 		id: "COMP_FAIL",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "LEAF_A": 1.0 }
+		dependencies: { "LEAF_A": 1.0 }
 	})
 
 	engine.store.upsertThesis({
@@ -557,8 +585,9 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		id: "ABNB",
 		owner_id: "",
 		name: "Airbnb",
-		type: TopicType.EQUITY,
-		queries_json: { tickers: ["ABNB"], keywords: ["Airbnb", "vacation rentals"] }
+		extends: "EQUITY",
+		tickers: ["ABNB"],
+		keywords: ["Airbnb", "vacation rentals"]
 	})
 
 	// Initial thesis with drift baseline anchor at 0.0
@@ -654,8 +683,7 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 		id: "SPY",
 		owner_id: "",
 		name: "S&P 500 Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "NVDA": 0.6, "FED_RATES": -0.4 }
+		dependencies: { "NVDA": 0.6, "FED_RATES": -0.4 }
 	})
 
 	store.upsertThesis({
@@ -671,15 +699,15 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 		}
 	})
 
-	store.insertShiftEvent({
+	store.insertEvaluationLog({
+		article_id: null,
 		topic_id: "SPY",
 		owner_id: "",
 		old_score: 0.20,
 		new_score: 0.35,
 		score_delta: 0.15,
 		significance: Significance.MAJOR,
-		summary: "Bullish macro trend",
-		trigger_article_ids: null,
+		reason: "Bullish macro trend",
 		created_at: Date.now()
 	})
 
@@ -690,7 +718,7 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 	assert.equal(spyThesis.top_drivers[0], "NVDA earnings beat (+0.25 contribution)")
 	assert.equal(spyThesis.factor_attribution["NVDA"].norm_weight, 0.6)
 
-	const shifts = store.getRecentShiftEvents("SPY", "")
+	const shifts = store.getShifts("SPY", "")
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].score_delta, 0.15)
 	assert.equal(shifts[0].significance, "MAJOR")
@@ -726,7 +754,7 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 	store.close()
 })
 
-test("Drop-in configurations: loads type archetypes and topic definitions from disk", function() {
+test("Drop-in configurations: loads engine config, prompts, sources, and topic definitions from disk", function() {
 	const engine = loadEngineConfig()
 	assert.equal(engine.router.batch_size, 15)
 	assert.equal(engine.scorer.provider, "gemini")
@@ -741,6 +769,9 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	const synthPrompt = loadPromptTemplate("synthesizer")
 	assert.ok(synthPrompt.includes("top-tier quantitative intelligence strategist"))
 
+	const processingPrompt = loadPromptTemplate("processing")
+	assert.ok(processingPrompt.includes("expert intelligence detector"))
+
 	const rssCfg = loadSourceConfig("rss")
 	assert.ok(rssCfg.ticker_feed_template.includes("news.google.com"))
 
@@ -750,52 +781,32 @@ test("Drop-in configurations: loads type archetypes and topic definitions from d
 	const socialCfg = loadSourceConfig("social")
 	assert.ok(socialCfg.stocktwits.symbols.includes("NVDA"))
 
-	const types = loadTopicTypes()
-	assert.ok(types.prompts.EQUITY)
-	assert.ok(types.prompts.MACRO)
-	assert.ok(types.prompts.COMPOSITE)
-	assert.ok(types.prompts.EQUITY.routing_rules.includes("SEC filings"))
-	assert.ok(types.prompts.EQUITY.evaluation_rules.includes("Score expected price pressure"))
-	assert.ok(types.config.normalize_weights === true)
-
-	const customSentiment = getDefaultPromptsForType("CUSTOM", "sentiment")
-	assert.equal(customSentiment.type, "CUSTOM")
-	assert.equal(customSentiment.eval_mode, "sentiment")
-	assert.ok(customSentiment.prompts.routing_rules.includes("domain-specific catalysts"))
-	assert.ok(customSentiment.prompts.evaluation_rules.includes("Evaluate user-defined"))
-
-	const equitySignal = getDefaultPromptsForType("EQUITY", "signal")
-	assert.equal(equitySignal.type, "EQUITY")
-	assert.equal(equitySignal.eval_mode, "signal")
-	assert.ok(equitySignal.prompts.extract !== undefined)
-
 	const topics = loadTopicsFromDir()
 	assert.ok(topics.length >= 17)
 	const spx = topics.find(function(t) { return t.id === "SPX" })
 	assert.ok(spx)
-	assert.equal(spx.type, TopicType.COMPOSITE)
-	assert.ok((spx.dependencies_json["SPX_DIRECT"] || spx.dependencies_json["SPX_DIRECT"]) > 0)
-	assert.ok((spx.dependencies_json["NVDA"] || spx.dependencies_json["NVDA"]) > 0)
-	assert.ok((spx.dependencies_json["AAPL"] || spx.dependencies_json["AAPL"]) > 0)
-	assert.ok((spx.dependencies_json["MSFT"] || spx.dependencies_json["MSFT"]) > 0)
-	assert.ok((spx.dependencies_json["AMZN"] || spx.dependencies_json["AMZN"]) > 0)
-	assert.ok((spx.dependencies_json["GOOGL"] || spx.dependencies_json["GOOGL"]) > 0)
-	assert.ok((spx.dependencies_json["META"] || spx.dependencies_json["META"]) > 0)
-	assert.ok((spx.dependencies_json["TSLA"] || spx.dependencies_json["TSLA"]) > 0)
-	assert.ok((spx.dependencies_json["BRK_B"] || spx.dependencies_json["BRK_B"]) > 0)
-	assert.ok((spx.dependencies_json["AVGO"] || spx.dependencies_json["AVGO"]) > 0)
-	assert.ok((spx.dependencies_json["JPM"] || spx.dependencies_json["JPM"]) > 0)
+	assert.ok(spx.dependencies)
+	assert.ok((spx.dependencies["SPX_DIRECT"]) > 0)
+	assert.ok((spx.dependencies["NVDA"]) > 0)
+	assert.ok((spx.dependencies["AAPL"]) > 0)
 
 	const nvda = topics.find(function(t) { return t.id === "NVDA" })
 	assert.ok(nvda)
-	assert.equal(nvda.type, TopicType.EQUITY)
-	assert.ok(nvda.queries_json.tickers.includes("NVDA"))
-	assert.ok(nvda.queries_json.keywords.includes("Jensen Huang"))
+	assert.equal(nvda.extends, "EQUITY")
+	assert.ok(nvda.tickers.includes("NVDA"))
+	assert.ok(nvda.keywords.includes("Jensen Huang"))
 
 	const fed = topics.find(function(t) { return t.id === "FED_RATES" })
 	assert.ok(fed)
-	assert.equal(fed.type, TopicType.MACRO)
-	assert.ok(fed.queries_json.keywords.includes("FOMC"))
+	assert.equal(fed.extends, "MACRO")
+	assert.ok(fed.keywords.includes("FOMC"))
+
+	const equityTemplate = topics.find(function(t) { return t.id === "EQUITY" })
+	assert.ok(equityTemplate)
+	assert.equal(equityTemplate.is_template, true)
+	assert.ok(equityTemplate.routing)
+	assert.ok(equityTemplate.analysis)
+	assert.ok(equityTemplate.synthesis)
 })
 
 test("BaseScorer validates output against Significance enum levels and legacy aliases", function() {
@@ -826,32 +837,28 @@ test("BaseScorer validates output against Significance enum levels and legacy al
 test("DAGResolver getAncestorComposites scopes strictly to watched topic composite hierarchy", async function() {
 	const resolver = new DAGResolver()
 	const topicMap = new Map([
-		["NVDA", { id: "NVDA", owner_id: "", type: TopicType.EQUITY }],
-		["MSFT", { id: "MSFT", owner_id: "", type: TopicType.EQUITY }],
-		["SPX_DIRECT", { id: "SPX_DIRECT", owner_id: "", type: TopicType.MACRO }],
+		["NVDA", { id: "NVDA", owner_id: "" }],
+		["MSFT", { id: "MSFT", owner_id: "" }],
+		["SPX_DIRECT", { id: "SPX_DIRECT", owner_id: "" }],
 		["SPX", {
 			id: "SPX",
 			owner_id: "",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "SPX_DIRECT": 0.5, "NVDA": 0.5 }
+			dependencies: { "SPX_DIRECT": 0.5, "NVDA": 0.5 }
 		}],
 		["QQQ", {
 			id: "QQQ",
 			owner_id: "",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "MSFT": 0.5, "NVDA": 0.5 }
+			dependencies: { "MSFT": 0.5, "NVDA": 0.5 }
 		}],
 		["alice/TECH_BASKET", {
 			id: "TECH_BASKET",
 			owner_id: "alice",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "NVDA": 1.0 }
+			dependencies: { "NVDA": 1.0 }
 		}],
 		["alice/MEGA_PORTFOLIO", {
 			id: "MEGA_PORTFOLIO",
 			owner_id: "alice",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "alice/TECH_BASKET": 1.0 }
+			dependencies: { "alice/TECH_BASKET": 1.0 }
 		}]
 	])
 	async function getTopic(id, owner = "") {
@@ -965,16 +972,14 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA",
-		type: TopicType.EQUITY,
-		dependencies_json: {}
+		dependencies: {}
 	})
 
 	engine.store.upsertTopic({
 		id: "TECH_INDEX",
 		owner_id: "",
 		name: "Tech Index",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "NVDA": 1.0 }
+		dependencies: { "NVDA": 1.0 }
 	})
 
 	engine.watchedTopics.add("NVDA")
@@ -989,7 +994,7 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts1 = engine.store.getRecentShiftEvents("TECH_INDEX", "")
+	const shifts1 = engine.store.getShifts("TECH_INDEX", "")
 	assert.equal(shifts1.length, 0, "Sub-threshold move should not emit composite shift event")
 	const thesis1 = engine.store.getThesis("TECH_INDEX", "")
 	assert.equal(thesis1.score, 0.01)
@@ -1004,7 +1009,7 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts2 = engine.store.getRecentShiftEvents("TECH_INDEX", "")
+	const shifts2 = engine.store.getShifts("TECH_INDEX", "")
 	assert.equal(shifts2.length, 1, "Crossing cumulative 0.02 threshold must emit shift event")
 	assert.equal(shifts2[0].old_score, 0.0)
 	assert.equal(shifts2[0].new_score, 0.02)
@@ -1023,7 +1028,7 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts3 = engine.store.getRecentShiftEvents("TECH_INDEX", "")
+	const shifts3 = engine.store.getShifts("TECH_INDEX", "")
 	assert.equal(shifts3.length, 1)
 	const thesis3 = engine.store.getThesis("TECH_INDEX", "")
 	assert.equal(thesis3.score, 0.03)
@@ -1038,7 +1043,7 @@ test("SentinelEngine: cumulative composite shift tracking guarantees continuity 
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts4 = engine.store.getRecentShiftEvents("TECH_INDEX", "")
+	const shifts4 = engine.store.getShifts("TECH_INDEX", "")
 	assert.equal(shifts4.length, 2)
 	// shifts4 is DESC: shifts4[0] is newest, shifts4[1] is oldest
 	assert.equal(shifts4[0].old_score, 0.02)
@@ -1088,13 +1093,12 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 	// DAG Resolver works seamlessly with unprefixed constituent dependency keys
 	const dag = new DAGResolver()
 	const memoryTopics = new Map([
-		["NVDA", { id: "NVDA", owner_id: "", type: TopicType.EQUITY, dependencies_json: {} }],
-		["AAPL", { id: "AAPL", owner_id: "", type: TopicType.EQUITY, dependencies_json: {} }],
+		["NVDA", { id: "NVDA", owner_id: "", dependencies: {} }],
+		["AAPL", { id: "AAPL", owner_id: "", dependencies: {} }],
 		["TECH_COMPOSITE", {
 			id: "TECH_COMPOSITE",
 			owner_id: "",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "NVDA": 0.6, "AAPL": 0.4 }
+			dependencies: { "NVDA": 0.6, "AAPL": 0.4 }
 		}]
 	])
 	const getTopicFn = function(id, owner = "") {
@@ -1155,17 +1159,16 @@ test("SentinelEngine: multi-topic routed article dampens composite rollup preven
 		}
 	})
 
-	engine.store.upsertTopic({ id: "OIL_ENERGY", owner_id: "", name: "Oil & Energy", type: TopicType.MACRO, dependencies_json: {} })
-	engine.store.upsertTopic({ id: "GEOPOLITICS", owner_id: "", name: "Geopolitics", type: TopicType.MACRO, dependencies_json: {} })
-	engine.store.upsertTopic({ id: "CVX", owner_id: "", name: "Chevron", type: TopicType.EQUITY, dependencies_json: {} })
-	engine.store.upsertTopic({ id: "XOM", owner_id: "", name: "ExxonMobil", type: TopicType.EQUITY, dependencies_json: {} })
+	engine.store.upsertTopic({ id: "OIL_ENERGY", owner_id: "", name: "Oil & Energy", dependencies: {} })
+	engine.store.upsertTopic({ id: "GEOPOLITICS", owner_id: "", name: "Geopolitics", dependencies: {} })
+	engine.store.upsertTopic({ id: "CVX", owner_id: "", name: "Chevron", dependencies: {} })
+	engine.store.upsertTopic({ id: "XOM", owner_id: "", name: "ExxonMobil", dependencies: {} })
 
 	engine.store.upsertTopic({
 		id: "ENERGY_BASKET",
 		owner_id: "",
 		name: "Energy Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"OIL_ENERGY": 0.25,
 			"GEOPOLITICS": 0.25,
 			"CVX": 0.25,

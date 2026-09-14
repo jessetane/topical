@@ -1,24 +1,19 @@
 {
 	"id": "V",
 	"name": "Visa Inc.",
-	"type": "EQUITY",
 	"description": "Global digital retail electronic payments network operating VisaNet transaction authorization, debit and credit transaction settlement, international cross-border payments, merchant payment gateways, and value-added fintech risk services.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"V"
-		],
-		"keywords": [
-			"Visa Inc",
-			"Ryan McInerney",
-			"payment volume",
-			"cross-border transactions",
-			"credit card volume",
-			"fintech payment",
-			"interchange fees"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"V"
+	],
+	"keywords": [
+		"Visa Inc",
+		"Ryan McInerney",
+		"payment volume",
+		"cross-border transactions",
+		"credit card volume",
+		"fintech payment",
+		"interchange fees"
+	]
 }

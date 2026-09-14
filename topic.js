@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { TopicType } from "./types.js"
+
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_TOPICS_DIR = join(__dirname, "config.d", "topics")
 
@@ -65,26 +65,26 @@ export function formatTopic(t) {
 		}
 		return fallback
 	}
-	const queries = Array.isArray(t.keywords) || Array.isArray(t.tickers)
-		? { keywords: t.keywords || [], tickers: t.tickers || [] }
-		: parseField(t.queries_json, {})
 	return {
 		id: t.id,
 		owner_id: t.owner_id || "",
 		name: t.name || t.id,
 		description: t.description || "",
-		type: t.type,
-		eval_mode: t.eval_mode || "sentiment",
+		is_template: Boolean(t.is_template),
+		extends: t.extends || null,
 		is_public: Boolean(t.is_public),
-		keywords: Array.isArray(t.keywords) ? t.keywords : (queries.keywords || []),
-		tickers: Array.isArray(t.tickers) ? t.tickers : (queries.tickers || []),
-		sources: t.sources !== undefined ? t.sources : (t.sources_json !== undefined ? parseField(t.sources_json, null) : null),
-		prompts: t.prompts ? parseField(t.prompts, {}) : parseField(t.prompts_json, {}),
-		dependencies: t.dependencies ? parseField(t.dependencies, {}) : parseField(t.dependencies_json, {}),
-		config: t.config ? parseField(t.config, {}) : parseField(t.config_json, {}),
-		score: t.score !== undefined ? t.score : 0.0,
-		confidence: t.confidence !== undefined ? t.confidence : 0.0,
-		updated_at: t.updated_at || Date.now()
+		keywords: Array.isArray(t.keywords) ? t.keywords : parseField(t.keywords, []),
+		tickers: Array.isArray(t.tickers) ? t.tickers : parseField(t.tickers, []),
+		sources: Array.isArray(t.sources) ? t.sources : parseField(t.sources, null),
+		dependencies: t.dependencies ? parseField(t.dependencies, {}) : {},
+		routing: t.routing ? parseField(t.routing, null) : null,
+		processing: t.processing ? parseField(t.processing, null) : null,
+		analysis: t.analysis ? parseField(t.analysis, null) : null,
+		synthesis: t.synthesis ? parseField(t.synthesis, null) : null,
+		created_at: t.created_at || t.updated_at || Date.now(),
+		updated_at: t.updated_at || Date.now(),
+		...(t.score !== undefined ? { score: t.score } : {}),
+		...(t.confidence !== undefined ? { confidence: t.confidence } : {})
 	}
 }
 
@@ -92,18 +92,14 @@ export function validateTopicSource(src) {
 	if (typeof src !== "string" || !src.trim()) {
 		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string.`)
 	}
-	const s = src.trim().toLowerCase()
-	if (s === "finnhub" || s.startsWith("finnhub:")) return true
-	if (s === "sec" || s.startsWith("sec:")) return true
-	if (s === "stocktwits" || s.startsWith("stocktwits:")) return true
-	if (s.startsWith("rss:")) {
-		const feed = s.slice(4).trim()
-		if (!feed.startsWith("http://") && !feed.startsWith("https://") && !feed.includes("{")) {
-			throw new Error(`Invalid RSS source: "${src}". RSS sources must target an HTTP/HTTPS URL (e.g. "rss:https://example.com/feed").`)
-		}
+	const s = src.trim()
+	if (s.startsWith("rss:http://") || s.startsWith("rss:https://") || s.startsWith("rss:")) {
 		return true
 	}
-	throw new Error(`Invalid source: "${src}". All sources must explicitly specify a recognized source type (e.g. "rss:https://...", "finnhub", "sec", "stocktwits").`)
+	if (/^(finnhub|sec|stocktwits)(:[A-Za-z0-9_./:-]+)?(\/[A-Za-z0-9_.-]+)?$/i.test(s)) {
+		return true
+	}
+	throw new Error(`Invalid source: "${src}". All sources must explicitly specify a recognized source type (e.g., rss:https://..., finnhub, sec, stocktwits).`)
 }
 
 export function validateTopicDefinition(topic) {
@@ -116,32 +112,23 @@ export function validateTopicDefinition(topic) {
 	if (!/^[A-Za-z0-9_.-]+$/.test(topic.id.trim())) {
 		throw new Error(`Invalid topic ID: "${topic.id}". Topic IDs may only contain alphanumeric characters, underscores, hyphens, and periods.`)
 	}
-	if (typeof topic.type === "string") {
-		const upper = topic.type.trim().toUpperCase()
-		if (Object.values(TopicType).includes(upper)) {
-			topic.type = upper
+	if (topic.extends !== undefined && topic.extends !== null) {
+		if (typeof topic.extends !== "string" || !topic.extends.trim()) {
+			throw new Error("Topic 'extends' must be a non-empty string")
 		}
 	}
-	const validTypes = Object.values(TopicType)
-	if (!topic.type || !validTypes.includes(topic.type)) {
-		throw new Error(`Invalid topic type: "${topic.type}". Expected one of: ${validTypes.join(", ")}`)
+	if (topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0) {
+		const hasKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0
+		const hasTickers = Array.isArray(topic.tickers) && topic.tickers.length > 0
+		if (hasKeywords || hasTickers) {
+			throw new Error("Composite topics cannot declare direct keywords or tickers; they aggregate constituents.")
+		}
 	}
-	if (typeof topic.eval_mode === "string") {
-		topic.eval_mode = topic.eval_mode.trim().toLowerCase()
-	}
-	if (topic.eval_mode && !["sentiment", "signal"].includes(topic.eval_mode)) {
-		throw new Error(`Invalid eval_mode: "${topic.eval_mode}". Expected "sentiment" or "signal"`)
-	}
-	const cfg = topic.config || (typeof topic.config_json === "object" ? topic.config_json : (function() { try { return JSON.parse(topic.config_json) } catch (e) { return null } })())
-	if (cfg && cfg.eval_mode !== undefined) {
-		throw new Error("eval_mode must be declared at the topic top-level, not nested in config")
-	}
-	const rawSources = topic.sources !== undefined ? topic.sources : topic.sources_json
-	if (rawSources !== undefined && rawSources !== null) {
-		let sourcesList = rawSources
+	if (topic.sources !== undefined && topic.sources !== null) {
+		let sourcesList = topic.sources
 		if (typeof sourcesList === "string") {
 			try { sourcesList = JSON.parse(sourcesList) } catch (e) {
-				throw new Error("Topic sources_json must be valid JSON array")
+				throw new Error("Topic sources must be valid JSON array")
 			}
 		}
 		if (!Array.isArray(sourcesList)) {
@@ -151,12 +138,16 @@ export function validateTopicDefinition(topic) {
 			validateTopicSource(src)
 		}
 	}
-	if (topic.type === TopicType.COMPOSITE) {
-		const queries = typeof topic.queries_json === "string" ? (function() { try { return JSON.parse(topic.queries_json) } catch (e) { return {} } })() : (topic.queries_json || {})
-		const hasDirectKeywords = (Array.isArray(queries.keywords) && queries.keywords.length > 0) || (Array.isArray(topic.keywords) && topic.keywords.length > 0)
-		const hasDirectTickers = (Array.isArray(queries.tickers) && queries.tickers.length > 0) || (Array.isArray(topic.tickers) && topic.tickers.length > 0)
-		if (hasDirectKeywords || hasDirectTickers) {
-			throw new Error("COMPOSITE topics cannot declare direct keywords or tickers; they aggregate constituents.")
+	const stages = ["routing", "processing", "analysis", "synthesis"]
+	for (const stage of stages) {
+		if (topic[stage] !== undefined && topic[stage] !== null) {
+			const st = typeof topic[stage] === "string" ? (function() { try { return JSON.parse(topic[stage]) } catch (e) { return null } })() : topic[stage]
+			if (typeof st !== "object" || st === null) {
+				throw new Error(`Topic '${stage}' stage must be an object`)
+			}
+			if (st.rules !== undefined && typeof st.rules !== "string") {
+				throw new Error(`Topic '${stage}.rules' must be a string`)
+			}
 		}
 	}
 	return true
@@ -183,21 +174,25 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 	for (const filePath of filePaths) {
 		try {
 			const raw = JSON.parse(readFileSync(filePath, "utf-8"))
-			if (!raw.id || !raw.type) continue
-			const queries = raw.queries || raw.queries_json || (raw.tickers || raw.keywords ? { tickers: raw.tickers || [], keywords: raw.keywords || [] } : {})
+			if (!raw.id) continue
 			const topic = {
 				id: raw.id,
 				owner_id: raw.owner_id !== undefined && raw.owner_id !== null ? raw.owner_id : DEFAULT_OWNER,
 				name: raw.name || raw.id,
 				description: raw.description || "",
-				type: raw.type,
-				eval_mode: raw.eval_mode || (raw.config && raw.config.eval_mode) || (raw.config_json && raw.config_json.eval_mode) || "sentiment",
-				is_public: raw.is_public !== undefined ? raw.is_public : 1,
-				queries_json: queries,
-				sources_json: raw.sources !== undefined ? raw.sources : (raw.sources_json !== undefined ? raw.sources_json : null),
-				prompts_json: raw.prompts || raw.prompts_json || {},
-				dependencies_json: raw.dependencies || raw.dependencies_json || {},
-				config_json: raw.config || raw.config_json || {}
+				is_template: Boolean(raw.is_template),
+				extends: raw.extends || null,
+				is_public: raw.is_public !== undefined ? (raw.is_public ? 1 : 0) : 1,
+				sources: raw.sources || null,
+				keywords: raw.keywords || (raw.queries && raw.queries.keywords) || [],
+				tickers: raw.tickers || (raw.queries && raw.queries.tickers) || [],
+				dependencies: raw.dependencies || {},
+				routing: raw.routing || null,
+				processing: raw.processing || null,
+				analysis: raw.analysis || null,
+				synthesis: raw.synthesis || null,
+				created_at: raw.created_at || Date.now(),
+				updated_at: raw.updated_at || Date.now()
 			}
 			validateTopicDefinition(topic)
 			topics.push(topic)
@@ -209,3 +204,40 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 }
 
 export const STANDARD_TOPICS = loadTopicsFromDir()
+
+export function listTemplates(db = null) {
+	const templates = new Map()
+	for (const t of STANDARD_TOPICS) {
+		if (t.is_template) {
+			templates.set(t.id.toUpperCase(), t)
+		}
+	}
+	if (db && db.topics && typeof db.topics.list === "function") {
+		const dbTemplates = db.topics.list({ is_template: true })
+		for (const t of dbTemplates) {
+			templates.set(t.id.toUpperCase(), t)
+		}
+	}
+	return Array.from(templates.values())
+}
+
+export function getTemplate(id, db = null) {
+	if (!id) return null
+	const upper = String(id).toUpperCase().trim()
+	if (db && db.topics && typeof db.topics.get === "function") {
+		const found = db.topics.get(upper, "") || db.topics.get(id, "")
+		if (found && found.is_template) return found
+	}
+	for (const t of STANDARD_TOPICS) {
+		if (t.is_template && t.id.toUpperCase() === upper) {
+			return t
+		}
+	}
+	try {
+		const templatePath = `config.d/topics/templates/${id.toLowerCase()}.json`
+		if (existsSync(templatePath)) {
+			return JSON.parse(readFileSync(templatePath, "utf-8"))
+		}
+	} catch (e) {}
+	return null
+}

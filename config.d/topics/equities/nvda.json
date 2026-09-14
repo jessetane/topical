@@ -1,24 +1,19 @@
 {
 	"id": "NVDA",
 	"name": "NVIDIA Corporation",
-	"type": "EQUITY",
 	"description": "Semiconductor computing pioneer designing data center graphics processing units (GPUs), Hopper and Blackwell AI accelerator platforms, CUDA parallel computing software, high-speed InfiniBand networking systems, and gaming GPUs.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"NVDA"
-		],
-		"keywords": [
-			"NVIDIA",
-			"Jensen Huang",
-			"Blackwell",
-			"Hopper",
-			"data center GPU",
-			"AI chips",
-			"GeForce"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"NVDA"
+	],
+	"keywords": [
+		"NVIDIA",
+		"Jensen Huang",
+		"Blackwell",
+		"Hopper",
+		"data center GPU",
+		"AI chips",
+		"GeForce"
+	]
 }

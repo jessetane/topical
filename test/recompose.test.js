@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { Store } from "../store.js"
-import { TopicType, Significance } from "../types.js"
+import { Significance } from "../types.js"
 import { parseTopicId } from "../topic.js"
 import { recomposeTopic, calculateTier1Rollup } from "../composite.js"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -17,18 +17,17 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		rmSync(tempDir, { recursive: true, force: true })
 	})
 	// Setup constituent leaf topics
-	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", type: TopicType.MACRO })
-	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", type: TopicType.MACRO })
-	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon Mobil", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "TSLA", owner_id: "", name: "Tesla", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "MACRO" })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "MACRO" })
+	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon Mobil", extends: "EQUITY" })
+	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "EQUITY" })
+	store.upsertTopic({ id: "TSLA", owner_id: "", name: "Tesla", extends: "EQUITY" })
 	// Setup Rank 1 composite topic
 	store.upsertTopic({
 		id: "ENERGY_PLUS",
 		owner_id: "",
 		name: "Energy Plus Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"OIL": 0.25,
 			"GEO": 0.25,
 			"XOM": 0.25,
@@ -40,8 +39,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		id: "MEGA_COMP",
 		owner_id: "",
 		name: "Mega Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"ENERGY_PLUS": 0.8,
 			"TSLA": 0.2
 		}
@@ -66,7 +64,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 	store.insertEvaluationLog({ article_id: "art_tsla_deliveries", topic_id: "TSLA", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 4000 })
 	// Initial thesis and shift on composite to test reset
 	store.upsertThesis({ topic_id: "ENERGY_PLUS", owner_id: "", score: 0.99, confidence: 0.99, thesis_summary: "Old thesis" })
-	store.insertShiftEvent({ topic_id: "ENERGY_PLUS", owner_id: "", old_score: 0.0, new_score: 0.99, score_delta: 0.99, significance: "MAJOR", summary: "Old shift" })
+	store.insertEvaluationLog({ topic_id: "ENERGY_PLUS", owner_id: "", old_score: 0.0, new_score: 0.99, score_delta: 0.99, significance: "MAJOR", summary: "Old shift", reason: "Old shift" })
 	await t.test("recomposeTopic rejects non-composite topics", async function() {
 		await assert.rejects(function() {
 			return recomposeTopic(store, "AAPL")
@@ -86,7 +84,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.ok(dbThesis)
 		assert.equal(dbThesis.score, result.final_score)
 		assert.ok(dbThesis.factor_attribution["OIL"])
-		const shifts = store.getRecentShiftEvents("ENERGY_PLUS", "", 10)
+		const shifts = store.getShifts("ENERGY_PLUS", "", 10)
 		assert.ok(shifts.length >= 1)
 		const oldShift = shifts.find(function(s) { return s.new_score === 0.99 })
 		assert.equal(oldShift, undefined)
@@ -132,13 +130,12 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.ok(megaThesis.factor_attribution["TSLA"])
 	})
 	await t.test("recomposeTopic accurately calculates coverage_ratio and evaluated flags with unevaluated constituents", async function() {
-		store.upsertTopic({ id: "UNTOUCHED_LEAF", owner_id: "", name: "Untouched Leaf", type: TopicType.EQUITY })
+		store.upsertTopic({ id: "UNTOUCHED_LEAF", owner_id: "", name: "Untouched Leaf", extends: "EQUITY" })
 		store.upsertTopic({
 			id: "PARTIAL_COMP",
 			owner_id: "",
 			name: "Partial Composite",
-			type: TopicType.COMPOSITE,
-			dependencies_json: {
+			dependencies: {
 				"OIL": 0.5,
 				"UNTOUCHED_LEAF": 0.5
 			}
@@ -150,34 +147,30 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.equal(result.factor_attribution["UNTOUCHED_LEAF"].evaluated, false)
 	})
 	await t.test("recomposeTopic correctly memoizes diamond dependencies without duplicate resets", async function() {
-		store.upsertTopic({ id: "DIAMOND_LEAF", owner_id: "", name: "Diamond Leaf", type: TopicType.EQUITY })
+		store.upsertTopic({ id: "DIAMOND_LEAF", owner_id: "", name: "Diamond Leaf", extends: "EQUITY" })
 		store.upsertTopic({
 			id: "DIAMOND_BASE",
 			owner_id: "",
 			name: "Diamond Base",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "DIAMOND_LEAF": 1.0 }
+			dependencies: { "DIAMOND_LEAF": 1.0 }
 		})
 		store.upsertTopic({
 			id: "DIAMOND_BRANCH_A",
 			owner_id: "",
 			name: "Diamond Branch A",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "DIAMOND_BASE": 1.0 }
+			dependencies: { "DIAMOND_BASE": 1.0 }
 		})
 		store.upsertTopic({
 			id: "DIAMOND_BRANCH_B",
 			owner_id: "",
 			name: "Diamond Branch B",
-			type: TopicType.COMPOSITE,
-			dependencies_json: { "DIAMOND_BASE": 1.0 }
+			dependencies: { "DIAMOND_BASE": 1.0 }
 		})
 		store.upsertTopic({
 			id: "DIAMOND_ROOT",
 			owner_id: "",
 			name: "Diamond Root",
-			type: TopicType.COMPOSITE,
-			dependencies_json: {
+			dependencies: {
 				"DIAMOND_BRANCH_A": 0.5,
 				"DIAMOND_BRANCH_B": 0.5
 			}
@@ -190,7 +183,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.equal(result.final_score, 0.25)
 		assert.equal(result.factor_attribution["DIAMOND_BRANCH_A"].damping_factor, 0.5)
 		assert.equal(result.factor_attribution["DIAMOND_BRANCH_B"].damping_factor, 0.5)
-		const baseShifts = store.getRecentShiftEvents("DIAMOND_BASE", "", 10)
+		const baseShifts = store.getShifts("DIAMOND_BASE", "", 10)
 		assert.equal(baseShifts.length, 1)
 	})
 })
@@ -203,16 +196,15 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", type: TopicType.MACRO })
-	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", type: TopicType.MACRO })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "MACRO" })
+	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon", extends: "EQUITY" })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "MACRO" })
 	// Rank 1 composite
 	store.upsertTopic({
 		id: "ENERGY_COMP",
 		owner_id: "",
 		name: "Energy Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"OIL": 0.5,
 			"XOM": 0.5
 		}
@@ -222,8 +214,7 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 		id: "ALL_ENERGY_COMP",
 		owner_id: "",
 		name: "All Energy Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"ENERGY_COMP": 0.8,
 			"GEO": 0.2
 		}
@@ -258,11 +249,9 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 	// Score: 0.5*0.6 + 0.5*0.8 = 0.70
 	assert.equal(compThesis.score, 0.70)
 	// Rank 1 shifts: art1 moved score from 0.0 to 0.30 (delta 0.30), art2 moved score from 0.30 to 0.70 (delta 0.40)
-	const compShifts = store.getRecentShiftEvents("ENERGY_COMP", "", 10)
+	const compShifts = store.getShifts("ENERGY_COMP", "", 10)
 	assert.equal(compShifts.length, 2)
-	assert.deepEqual(compShifts[1].trigger_article_ids, ["art_oil_strike"])
 	assert.equal(compShifts[1].new_score, 0.30)
-	assert.deepEqual(compShifts[0].trigger_article_ids, ["art_xom_earnings"])
 	assert.equal(compShifts[0].new_score, 0.70)
 	// Rank 2 composite shifts:
 	// art1 moved ENERGY_COMP to 0.30 -> ALL_ENERGY_COMP moved to 0.8*0.30 = 0.24 (delta 0.24 >= 0.02)
@@ -270,11 +259,9 @@ test("SentinelEngine: batch cascade rollup processes articles chronologically wi
 	const allCompThesis = store.getThesis("ALL_ENERGY_COMP", "")
 	assert.ok(allCompThesis)
 	assert.equal(allCompThesis.score, 0.56)
-	const allCompShifts = store.getRecentShiftEvents("ALL_ENERGY_COMP", "", 10)
+	const allCompShifts = store.getShifts("ALL_ENERGY_COMP", "", 10)
 	assert.ok(allCompShifts.length >= 2)
-	assert.deepEqual(allCompShifts[1].trigger_article_ids, ["art_oil_strike"])
 	assert.equal(allCompShifts[1].new_score, 0.24)
-	assert.deepEqual(allCompShifts[0].trigger_article_ids, ["art_xom_earnings"])
 	assert.equal(allCompShifts[0].new_score, 0.56)
 })
 
@@ -286,14 +273,13 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", type: TopicType.MACRO })
-	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", type: TopicType.MACRO })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "MACRO" })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "MACRO" })
 	store.upsertTopic({
 		id: "MACRO_ENERGY",
 		owner_id: "",
 		name: "Macro Energy",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"OIL": 0.5,
 			"GEO": 0.5
 		}
@@ -339,7 +325,7 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 					last_article_id: article.id,
 					updated_at: Date.now()
 				})
-				return { thesis: s.getThesis(parsed.id, parsed.owner_id) }
+				return { thesis: s.getThesis(parsed.id, parsed.owner_id), score_delta: 0.60, isShift: true }
 			}
 		},
 		synthesizer: {
@@ -356,9 +342,9 @@ test("SentinelEngine: backfillNetworkArticles passes candidate articles through 
 	const compThesis = store.getThesis("MACRO_ENERGY", "")
 	assert.ok(compThesis)
 	assert.equal(compThesis.score, 0.60)
-	const shifts = store.getRecentShiftEvents("MACRO_ENERGY", "", 10)
+	const shifts = store.getShifts("MACRO_ENERGY", "", 10)
 	assert.equal(shifts.length, 1)
-	assert.deepEqual(shifts[0].trigger_article_ids, ["art_bf_1"])
+	assert.equal(shifts[0].new_score, 0.60)
 })
 
 test("recomposeTopic: timeline serializes cleanly to JSON and preserves constituent confidence", async function(t) {
@@ -369,13 +355,12 @@ test("recomposeTopic: timeline serializes cleanly to JSON and preserves constitu
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_A", owner_id: "", name: "Leaf A", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_A", owner_id: "", name: "Leaf A", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "COMP_A",
 		owner_id: "",
 		name: "Comp A",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "LEAF_A": 1.0 }
+		dependencies: { "LEAF_A": 1.0 }
 	})
 	store.upsertThesis({ topic_id: "LEAF_A", owner_id: "", score: 0.5, confidence: 0.95, last_article_id: "art_1" })
 	store.insertArticle({ id: "art_1", title: "Article 1", published_at: 1700000001000 })
@@ -401,14 +386,13 @@ test("recomposeTopic: zero-delta noise evaluation on secondary constituent does 
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_NOISE", owner_id: "", name: "Noise Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_NOISE", owner_id: "", name: "Noise Leaf", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "COMP_NOISE_TEST",
 		owner_id: "",
 		name: "Noise Test Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"LEAF_ACTIVE": 0.5,
 			"LEAF_NOISE": 0.5
 		}
@@ -432,14 +416,13 @@ test("SentinelEngine: cascade rollup does not let historical evaluations on unto
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_FRESH", owner_id: "", name: "Fresh Leaf", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_UNTOUCHED", owner_id: "", name: "Untouched Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_FRESH", owner_id: "", name: "Fresh Leaf", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_UNTOUCHED", owner_id: "", name: "Untouched Leaf", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "TEST_PAIR_COMP",
 		owner_id: "",
 		name: "Test Pair Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"LEAF_FRESH": 0.5,
 			"LEAF_UNTOUCHED": 0.5
 		}
@@ -473,13 +456,12 @@ test("SentinelEngine: cascade rollup broadcasts thesis_updated event when compos
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_X", owner_id: "", name: "Leaf X", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_X", owner_id: "", name: "Leaf X", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "COMP_EVENT_TEST",
 		owner_id: "",
 		name: "Event Test Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "LEAF_X": 1.0 }
+		dependencies: { "LEAF_X": 1.0 }
 	})
 	const art = { id: "art_event_1", title: "Event Article", published_at: 1700000001000 }
 	store.insertArticle(art)
@@ -512,14 +494,13 @@ test("recomposeTopic: zero-delta historical evaluation does not leak modern pres
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_ZERO_A", owner_id: "", name: "Leaf Zero A", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_ZERO_B", owner_id: "", name: "Leaf Zero B", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_ZERO_A", owner_id: "", name: "Leaf Zero A", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_ZERO_B", owner_id: "", name: "Leaf Zero B", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "COMP_ZERO_ISOLATION",
 		owner_id: "",
 		name: "Zero Isolation Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"LEAF_ZERO_A": 0.5,
 			"LEAF_ZERO_B": 0.5
 		}
@@ -551,14 +532,13 @@ test("SentinelEngine: live cascade rollup prevents future batch evaluations from
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_EARLY_ZERO", owner_id: "", name: "Early Zero", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_MOVER", owner_id: "", name: "Mover", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_EARLY_ZERO", owner_id: "", name: "Early Zero", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_MOVER", owner_id: "", name: "Mover", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "COMP_FUTURE_LEAK",
 		owner_id: "",
 		name: "Future Leak Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"LEAF_EARLY_ZERO": 0.5,
 			"LEAF_MOVER": 0.5
 		}
@@ -589,11 +569,9 @@ test("SentinelEngine: live cascade rollup prevents future batch evaluations from
 	assert.ok(compThesis)
 	// art1 moved LEAF_MOVER (0.50 * 0.5 = 0.25). art2 moved LEAF_EARLY_ZERO (0.60 * 0.5 = 0.30). Total = 0.55
 	assert.equal(compThesis.score, 0.55)
-	const shifts = store.getRecentShiftEvents("COMP_FUTURE_LEAK", "", 10)
+	const shifts = store.getShifts("COMP_FUTURE_LEAK", "", 10)
 	assert.equal(shifts.length, 2)
-	assert.deepEqual(shifts[1].trigger_article_ids, ["art_1_batch"])
 	assert.equal(shifts[1].new_score, 0.25)
-	assert.deepEqual(shifts[0].trigger_article_ids, ["art_2_batch"])
 	assert.equal(shifts[0].new_score, 0.55)
 })
 
@@ -605,21 +583,19 @@ test("recomposeTopic: nested child composite zero-delta move does not cause pare
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_C1", owner_id: "", name: "Child Leaf", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_P1", owner_id: "", name: "Parent Leaf", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_C1", owner_id: "", name: "Child Leaf", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_P1", owner_id: "", name: "Parent Leaf", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "CHILD_COMP",
 		owner_id: "",
 		name: "Child Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: { "LEAF_C1": 1.0 }
+		dependencies: { "LEAF_C1": 1.0 }
 	})
 	store.upsertTopic({
 		id: "PARENT_COMP",
 		owner_id: "",
 		name: "Parent Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"CHILD_COMP": 0.5,
 			"LEAF_P1": 0.5
 		}
@@ -648,14 +624,13 @@ test("SentinelEngine: live cascade rollup preserves existing damping when an art
 		engine.store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	engine.store.upsertTopic({ id: "LEAF_D1", owner_id: "", name: "Damped Leaf 1", type: TopicType.EQUITY })
-	engine.store.upsertTopic({ id: "LEAF_D2", owner_id: "", name: "Damped Leaf 2", type: TopicType.EQUITY })
+	engine.store.upsertTopic({ id: "LEAF_D1", owner_id: "", name: "Damped Leaf 1", extends: "EQUITY" })
+	engine.store.upsertTopic({ id: "LEAF_D2", owner_id: "", name: "Damped Leaf 2", extends: "EQUITY" })
 	engine.store.upsertTopic({
 		id: "DAMPED_COMP",
 		owner_id: "",
 		name: "Damped Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"LEAF_D1": 0.5,
 			"LEAF_D2": 0.5
 		}
@@ -697,8 +672,7 @@ test("calculateTier1Rollup: preserves established base_score conviction and damp
 	const compTopic = {
 		id: "TECH_INDEX",
 		owner_id: "",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"NVDA": 0.5,
 			"AAPL": 0.5
 		}
@@ -750,14 +724,13 @@ test("recomposeTopic: respects damping: false option and skips multi-constituent
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_U1", owner_id: "", name: "Undamped Leaf 1", type: TopicType.EQUITY })
-	store.upsertTopic({ id: "LEAF_U2", owner_id: "", name: "Undamped Leaf 2", type: TopicType.EQUITY })
+	store.upsertTopic({ id: "LEAF_U1", owner_id: "", name: "Undamped Leaf 1", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_U2", owner_id: "", name: "Undamped Leaf 2", extends: "EQUITY" })
 	store.upsertTopic({
 		id: "UNDAMPED_COMP",
 		owner_id: "",
 		name: "Undamped Composite",
-		type: TopicType.COMPOSITE,
-		dependencies_json: {
+		dependencies: {
 			"LEAF_U1": 0.5,
 			"LEAF_U2": 0.5
 		}

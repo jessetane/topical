@@ -1,26 +1,21 @@
 {
 	"id": "PFLT",
 	"name": "PennantPark Floating Rate Capital",
-	"type": "EQUITY",
 	"description": "Business development company (BDC) and closed-end specialty investment company investing primarily in floating-rate senior secured loans, first lien debts, and private middle-market credit across US businesses.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"PFLT"
-		],
-		"keywords": [
-			"PennantPark Floating Rate Capital",
-			"PennantPark",
-			"Arthur Penn",
-			"BDC",
-			"business development company",
-			"floating rate loans",
-			"middle-market credit",
-			"senior secured debt",
-			"net investment income"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"PFLT"
+	],
+	"keywords": [
+		"PennantPark Floating Rate Capital",
+		"PennantPark",
+		"Arthur Penn",
+		"BDC",
+		"business development company",
+		"floating rate loans",
+		"middle-market credit",
+		"senior secured debt",
+		"net investment income"
+	]
 }

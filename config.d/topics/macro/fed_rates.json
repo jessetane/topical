@@ -1,25 +1,20 @@
 {
 	"id": "FED_RATES",
 	"name": "Federal Reserve Interest Rates & Monetary Policy",
-	"type": "MACRO",
 	"description": "Federal Reserve monetary policy decisions, FOMC interest rate trajectory, federal funds benchmark rate hikes or cuts, Jerome Powell press conferences, quantitative tightening/easing, and central bank balance sheet policy.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [],
-		"keywords": [
-			"Federal Reserve",
-			"FOMC",
-			"Jerome Powell",
-			"interest rates",
-			"rate cut",
-			"rate hike",
-			"Fed pause",
-			"basis points"
-		]
-	},
-	"prompts": {
-		"evaluation_rules": "Score intrinsically for the interest rate trajectory: +1.0 indicates hawkish policy, rising discount rates, higher-for-longer guidance, or rate hikes; -1.0 indicates dovish policy, rate cuts, or quantitative easing."
-	},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "MACRO",
+	"keywords": [
+		"Federal Reserve",
+		"FOMC",
+		"Jerome Powell",
+		"interest rates",
+		"rate cut",
+		"rate hike",
+		"Fed pause",
+		"basis points"
+	],
+	"analysis": {
+		"rules": "Score intrinsically for the interest rate trajectory: +1.0 indicates hawkish policy, rising discount rates, higher-for-longer guidance, or rate hikes; -1.0 indicates dovish policy, rate cuts, or quantitative easing."
+	}
 }

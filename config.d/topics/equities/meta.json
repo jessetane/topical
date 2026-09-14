@@ -1,25 +1,20 @@
 {
 	"id": "META",
 	"name": "Meta Platforms Inc.",
-	"type": "EQUITY",
 	"description": "Social media platforms and digital advertising networks (Facebook, Instagram, Messenger, WhatsApp, Threads), open-source AI foundation model architectures (Llama), and Reality Labs virtual/augmented reality computing hardware.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"META"
-		],
-		"keywords": [
-			"Meta Platforms",
-			"Mark Zuckerberg",
-			"Facebook",
-			"Instagram",
-			"WhatsApp",
-			"Llama",
-			"Reality Labs",
-			"digital advertising"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"META"
+	],
+	"keywords": [
+		"Meta Platforms",
+		"Mark Zuckerberg",
+		"Facebook",
+		"Instagram",
+		"WhatsApp",
+		"Llama",
+		"Reality Labs",
+		"digital advertising"
+	]
 }

@@ -1,5 +1,22 @@
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
-import { TopicType, Significance } from "./types.js"
+import { Significance } from "./types.js"
+
+export function parseDependencies(topic) {
+	if (!topic || !topic.dependencies) return {}
+	if (typeof topic.dependencies === "string") {
+		try {
+			return JSON.parse(topic.dependencies)
+		} catch (e) {
+			return {}
+		}
+	}
+	return topic.dependencies || {}
+}
+
+export function isCompositeTopic(topic) {
+	if (!topic) return false
+	return Object.keys(parseDependencies(topic)).length > 0
+}
 
 export function normalizeWeights(dependencies) {
 	if (!dependencies || typeof dependencies !== "object") return {}
@@ -29,15 +46,7 @@ export function isDampingEnabled(options = {}) {
 }
 
 export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), options = {}) {
-	let rawDeps = topic.dependencies_json
-	if (typeof rawDeps === "string") {
-		try {
-			rawDeps = JSON.parse(rawDeps)
-		} catch (e) {
-			rawDeps = {}
-		}
-	}
-	rawDeps = rawDeps || {}
+	const rawDeps = parseDependencies(topic)
 	const depEntries = Object.entries(rawDeps)
 	let totalAbsWeight = 0.0
 	for (const [, rawWeight] of depEntries) {
@@ -165,15 +174,11 @@ export function getSubtreeComposites(store, compTopic, visited = new Set()) {
 	if (visited.has(qualified)) return []
 	visited.add(qualified)
 	const composites = []
-	let rawDeps = compTopic.dependencies_json
-	if (typeof rawDeps === "string") {
-		try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
-	}
-	rawDeps = rawDeps || {}
+	const rawDeps = parseDependencies(compTopic)
 	for (const depRef of Object.keys(rawDeps)) {
 		const parsed = parseTopicId(depRef)
 		const depTopic = store.getTopic(parsed.id, parsed.owner_id)
-		if (depTopic && depTopic.type === TopicType.COMPOSITE) {
+		if (depTopic && isCompositeTopic(depTopic)) {
 			composites.push(...getSubtreeComposites(store, depTopic, visited))
 		}
 	}
@@ -184,16 +189,12 @@ export function getSubtreeComposites(store, compTopic, visited = new Set()) {
 export function getCompositeRank(topic, store, cache = new Map()) {
 	const qk = toQualifiedTopicId(topic)
 	if (cache.has(qk)) return cache.get(qk)
-	let rawDeps = topic.dependencies_json
-	if (typeof rawDeps === "string") {
-		try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
-	}
-	rawDeps = rawDeps || {}
+	const rawDeps = parseDependencies(topic)
 	let maxChildRank = 0
 	for (const depRef of Object.keys(rawDeps)) {
 		const parsed = parseTopicId(depRef)
 		const depTopic = store.getTopic(parsed.id, parsed.owner_id)
-		if (depTopic && depTopic.type === TopicType.COMPOSITE) {
+		if (depTopic && isCompositeTopic(depTopic)) {
 			const r = getCompositeRank(depTopic, store, cache)
 			if (r > maxChildRank) maxChildRank = r
 		}
@@ -205,22 +206,14 @@ export function getCompositeRank(topic, store, cache = new Map()) {
 
 export function getSubtreeLeaves(store, compTopic, visited = new Set()) {
 	const leaves = []
-	let rawDeps = compTopic.dependencies_json
-	if (typeof rawDeps === "string") {
-		try {
-			rawDeps = JSON.parse(rawDeps)
-		} catch (e) {
-			rawDeps = {}
-		}
-	}
-	rawDeps = rawDeps || {}
+	const rawDeps = parseDependencies(compTopic)
 	for (const depRef of Object.keys(rawDeps)) {
 		const parsed = parseTopicId(depRef)
 		const depQualified = toQualifiedTopicId(parsed)
 		if (visited.has(depQualified)) continue
 		visited.add(depQualified)
 		const depTopic = store.getTopic(parsed.id, parsed.owner_id)
-		if (depTopic && depTopic.type === TopicType.COMPOSITE) {
+		if (depTopic && isCompositeTopic(depTopic)) {
 			leaves.push(...getSubtreeLeaves(store, depTopic, visited))
 		} else {
 			leaves.push(parsed)
@@ -235,7 +228,6 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 	const articleTimelines = options.articleTimelines || null
 	const shiftEvents = []
 
-	// 1. Update leaf states from this article's evaluation logs
 	for (const ev of (evals || [])) {
 		const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
 		if (modifiedSet && !modifiedSet.has(qk)) continue
@@ -261,17 +253,11 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		})
 	}
 
-	// 2. Cascade rollups in topological order
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic || compInfo
 		const parsed = parseTopicId(compTopic)
 		const compQualified = toQualifiedTopicId(parsed)
-
-		let rawDeps = compTopic.dependencies_json
-		if (typeof rawDeps === "string") {
-			try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
-		}
-		rawDeps = rawDeps || {}
+		const rawDeps = parseDependencies(compTopic)
 
 		const prevComp = stateMap.get(compQualified)
 		const prevScore = prevComp ? prevComp.score : 0.0
@@ -363,21 +349,10 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	if (!topic) {
 		throw new Error(`Topic "${qualified}" not found`)
 	}
-	if (topic.type !== TopicType.COMPOSITE) {
-		throw new Error(`Topic "${qualified}" is not a composite topic (type: ${topic.type})`)
-	}
-	let rawDeps = topic.dependencies_json
-	if (typeof rawDeps === "string") {
-		try {
-			rawDeps = JSON.parse(rawDeps)
-		} catch (e) {
-			rawDeps = {}
-		}
-	}
-	rawDeps = rawDeps || {}
+	const rawDeps = parseDependencies(topic)
 	const depEntries = Object.entries(rawDeps)
 	if (depEntries.length === 0) {
-		throw new Error(`Composite "${qualified}" has no dependencies configured`)
+		throw new Error(`Topic "${qualified}" is not a composite topic (no dependencies configured)`)
 	}
 
 	function detectCycles(currTopic, path = new Set()) {
@@ -386,15 +361,11 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			throw new Error(`Cyclic composite dependency detected at ${qk}`)
 		}
 		path.add(qk)
-		let rDeps = currTopic.dependencies_json
-		if (typeof rDeps === "string") {
-			try { rDeps = JSON.parse(rDeps) } catch (e) { rDeps = {} }
-		}
-		rDeps = rDeps || {}
+		const rDeps = parseDependencies(currTopic)
 		for (const depRef of Object.keys(rDeps)) {
 			const depP = parseTopicId(depRef)
 			const depT = store.getTopic(depP.id, depP.owner_id)
-			if (depT && depT.type === TopicType.COMPOSITE) {
+			if (depT && isCompositeTopic(depT)) {
 				detectCycles(depT, new Set(path))
 			}
 		}
@@ -488,7 +459,18 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			articleTimelines: articleTimelines
 		})
 		for (const s of shifts) {
-			s.id = store.insertShiftEvent(s)
+			store.insertEvaluationLog({
+				article_id: null,
+				topic_id: s.topic_id,
+				owner_id: s.owner_id,
+				old_score: s.old_score,
+				new_score: s.new_score,
+				score_delta: s.score_delta,
+				significance: s.significance,
+				reason: s.summary || s.reason || "Composite DAG rollup",
+				entities: null,
+				created_at: s.created_at || Date.now()
+			})
 			if (s.topic_id === parsed.id && s.owner_id === parsed.owner_id) {
 				shiftsEmitted.push(s)
 			}
@@ -497,11 +479,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic
-		let cDeps = compTopic.dependencies_json
-		if (typeof cDeps === "string") {
-			try { cDeps = JSON.parse(cDeps) } catch (e) { cDeps = {} }
-		}
-		cDeps = cDeps || {}
+		const cDeps = parseDependencies(compTopic)
 		const cThesesMap = new Map()
 		for (const depRef of Object.keys(cDeps)) {
 			const depParsed = parseTopicId(depRef)
@@ -560,11 +538,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			if (!compFinalThesis) continue
 
 			try {
-				let cDeps = compTopic.dependencies_json
-				if (typeof cDeps === "string") {
-					try { cDeps = JSON.parse(cDeps) } catch (e) { cDeps = {} }
-				}
-				cDeps = cDeps || {}
+				const cDeps = parseDependencies(compTopic)
 				const baselineScoresMap = new Map()
 				for (const depRef of Object.keys(cDeps)) {
 					const depParsed = parseTopicId(depRef)

@@ -1,24 +1,19 @@
 {
 	"id": "CVX",
 	"name": "Chevron Corporation",
-	"type": "EQUITY",
 	"description": "Integrated global energy corporation operating upstream crude oil and natural gas exploration, Permian Basin unconventional drilling, Tengiz expansion, deepwater offshore production, downstream petroleum refining, and chemical manufacturing.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"CVX"
-		],
-		"keywords": [
-			"Chevron",
-			"Mike Wirth",
-			"Permian production",
-			"TCO expansion",
-			"Hess acquisition",
-			"upstream oil",
-			"refining margin"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"CVX"
+	],
+	"keywords": [
+		"Chevron",
+		"Mike Wirth",
+		"Permian production",
+		"TCO expansion",
+		"Hess acquisition",
+		"upstream oil",
+		"refining margin"
+	]
 }

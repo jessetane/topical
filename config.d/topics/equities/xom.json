@@ -1,24 +1,19 @@
 {
 	"id": "XOM",
 	"name": "Exxon Mobil Corporation",
-	"type": "EQUITY",
 	"description": "Multinational integrated oil and gas corporation engaged in upstream crude exploration, Permian Basin unconventional tight oil development, offshore Guyana deepwater crude production, LNG export infrastructure, downstream petroleum refining, and basic petrochemical synthesis.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"XOM"
-		],
-		"keywords": [
-			"Exxon Mobil",
-			"Darren Woods",
-			"Permian basin",
-			"upstream production",
-			"refining margins",
-			"Pioneer Natural Resources",
-			"LNG export"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"XOM"
+	],
+	"keywords": [
+		"Exxon Mobil",
+		"Darren Woods",
+		"Permian basin",
+		"upstream production",
+		"refining margins",
+		"Pioneer Natural Resources",
+		"LNG export"
+	]
 }

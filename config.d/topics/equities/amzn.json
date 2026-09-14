@@ -1,24 +1,19 @@
 {
 	"id": "AMZN",
 	"name": "Amazon.com Inc.",
-	"type": "EQUITY",
 	"description": "E-commerce marketplace retail, Amazon Web Services (AWS) cloud computing infrastructure, Prime subscription ecosystem, retail logistics, digital advertising, and enterprise AI cloud services.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"AMZN"
-		],
-		"keywords": [
-			"Amazon",
-			"Andy Jassy",
-			"AWS",
-			"Amazon Web Services",
-			"Prime",
-			"e-commerce",
-			"cloud computing"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"AMZN"
+	],
+	"keywords": [
+		"Amazon",
+		"Andy Jassy",
+		"AWS",
+		"Amazon Web Services",
+		"Prime",
+		"e-commerce",
+		"cloud computing"
+	]
 }

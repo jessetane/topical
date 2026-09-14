@@ -1,12 +1,8 @@
 {
 	"id": "SPX",
 	"name": "S&P 500 Benchmark Composite",
-	"type": "COMPOSITE",
-	"is_public": 1,
-	"queries": {},
-	"prompts": {
-		"evaluation_rules": "Analyze broad equity index sentiment by weighing macro monetary policy (rates, inflation), volatility shocks (VIX), geopolitical risk, and energy costs against constituent earnings drivers across tech, financials, healthcare, industrials, and energy. Detail index concentration vs broad participation."
-	},
+	"description": "Synthesizes macro rates, inflation, and top constituent equity movements.",
+	"is_public": true,
 	"dependencies": {
 		"SPX_DIRECT": 0.25,
 		"FED_RATES": -0.1,
@@ -35,5 +31,9 @@
 		"CVX": 0.01,
 		"COP": 0.01
 	},
-	"config": {}
+	"synthesis": {
+		"rules": "Analyze broad equity index sentiment by weighing macro monetary policy (rates, inflation), volatility shocks (VIX), geopolitical risk, and energy costs against constituent earnings drivers across tech, financials, healthcare, industrials, and energy. Detail index concentration vs broad participation.",
+		"drift_threshold": 0.1,
+		"ttl_ms": 86400000
+	}
 }

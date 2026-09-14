@@ -1,23 +1,18 @@
 {
 	"id": "WU",
 	"name": "Western Union",
-	"type": "EQUITY",
 	"description": "Global financial services and cross-border money transfer company facilitating consumer remittances, person-to-person money transfers, digital wallet payouts, bill payment services, and retail agent network disbursements.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"WU"
-		],
-		"keywords": [
-			"Western Union",
-			"Devin McGranahan",
-			"remittance",
-			"money transfer",
-			"consumer money transfers",
-			"cross-border payments"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"WU"
+	],
+	"keywords": [
+		"Western Union",
+		"Devin McGranahan",
+		"remittance",
+		"money transfer",
+		"consumer money transfers",
+		"cross-border payments"
+	]
 }

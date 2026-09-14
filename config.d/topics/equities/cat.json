@@ -1,25 +1,20 @@
 {
 	"id": "CAT",
 	"name": "Caterpillar Inc.",
-	"type": "EQUITY",
 	"description": "Heavy industrial manufacturing of construction machinery, mining equipment, off-highway diesel and natural gas engines, industrial gas turbines, and diesel-electric locomotives.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"CAT"
-		],
-		"keywords": [
-			"Caterpillar",
-			"Jim Umpleby",
-			"heavy machinery",
-			"construction equipment",
-			"mining equipment",
-			"industrial demand",
-			"dealer inventory",
-			"machinery sales"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"CAT"
+	],
+	"keywords": [
+		"Caterpillar",
+		"Jim Umpleby",
+		"heavy machinery",
+		"construction equipment",
+		"mining equipment",
+		"industrial demand",
+		"dealer inventory",
+		"machinery sales"
+	]
 }

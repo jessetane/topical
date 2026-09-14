@@ -1,24 +1,19 @@
 {
 	"id": "AVGO",
 	"name": "Broadcom Inc.",
-	"type": "EQUITY",
 	"description": "Semiconductor designs, custom AI ASIC accelerators, data center networking chips, PCIe switches, Ethernet infrastructure, and VMware enterprise software infrastructure solutions.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"AVGO"
-		],
-		"keywords": [
-			"Broadcom",
-			"Hock Tan",
-			"custom AI accelerators",
-			"ASIC",
-			"VMware",
-			"networking chips",
-			"Ethernet switches"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"AVGO"
+	],
+	"keywords": [
+		"Broadcom",
+		"Hock Tan",
+		"custom AI accelerators",
+		"ASIC",
+		"VMware",
+		"networking chips",
+		"Ethernet switches"
+	]
 }

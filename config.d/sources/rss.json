@@ -4,5 +4,5 @@
 	"ticker_feed_template": "https://news.google.com/rss/search?q={ticker}",
 	"keyword_feed_template": "https://news.google.com/rss/search?q={query}",
 	"max_scorer_words": 600,
-	"min_words": 25
+	"min_words": 4
 }

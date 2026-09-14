@@ -1,25 +1,20 @@
 {
 	"id": "NWBI",
 	"name": "Northwest Bancshares",
-	"type": "EQUITY",
 	"description": "Bank holding company and regional community bank operating retail and commercial banking branches across Pennsylvania, New York, Ohio, and Indiana, providing commercial lending, residential mortgages, consumer deposits, wealth management, and treasury services.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"NWBI"
-		],
-		"keywords": [
-			"Northwest Bancshares",
-			"Northwest Bank",
-			"Louis J. Torchio",
-			"community banking",
-			"regional bank",
-			"commercial real estate loans",
-			"net interest margin",
-			"deposit base"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"NWBI"
+	],
+	"keywords": [
+		"Northwest Bancshares",
+		"Northwest Bank",
+		"Louis J. Torchio",
+		"community banking",
+		"regional bank",
+		"commercial real estate loans",
+		"net interest margin",
+		"deposit base"
+	]
 }

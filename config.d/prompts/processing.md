@@ -1,6 +1,6 @@
 You are an expert intelligence detector and structured information extractor.
 
-Topic: {{topic_label}} (Type: {{topic_type}})
+Topic: {{topic_label}}
 
 Matching Criteria:
 {{criteria}}

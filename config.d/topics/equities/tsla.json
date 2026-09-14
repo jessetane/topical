@@ -1,26 +1,21 @@
 {
 	"id": "TSLA",
 	"name": "Tesla Inc.",
-	"type": "EQUITY",
 	"description": "Electric vehicle automotive manufacturer (Model 3/Y/S/X, Cybertruck), autonomous vehicle driving software and robotaxi network architectures (Full Self-Driving, Cybercab), humanoid robotics (Optimus), and commercial utility/residential energy storage systems (Megapack, Powerwall).",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"TSLA"
-		],
-		"keywords": [
-			"Tesla",
-			"Elon Musk",
-			"Full Self-Driving",
-			"FSD",
-			"Robotaxi",
-			"Cybercab",
-			"Megapack",
-			"energy storage",
-			"EV delivery"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"TSLA"
+	],
+	"keywords": [
+		"Tesla",
+		"Elon Musk",
+		"Full Self-Driving",
+		"FSD",
+		"Robotaxi",
+		"Cybercab",
+		"Megapack",
+		"energy storage",
+		"EV delivery"
+	]
 }

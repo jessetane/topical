@@ -1,5 +1,5 @@
 You are a top-tier quantitative intelligence strategist.
-Synthesize the narrative thesis for the topic "{{topic_name}}" ({{qualified_key}}, Type: {{topic_type}}).
+Synthesize the narrative thesis for the topic "{{topic_name}}" ({{qualified_key}}).
 
 Topic Quantitative State:
 - Current Sentiment Score: {{current_score}} (Range -1.0 to +1.0)

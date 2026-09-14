@@ -1,25 +1,20 @@
 {
 	"id": "COP",
 	"name": "ConocoPhillips",
-	"type": "EQUITY",
 	"description": "Independent upstream oil and natural gas exploration and production company with major assets in the Permian Basin, Eagle Ford, Bakken, Alaska, and international LNG export projects.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [
-			"COP"
-		],
-		"keywords": [
-			"ConocoPhillips",
-			"Ryan Lance",
-			"Marathon Oil acquisition",
-			"Permian basin",
-			"Eagle Ford",
-			"Bakken",
-			"LNG supply",
-			"crude production"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "EQUITY",
+	"tickers": [
+		"COP"
+	],
+	"keywords": [
+		"ConocoPhillips",
+		"Ryan Lance",
+		"Marathon Oil acquisition",
+		"Permian basin",
+		"Eagle Ford",
+		"Bakken",
+		"LNG supply",
+		"crude production"
+	]
 }

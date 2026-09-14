@@ -1,23 +1,17 @@
 {
 	"id": "INFLATION",
 	"name": "US Inflation & Price Indices (CPI, PPI, PCE)",
-	"type": "MACRO",
 	"description": "Macroeconomic inflation prints, Consumer Price Index (CPI), Producer Price Index (PPI), Personal Consumption Expenditures (PCE price index), headline and core inflation trends, wage pressures, and consumer purchasing power.",
-	"is_public": 1,
-	"queries": {
-		"tickers": [],
-		"keywords": [
-			"CPI",
-			"PPI",
-			"PCE",
-			"inflation",
-			"core inflation",
-			"consumer price index",
-			"deflation",
-			"stagflation"
-		]
-	},
-	"prompts": {},
-	"dependencies": {},
-	"config": {}
+	"is_public": true,
+	"extends": "MACRO",
+	"keywords": [
+		"CPI",
+		"PPI",
+		"PCE",
+		"inflation",
+		"core inflation",
+		"consumer price index",
+		"deflation",
+		"stagflation"
+	]
 }

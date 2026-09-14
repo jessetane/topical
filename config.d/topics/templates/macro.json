@@ -1,0 +1,24 @@
+{
+	"id": "MACRO",
+	"name": "Standard Macroeconomic Intelligence Blueprint",
+	"description": "Base blueprint for macroeconomic topics: policy announcements, data releases, and intrinsic direction scoring.",
+	"is_template": true,
+	"is_public": true,
+	"sources": [
+		"rss:https://news.google.com/rss/search?q={keywords}"
+	],
+	"routing": {
+		"rules": "Focus on macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, and geopolitical dynamics.",
+		"threshold": 0.36,
+		"max_words": 150
+	},
+	"analysis": {
+		"rules": "Score intrinsically for the underlying macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion. Custom Topic Scoring Rules take strict precedence.",
+		"max_words": 600
+	},
+	"synthesis": {
+		"rules": "Synthesize underlying macroeconomic trajectory, policy developments, and market implications.",
+		"drift_threshold": 0.10,
+		"ttl_ms": 86400000
+	}
+}

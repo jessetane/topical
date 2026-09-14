@@ -1,4 +1,3 @@
-import { TopicType } from "./types.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 
 export class DAGResolver {
@@ -12,31 +11,29 @@ export class DAGResolver {
 
 	async resolveTopic(topicRef, getTopicFn) {
 		const parsed = parseTopicId(topicRef)
-		const qualified = toQualifiedTopicId(parsed)
 		const topic = await getTopicFn(parsed.id, parsed.owner_id)
 		if (topic) return topic
 		return null
 	}
 
 	parseDependencies(topic) {
-		if (!topic || !topic.dependencies_json) return {}
-		if (typeof topic.dependencies_json === "string") {
+		if (!topic || !topic.dependencies) return {}
+		if (typeof topic.dependencies === "string") {
 			try {
-				return JSON.parse(topic.dependencies_json)
+				return JSON.parse(topic.dependencies)
 			} catch (err) {
 				return {}
 			}
 		}
-		return topic.dependencies_json
+		return topic.dependencies
 	}
 
 	async validateRegistration(newTopic, getTopicFn, callerOwnerId = DEFAULT_OWNER) {
 		const parsedNew = parseTopicId(newTopic)
 		const newQualified = toQualifiedTopicId(parsedNew)
 		const deps = this.parseDependencies(newTopic)
-		const visited = new Set([newQualified])
 
-		for (const [depRef, weight] of Object.entries(deps)) {
+		for (const [depRef] of Object.entries(deps)) {
 			const parsedDep = parseTopicId(depRef)
 			const depQualified = toQualifiedTopicId(parsedDep)
 			if (depQualified === newQualified) {
@@ -64,9 +61,11 @@ export class DAGResolver {
 				throw new Error(`Cyclic dependency detected: ${[...path, depQualified].join(" -> ")}`)
 			}
 			const depTopic = await this.resolveTopic(depQualified, getTopicFn)
-			if (depTopic && depTopic.type === TopicType.COMPOSITE) {
+			if (depTopic) {
 				const nestedDeps = this.parseDependencies(depTopic)
-				await this.checkAcyclic(targetQualified, nestedDeps, getTopicFn, [...path, depQualified])
+				if (Object.keys(nestedDeps).length > 0) {
+					await this.checkAcyclic(targetQualified, nestedDeps, getTopicFn, [...path, depQualified])
+				}
 			}
 		}
 	}
@@ -77,7 +76,7 @@ export class DAGResolver {
 			return this.rankCache.get(qualified)
 		}
 		const topic = await this.resolveTopic(qualified, getTopicFn)
-		if (!topic || topic.type !== TopicType.COMPOSITE) {
+		if (!topic) {
 			this.rankCache.set(qualified, 0)
 			return 0
 		}
@@ -108,10 +107,6 @@ export class DAGResolver {
 			visited.add(qualified)
 			const topic = await self.resolveTopic(qualified, getTopicFn)
 			if (!topic) {
-				leaves.add(qualified)
-				return
-			}
-			if (topic.type !== TopicType.COMPOSITE) {
 				leaves.add(qualified)
 				return
 			}
@@ -149,21 +144,25 @@ export class DAGResolver {
 			const qualified = toQualifiedTopicId(item)
 			const topic = await this.resolveTopic(qualified, getTopicFn)
 			if (!topic) continue
-			if (topic.type === TopicType.COMPOSITE) {
+			const deps = this.parseDependencies(topic)
+			if (Object.keys(deps).length > 0) {
 				compositeCandidates.add(qualified)
 				const visited = new Set([qualified])
 				const queue = [topic]
 				while (queue.length > 0) {
 					const curr = queue.shift()
-					const deps = this.parseDependencies(curr)
-					for (const depRef of Object.keys(deps)) {
+					const currDeps = this.parseDependencies(curr)
+					for (const depRef of Object.keys(currDeps)) {
 						const depQualified = toQualifiedTopicId(depRef)
 						if (visited.has(depQualified)) continue
 						visited.add(depQualified)
 						const depTopic = await this.resolveTopic(depQualified, getTopicFn)
-						if (depTopic && depTopic.type === TopicType.COMPOSITE) {
-							compositeCandidates.add(depQualified)
-							queue.push(depTopic)
+						if (depTopic) {
+							const depDeps = this.parseDependencies(depTopic)
+							if (Object.keys(depDeps).length > 0) {
+								compositeCandidates.add(depQualified)
+								queue.push(depTopic)
+							}
 						}
 					}
 				}
