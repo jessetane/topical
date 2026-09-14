@@ -111,3 +111,72 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 
 	store.close()
 })
+
+test("SentinelEngine.backfillUnevaluatedArticles routes and scores unrouted articles when lookbackMs is 0", async function() {
+	const dbPath = "tmp/test_sentinel_eval_unrouted.db"
+	rmSync(dbPath, { force: true })
+	const store = new Store(dbPath)
+
+	store.upsertTopic({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons Companies",
+		extends: "EQUITY",
+		tickers: ["ACI"],
+		keywords: ["Albertsons", "Safeway"]
+	})
+
+	const oldArt = {
+		id: "art_ancient_aci",
+		url: "https://example.com/ancient-aci",
+		title: "Albertsons Historic Announcement",
+		content: "Old Albertsons news",
+		source: "Mock",
+		published_at: Date.now() - (60 * 24 * 3600000) // 60 days old
+	}
+	store.insertArticle(oldArt)
+
+	const { SentinelEngine } = await import("../index.js")
+	const engine = new SentinelEngine({ dbPath: dbPath })
+
+	engine.router = {
+		provider: { name: "MockRouter" },
+		routeArticles: async function(articles) {
+			const matches = new Map()
+			for (const a of articles) {
+				matches.set(a.id, ["ACI"])
+			}
+			return matches
+		}
+	}
+
+	const scored = []
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		processArticle: async function(s, topicRef, article) {
+			scored.push({ topic: topicRef, articleId: article.id })
+			return {
+				topicId: "ACI",
+				ownerId: "",
+				analyzed: { reason: "Old ACI news impact" },
+				score_delta: 0.15,
+				isShift: true
+			}
+		}
+	}
+
+	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 0, maxArticles: 50 })
+
+	assert.equal(scored.length, 1)
+	assert.equal(scored[0].topic, "ACI")
+	assert.equal(scored[0].articleId, "art_ancient_aci")
+
+	const routingLog = store.getRoutingLog("art_ancient_aci", "ACI", "")
+	assert.ok(routingLog)
+	assert.equal(routingLog.matched, 1)
+
+	engine.stop()
+	store.close()
+	rmSync(dbPath, { force: true })
+})
+

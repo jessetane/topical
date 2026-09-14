@@ -999,7 +999,7 @@ export class SentinelEngine extends EventTarget {
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return
 		const maxArticles = options.maxArticles || 10
-		const lookbackCutoff = Date.now() - (options.lookbackMs || (7 * 24 * 3600000))
+		const lookbackCutoff = options.lookbackMs !== undefined && options.lookbackMs !== null ? (options.lookbackMs > 0 ? Date.now() - options.lookbackMs : 0) : Date.now() - (7 * 24 * 3600000)
 
 		const topicsToCheck = []
 		for (const t of rawTopics) {
