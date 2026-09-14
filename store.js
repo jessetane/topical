@@ -182,6 +182,18 @@ export class Store {
 		return this.evaluations.getScoreHistory(topicId, ownerId, sinceTimestamp, limit)
 	}
 
+	deleteEvaluationLog(id) {
+		return this.evaluations.delete(id)
+	}
+
+	deleteEvaluationLogForArticle(articleId, topicId, ownerId = DEFAULT_OWNER) {
+		return this.evaluations.deleteForArticleTopic(articleId, topicId, ownerId)
+	}
+
+	deleteFailedEvaluationsForTopic(topicId, ownerId = DEFAULT_OWNER) {
+		return this.evaluations.deleteFailedForTopic(topicId, ownerId)
+	}
+
 	resetTopicEvaluations(topicId, ownerId = DEFAULT_OWNER) {
 		const parsed = this.topics.normalizeKey(topicId, ownerId)
 		const evalsRes = this.evaluations.deleteForTopic(parsed.id, parsed.owner_id)
@@ -244,18 +256,6 @@ export class Store {
 
 	getIncompleteArticlesForTopic(topic, stage = "routing", options = {}) {
 		return this.routing.getIncompleteArticlesForTopic(topic, stage, options)
-	}
-
-	getUnroutedArticlesForTopic(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
-		return this.routing.getUnroutedArticlesForTopic(topic, maxArticles, lookbackCutoff)
-	}
-
-	getMatchedUnscoredArticlesForTopic(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
-		return this.routing.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
-	}
-
-	getCandidateBackfillArticles(topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
-		return this.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
 	}
 
 	// Cache / CIK methods

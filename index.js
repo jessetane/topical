@@ -107,6 +107,9 @@ export class SentinelEngine extends EventTarget {
 		this.isPolling = false
 		this.running = false
 		this.cycleCounter = 0
+		this.failedEvaluations = new Map()
+		this.maxEvaluationRetries = options.maxEvaluationRetries || 3
+		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 30000
 	}
 
 	loadActiveWatchlistTopics() {
@@ -245,6 +248,19 @@ export class SentinelEngine extends EventTarget {
 		const current = Array.from(this.watchedTopics)
 		this.broadcastEvent("watched_topics_updated", { watched: current })
 		return { watched: current }
+	}
+
+	clearPipelineErrors(topicQualified, articleId = null) {
+		if (topicQualified && articleId) {
+			this.failedEvaluations.delete(`${toQualifiedTopicId(topicQualified)}:${articleId}`)
+		} else if (topicQualified) {
+			const prefix = `${toQualifiedTopicId(topicQualified)}:`
+			for (const key of this.failedEvaluations.keys()) {
+				if (key.startsWith(prefix)) this.failedEvaluations.delete(key)
+			}
+		} else {
+			this.failedEvaluations.clear()
+		}
 	}
 
 	async reloadWatchlists() {
@@ -404,6 +420,11 @@ export class SentinelEngine extends EventTarget {
 				console.log("[Engine] No active leaf topics. Polling deferred.")
 				return
 			}
+			try {
+				await this.backfillUnevaluatedArticles(activeLeafTopics, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+			} catch (err) {
+				console.error("[Engine] Poll cycle backfill error:", err.message)
+			}
 			const allArticles = []
 			const results = await Promise.allSettled(this.sources.map(async function(source) {
 				try {
@@ -555,10 +576,14 @@ export class SentinelEngine extends EventTarget {
 				const pendingCount = this.scoringQueue.length
 				const inMemoryProcessed = []
 				for (const article of sortedArticles) {
+					const failKey = `${topicQualified}:${article.id || ""}`
 					console.log(`[Engine] ${logPrefix} "${article.title || article.id}" for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${this.scoringConcurrency}]`)
 					try {
 						const res = await this.scorer.processArticle(this.store, topicQualified, article, inMemoryProcessed)
 						inMemoryProcessed.push(article)
+						if (this.failedEvaluations.has(failKey)) {
+							this.failedEvaluations.delete(failKey)
+						}
 						if (res && !res.alreadyEvaluated && !res.duplicate) {
 							if (res.processed) {
 								this.broadcastEvent("processed", {
@@ -598,6 +623,45 @@ export class SentinelEngine extends EventTarget {
 					} catch (err) {
 						const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
 						console.error(`[Engine] Error scoring article "${article.title || article.id}" for ${topicQualified}:`, `${err.message}${causeMsg}`)
+						const prevFail = this.failedEvaluations.get(failKey) || { attempts: 0, lastError: "", lastAttemptAt: 0 }
+						const currentAttempts = prevFail.attempts + 1
+						this.failedEvaluations.set(failKey, {
+							attempts: currentAttempts,
+							lastError: err.message || String(err),
+							lastAttemptAt: Date.now()
+						})
+						if (currentAttempts >= this.maxEvaluationRetries) {
+							console.warn(`[Engine] Poison pill quarantined for ${topicQualified}: article "${article.title || article.id}" failed ${currentAttempts} times. Recording ERROR evaluation log.`)
+							const parsed = parseTopicId(topicQualified)
+							const currentThesis = this.store.getThesis(parsed.id, parsed.owner_id)
+							const oldScore = currentThesis ? currentThesis.score : 0.0
+							if (article.id) {
+								this.store.insertEvaluationLog({
+									article_id: article.id,
+									topic_id: parsed.id,
+									owner_id: parsed.owner_id,
+									old_score: oldScore,
+									new_score: oldScore,
+									score_delta: 0,
+									significance: "ERROR",
+									reason: `Evaluation failed after ${currentAttempts} attempts: ${err.message}`,
+									metadata_json: {
+										error: err.message,
+										stack: err.stack,
+										attempts: currentAttempts,
+										quarantined_at: Date.now()
+									},
+									created_at: Date.now()
+								})
+							}
+							this.failedEvaluations.delete(failKey)
+							this.broadcastEvent("evaluation_error", {
+								topic: topicQualified,
+								article_id: article.id,
+								error: err.message,
+								quarantined: true
+							})
+						}
 					} finally {
 						if (this.scorer?.deduplicator?.untrackInFlightArticle) {
 							this.scorer.deduplicator.untrackInFlightArticle(topicQualified, article)
@@ -1001,7 +1065,7 @@ export class SentinelEngine extends EventTarget {
 			const allUnroutedArticlesMap = new Map()
 
 			for (const topic of leafTopics) {
-				const unroutedArticles = this.store.getUnroutedArticlesForTopic(topic, maxArticles, lookbackCutoff)
+				const unroutedArticles = this.store.getIncompleteArticlesForTopic(topic, "routing", { maxArticles, lookbackCutoff })
 				if (unroutedArticles.length > 0) {
 					topicUnroutedMap.set(toQualifiedTopicId(topic), { topic: topic, articles: unroutedArticles })
 					for (const art of unroutedArticles) {
@@ -1045,7 +1109,17 @@ export class SentinelEngine extends EventTarget {
 
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
-			const verifiedArticles = this.store.getMatchedUnscoredArticlesForTopic(topic, maxArticles, lookbackCutoff)
+			let verifiedArticles = this.store.getIncompleteArticlesForTopic(topic, "evaluation", { maxArticles, lookbackCutoff })
+			if (verifiedArticles.length === 0) continue
+			const now = Date.now()
+			verifiedArticles = verifiedArticles.filter(function(art) {
+				const failKey = `${qualified}:${art.id || ""}`
+				const failEntry = this.failedEvaluations.get(failKey)
+				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) {
+					return false
+				}
+				return true
+			}.bind(this))
 			if (verifiedArticles.length === 0) continue
 
 			console.log(`[Engine] Backfilling ${verifiedArticles.length} candidate article(s) for topic ${qualified}...`)

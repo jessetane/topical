@@ -21,12 +21,16 @@ export function init (db) {
 			significance TEXT,
 			reason TEXT,
 			entities TEXT,
+			metadata_json TEXT,
 			created_at INTEGER NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_eval_logs_topic ON evaluation_logs(owner_id, topic_id, created_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_eval_logs_article ON evaluation_logs(article_id);
 	`)
 	const evalCols = db.prepare("PRAGMA table_info(evaluation_logs)").all().map(function(c) { return c.name })
+	if (!evalCols.includes("metadata_json")) {
+		db.exec("ALTER TABLE evaluation_logs ADD COLUMN metadata_json TEXT;")
+	}
 	if (evalCols.includes("entities")) {
 		db.exec(`
 			CREATE UNIQUE INDEX IF NOT EXISTS idx_eval_logs_unique ON evaluation_logs(article_id, owner_id, topic_id) WHERE article_id IS NOT NULL;
@@ -46,6 +50,15 @@ export function hydrate (row) {
 		}
 	} else {
 		out.entities = null
+	}
+	if (out.metadata_json !== undefined && out.metadata_json !== null) {
+		try {
+			out.metadata_json = typeof out.metadata_json === "string" ? JSON.parse(out.metadata_json) : out.metadata_json
+		} catch (e) {
+			out.metadata_json = null
+		}
+	} else {
+		out.metadata_json = null
 	}
 	if (out.summary === undefined && out.reason) {
 		out.summary = out.reason
@@ -68,7 +81,10 @@ export function createEvaluations (db) {
 		getLogs: function(options) { return getLogs(db, options) },
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
-		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
+		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) },
+		delete: function(id) { return deleteEvaluation(db, id) },
+		deleteForArticleTopic: function(articleId, topicId, ownerId) { return deleteForArticleTopic(db, articleId, topicId, ownerId) },
+		deleteFailedForTopic: function(topicId, ownerId) { return deleteFailedForTopic(db, topicId, ownerId) }
 	}
 }
 
@@ -78,12 +94,15 @@ export function insert (db, log) {
 	const entitiesStr = log.entities !== undefined && log.entities !== null
 		? (typeof log.entities === "string" ? log.entities : JSON.stringify(log.entities))
 		: null
+	const metaStr = log.metadata_json !== undefined && log.metadata_json !== null
+		? (typeof log.metadata_json === "string" ? log.metadata_json : JSON.stringify(log.metadata_json))
+		: null
 	const createdAt = log.created_at || Date.now()
 	const reason = log.reason || log.summary || ""
 	if (log.article_id) {
 		return db.prepare(`
-			INSERT OR IGNORE INTO evaluation_logs (article_id, topic_id, owner_id, old_score, new_score, score_delta, significance, reason, entities, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT OR IGNORE INTO evaluation_logs (article_id, topic_id, owner_id, old_score, new_score, score_delta, significance, reason, entities, metadata_json, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`).run(
 			log.article_id,
 			parsed.id,
@@ -94,12 +113,13 @@ export function insert (db, log) {
 			log.significance || "LOW",
 			reason,
 			entitiesStr,
+			metaStr,
 			createdAt
 		)
 	}
 	return db.prepare(`
-		INSERT INTO evaluation_logs (article_id, topic_id, owner_id, old_score, new_score, score_delta, significance, reason, entities, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO evaluation_logs (article_id, topic_id, owner_id, old_score, new_score, score_delta, significance, reason, entities, metadata_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`).run(
 		null,
 		parsed.id,
@@ -110,8 +130,23 @@ export function insert (db, log) {
 		log.significance || "LOW",
 		reason,
 		entitiesStr,
+		metaStr,
 		createdAt
 	)
+}
+
+export function deleteEvaluation (db, id) {
+	return db.prepare("DELETE FROM evaluation_logs WHERE id = ?").run(id)
+}
+
+export function deleteForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OWNER) {
+	const parsed = normalizeKey(topicId, ownerId)
+	return db.prepare("DELETE FROM evaluation_logs WHERE article_id = ? AND owner_id = ? AND topic_id = ?").run(articleId, parsed.owner_id, parsed.id)
+}
+
+export function deleteFailedForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
+	const parsed = normalizeKey(topicId, ownerId)
+	return db.prepare("DELETE FROM evaluation_logs WHERE owner_id = ? AND topic_id = ? AND significance = 'ERROR'").run(parsed.owner_id, parsed.id)
 }
 
 export function getForArticle (db, articleId) {
@@ -331,6 +366,7 @@ export function getLogs (db, options = {}) {
 			significance: hydrated.significance,
 			reason: hydrated.reason || hydrated.summary || "",
 			entities: hydrated.entities,
+			metadata_json: hydrated.metadata_json || null,
 			created_at: hydrated.created_at
 		}
 	})
