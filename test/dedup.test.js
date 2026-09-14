@@ -100,9 +100,9 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 		id: "STRICT_TOPIC",
 		owner_id: "",
 		name: "Strict Deduplication Topic",
-		type: "EQUITY",
-		config_json: {
-			semantic_dedup_threshold: 0.95
+		extends: "EQUITY",
+		routing: {
+			dedup_threshold: 0.95
 		}
 	})
 

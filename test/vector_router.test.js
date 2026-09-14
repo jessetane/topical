@@ -8,39 +8,22 @@ test("Vector Router - Semantic profile serializer and relevance_threshold hierar
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		type: "EQUITY",
-		queries_json: { keywords: ["Apple", "$AAPL", "iPhone"] },
-		config_json: { relevance_threshold: 0.45 }
-	}
-	const thesis = {
-		thesis_summary: "Strong services growth and upcoming AI product launch",
-		top_drivers: ["M4 chip cycle", "Vision Pro enterprise adoption"]
+		keywords: ["Apple", "$AAPL", "iPhone"],
+		routing: { threshold: 0.45 }
 	}
 
 	const profile = buildTopicSemanticProfile(topic)
 	assert.ok(profile.includes("Apple Inc. (AAPL)"))
 	assert.ok(profile.includes("Apple, iPhone"))
-	assert.ok(!profile.includes("Type: EQUITY"))
 	assert.ok(!profile.includes("Keywords:"))
 
-	// 1. Topic override (relevance_threshold)
+	// 1. Topic override (routing.threshold)
 	assert.equal(getEffectiveThreshold(topic, { relevance_threshold: 0.25 }), 0.45)
 
-	// 2. Backward compatibility aliases (threshold, min_relevance, pickiness)
-	const thresholdTopic = { id: "AAPL", config_json: { threshold: 0.43 } }
-	assert.equal(getEffectiveThreshold(thresholdTopic, { relevance_threshold: 0.25 }), 0.43)
-
-	const legacyTopic = { id: "AAPL", config_json: { pickiness: 0.42 } }
-	assert.equal(getEffectiveThreshold(legacyTopic, { relevance_threshold: 0.25 }), 0.42)
-	assert.equal(getEffectivePickiness(legacyTopic, { relevance_threshold: 0.25 }), 0.42)
-
-	// 3. Type fallback
-	const typeTopic = { id: "NVDA", type: "EQUITY" }
-	assert.equal(getEffectiveThreshold(typeTopic, { relevance_threshold: 0.25 }, { EQUITY: { relevance_threshold: 0.28 } }), 0.28)
-
-	// 4. Engine fallback
-	const untypedTopic = { id: "UNKNOWN", type: "CUSTOM" }
-	assert.equal(getEffectiveThreshold(untypedTopic, { relevance_threshold: 0.25 }, {}), 0.25)
+	// 2. Engine fallback
+	const untypedTopic = { id: "UNKNOWN" }
+	assert.equal(getEffectiveThreshold(untypedTopic, { relevance_threshold: 0.25 }), 0.25)
+	assert.equal(getEffectiveThreshold(untypedTopic, {}), 0.25)
 })
 
 test("Vector Router - Vector math and dot product computation", function() {
@@ -67,18 +50,16 @@ test("Vector Router - Embeddings generation, caching, and local semantic routing
 		id: "TSLA",
 		owner_id: "",
 		name: "Tesla, Inc.",
-		type: "EQUITY",
-		queries_json: { keywords: ["Tesla", "$TSLA", "Cybertruck", "Model Y"] },
-		config_json: { relevance_threshold: 0.25 }
+		keywords: ["Tesla", "$TSLA", "Cybertruck", "Model Y"],
+		routing: { threshold: 0.25 }
 	}
 
 	const fedTopic = {
 		id: "FED_RATES",
 		owner_id: "",
 		name: "Federal Reserve Interest Rates",
-		type: "MACRO",
-		queries_json: { keywords: ["FOMC", "interest rates", "Powell", "inflation"] },
-		config_json: { relevance_threshold: 0.25 }
+		keywords: ["FOMC", "interest rates", "Powell", "inflation"],
+		routing: { threshold: 0.25 }
 	}
 
 	const mockStore = {
@@ -123,18 +104,16 @@ test("Vector Router - Relevance threshold sensitivity", async function() {
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		type: "EQUITY",
-		queries_json: { keywords: ["Apple", "$AAPL", "iPhone"] },
-		config_json: { relevance_threshold: 0.50 }
+		keywords: ["Apple", "$AAPL", "iPhone"],
+		routing: { threshold: 0.50 }
 	}
 
 	const appleTopicPermissive = {
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		type: "EQUITY",
-		queries_json: { keywords: ["Apple", "$AAPL", "iPhone", "smartphones", "consumer electronics"] },
-		config_json: { relevance_threshold: 0.20 }
+		keywords: ["Apple", "$AAPL", "iPhone", "smartphones", "consumer electronics"],
+		routing: { threshold: 0.20 }
 	}
 
 	const borderlineArticle = {
@@ -185,9 +164,9 @@ test("Vector Router - Router integration passes all articles to semantic router 
 			id: "NVDA",
 			owner_id: "",
 			name: "Nvidia Corporation",
-			type: "EQUITY",
-			queries_json: { tickers: ["NVDA"], keywords: ["Nvidia", "$NVDA", "GPU"] },
-			config_json: { relevance_threshold: 0.25 }
+			tickers: ["NVDA"],
+			keywords: ["Nvidia", "$NVDA", "GPU"],
+			routing: { threshold: 0.25 }
 		}
 	]
 
@@ -235,25 +214,22 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 			id: "AAPL",
 			owner_id: "",
 			name: "Apple Inc.",
-			type: "EQUITY",
-			queries_json: { keywords: ["Apple", "$AAPL", "iPhone", "AirTag", "MacBook"] },
-			config_json: { relevance_threshold: 0.30 }
+			keywords: ["Apple", "$AAPL", "iPhone", "AirTag", "MacBook"],
+			routing: { threshold: 0.30 }
 		},
 		{
 			id: "ABNB",
 			owner_id: "",
 			name: "Airbnb",
-			type: "EQUITY",
-			queries_json: { keywords: ["Airbnb", "$ABNB", "vacation rentals", "short-term rentals"] },
-			config_json: { relevance_threshold: 0.30 }
+			keywords: ["Airbnb", "$ABNB", "vacation rentals", "short-term rentals"],
+			routing: { threshold: 0.30 }
 		},
 		{
 			id: "WU",
 			owner_id: "",
 			name: "Western Union",
-			type: "EQUITY",
-			queries_json: { keywords: ["Western Union", "$WU", "remittances", "money transfer"] },
-			config_json: { relevance_threshold: 0.30 }
+			keywords: ["Western Union", "$WU", "remittances", "money transfer"],
+			routing: { threshold: 0.30 }
 		}
 	]
 
@@ -311,9 +287,10 @@ test("Vector Router - Configurable maxWords in buildArticleSemanticText and Vect
 	const article = { title: "Test Title", content: words }
 
 	// Default 250 words
+	// Default 150 words
 	const defaultSnippet = buildArticleSemanticText(article)
-	assert.ok(defaultSnippet.includes("word249"))
-	assert.ok(!defaultSnippet.includes("word250"))
+	assert.ok(defaultSnippet.includes("word149"))
+	assert.ok(!defaultSnippet.includes("word150"))
 
 	// Custom maxWords parameter
 	const customSnippet = buildArticleSemanticText(article, 50)
@@ -334,20 +311,18 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 		id: "TECH_LEAD",
 		owner_id: "",
 		name: "Artificial Intelligence Compute",
-		type: "EQUITY",
 		description: "Leading designer of graphics processing units, AI accelerators, data center compute clusters.",
-		queries_json: { keywords: ["GPU", "accelerator", "datacenter"] },
-		config_json: { relevance_threshold: 0.30 }
+		keywords: ["GPU", "accelerator", "datacenter"],
+		routing: { threshold: 0.30 }
 	}
 
 	const topicB = {
 		id: "CLOUD_PEER",
 		owner_id: "",
 		name: "Enterprise Cloud Infrastructure",
-		type: "EQUITY",
 		description: "Enterprise cloud software platform, server infrastructure, hyperscale data center operations.",
-		queries_json: { keywords: ["cloud", "enterprise", "datacenter"] },
-		config_json: { relevance_threshold: 0.30 }
+		keywords: ["cloud", "enterprise", "datacenter"],
+		routing: { threshold: 0.30 }
 	}
 
 	const candidates = [topicA, topicB]

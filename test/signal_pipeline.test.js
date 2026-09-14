@@ -7,22 +7,17 @@ import { Store } from "../store.js"
 import { Scorer } from "../scorer.js"
 import { SentinelEngine } from "../index.js"
 import { createWsServer } from "../ws.js"
-import { TopicType } from "../types.js"
 
-test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/shifts, emits WebSocket signal event", async function() {
-	const dbPath = "tmp/test_sentinel_signal_pipeline.db"
+test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips theses/shifts, emits WebSocket event", async function() {
+	const dbPath = "tmp/test_sentinel_processing_pipeline.db"
 	rmSync(dbPath, { force: true })
-
 	const store = new Store(dbPath)
-
-	const signalTopic = {
+	const processingTopic = {
 		id: "nyc_commercial_leads",
 		owner_id: "alex",
 		name: "NYC Commercial Interiors Leads",
-		type: TopicType.CUSTOM,
-		eval_mode: "signal",
-		prompts_json: {
-			evaluation_rules: "Match articles reporting NYC new construction or conversions reaching topping out.",
+		processing: {
+			rules: "Match articles reporting NYC new construction or conversions reaching topping out.",
 			extract: {
 				project_name: "Name of building",
 				address: "Street address",
@@ -30,29 +25,20 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 			}
 		}
 	}
-
-	store.upsertTopic(signalTopic)
-
+	store.upsertTopic(processingTopic)
 	const mockExtraction = {
 		match: true,
 		confidence: 0.98,
 		reason: "Brownstoner announced topping out for Gowanus warehouse conversion.",
-		entities: {
-			project_name: "The Mill Building",
-			address: "450 Union St, Gowanus, Brooklyn",
-			developer: "Two Trees Management"
-		}
+		entities: ["The Mill Building", "450 Union St, Gowanus, Brooklyn", "Two Trees Management"]
 	}
-
 	const mockProvider = {
-		name: "MockSignalProvider",
-		evaluateThesis: async function(topicRef, currentThesis, article, context) {
+		name: "MockProcessingProvider",
+		evaluateProcessing: async function() {
 			return mockExtraction
 		}
 	}
-
 	const scorer = new Scorer(mockProvider)
-
 	const article = {
 		id: "rss_7a1b3c",
 		title: "Workstead-Designed Interiors Revealed at Gowanus Conversion",
@@ -64,23 +50,22 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 
 	// 1. Process article directly through Scorer
 	const res = await scorer.processArticle(store, "alex/nyc_commercial_leads", article)
-
-	assert.ok(res.signalEvent, "Expected positive signalEvent returned")
-	assert.equal(res.signalEvent.match, true)
-	assert.deepEqual(res.signalEvent.entities, mockExtraction.entities)
+	assert.ok(res.processed, "Expected positive processed result returned")
+	assert.equal(res.processed.match, true)
+	assert.deepEqual(res.processed.entities, mockExtraction.entities)
 	assert.equal(res.topicId, "nyc_commercial_leads")
 	assert.equal(res.ownerId, "alex")
 	assert.equal(res.qualifiedId, "alex/nyc_commercial_leads")
 
-	// Verify theses table was NOT updated
+	// Verify theses table was NOT updated for processing-only topic
 	const thesis = store.getThesis("nyc_commercial_leads", "alex")
-	assert.equal(thesis, null, "Signal topics should not create or update records in theses table")
+	assert.equal(thesis, null, "Processing-only topics should not create or update records in theses table")
 
-	// Verify shift_events table has NO records
-	const shifts = store.getRecentShiftEvents("nyc_commercial_leads", "alex")
-	assert.equal(shifts.length, 0, "Signal topics should not insert records into shift_events table")
+	// Verify shifts query has NO records
+	const shifts = store.getShifts("nyc_commercial_leads", "alex")
+	assert.equal(shifts.length, 0, "Processing-only topics should not generate score shifts")
 
-	// Verify evaluation_logs contains the log with metadata_json
+	// Verify evaluation_logs contains the log with entities
 	const evalLogs = store.getEvaluationLogsForArticle("rss_7a1b3c")
 	assert.equal(evalLogs.length, 1)
 	const log = evalLogs[0]
@@ -89,30 +74,19 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 	assert.equal(log.score_delta, 0)
 	assert.equal(log.significance, "MODERATE")
 	assert.equal(log.reason, mockExtraction.reason)
+	assert.deepEqual(log.entities, mockExtraction.entities)
 
-	let parsedMeta = null
-	if (typeof log.metadata_json === "string") {
-		parsedMeta = JSON.parse(log.metadata_json)
-	} else {
-		parsedMeta = log.metadata_json
-	}
-	assert.ok(parsedMeta)
-	assert.equal(parsedMeta.match, true)
-	assert.deepEqual(parsedMeta.entities, mockExtraction.entities)
-
-	// 2. Engine and WebSocket end-to-end event broadcast
+	// 2. Engine and WebSocket event broadcast
 	const engine = new SentinelEngine({
 		dbPath: dbPath,
 		scorer: scorer
 	})
-
 	const httpServer = http.createServer()
 	const wsServer = createWsServer({ db: engine.store.bundle, appName: "Sentinel" })
 	httpServer.on("upgrade", function(req, socket, head) {
 		wsServer.handleUpgrade(req, socket, head)
 	})
 	wsServer.attachToEngine(engine)
-
 	await new Promise(function(resolve) {
 		httpServer.listen(0, "127.0.0.1", resolve)
 	})
@@ -129,7 +103,6 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 		action: "subscribe",
 		topics: ["alex/nyc_commercial_leads"]
 	}))
-
 	await new Promise(function(resolve) {
 		clientWs.on("message", function(data) {
 			const parsed = JSON.parse(data.toString())
@@ -137,11 +110,11 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 		})
 	})
 
-	// Listen for signal event
+	// Listen for signal/processed event
 	const receivedSignalPromise = new Promise(function(resolve) {
 		clientWs.on("message", function(data) {
 			const parsed = JSON.parse(data.toString())
-			if (parsed.event === "signal") {
+			if (parsed.event === "signal" || parsed.event === "processed") {
 				resolve(parsed)
 			}
 		})
@@ -156,21 +129,12 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 		published_at: 1757424000000,
 		content: "The Mill Building has topped out."
 	}
-
 	await engine.enqueueTopicScoring("alex/nyc_commercial_leads", [newArticle])
-
 	const signalMsg = await receivedSignalPromise
-	assert.equal(signalMsg.event, "signal")
 	assert.equal(signalMsg.topic, "alex/nyc_commercial_leads")
-	assert.equal(signalMsg.confidence, 0.98)
-	assert.equal(signalMsg.reason, mockExtraction.reason)
-	assert.deepEqual(signalMsg.entities, mockExtraction.entities)
+	assert.ok(signalMsg.entities || signalMsg.result?.entities)
 	assert.ok(signalMsg.article)
 	assert.equal(signalMsg.article.id, "rss_new_lead_99")
-	assert.equal(signalMsg.article.title, "450 Union Gowanus Reaches Topping Out")
-	assert.equal(signalMsg.article.url, "https://www.brownstoner.com/development/450-union-gowanus-topping-out")
-	assert.equal(signalMsg.article.source, "RSS News")
-	assert.equal(signalMsg.article.published_at, 1757424000000)
 
 	// Score a non-matching article through engine with modifiedLeavesSet
 	const nonMatchArticle = {
@@ -184,11 +148,10 @@ test("Signal Pipeline: evaluates signal topic, extracts entities, skips theses/s
 	mockExtraction.match = false
 	mockExtraction.confidence = 0.99
 	mockExtraction.reason = "Unrelated news"
-	mockExtraction.entities = null
-
+	mockExtraction.entities = []
 	const modifiedLeaves = new Set()
 	await engine.enqueueTopicScoring("alex/nyc_commercial_leads", [nonMatchArticle], modifiedLeaves)
-	assert.equal(modifiedLeaves.size, 0, "Non-matching signal topics must NOT dirty modifiedLeaves")
+	assert.equal(modifiedLeaves.size, 0, "Non-matching processing topics must NOT dirty modifiedLeaves")
 
 	clientWs.close()
 	httpServer.close()

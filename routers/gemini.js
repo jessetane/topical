@@ -4,7 +4,8 @@ import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { loadPromptTemplate, loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
-const BATCH_SIZE = (engineConfig.batch_sizes && engineConfig.batch_sizes.router) || 15
+const ARTICLE_BATCH_SIZE = (engineConfig.batch_sizes && engineConfig.batch_sizes.router) || 15
+const MAX_CANDIDATE_TOPICS = 30
 
 export class GeminiRouter extends BaseRouter {
 	constructor(apiKey = process.env.GEMINI_API_KEY, model = engineConfig.default_model || "gemini-3.1-flash-lite") {
@@ -35,7 +36,7 @@ export class GeminiRouter extends BaseRouter {
 			const thesis = (store && typeof store.getThesis === "function") ? store.getThesis(parsed.id, parsed.owner_id) : null
 			const label = topic && topic.name ? `${qRef} (${topic.name})` : qRef
 			const description = topic && topic.description ? topic.description.trim() : ""
-			const routingRules = topic && topic.prompts_json && topic.prompts_json.routing_rules ? topic.prompts_json.routing_rules : ""
+			const routingRules = (topic && topic.routing && topic.routing.rules) ? topic.routing.rules : ""
 			let drivers = []
 			if (thesis && thesis.top_drivers) {
 				drivers = Array.isArray(thesis.top_drivers) ? thesis.top_drivers : (typeof thesis.top_drivers === "string" ? JSON.parse(thesis.top_drivers) : [])
@@ -45,13 +46,31 @@ export class GeminiRouter extends BaseRouter {
 		}
 
 		const resultMap = new Map()
-		for (let i = 0; i < articles.length; i += BATCH_SIZE) {
-			const chunk = articles.slice(i, i + BATCH_SIZE)
-			const chunkResults = await this._routeChunk(chunk, qualifiedTopics, topicDetails)
-			for (const [key, value] of chunkResults) {
-				resultMap.set(key, value)
+		for (const art of articles) {
+			resultMap.set(BaseRouter.articleId(art), [])
+		}
+
+		// Enforce candidate chunk size <= 30
+		for (let t = 0; t < topicDetails.length; t += MAX_CANDIDATE_TOPICS) {
+			const topicChunk = topicDetails.slice(t, t + MAX_CANDIDATE_TOPICS)
+			const topicChunkRefs = topicChunk.map(function(item) { return item.ref })
+
+			for (let a = 0; a < articles.length; a += ARTICLE_BATCH_SIZE) {
+				const articleChunk = articles.slice(a, a + ARTICLE_BATCH_SIZE)
+				const chunkResults = await this._routeChunk(articleChunk, topicChunkRefs, topicChunk)
+				for (const [key, value] of chunkResults) {
+					const existing = resultMap.get(key) || []
+					const combined = Array.from(new Set([...existing, ...value]))
+					resultMap.set(key, combined)
+				}
 			}
 		}
+
+		for (const art of articles) {
+			const id = BaseRouter.articleId(art)
+			this.logArticleRoute(art, resultMap.get(id) || [])
+		}
+
 		return resultMap
 	}
 
@@ -137,14 +156,12 @@ export class GeminiRouter extends BaseRouter {
 					return t && qualifiedTopics.includes(t)
 				})
 				resultMap.set(BaseRouter.articleId(art), valid)
-				this.logArticleRoute(art, valid)
 			}
 
 			for (const art of articles) {
 				const id = BaseRouter.articleId(art)
 				if (!resultMap.has(id)) {
 					resultMap.set(id, [])
-					this.logArticleRoute(art, [])
 				}
 			}
 			return resultMap

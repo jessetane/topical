@@ -1,6 +1,5 @@
+import { existsSync, readFileSync } from "node:fs"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
-import { TopicType, DefaultTypeSources } from "./types.js"
-import { loadSourceConfig } from "./config.js"
 
 export function cleanCompanyName(rawName) {
 	if (!rawName) return ""
@@ -34,6 +33,29 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 			full_id: `${user.id}/${id}`
 		}
 	}
+
+	const slashIdx = raw.indexOf("/")
+	if (slashIdx !== -1) {
+		const prefix = raw.slice(0, slashIdx).trim()
+		const id = raw.slice(slashIdx + 1).trim()
+		if (db && db.users) {
+			const u = (typeof db.users.getByUsername === "function" ? db.users.getByUsername(prefix) : null) ||
+			          (typeof db.users.get === "function" ? db.users.get(prefix) : null)
+			if (u && u.id) {
+				return {
+					owner_id: u.id,
+					id: id,
+					full_id: `${u.id}/${id}`
+				}
+			}
+		}
+		return {
+			owner_id: prefix,
+			id: id,
+			full_id: `${prefix}/${id}`
+		}
+	}
+
 	const parsed = parseTopicId(topicRef)
 	if (parsed.owner_id === DEFAULT_OWNER) {
 		if (db && db.topics && typeof db.topics.get === "function") {
@@ -69,6 +91,67 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 		}
 	}
 	return parsed
+}
+
+export function formatTopicDisplay(topicRef, db = null) {
+	if (!topicRef) return ""
+	const parsed = parseTopicId(topicRef)
+	if (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) {
+		return parsed.id
+	}
+	if (db && db.users && typeof db.users.get === "function") {
+		const u = db.users.get(parsed.owner_id)
+		if (u && u.username) {
+			return `${u.username}/${parsed.id}`
+		}
+	}
+	return `${parsed.owner_id}/${parsed.id}`
+}
+
+export function resolveEffectiveTopic(topic, db = null, depth = 0) {
+	if (!topic || !topic.extends) return topic
+	if (depth >= 5) {
+		throw new Error(`Cyclic or excessive template inheritance detected for topic "${topic.id}" (extends: "${topic.extends}")`)
+	}
+	const parentRef = resolveTopicRef(topic.extends, null, db)
+	if (!parentRef) return topic
+	let parent = (db && db.topics && typeof db.topics.get === "function") ? db.topics.get(parentRef.id, parentRef.owner_id) : null
+	if (!parent) {
+		try {
+			const templatePath = `config.d/topics/templates/${parentRef.id.toLowerCase()}.json`
+			if (existsSync(templatePath)) {
+				parent = JSON.parse(readFileSync(templatePath, "utf8"))
+			}
+		} catch (e) {}
+	}
+	if (!parent) return topic
+	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
+	const stages = ["routing", "processing", "analysis", "synthesis"]
+	const mergedStages = {}
+	for (const stage of stages) {
+		const parentStage = resolvedParent[stage] || null
+		const childStage = topic[stage] || null
+		if (parentStage && childStage) {
+			mergedStages[stage] = { ...parentStage, ...childStage }
+		} else {
+			mergedStages[stage] = childStage || parentStage || null
+		}
+	}
+	const childSources = Array.isArray(topic.sources) && topic.sources.length > 0 ? topic.sources : null
+	const effectiveSources = childSources || resolvedParent.sources || null
+	const childKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0 ? topic.keywords : null
+	const effectiveKeywords = childKeywords || resolvedParent.keywords || []
+	const effectiveTickers = Array.isArray(topic.tickers) ? topic.tickers : []
+
+	return {
+		...resolvedParent,
+		...topic,
+		...mergedStages,
+		sources: effectiveSources,
+		keywords: effectiveKeywords,
+		tickers: effectiveTickers,
+		is_template: Boolean(topic.is_template)
+	}
 }
 
 export function validateAndQualifyWatchlistTopics(topics, user = null, db = null) {
@@ -117,37 +200,40 @@ export async function resolveTopic(topicRef, store = null) {
 	return null
 }
 
-export function resolveTopicSources(topic) {
+export function resolveTopicSources(topic, db = null) {
 	if (!topic) return []
-	if (Array.isArray(topic.sources_json)) {
-		return topic.sources_json
+	let effective = topic
+	if (topic.extends && (!topic.sources || topic.sources.length === 0)) {
+		effective = resolveEffectiveTopic(topic, db)
 	}
-	if (typeof topic.sources_json === "string") {
-		try {
-			const parsed = JSON.parse(topic.sources_json)
-			if (Array.isArray(parsed)) return parsed
-		} catch (e) {}
+	const rawSources = Array.isArray(effective?.sources) ? effective.sources : (Array.isArray(topic.sources) ? topic.sources : [])
+	const resolved = []
+	for (const src of rawSources) {
+		if (typeof src !== "string") continue
+		const s = src.trim()
+		if (!s) continue
+		if (s.startsWith("http://") || s.startsWith("https://")) {
+			resolved.push(s)
+		} else if (db && db.sources && typeof db.sources.get === "function") {
+			let sourceRow = db.sources.get(s, topic.owner_id || "")
+			if (!sourceRow && topic.owner_id) {
+				sourceRow = db.sources.get(s, "")
+			}
+			if (sourceRow && sourceRow.mode === "pull" && sourceRow.url) {
+				resolved.push(sourceRow.url)
+			} else {
+				resolved.push(s)
+			}
+		} else {
+			resolved.push(s)
+		}
 	}
-	if (Array.isArray(topic.sources)) {
-		return topic.sources
-	}
-	if (typeof topic.sources === "string") {
-		try {
-			const parsed = JSON.parse(topic.sources)
-			if (Array.isArray(parsed)) return parsed
-		} catch (e) {}
-	}
-	const type = topic.type || TopicType.EQUITY
-	return DefaultTypeSources[type] || []
+	return resolved
 }
 
 export function extractTopicTickers(topic) {
 	if (!topic) return []
-	let queries = topic.queries_json || topic.queries || {}
-	if (typeof queries === "string") {
-		try { queries = JSON.parse(queries) } catch { queries = {} }
-	}
-	return Array.isArray(queries.tickers) ? queries.tickers : []
+	return Array.isArray(topic.tickers) ? topic.tickers : []
 }
 
 export function extractDomainDescriptors(urlOrDomain) {
@@ -167,27 +253,24 @@ export function extractDomainDescriptors(urlOrDomain) {
 	}
 	host = host.replace(/^www\./, "")
 	if (!host || !host.includes(".")) return []
-	const descriptors = [`rss:${host}`]
+	const descriptors = [host]
 	const parts = host.split(".")
 	if (parts.length > 2) {
 		const rootDomain = parts.slice(-2).join(".")
-		descriptors.push(`rss:${rootDomain}`)
+		descriptors.push(rootDomain)
 	}
 	return Array.from(new Set(descriptors))
 }
 
 export function getTopicTemplateContext(topic) {
 	if (!topic) return {}
-	let queries = topic.queries_json || topic.queries || {}
-	if (typeof queries === "string") {
-		try { queries = JSON.parse(queries) } catch { queries = {} }
-	}
 	return {
+		...topic,
 		id: topic.id || "",
 		name: topic.name || "",
-		type: topic.type || "",
 		owner_id: topic.owner_id || "",
-		...queries
+		tickers: topic.tickers || [],
+		keywords: topic.keywords || []
 	}
 }
 
@@ -226,78 +309,75 @@ export function interpolateTopicTemplate(templateStr, topic) {
 	return Array.from(new Set(results))
 }
 
-export function expandTopicSourceDescriptors(topic) {
-	if (!topic) return []
-	const sources = resolveTopicSources(topic)
-	if (!sources || sources.length === 0) return []
-	const expanded = []
-	for (const src of sources) {
-		if (typeof src !== "string") continue
-		const raw = src.trim().toLowerCase()
-		if (!raw) continue
-		if (raw === "stocktwits" || raw.startsWith("stocktwits:")) {
-			expanded.push("stocktwits")
-		} else if (raw === "finnhub" || raw.startsWith("finnhub:")) {
-			expanded.push("finnhub")
-		} else if (raw === "sec" || raw.startsWith("sec:")) {
-			expanded.push("sec")
-		} else if (raw.startsWith("rss:")) {
-			const url = raw.slice(4).trim()
-			expanded.push(url, `rss:${url}`)
-			const domainDescs = extractDomainDescriptors(url)
-			for (const d of domainDescs) expanded.push(d)
-		} else {
-			expanded.push(raw)
-		}
-	}
-	return Array.from(new Set(expanded))
-}
-
-export function isArticleSourceAllowedForTopic(topic, article) {
+export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 	if (!topic) return false
 	if (!article) return true
-	const topicSources = expandTopicSourceDescriptors(topic)
-	if (topicSources.length === 0) return false
-	const topicSourceSet = new Set(topicSources)
-	const artSources = Array.isArray(article.sources) ? article.sources : (typeof article.sources_json === "string" ? (function() { try { return JSON.parse(article.sources_json) } catch { return [] } })() : [])
-	if (artSources.length > 0) {
-		return artSources.some(function(s) {
-			if (typeof s !== "string") return false
-			const sLower = s.toLowerCase().trim()
-			if (topicSourceSet.has(sLower)) return true
-			const domainDescs = extractDomainDescriptors(sLower)
-			for (const d of domainDescs) {
-				if (topicSourceSet.has(d)) return true
+	const sources = Array.isArray(topic.sources) ? topic.sources : []
+	if (sources.length === 0) return true
+	const artSource = (article.source || "").toLowerCase().trim()
+	const artUrl = (article.url || "").toLowerCase().trim()
+	let artHost = ""
+	try {
+		if (artUrl.startsWith("http://") || artUrl.startsWith("https://")) {
+			artHost = new URL(artUrl).hostname.toLowerCase().replace(/^www\./, "")
+		}
+	} catch (e) {}
+	const artSourcesList = Array.isArray(article.sources) ? article.sources.map(function(s) { return String(s).toLowerCase().trim() }) : []
+	for (const src of sources) {
+		if (typeof src !== "string") continue
+		const rawS = src.trim().toLowerCase()
+		if (!rawS) continue
+		const s = rawS.startsWith("rss:") ? rawS.slice(4).trim() : rawS
+		if (artSourcesList.includes(rawS) || artSourcesList.includes(s)) {
+			return true
+		}
+		if (s.startsWith("http://") || s.startsWith("https://")) {
+			try {
+				const srcHost = new URL(s).hostname.toLowerCase().replace(/^www\./, "")
+				if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
+					return true
+				}
+				for (const item of artSourcesList) {
+					const cleanItem = item.startsWith("rss:") ? item.slice(4).trim() : item
+					if (cleanItem === srcHost || cleanItem.endsWith("." + srcHost) || srcHost.endsWith("." + cleanItem)) {
+						return true
+					}
+				}
+			} catch (e) {}
+			if (artUrl && artUrl.startsWith(s)) {
+				return true
 			}
-			return false
+		} else {
+			if (artSource === s || artSource === rawS || artSource.startsWith(s + ":") || artSource.startsWith(s + "_") || s.startsWith(artSource + ":") || s.startsWith(artSource + "_") || artSource.endsWith("/" + s)) {
+				return true
+			}
+			if (article.is_sec_filing && (s === "sec" || rawS === "sec")) {
+				return true
+			}
+			if (db && db.sources && typeof db.sources.get === "function") {
+				const sourceRow = db.sources.get(src, topic.owner_id || "") || db.sources.get(src, "")
+				if (sourceRow && sourceRow.url) {
+					try {
+						const srcHost = new URL(sourceRow.url).hostname.toLowerCase().replace(/^www\./, "")
+						if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
+							return true
+						}
+					} catch (e) {}
+				}
+			}
+		}
+	}
+	const isRssArt = artSource.includes("rss") || (article.id && String(article.id).startsWith("rss_"))
+	if (isRssArt && artSourcesList.length === 0 && !artUrl) {
+		const hasRssSource = sources.some(function(src) {
+			if (typeof src !== "string") return false
+			const rawS = src.trim().toLowerCase()
+			return rawS.startsWith("rss:") || rawS.startsWith("http://") || rawS.startsWith("https://") || rawS === "rss"
 		})
+		if (hasRssSource) return true
 	}
-	if (Array.isArray(article.target_topic_ids) && article.target_topic_ids.length > 0) {
-		const targetSet = new Set(article.target_topic_ids.map(toQualifiedTopicId))
-		const topicQualified = toQualifiedTopicId(topic)
-		const topicId = topic.id || ""
-		return targetSet.has(topicQualified) || targetSet.has(topicId)
-	}
-	const rawSource = (article.source || "").toLowerCase().trim()
-	const artId = (article.id || "").toLowerCase()
-	if (!rawSource || rawSource === "test" || rawSource === "mock" || rawSource === "synthetic") {
-		if (!artId.startsWith("stocktwits_") && !artId.startsWith("sec_") && !artId.startsWith("finnhub_") && !artId.startsWith("rss_")) {
-			return true
-		}
-	}
-	const isStockTwits = rawSource.includes("stocktwits") || artId.startsWith("stocktwits_")
-	const isSec = rawSource.includes("sec") || Boolean(article.is_sec_filing) || artId.startsWith("sec_")
-	const isFinnhub = rawSource.includes("finnhub") || artId.startsWith("finnhub_")
-	const isRss = rawSource.startsWith("rss") || artId.startsWith("rss_")
-	for (const s of topicSources) {
-		const sLower = s.toLowerCase()
-		if (isStockTwits && sLower === "stocktwits") return true
-		if (isSec && sLower === "sec") return true
-		if (isFinnhub && sLower === "finnhub") return true
-		if (isRss && sLower.startsWith("rss:")) return true
-		if (rawSource && (sLower === rawSource || sLower.startsWith(rawSource + ":") || rawSource.startsWith(sLower + ":"))) {
-			return true
-		}
+	if (!artSource || artSource === "test" || artSource === "mock" || artSource === "synthetic") {
+		return true
 	}
 	return false
 }
@@ -305,15 +385,12 @@ export function isArticleSourceAllowedForTopic(topic, article) {
 export async function resolveSymbolMetadata(symbol, store = null) {
 	const topic = await resolveTopic(symbol, store)
 	if (!topic) return null
-	let queries = topic.queries_json || {}
-	if (typeof queries === "string") {
-		try { queries = JSON.parse(queries) } catch { queries = {} }
-	}
+	const keywords = topic.keywords || []
 	return {
 		symbol: topic.id,
 		company_name: topic.name,
-		search_query: (queries.keywords && queries.keywords.length > 0) ? `"${queries.keywords[0]}" OR "$${topic.id}"` : `"$${topic.id}"`,
-		keywords: queries.keywords || [topic.id]
+		search_query: (keywords.length > 0) ? `"${keywords[0]}" OR "$${topic.id}"` : `"$${topic.id}"`,
+		keywords: keywords.length > 0 ? keywords : [topic.id]
 	}
 }
 
@@ -339,12 +416,8 @@ export function isArticleRelevantToTopic(article, topic) {
 	if (!topic) return false
 
 	const text = `${article.title || ""} ${article.content || ""}`
-	let queries = topic.queries_json || {}
-	if (typeof queries === "string") {
-		try { queries = JSON.parse(queries) } catch { queries = {} }
-	}
-	const keywords = queries.keywords || []
-	const tickers = (queries.tickers || []).map(function(t) { return t.toUpperCase() })
+	const keywords = Array.isArray(topic.keywords) ? topic.keywords : []
+	const tickers = (Array.isArray(topic.tickers) ? topic.tickers : []).map(function(t) { return t.toUpperCase() })
 
 	for (const rawKw of keywords) {
 		if (!rawKw) continue
@@ -380,9 +453,8 @@ export function isArticleRelevantToSymbol(article, symbol, store = null) {
 		topic = {
 			id: symbol,
 			owner_id: DEFAULT_OWNER,
-			type: TopicType.EQUITY,
-			queries_json: { tickers: [symbol], keywords: [] },
-			config_json: {}
+			tickers: [symbol],
+			keywords: []
 		}
 	}
 	return isArticleRelevantToTopic(article, topic)

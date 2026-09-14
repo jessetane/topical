@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url"
 import { BaseRouter } from "./base.js"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { loadEngineConfig } from "../config.js"
-import { DefaultTypeConfigs, DefaultTopicConfig } from "../types.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 env.cacheDir = join(__dirname, "../var/cache/transformers")
@@ -14,10 +13,10 @@ const engineConfig = loadEngineConfig()
 export function buildTopicSemanticProfile(topic) {
 	const name = (topic && topic.name) ? topic.name : (topic ? topic.id : "")
 	const id = topic ? topic.id : ""
-	const queries = (topic && topic.queries_json) ? (typeof topic.queries_json === "string" ? JSON.parse(topic.queries_json) : topic.queries_json) : {}
-	const rawKeywords = queries.keywords || []
+	const rawKeywords = (topic && Array.isArray(topic.keywords)) ? topic.keywords : []
 	const keywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") }).join(", ")
 	const description = (topic && topic.description) ? topic.description : ""
+	const routingRules = (topic && topic.routing && topic.routing.rules) ? topic.routing.rules : ""
 
 	const parts = []
 	if (name && name !== id) {
@@ -26,22 +25,15 @@ export function buildTopicSemanticProfile(topic) {
 		parts.push(id)
 	}
 	if (description) parts.push(description.trim().replace(/\.+$/, ""))
+	if (routingRules) parts.push(routingRules.trim().replace(/\.+$/, ""))
 	if (keywords) parts.push(keywords.trim().replace(/\.+$/, ""))
 
 	return parts.join(". ").trim()
 }
 
-export function getEffectiveThreshold(topic, engineCfg = engineConfig, typeConfigMap = DefaultTypeConfigs) {
-	const topicCfg = topic && topic.config_json
-	if (topicCfg) {
-		const val = topicCfg.relevance_threshold ?? topicCfg.min_relevance ?? topicCfg.threshold ?? topicCfg.pickiness
-		if (val !== undefined && val !== null) return Number(val)
-	}
-	const type = topic && topic.type
-	const typeCfg = (typeConfigMap && typeConfigMap[type]) || (DefaultTopicConfig && DefaultTopicConfig[type])
-	if (typeCfg) {
-		const val = typeCfg.relevance_threshold ?? typeCfg.min_relevance ?? typeCfg.threshold ?? typeCfg.pickiness
-		if (val !== undefined && val !== null) return Number(val)
+export function getEffectiveThreshold(topic, engineCfg = engineConfig) {
+	if (topic && topic.routing && topic.routing.threshold !== undefined && topic.routing.threshold !== null) {
+		return Number(topic.routing.threshold)
 	}
 	const engineVal = engineCfg ? (engineCfg.relevance_threshold ?? engineCfg.router?.relevance_threshold ?? engineCfg.min_relevance ?? engineCfg.threshold ?? engineCfg.pickiness) : null
 	return Number(engineVal !== undefined && engineVal !== null ? engineVal : 0.25)
@@ -53,7 +45,7 @@ export function buildArticleSemanticText(article, maxWords = null) {
 	if (!article) return ""
 	const limit = typeof maxWords === "number" && maxWords > 0
 		? maxWords
-		: (engineConfig && engineConfig.router && typeof engineConfig.router.max_words === "number" ? engineConfig.router.max_words : 250)
+		: (engineConfig && engineConfig.router && typeof engineConfig.router.max_words === "number" ? engineConfig.router.max_words : 150)
 	const title = (article.title || "").trim()
 	const content = (article.content || "").trim()
 
@@ -90,7 +82,7 @@ export class VectorRouter extends BaseRouter {
 		this.model = options.model || (engineConfig.vector && engineConfig.vector.model) || "Xenova/all-MiniLM-L6-v2"
 		this.quantized = options.quantized !== undefined ? options.quantized : ((engineConfig.vector && engineConfig.vector.quantized) !== undefined ? engineConfig.vector.quantized : true)
 		this.engineConfig = options.engineConfig || engineConfig
-		this.maxWords = options.maxWords || (this.engineConfig.router && this.engineConfig.router.max_words) || 250
+		this.maxWords = options.maxWords || (this.engineConfig.router && this.engineConfig.router.max_words) || 150
 		this.topK = options.topK !== undefined ? options.topK : (this.engineConfig.router && this.engineConfig.router.top_k !== undefined ? this.engineConfig.router.top_k : null)
 		this.topKMargin = options.topKMargin !== undefined ? options.topKMargin : (this.engineConfig.router && this.engineConfig.router.top_k_margin !== undefined ? this.engineConfig.router.top_k_margin : null)
 		this.topicVectorCache = new Map()
@@ -165,7 +157,7 @@ export class VectorRouter extends BaseRouter {
 				topic = store.get(qRef)
 			}
 			if (!topic) {
-				topic = { id: parsed.id, owner_id: parsed.owner_id, type: "EQUITY" }
+				topic = { id: parsed.id, owner_id: parsed.owner_id }
 			}
 			const profileText = buildTopicSemanticProfile(topic)
 			const cached = this.topicVectorCache.get(qRef)

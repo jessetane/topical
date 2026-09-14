@@ -123,8 +123,7 @@ export class Synthesizer {
 			constituentDetailLines.push(`  ... and ${entries.length - 12} other smaller constituent topic(s)`)
 		}
 
-		const compositePrompts = typeof compositeTopic.prompts === "object" && compositeTopic.prompts !== null ? compositeTopic.prompts : (typeof compositeTopic.prompts_json === "string" ? (function() { try { return JSON.parse(compositeTopic.prompts_json) } catch (e) { return {} } })() : (compositeTopic.prompts_json || {}))
-		const customPrompt = compositePrompts.evaluation_rules || ""
+		const customPrompt = compositeTopic?.synthesis?.rules || ""
 		const customRules = customPrompt ? `Custom Strategy Scoring Rules:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("synthesizer")
 		const prompt = template
@@ -161,12 +160,10 @@ export class Synthesizer {
 		const parsed = parseTopicId(leafTopic)
 		const qualifiedKey = toQualifiedTopicId(parsed)
 		const topicName = leafTopic.name || parsed.id
-		const topicType = leafTopic.type || "EQUITY"
 		const score = leafThesis ? leafThesis.score : 0.0
 		const confidence = leafThesis ? leafThesis.confidence : 0.0
 
-		const queries = (leafTopic && leafTopic.queries_json) ? (typeof leafTopic.queries_json === "string" ? JSON.parse(leafTopic.queries_json) : leafTopic.queries_json) : {}
-		const rawKeywords = queries.keywords || []
+		const rawKeywords = Array.isArray(leafTopic?.keywords) ? leafTopic.keywords : []
 		const keywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") }).join(", ")
 		const description = (leafTopic && leafTopic.description) ? leafTopic.description : ""
 		const domainStr = [description, keywords ? `Keywords: ${keywords}` : ""].filter(Boolean).join(". ") || "General market asset"
@@ -185,8 +182,7 @@ export class Synthesizer {
 			}
 		}
 
-		const leafPrompts = typeof leafTopic.prompts === "object" && leafTopic.prompts !== null ? leafTopic.prompts : (typeof leafTopic.prompts_json === "string" ? (function() { try { return JSON.parse(leafTopic.prompts_json) } catch (e) { return {} } })() : (leafTopic.prompts_json || {}))
-		const customPrompt = leafPrompts.evaluation_rules || ""
+		const customPrompt = leafTopic?.synthesis?.rules || ""
 		const customRules = customPrompt ? `Custom Topic Scoring Rules:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("leaf_synthesizer")
 
@@ -194,7 +190,6 @@ export class Synthesizer {
 			? template
 				.replaceAll("{{topic_name}}", topicName)
 				.replaceAll("{{qualified_key}}", qualifiedKey)
-				.replaceAll("{{topic_type}}", topicType)
 				.replaceAll("{{current_score}}", `${score > 0 ? "+" : ""}${score.toFixed(2)}`)
 				.replaceAll("{{confidence}}", (confidence * 100).toFixed(0))
 				.replaceAll("{{topic_domain}}", domainStr)

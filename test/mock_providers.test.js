@@ -24,23 +24,23 @@ test("MockRouter: routes articles deterministically without hitting external LLM
 	assert.ok(results.get("art3").length > 0)
 })
 
-test("MockScorer: evaluates sentiment and signal offline without token usage", async function() {
-	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95 })
+test("MockScorer: evaluates analysis and processing offline without token usage", async function() {
+	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
 	const currentThesis = { score: 0.2, confidence: 0.8, thesis_summary: "Initial thesis", top_drivers: ["Driver 1"] }
 	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
-	const res = await scorer.evaluateThesis("NVDA", currentThesis, article, {
-		topic: { id: "NVDA", name: "Nvidia", eval_mode: "sentiment" }
+	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { rules: "score earnings" }, {
+		topic: { id: "NVDA", name: "Nvidia" }
 	})
-	assert.equal(res.score_delta, 0.08)
-	assert.equal(res.score, 0.28)
-	assert.equal(res.confidence, 0.95)
-	assert.equal(res.significance, "MODERATE")
-
-	const signalRes = await scorer.evaluateThesis("NVDA", null, article, {
-		topic: { id: "NVDA", eval_mode: "signal" }
+	assert.equal(analysisRes.score_delta, 0.08)
+	assert.equal(analysisRes.score, 0.28)
+	assert.equal(analysisRes.confidence, 0.95)
+	assert.equal(analysisRes.significance, "MODERATE")
+	const procRes = await scorer.evaluateProcessing("NVDA", article, { rules: "detect chips" }, {
+		topic: { id: "NVDA" }
 	})
-	assert.equal(signalRes.match, false)
-	assert.equal(signalRes.confidence, 0.95)
+	assert.equal(procRes.match, true)
+	assert.equal(procRes.confidence, 0.95)
+	assert.deepEqual(procRes.entities, ["Nvidia AI"])
 })
 
 test("MockSynthesizer: produces valid synthesis payload in mock mode with 0 external tokens", async function() {
@@ -53,12 +53,16 @@ test("MockSynthesizer: produces valid synthesis payload in mock mode with 0 exte
 })
 
 test("Default factory providers resolve to mock providers under NODE_ENV=test", function() {
-	const defaultRouter = createDefaultRouterProvider()
-	assert.equal(defaultRouter.name, "MockRouter")
-
-	const defaultScorer = createDefaultScorerProvider()
-	assert.equal(defaultScorer.name, "MockScorer")
-
-	const defaultSynth = createDefaultSynthesizer()
-	assert.equal(defaultSynth.provider, "mock")
+	const prevEnv = process.env.NODE_ENV
+	process.env.NODE_ENV = "test"
+	try {
+		const defaultRouter = createDefaultRouterProvider()
+		assert.equal(defaultRouter.name, "MockRouter")
+		const defaultScorer = createDefaultScorerProvider()
+		assert.equal(defaultScorer.name, "MockScorer")
+		const defaultSynth = createDefaultSynthesizer()
+		assert.equal(defaultSynth.provider, "mock")
+	} finally {
+		process.env.NODE_ENV = prevEnv
+	}
 })

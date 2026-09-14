@@ -1,18 +1,10 @@
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
-import { DefaultTypeConfigs, DefaultTopicConfig } from "./types.js"
 import { dotProduct, buildArticleSemanticText, getSharedExtractor } from "./routers/vector.js"
 
-export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig(), typeConfigMap = DefaultTypeConfigs) {
-	const topicCfg = topic && topic.config_json
-	if (topicCfg) {
-		const val = topicCfg.semantic_dedup_threshold ?? topicCfg.dedup_threshold
-		if (val !== undefined && val !== null) return Number(val)
-	}
-	const type = topic && topic.type
-	const typeCfg = (typeConfigMap && typeConfigMap[type]) || (DefaultTopicConfig && DefaultTopicConfig[type])
-	if (typeCfg) {
-		const val = typeCfg.semantic_dedup_threshold ?? typeCfg.dedup_threshold
+export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()) {
+	if (topic) {
+		const val = topic.processing?.dedup_threshold ?? topic.analysis?.dedup_threshold ?? topic.routing?.dedup_threshold ?? topic.dedup_threshold
 		if (val !== undefined && val !== null) return Number(val)
 	}
 	const engineVal = engineCfg ? (engineCfg.semantic_dedup_threshold ?? engineCfg.dedup_threshold) : null
@@ -20,9 +12,8 @@ export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()
 }
 
 export function getEffectiveDedupLookback(topic, engineCfg = loadEngineConfig()) {
-	const topicCfg = topic && topic.config_json
-	if (topicCfg) {
-		const val = topicCfg.semantic_dedup_lookback_ms ?? topicCfg.dedup_lookback_ms
+	if (topic) {
+		const val = topic.processing?.dedup_lookback_ms ?? topic.analysis?.dedup_lookback_ms ?? topic.routing?.dedup_lookback_ms ?? topic.dedup_lookback_ms
 		if (val !== undefined && val !== null) return Number(val)
 	}
 	const engineVal = engineCfg ? (engineCfg.semantic_dedup_lookback_ms ?? engineCfg.dedup_lookback_ms) : null

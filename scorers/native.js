@@ -48,32 +48,27 @@ export class NativeScorer extends BaseScorer {
 			console.log(`[NativeScorer] Connected to running native inference server at ${this.endpoint}`)
 			return
 		}
-
 		if (!this.autoSpawn) {
 			console.warn(`[NativeScorer] Native inference server is not reachable at ${this.endpoint} and autoSpawn is disabled.`)
 			return
 		}
-
 		const serverScript = join(PROJECT_ROOT, "sentinel", "bin", "native-server")
 		if (!existsSync(serverScript)) {
 			console.error(`[NativeScorer] Launcher script not found at ${serverScript}. Please run ./sentinel/bin/setup-native-model.`)
 			return
 		}
-
 		console.log(`[NativeScorer] Native server not detected. Spawning supervised child process: ${serverScript}...`)
 		this.childProcess = spawn(serverScript, [], {
 			cwd: PROJECT_ROOT,
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: false
 		})
-
 		if (this.childProcess.stdout) {
 			this.childProcess.stdout.on("data", function(chunk) {
 				const line = chunk.toString().trim()
 				if (line) console.log(`[NativeScorer:stdout] ${line}`)
 			})
 		}
-
 		if (this.childProcess.stderr) {
 			this.childProcess.stderr.on("data", function(chunk) {
 				const line = chunk.toString().trim()
@@ -82,14 +77,12 @@ export class NativeScorer extends BaseScorer {
 				}
 			})
 		}
-
 		this.childProcess.on("exit", function(code, signal) {
 			if (code !== 0 && code !== null) {
 				console.error(`[NativeScorer] Child inference server exited (code: ${code}, signal: ${signal})`)
 			}
 			this.childProcess = null
 		}.bind(this))
-
 		if (!this.cleanupHookRegistered) {
 			this.cleanupHookRegistered = true
 			const cleanup = function() {
@@ -99,7 +92,6 @@ export class NativeScorer extends BaseScorer {
 			process.once("SIGINT", cleanup)
 			process.once("SIGTERM", cleanup)
 		}
-
 		await this.waitForHealthy(25000)
 		console.log(`[NativeScorer] Child native inference server initialized and healthy on ${this.endpoint}`)
 	}
@@ -124,73 +116,68 @@ export class NativeScorer extends BaseScorer {
 		return `Time: ${timestamp} | Model: ${this.model} | Mode: native | Tokens: in=${promptTokens}, out=${completionTokens}, total=${totalTokens} (${tokPerSec} tok/s) | Latency: ${latencyMs}ms`
 	}
 
-	async evaluateThesis(topicRef, currentThesis, article, context = {}) {
-		if (!article) return currentThesis
-
-		const topic = context.topic || context.metadata
-		const evalMode = topic?.eval_mode || "sentiment"
-
-		if (evalMode === "signal") {
-			const { prompt, qualifiedTopic } = this.buildSignalPrompt(topicRef, article, context, this.engineConfig || engineConfig)
-			const payload = {
-				model: this.model,
-				messages: [
-					{
-						role: "system",
-						content: "You are an expert intelligence detector and structured information extractor. Respond ONLY with valid JSON matching the requested schema."
-					},
-					{
-						role: "user",
-						content: prompt
-					}
-				],
-				temperature: 0.1,
-				max_tokens: 500,
-				response_format: { type: "json_object" }
-			}
-
-			console.log(`[NativeScorer] Calling native inference server (${this.model}) for signal evaluation on ${qualifiedTopic}...`)
-			const startTime = Date.now()
-			let res
-			try {
-				res = await fetch(this.endpoint, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(payload)
-				})
-			} catch (err) {
-				const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
-				throw new Error(`[NativeScorer] Failed to connect to native server at ${this.endpoint}: ${err.message}${causeMsg}`)
-			}
-
-			if (!res.ok) {
-				const errText = await res.text()
-				let detailedMsg = errText
-				try {
-					const parsedErr = JSON.parse(errText)
-					if (parsedErr.error && parsedErr.error.message) {
-						detailedMsg = parsedErr.error.message
-					} else if (parsedErr.message) {
-						detailedMsg = parsedErr.message
-					}
-				} catch (e) {}
-				throw new Error(`[NativeScorer] Server error HTTP ${res.status}: ${detailedMsg}`)
-			}
-
-			const data = await res.json()
-			const latencyMs = Date.now() - startTime
-			const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
-			const result = this.safeParseJson(content)
-			this.validateSignalOutput(result)
-			const usageStr = this.formatUsageSummary(data.usage, latencyMs)
-			console.log(`[NativeScorer] Native signal evaluation complete for ${qualifiedTopic}: match=${result.match} (confidence: ${result.confidence}) | ${usageStr}`)
-			result._latencyMs = latencyMs
-			result._usage = data.usage
-			return result
+	async evaluateProcessing(topicRef, article, processingConfig = {}, context = {}) {
+		if (!article) return { match: false, confidence: 0, reason: "No article provided", entities: [] }
+		const ctx = { ...context, processingConfig: processingConfig }
+		const { prompt, qualifiedTopic } = this.buildProcessingPrompt(topicRef, article, ctx, this.engineConfig || engineConfig)
+		const payload = {
+			model: this.model,
+			messages: [
+				{
+					role: "system",
+					content: "You are an expert intelligence detector and structured information extractor. Respond ONLY with valid JSON matching the requested schema."
+				},
+				{
+					role: "user",
+					content: prompt
+				}
+			],
+			temperature: 0.1,
+			max_tokens: 500,
+			response_format: { type: "json_object" }
 		}
+		console.log(`[NativeScorer] Calling native inference server (${this.model}) for processing evaluation on ${qualifiedTopic}...`)
+		const startTime = Date.now()
+		let res
+		try {
+			res = await fetch(this.endpoint, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(payload)
+			})
+		} catch (err) {
+			const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
+			throw new Error(`[NativeScorer] Failed to connect to native server at ${this.endpoint}: ${err.message}${causeMsg}`)
+		}
+		if (!res.ok) {
+			const errText = await res.text()
+			let detailedMsg = errText
+			try {
+				const parsedErr = JSON.parse(errText)
+				if (parsedErr.error && parsedErr.error.message) {
+					detailedMsg = parsedErr.error.message
+				} else if (parsedErr.message) {
+					detailedMsg = parsedErr.message
+				}
+			} catch (e) {}
+			throw new Error(`[NativeScorer] Server error HTTP ${res.status}: ${detailedMsg}`)
+		}
+		const data = await res.json()
+		const latencyMs = Date.now() - startTime
+		const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
+		const result = this.safeParseJson(content)
+		this.validateProcessingOutput(result)
+		const usageStr = this.formatUsageSummary(data.usage, latencyMs)
+		console.log(`[NativeScorer] Native processing evaluation complete for ${qualifiedTopic}: match=${result.match} (confidence: ${result.confidence}) | ${usageStr}`)
+		result._latencyMs = latencyMs
+		result._usage = data.usage
+		return result
+	}
 
-		const { prompt, qualifiedTopic } = this.buildScoringPrompt(topicRef, currentThesis, article, context, this.engineConfig || engineConfig)
-
+	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
+		if (!article) return currentThesis
+		const ctx = { ...context, analysisConfig: analysisConfig }
+		const { prompt, qualifiedTopic } = this.buildAnalysisPrompt(topicRef, currentThesis, article, ctx, this.engineConfig || engineConfig)
 		const payload = {
 			model: this.model,
 			messages: [
@@ -207,8 +194,7 @@ export class NativeScorer extends BaseScorer {
 			max_tokens: 400,
 			response_format: { type: "json_object" }
 		}
-
-		console.log(`[NativeScorer] Calling native inference server (${this.model}) for ${qualifiedTopic}...`)
+		console.log(`[NativeScorer] Calling native inference server (${this.model}) for analysis on ${qualifiedTopic}...`)
 		const startTime = Date.now()
 		let res
 		try {
@@ -221,7 +207,6 @@ export class NativeScorer extends BaseScorer {
 			const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
 			throw new Error(`[NativeScorer] Failed to connect to native server at ${this.endpoint}: ${err.message}${causeMsg}`)
 		}
-
 		if (!res.ok) {
 			const errText = await res.text()
 			let detailedMsg = errText
@@ -235,7 +220,6 @@ export class NativeScorer extends BaseScorer {
 			} catch (e) {}
 			throw new Error(`[NativeScorer] Server error HTTP ${res.status}: ${detailedMsg}`)
 		}
-
 		const data = await res.json()
 		const latencyMs = Date.now() - startTime
 		const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
@@ -248,9 +232,13 @@ export class NativeScorer extends BaseScorer {
 		result.score = computedScore
 		result.significance = calculateSignificance(delta)
 		const usageStr = this.formatUsageSummary(data.usage, latencyMs)
-		console.log(`[NativeScorer] Native evaluation complete for ${qualifiedTopic}: Delta ${delta > 0 ? "+" : ""}${delta} (New Score: ${computedScore}) [${result.significance}] | ${usageStr}`)
+		console.log(`[NativeScorer] Native analysis complete for ${qualifiedTopic}: Delta ${delta > 0 ? "+" : ""}${delta} (New Score: ${computedScore}) [${result.significance}] | ${usageStr}`)
 		result._latencyMs = latencyMs
 		result._usage = data.usage
 		return result
+	}
+
+	async evaluateThesis(topicRef, currentThesis, article, context = {}) {
+		return this.evaluateAnalysis(topicRef, currentThesis, article, context.analysisConfig || {}, context)
 	}
 }

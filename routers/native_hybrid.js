@@ -54,10 +54,9 @@ export class NativeHybridRouter extends BaseRouter {
 		for (const qRef of qualifiedTopics) {
 			const parsed = parseTopicId(qRef)
 			const topic = (store && typeof store.getTopic === "function") ? store.getTopic(parsed.id, parsed.owner_id) : (store instanceof Map ? store.get(qRef) : null)
-			const fallbackTopic = topic || { id: parsed.id, owner_id: parsed.owner_id, type: "EQUITY" }
+			const fallbackTopic = topic || { id: parsed.id, owner_id: parsed.owner_id }
 			const vector = await this.vectorRouter.getTopicVector(fallbackTopic)
-			const queries = fallbackTopic.queries_json ? (typeof fallbackTopic.queries_json === "string" ? JSON.parse(fallbackTopic.queries_json) : fallbackTopic.queries_json) : {}
-			const tickers = queries.tickers || [fallbackTopic.id]
+			const tickers = (fallbackTopic.tickers && Array.isArray(fallbackTopic.tickers)) ? fallbackTopic.tickers : [fallbackTopic.id]
 			topicEntries.push({
 				ref: qRef,
 				id: parsed.id,
@@ -84,7 +83,6 @@ export class NativeHybridRouter extends BaseRouter {
 			const fullArticleText = `${art.title || ""} ${art.content || ""}`
 			const mentionedTickers = this.extractTickerMentions(fullArticleText)
 
-			// Rank candidate topics for this specific article
 			const scoredTopics = []
 			for (const tEntry of topicEntries) {
 				const sim = dotProduct(artVector, tEntry.vector)
@@ -96,14 +94,12 @@ export class NativeHybridRouter extends BaseRouter {
 				})
 			}
 
-			// Prioritize ticker mentions first, then highest vector similarities
 			scoredTopics.sort(function(a, b) {
 				if (a.hasTickerMatch && !b.hasTickerMatch) return -1
 				if (!a.hasTickerMatch && b.hasTickerMatch) return 1
 				return b.sim - a.sim
 			})
 
-			// Filter down to the top-K viable candidate topics
 			const viableCandidates = scoredTopics
 				.filter(function(t) { return t.hasTickerMatch || t.sim >= this.minVectorSimilarity }.bind(this))
 				.slice(0, this.topK)
@@ -115,7 +111,6 @@ export class NativeHybridRouter extends BaseRouter {
 				continue
 			}
 
-			// Stage 2: Let Native LLM decide among the filtered top-K candidates
 			const nativeDecisionMap = await this.nativeRouter.routeArticlesBatch([art], viableCandidates, store)
 			const finalMatches = nativeDecisionMap.get(artId) || []
 

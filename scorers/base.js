@@ -1,4 +1,4 @@
-import { Significance, DefaultPrompts } from "../types.js"
+import { Significance } from "../types.js"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { loadPromptTemplate, loadEngineConfig, getScorerMaxWords } from "../config.js"
 
@@ -13,24 +13,64 @@ export function calculateSignificance(scoreDelta, thresholds = engineConfig.sign
 	return Significance.LOW
 }
 
+export function normalizeEntities(rawEntities) {
+	if (!rawEntities) return []
+	if (Array.isArray(rawEntities)) return rawEntities.map(String)
+	if (typeof rawEntities === "object") {
+		return Object.values(rawEntities).filter(Boolean).map(String)
+	}
+	return [String(rawEntities)]
+}
+
 export class BaseScorer {
 	constructor(name) {
 		this.name = name
 	}
 
-	buildScoringPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
+	buildProcessingPrompt(topicRef, article, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id, type: "EQUITY" }
-		const topicType = topic.type || "EQUITY"
-		const topicPrompts = typeof topic.prompts === "object" && topic.prompts !== null ? topic.prompts : (typeof topic.prompts_json === "string" ? (function() { try { return JSON.parse(topic.prompts_json) } catch (e) { return {} } })() : (topic.prompts_json || {}))
-		const defaultScoringPrompt = DefaultPrompts[topicType] ? (DefaultPrompts[topicType].evaluation_rules || "") : ""
-		const customScoringPrompt = topicPrompts.evaluation_rules || ""
+		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
+		const maxWords = getScorerMaxWords(article, config)
+		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
+		const formattedArticle = `Source: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
+		const processingConfig = context.processingConfig || (topic.processing || {})
+		const criteria = processingConfig.rules || topic.description || ""
+		const extractSchema = processingConfig.extract || null
+		let extractionInstructions = ""
+		let extractionSchemaJson = ""
+		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
+			extractionInstructions = "If match is true, extract the requested entity fields based on the text. If a field is not mentioned in the article, set its value to null. Do not hallucinate or guess."
+			const schemaIndented = JSON.stringify(extractSchema, null, 4).split("\n").map(function(line, idx) {
+				return idx === 0 ? line : `  ${line}`
+			}).join("\n")
+			extractionSchemaJson = `,\n  "entities": ${schemaIndented}`
+		}
+		const template = loadPromptTemplate("processing")
+		const prompt = template
+			? template
+				.replaceAll("{{topic_label}}", topicLabel)
+				.replaceAll("{{criteria}}", criteria)
+				.replaceAll("{{extraction_instructions}}", extractionInstructions ? `${extractionInstructions}\n` : "")
+				.replaceAll("{{extraction_schema_json}}", extractionSchemaJson)
+				.replaceAll("{{formatted_article}}", formattedArticle)
+			: `You are an expert intelligence detector and structured information extractor.\nEvaluate incoming article for Topic "${topicLabel}".`
+		return {
+			prompt,
+			qualifiedTopic,
+			topicLabel
+		}
+	}
 
+	buildAnalysisPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
+		const parsed = parseTopicId(topicRef)
+		const qualifiedTopic = toQualifiedTopicId(parsed)
+		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
+		const analysisConfig = context.analysisConfig || (topic.analysis || {})
+		const customScoringPrompt = analysisConfig.rules || ""
+		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 		let lastEvaluatedAt = context.lastEvaluatedAt || null
-		let recentLogs = Array.isArray(context.recentLogs) ? context.recentLogs : []
-
 		let ageStr = "never"
 		if (currentThesis && currentThesis.updated_at) {
 			const diffMs = Date.now() - currentThesis.updated_at
@@ -39,7 +79,6 @@ export class BaseScorer {
 			else if (diffMins < 1440) ageStr = `${Math.round(diffMins / 60)}h ago`
 			else ageStr = `${Math.round(diffMins / 1440)}d ago`
 		}
-
 		let topDrivers = []
 		if (currentThesis && currentThesis.top_drivers) {
 			if (Array.isArray(currentThesis.top_drivers)) {
@@ -48,27 +87,20 @@ export class BaseScorer {
 				try { topDrivers = JSON.parse(currentThesis.top_drivers) } catch (e) { topDrivers = [] }
 			}
 		}
-
 		const driversBlock = topDrivers.length > 0
 			? `- Active Catalysts:\n${topDrivers.map(function(d) { return `  * ${d}` }).join("\n")}`
 			: `- Active Catalysts: None registered`
-
 		const maxWords = getScorerMaxWords(article, config)
 		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
-		const formattedArticle = `Source: ${article.source}\nTitle: ${article.title}\nPublished At: ${new Date(article.published_at).toISOString()}\nContent: ${contentSnippet}`
-
+		const formattedArticle = `Source: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
 		const template = loadPromptTemplate("scorer")
-		const domainGuidelines = defaultScoringPrompt ? `Domain Evaluation Guidelines:\n${defaultScoringPrompt}\n` : ""
 		const customRules = customScoringPrompt ? `Custom Topic Scoring Rules:\n${customScoringPrompt}\n` : ""
 		const predateNote = (lastEvaluatedAt && article.published_at && article.published_at < lastEvaluatedAt)
 			? `\nNote: This article (published ${new Date(article.published_at).toISOString()}) predates the most recently evaluated article (published ${new Date(lastEvaluatedAt).toISOString()}). The current thesis already reflects newer developments. Consider whether this article's impact is already priced into the current score and temper your adjustment accordingly — stale or already-absorbed news should produce minimal score movement.\n`
 			: ""
-
 		const prompt = template
 			? template
 				.replaceAll("{{topic_label}}", topicLabel)
-				.replaceAll("{{topic_type}}", topicType)
-				.replaceAll("{{domain_guidelines}}", domainGuidelines)
 				.replaceAll("{{custom_rules}}", customRules)
 				.replaceAll("{{current_score}}", String(currentThesis ? currentThesis.score : 0.0))
 				.replaceAll("{{current_confidence}}", String(currentThesis ? currentThesis.confidence : 0.0))
@@ -77,77 +109,33 @@ export class BaseScorer {
 				.replaceAll("{{active_catalysts}}", driversBlock)
 				.replaceAll("{{formatted_article}}", formattedArticle)
 				.replaceAll("{{predate_note}}", predateNote)
-			: `You are ${process.env.APP_NAME || "SENTINEL"}, an expert quantitative intelligence engine and stateful sentiment analyst.\nEvaluate incoming article for Topic "${topicLabel}".`
-
+			: `You are an expert quantitative intelligence engine and stateful sentiment analyst.\nEvaluate incoming article for Topic "${topicLabel}".`
 		return {
 			prompt,
 			qualifiedTopic,
-			topicLabel,
-			topicType
+			topicLabel
 		}
 	}
 
-	buildSignalPrompt(topicRef, article, context = {}, config = engineConfig) {
-		const parsed = parseTopicId(topicRef)
-		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id, type: "CUSTOM" }
-		const topicType = topic.type || "CUSTOM"
-		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-
-		const maxWords = getScorerMaxWords(article, config)
-		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
-		const formattedArticle = `Source: ${article.source}\nTitle: ${article.title}\nPublished At: ${new Date(article.published_at).toISOString()}\nContent: ${contentSnippet}`
-
-		const rawPrompts = typeof topic.prompts === "object" && topic.prompts !== null ? topic.prompts : (typeof topic.prompts_json === "string" ? (function() { try { return JSON.parse(topic.prompts_json) } catch (e) { return {} } })() : (topic.prompts_json || {}))
-		const criteria = rawPrompts.evaluation_rules || topic.description || ""
-		const extractSchema = rawPrompts.extract || null
-
-		let extractionInstructions = ""
-		let extractionSchemaJson = ""
-
-		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
-			extractionInstructions = "If match is true, extract the requested entity fields based on the text. If a field is not mentioned in the article, set its value to null. Do not hallucinate or guess."
-			const schemaIndented = JSON.stringify(extractSchema, null, 4).split("\n").map(function(line, idx) {
-				return idx === 0 ? line : `  ${line}`
-			}).join("\n")
-			extractionSchemaJson = `,\n  "entities": ${schemaIndented}`
-		}
-
-		const template = loadPromptTemplate("signal_evaluator")
-		const prompt = template
-			? template
-				.replaceAll("{{topic_label}}", topicLabel)
-				.replaceAll("{{topic_type}}", topicType)
-				.replaceAll("{{criteria}}", criteria)
-				.replaceAll("{{extraction_instructions}}", extractionInstructions ? `${extractionInstructions}\n` : "")
-				.replaceAll("{{extraction_schema_json}}", extractionSchemaJson)
-				.replaceAll("{{formatted_article}}", formattedArticle)
-			: `You are an expert intelligence detector and structured information extractor.\nEvaluate incoming article for Topic "${topicLabel}".`
-
-		return {
-			prompt,
-			qualifiedTopic,
-			topicLabel,
-			topicType
-		}
+	buildScoringPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
+		return this.buildAnalysisPrompt(topicRef, currentThesis, article, context, config)
 	}
 
-	validateSignalOutput(result) {
+	validateProcessingOutput(result) {
 		if (typeof result !== "object" || result === null) {
-			throw new Error("Signal output must be a valid JSON object")
+			throw new Error("Processing output must be a valid JSON object")
 		}
 		if (typeof result.match !== "boolean") {
-			throw new Error("Signal output 'match' field must be a boolean")
+			throw new Error("Processing output 'match' field must be a boolean")
 		}
 		if (typeof result.confidence !== "number" || result.confidence < 0.0 || result.confidence > 1.0) {
-			throw new Error("Signal output 'confidence' must be a number between 0.0 and 1.0")
+			throw new Error("Processing output 'confidence' must be a number between 0.0 and 1.0")
 		}
 		if (typeof result.reason !== "string") {
-			throw new Error("Signal output 'reason' must be a string")
+			throw new Error("Processing output 'reason' must be a string")
 		}
-		if (result.entities !== undefined && result.entities !== null && typeof result.entities !== "object") {
-			throw new Error("Signal output 'entities' must be an object or null")
-		}
+		const rawEntities = result.entities
+		result.entities = Array.isArray(rawEntities) ? rawEntities : (rawEntities ? [rawEntities] : [])
 		return true
 	}
 
@@ -159,7 +147,6 @@ export class BaseScorer {
 		try {
 			return JSON.parse(clean)
 		} catch (directErr) {
-			// Strip markdown fences
 			if (clean.startsWith("```json")) {
 				clean = clean.replace(/^```json\s*/, "").replace(/\s*```$/, "")
 			} else if (clean.startsWith("```")) {
@@ -209,14 +196,20 @@ export class BaseScorer {
 	}
 
 	async init() {
-		// Default no-op
 	}
 
 	shutdown() {
-		// Default no-op
+	}
+
+	async evaluateProcessing(topicRef, article, processingConfig = {}, context = {}) {
+		throw new Error("evaluateProcessing must be implemented by concrete scorer provider")
+	}
+
+	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
+		throw new Error("evaluateAnalysis must be implemented by concrete scorer provider")
 	}
 
 	async evaluateThesis(symbol, currentThesis, article, context = {}) {
-		throw new Error("evaluateThesis must be implemented by concrete scorer provider")
+		return this.evaluateAnalysis(symbol, currentThesis, article, context.analysisConfig || {}, context)
 	}
 }
