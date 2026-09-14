@@ -179,7 +179,7 @@ export class FinnhubSource extends BaseSource {
 									content: item.summary,
 									source: compSourceName,
 									published_at: pubTime,
-									sources: ["finnhub"],
+									sources: ["finnhub", `finnhub:${ticker.toLowerCase()}`],
 									raw: item
 								}
 								if (this.isDuplicate(art, store, batch)) continue

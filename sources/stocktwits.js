@@ -3,6 +3,7 @@ import { loadSourceConfig } from "../config.js"
 import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
 import Queue from "queue"
 
+const stocktwitsConfig = loadSourceConfig("stocktwits")
 const socialConfig = loadSourceConfig("social")
 export class StockTwitsSource extends BaseSource {
 	constructor(userAgent = null) {
@@ -12,7 +13,7 @@ export class StockTwitsSource extends BaseSource {
 		this.history = new Map() // symbol -> array of timestamp counts
 		this.windowMs = 24 * 60 * 60 * 1000 // 24hr rolling baseline
 		this.lastMessageIds = new Map() // symbol -> max message id
-		this.concurrency = (socialConfig.stocktwits && socialConfig.stocktwits.concurrency) || 6
+		this.concurrency = stocktwitsConfig.concurrency || (socialConfig.stocktwits && socialConfig.stocktwits.concurrency) || 6
 	}
 
 	recordVolumeAndCheckSpike(symbol, currentVolume) {
@@ -137,7 +138,7 @@ export class StockTwitsSource extends BaseSource {
 										published_at: pubTime,
 										is_chatter_spike: spikeInfo.isSpike,
 										chatter_ratio: spikeInfo.ratio,
-										sources: ["stocktwits"],
+										sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
 										raw: msg
 									}
 									if (this.isDuplicate(art, store, batch)) continue
@@ -156,7 +157,7 @@ export class StockTwitsSource extends BaseSource {
 								published_at: Date.now(),
 								is_chatter_spike: true,
 								chatter_ratio: spikeInfo.ratio,
-								sources: ["stocktwits"],
+								sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
 								raw: { symbol, volume, ratio: spikeInfo.ratio }
 							}
 							if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)

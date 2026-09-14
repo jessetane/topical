@@ -1,0 +1,11 @@
+{
+	"id": "stocktwits",
+	"name": "StockTwits Social Stream",
+	"description": "StockTwits social message stream",
+	"mode": "push",
+	"url": null,
+	"is_public": true,
+	"concurrency": 6,
+	"symbols": ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "MSFT", "AMZN", "GOOGL", "META"],
+	"max_scorer_words": 200
+}

@@ -1,0 +1,9 @@
+{
+	"id": "finnhub",
+	"name": "Finnhub News Stream",
+	"description": "Finnhub financial news stream",
+	"mode": "push",
+	"url": null,
+	"is_public": true,
+	"max_scorer_words": 600
+}

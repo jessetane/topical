@@ -1,3 +1,7 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { CONFIG_DIR } from "../config.js"
+
 export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS sources (
@@ -15,38 +19,30 @@ export function init (db) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_sources_owner ON sources(owner_id, is_public);
 	`)
-	const defaultSources = [
-		{
-			id: "sec",
-			owner_id: "",
-			name: "SEC EDGAR Atom Feed",
-			description: "SEC EDGAR Atom Feed for 8-K filings",
-			mode: "pull",
-			url: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
-			parameters: null,
-			is_public: 1
-		},
-		{
-			id: "finnhub",
-			owner_id: "",
-			name: "Finnhub News Stream",
-			description: "Finnhub financial news stream",
-			mode: "push",
-			url: null,
-			parameters: null,
-			is_public: 1
-		},
-		{
-			id: "stocktwits",
-			owner_id: "",
-			name: "StockTwits Social Stream",
-			description: "StockTwits social message stream",
-			mode: "push",
-			url: null,
-			parameters: null,
-			is_public: 1
+	const sourcesDir = join(CONFIG_DIR, "sources")
+	const defaultSources = []
+	if (existsSync(sourcesDir)) {
+		const files = readdirSync(sourcesDir).filter(function(f) { return f.endsWith(".json") })
+		for (const file of files) {
+			try {
+				const content = JSON.parse(readFileSync(join(sourcesDir, file), "utf-8"))
+				if (content && content.id && content.name) {
+					defaultSources.push({
+						id: content.id,
+						owner_id: content.owner_id || "",
+						name: content.name,
+						description: content.description || "",
+						mode: content.mode || "pull",
+						url: content.url || null,
+						parameters: content.parameters ? JSON.stringify(content.parameters) : null,
+						is_public: content.is_public !== undefined ? (content.is_public ? 1 : 0) : 1
+					})
+				}
+			} catch (e) {
+				console.error(`[db/sources] Failed to read source config ${file}:`, e.message)
+			}
 		}
-	]
+	}
 	const now = Date.now()
 	const insertSrcStmt = db.prepare(`
 		INSERT OR IGNORE INTO sources (id, owner_id, name, description, mode, url, parameters, is_public, created_at, updated_at)
