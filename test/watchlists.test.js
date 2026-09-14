@@ -106,26 +106,26 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			source: "MarketNews"
 		})
 
-		// Shift 1: NVDA delta = +0.15 (should be SKIPPED for Alex because Alex's NVDA min_delta is 0.25)
-		notifier.handleShift({
+		// Eval 1: NVDA delta = +0.15 (should be SKIPPED for Alex because Alex's NVDA min_delta is 0.25)
+		notifier.handleAnalyzed({
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.10,
 			new_score: 0.25,
 			score_delta: 0.15,
 			significance: "MODERATE",
-			summary: "Minor chip upgrade"
+			reason: "Minor chip upgrade"
 		})
 
-		// Shift 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
-		notifier.handleShift({
+		// Eval 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
+		notifier.handleAnalyzed({
 			topic_id: "ACI",
 			owner_id: "",
 			old_score: 0.00,
 			new_score: 0.08,
 			score_delta: 0.08,
 			significance: "MODERATE",
-			summary: "Grocery sales rise",
+			reason: "Grocery sales rise",
 			trigger_article_ids: ["art_aci_123"]
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
@@ -134,15 +134,15 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("https://example.com/news/aci-q3-results"))
 		assert.ok(dispatched[0].text.includes("Albertsons Reports Strong Q3 Sales"))
 
-		// Shift 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25)
-		notifier.handleShift({
+		// Eval 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25)
+		notifier.handleAnalyzed({
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.25,
 			new_score: 0.55,
 			score_delta: 0.30,
 			significance: "MAJOR",
-			summary: "Major data center blowout earnings"
+			reason: "Major data center blowout earnings"
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 		assert.equal(dispatched.length, 2)
@@ -225,14 +225,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-		notifier.handleShift({
+		notifier.handleSynthesized({
 			topic_id: "SPX",
 			owner_id: "",
-			old_score: 0.18,
-			new_score: 0.362,
-			score_delta: 0.182,
-			significance: "ROLLUP",
-			summary: "Composite index boosted by tech strength"
+			thesis: {
+				score: 0.362,
+				confidence: 0.86,
+				thesis_summary: "Composite index boosted by tech strength"
+			}
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 		assert.equal(dispatched.length, 1)
@@ -552,13 +552,13 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			topic: "boston_leads",
 			result: { match: true, confidence: 0.96, entities: [] }
 		})
-		notifier.handleShift({
+		notifier.handleAnalyzed({
 			topic_id: "SPX",
 			owner_id: "",
 			score_delta: 0.10,
 			significance: "INFO"
 		})
-		notifier.handleShift({
+		notifier.handleAnalyzed({
 			topic_id: "SPX",
 			owner_id: "",
 			score_delta: 0.25,
@@ -602,18 +602,18 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			delivery: { cadence: "realtime", debounce_ms: 5 }
 		})
 		const notifier = createNotifier({ db: testDb, debounceMs: 5 })
-		notifier.handleShift({
+		notifier.handleAnalyzed({
 			topic_id: "AAPL",
 			owner_id: "",
 			old_score: 0.10,
 			new_score: 0.25,
 			score_delta: 0.15,
 			significance: "MODERATE",
-			summary: "Strong iPhone demand"
+			reason: "Strong iPhone demand"
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 60) })
 		assert.ok(receivedReq, "Webhook request should be received")
-		assert.equal(receivedReq.body.event, "shift")
+		assert.equal(receivedReq.body.event, "analyzed")
 		assert.equal(receivedReq.body.topic, "AAPL")
 		assert.equal(receivedReq.body.score_delta, 0.15)
 		const signatureHeader = receivedReq.headers["x-signature"]
@@ -635,6 +635,75 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				delivery: { cadence: "daily" }
 			})
 		}, /Only "realtime" cadence is supported/)
+		testDb.close()
+	})
+
+	await t.test("Notifier coalesces analyzed and synthesized events within debounce window into single unified email", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("coalesce@example.com")
+		testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Core Tech",
+			topics: ["ABNB"],
+			destinations: {
+				emails: ["coalesce@example.com"]
+			},
+			triggers: {
+				events: ["analyzed", "synthesized"],
+				min_delta: 0.05
+			},
+			delivery: {
+				cadence: "realtime",
+				debounce_ms: 20
+			}
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 20,
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+
+		// 1. Article evaluated
+		notifier.handleAnalyzed({
+			topic_id: "ABNB",
+			owner_id: "",
+			score_delta: -0.05,
+			confidence: 0.88,
+			reason: "Summer cancellation policy adjustments reduce host fee yields",
+			article: {
+				id: "art_abnb_1",
+				title: "Airbnb updates co-hosting features and cancellation policies for summer travel",
+				url: "https://example.com/news/abnb-policy"
+			}
+		})
+
+		// 2. Synthesis runs immediately after
+		notifier.handleSynthesized({
+			topic_id: "ABNB",
+			owner_id: "",
+			thesis: {
+				score: -0.10,
+				confidence: 0.85,
+				thesis_summary: "Airbnb faces mild margin compression headwinds following policy adjustments, though core demand remains stable."
+			}
+		})
+
+		// Wait for debounce window
+		await new Promise(function(resolve) { setTimeout(resolve, 60) })
+
+		// Assert: exactly 1 email sent, containing both catalysts and updated thesis
+		assert.equal(dispatched.length, 1)
+		assert.ok(dispatched[0].subject.includes("[Core Tech] ABNB - Analysis & Narrative Update (-0.05)"))
+		assert.ok(dispatched[0].text.includes("Net Delta:    -0.05"))
+		assert.ok(dispatched[0].text.includes("Current Score:-0.10"))
+		assert.ok(dispatched[0].text.includes("Analysis & Evaluation Catalysts:"))
+		assert.ok(dispatched[0].text.includes("Summer cancellation policy adjustments reduce host fee yields"))
+		assert.ok(dispatched[0].text.includes("https://example.com/news/abnb-policy"))
+		assert.ok(dispatched[0].text.includes("Thesis Summary:"))
+		assert.ok(dispatched[0].text.includes("Airbnb faces mild margin compression headwinds"))
 		testDb.close()
 	})
 })

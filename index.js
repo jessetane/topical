@@ -159,11 +159,6 @@ export class Engine extends EventTarget {
 			payload: payload
 		}
 		this.dispatchEvent(new CustomEvent(type, { detail: payload }))
-		if (type === "shift_event") {
-			this.dispatchEvent(new CustomEvent("shift", { detail: payload }))
-		} else if (type === "thesis_updated") {
-			this.dispatchEvent(new CustomEvent("thesis_update", { detail: payload }))
-		}
 		this.dispatchEvent(new CustomEvent("event", { detail: envelope }))
 	}
 
@@ -553,11 +548,6 @@ export class Engine extends EventTarget {
 						if (res && !res.alreadyEvaluated && !res.duplicate) {
 							if (res.processed) {
 								this.broadcastEvent("processed", {
-									topic: topicQualified,
-									result: res.processed,
-									article: article
-								})
-								this.broadcastEvent("signal", {
 									topic: topicQualified,
 									result: res.processed,
 									article: article

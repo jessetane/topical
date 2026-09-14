@@ -110,11 +110,11 @@ test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips the
 		})
 	})
 
-	// Listen for signal/processed event
+	// Listen for processed event
 	const receivedSignalPromise = new Promise(function(resolve) {
 		clientWs.on("message", function(data) {
 			const parsed = JSON.parse(data.toString())
-			if (parsed.event === "signal" || parsed.event === "processed") {
+			if (parsed.event === "processed") {
 				resolve(parsed)
 			}
 		})

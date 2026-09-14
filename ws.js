@@ -142,53 +142,6 @@ export function createWsServer (options = {}) {
 
 	function attachToEngine (engine) {
 		if (!engine) return
-		engine.addEventListener("shift", function(event) {
-			const e = event.detail || event
-			const rawTopic = e.topic_id || e.symbol
-			const topicRef = (e.owner_id && !String(rawTopic).includes("/")) ? `${e.owner_id}/${rawTopic}` : rawTopic
-			const msg = {
-				event: "shift",
-				topic: toQualifiedTopicId(topicRef),
-				old_score: e.old_score,
-				new_score: e.new_score,
-				delta: e.score_delta,
-				significance: e.significance,
-				summary: e.summary,
-				created_at: e.created_at || Date.now()
-			}
-			if (e.article) {
-				msg.article = {
-					id: e.article.id,
-					title: e.article.title,
-					url: e.article.url || null,
-					source: e.article.source,
-					published_at: e.article.published_at || null
-				}
-			}
-			broadcast(topicRef, msg)
-		})
-		engine.addEventListener("signal", function(event) {
-			const d = event.detail || event
-			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
-			const res = d.result || d
-			const art = d.article || null
-			const msg = {
-				event: "signal",
-				topic: toQualifiedTopicId(topicRef),
-				confidence: res.confidence !== undefined ? res.confidence : 1.0,
-				reason: res.reason || "",
-				entities: res.entities !== undefined ? res.entities : null,
-				article: art ? {
-					id: art.id,
-					title: art.title,
-					url: art.url || null,
-					source: art.source,
-					published_at: art.published_at || null
-				} : null,
-				created_at: Date.now()
-			}
-			broadcast(topicRef, msg)
-		})
 		engine.addEventListener("routed", function(event) {
 			const d = event.detail || event
 			const topicRef = d.topic || (d.topic_id ? (d.owner_id ? `${d.owner_id}/${d.topic_id}` : d.topic_id) : null)
@@ -273,18 +226,6 @@ export function createWsServer (options = {}) {
 				updated_at: th.updated_at || Date.now()
 			}
 			broadcast(topicRef, msg)
-		})
-		engine.addEventListener("thesis_update", function(event) {
-			const u = event.detail || event
-			const topicRef = (u.owner_id && !String(u.topic_id).includes("/")) ? `${u.owner_id}/${u.topic_id}` : u.topic_id
-			broadcast(topicRef, {
-				event: "thesis_update",
-				topic: toQualifiedTopicId(topicRef),
-				score: u.score,
-				confidence: u.confidence,
-				summary: u.thesis_summary,
-				updated_at: u.updated_at || Date.now()
-			})
 		})
 	}
 

@@ -643,20 +643,18 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 
 		server.wsServer.broadcast("NVDA", {
-			event: "shift",
+			event: "analyzed",
 			topic: "NVDA",
-			old_score: 0.20,
-			new_score: 0.60,
-			delta: 0.40,
+			score_delta: 0.40,
 			significance: "HIGH",
-			summary: "Data center revenue beats expectations."
+			reason: "Data center revenue beats expectations."
 		})
 
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 
-		const shiftMsg = messages.find(function(m) { return m.event === "shift" && m.topic === "NVDA" })
-		assert.ok(shiftMsg)
-		assert.equal(shiftMsg.delta, 0.40)
+		const analyzedMsg = messages.find(function(m) { return m.event === "analyzed" && m.topic === "NVDA" })
+		assert.ok(analyzedMsg)
+		assert.equal(analyzedMsg.score_delta, 0.40)
 
 		ws.close()
 	})
