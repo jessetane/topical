@@ -1327,6 +1327,243 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
+			// Topic on-demand backfill
+			if ((pathname.startsWith("/api/topics/") && pathname.endsWith("/backfill") && method === "POST") || (pathname === "/api/backfill" && method === "POST")) {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
+					return
+				}
+				let topicRef = ""
+				let body = {}
+				const bodyStr = await getBody(req)
+				if (bodyStr) {
+					try { body = JSON.parse(bodyStr) } catch (e) {}
+				}
+				if (pathname === "/api/backfill") {
+					topicRef = body.topic || parsedUrl.searchParams.get("topic") || ""
+				} else {
+					topicRef = pathname.slice(12, -9).trim()
+				}
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic ID or reference is required" })
+					return
+				}
+				const parsed = resolveTopicRef(topicRef, user)
+				if (!parsed || !parsed.id) {
+					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
+					return
+				}
+				const existing = db.topics.get(parsed.id, parsed.owner_id)
+				if (!existing) {
+					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
+					return
+				}
+				const isOwner = parsed.owner_id === user.id
+				const isAdmin = hasCapability(user, "admin")
+				if (parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === "") {
+					if (!isAdmin) {
+						sendJson(res, 403, { error: "Forbidden: Only admins can backfill shared/public topics." })
+						return
+					}
+				} else if (!isOwner && !isAdmin) {
+					sendJson(res, 403, { error: `Forbidden: Access to private topic denied: ${topicRef}` })
+					return
+				}
+				const duration = body.duration || parsedUrl.searchParams.get("duration") || "3d"
+				const fetchFeeds = body.fetch_feeds !== undefined ? Boolean(body.fetch_feeds) : (parsedUrl.searchParams.get("fetch_feeds") !== null ? parsedUrl.searchParams.get("fetch_feeds") !== "false" : true)
+				const rawMax = body.max_articles || parsedUrl.searchParams.get("max_articles") || "100"
+				const maxArticles = Math.min(100, Math.max(1, parseInt(rawMax, 10)))
+				try {
+					if (engine && typeof engine.backfillTopic === "function") {
+						const result = await engine.backfillTopic(toQualifiedTopicId(parsed), {
+							duration: duration,
+							fetchFeeds: fetchFeeds,
+							maxArticles: maxArticles
+						})
+						sendJson(res, 200, result)
+						return
+					}
+					sendJson(res, 503, { error: "Engine backfill is unavailable in standalone mode." })
+				} catch (err) {
+					sendJson(res, 400, { error: err.message })
+				}
+				return
+			}
+
+			// Execution logs query across 4-stage pipeline
+			if (pathname === "/api/logs" && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				const stage = parsedUrl.searchParams.get("stage") || "all"
+				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "50", 10)))
+				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))
+				let topicId = null
+				let ownerId = null
+				const topicRef = parsedUrl.searchParams.get("topic")
+				if (topicRef) {
+					const parsed = resolveTopicRef(topicRef, user)
+					const topic = db.topics.get(parsed.id, parsed.owner_id)
+					const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+					if (!isAllowed) {
+						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+						return
+					}
+					topicId = parsed.id
+					ownerId = parsed.owner_id
+				}
+				const minDeltaParam = parsedUrl.searchParams.get("min_delta")
+				const matchedParam = parsedUrl.searchParams.get("matched")
+				const sinceParam = parsedUrl.searchParams.get("since")
+				const untilParam = parsedUrl.searchParams.get("until")
+				const options = {
+					topicId,
+					ownerId,
+					stage,
+					articleId: parsedUrl.searchParams.get("article_id") || null,
+					minDelta: minDeltaParam !== null ? parseFloat(minDeltaParam) : null,
+					significance: parsedUrl.searchParams.get("significance") || null,
+					matched: matchedParam !== null ? (matchedParam === "true" || matchedParam === "1") : null,
+					since: sinceParam !== null ? parseInt(sinceParam, 10) : null,
+					until: untilParam !== null ? parseInt(untilParam, 10) : null,
+					limit,
+					offset,
+					userId: user.id,
+					isAdmin: hasCapability(user, "admin")
+				}
+				let logs = []
+				if (stage === "routing") {
+					logs = db.routing ? db.routing.getLogs(options) : []
+				} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
+					logs = db.evaluations ? db.evaluations.getLogs(options) : []
+				} else {
+					const routingLogs = db.routing ? db.routing.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
+					const evalLogs = db.evaluations ? db.evaluations.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
+					const merged = [...routingLogs, ...evalLogs].sort(function (a, b) {
+						return (b.created_at || 0) - (a.created_at || 0)
+					})
+					logs = merged.slice(offset, offset + limit)
+				}
+				sendJson(res, 200, logs)
+				return
+			}
+
+			// Execution errors query (quarantined/failed tasks)
+			if ((pathname === "/api/errors" || pathname === "/api/execution-errors") && method === "GET") {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "50", 10)))
+				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))
+				const stage = parsedUrl.searchParams.get("stage") || "all"
+				let topicId = null
+				let ownerId = null
+				const topicRef = parsedUrl.searchParams.get("topic")
+				if (topicRef) {
+					const parsed = resolveTopicRef(topicRef, user)
+					const topic = db.topics.get(parsed.id, parsed.owner_id)
+					const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+					if (!isAllowed) {
+						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
+						return
+					}
+					topicId = parsed.id
+					ownerId = parsed.owner_id
+				}
+				const options = {
+					topicId,
+					ownerId,
+					stage: stage !== "all" ? stage : undefined,
+					significance: "ERROR",
+					articleId: parsedUrl.searchParams.get("article_id") || null,
+					limit,
+					offset,
+					userId: user.id,
+					isAdmin: hasCapability(user, "admin")
+				}
+				let logs = []
+				if (stage === "routing") {
+					logs = db.routing ? db.routing.getLogs(options) : []
+				} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
+					logs = db.evaluations ? db.evaluations.getLogs(options) : []
+				} else {
+					logs = db.evaluations ? db.evaluations.getLogs(options) : []
+				}
+				sendJson(res, 200, logs)
+				return
+			}
+
+			// Retry execution errors
+			if (((pathname === "/api/errors/retry" || pathname === "/api/execution-errors/retry") && method === "POST") || (pathname.startsWith("/api/topics/") && pathname.endsWith("/retry") && method === "POST")) {
+				const user = await getAuth(req)
+				if (!user) {
+					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
+					return
+				}
+				if (!isPaid(user)) {
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
+					return
+				}
+				const bodyStr = await getBody(req)
+				let body = {}
+				if (bodyStr) {
+					try { body = JSON.parse(bodyStr) } catch (e) {}
+				}
+				let topicRef = ""
+				if (pathname.startsWith("/api/topics/") && pathname.endsWith("/retry")) {
+					topicRef = pathname.slice(12, -6).trim()
+				} else {
+					topicRef = body.topic || parsedUrl.searchParams.get("topic") || ""
+				}
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic is required" })
+					return
+				}
+				const parsed = resolveTopicRef(topicRef, user)
+				if (!parsed || !parsed.id) {
+					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
+					return
+				}
+				const topic = db.topics.get(parsed.id, parsed.owner_id)
+				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				if (!isAllowed) {
+					sendJson(res, 403, { error: `Forbidden: Access to private topic denied: ${topicRef}` })
+					return
+				}
+				const articleId = body.article_id || parsedUrl.searchParams.get("article_id") || null
+				let retriedCount = 0
+				if (engine && typeof engine.retryExecutionErrors === "function") {
+					const resRetry = await engine.retryExecutionErrors(toQualifiedTopicId(parsed), articleId)
+					retriedCount = resRetry ? resRetry.retried : 0
+				} else {
+					if (articleId) {
+						const resDelete = db.evaluations.deleteForArticleTopic(articleId, parsed.id, parsed.owner_id)
+						retriedCount = resDelete ? resDelete.changes : 0
+					} else {
+						const resDelete = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
+						retriedCount = resDelete ? resDelete.changes : 0
+					}
+					if (engine && typeof engine.clearExecutionErrors === "function") {
+						engine.clearExecutionErrors(toQualifiedTopicId(parsed), articleId)
+					}
+				}
+				sendJson(res, 200, {
+					ok: true,
+					retried: retriedCount,
+					message: `Retried ${retriedCount} execution error(s) for ${toQualifiedTopicId(parsed)}.`
+				})
+				return
+			}
+
 			// Fallback to ecstatic static files
 			statics(req, res, function() {
 				sendJson(res, 404, { error: "Not Found" })

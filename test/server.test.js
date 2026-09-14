@@ -549,6 +549,81 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(notFoundRes.status, 404)
 	})
 
+	await t.test("HTTP Pipeline Execution Logs, Error Quarantine & Retry Suite", async function () {
+		const adminUser = testDb.users.getByEmail("superadmin@example.com")
+		const adminSession = testDb.sessions.listVerifiedByUserId(adminUser.id)[0]
+		const adminToken = adminSession.token
+
+		// 1. Insert test evaluation log and error log
+		testDb.evaluations.insert({
+			article_id: "art_test_log_1",
+			topic_id: "SPY",
+			owner_id: "",
+			old_score: 0.35,
+			new_score: 0.45,
+			score_delta: 0.10,
+			significance: "LOW",
+			reason: "Positive macro indicator",
+			created_at: Date.now()
+		})
+		testDb.evaluations.insert({
+			article_id: "art_test_err_1",
+			topic_id: "SPY",
+			owner_id: "",
+			old_score: 0.35,
+			new_score: 0.35,
+			score_delta: 0.0,
+			significance: "ERROR",
+			reason: "LLM rate limit exceeded",
+			created_at: Date.now()
+		})
+
+		// 2. Query logs via GET /api/logs
+		const logsRes = await fetch(`${baseUrl}/api/logs?topic=SPY`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(logsRes.status, 200)
+		const logsData = await logsRes.json()
+		assert.ok(Array.isArray(logsData))
+		assert.ok(logsData.some(function(l) { return l.article_id === "art_test_log_1" }))
+
+		// 3. Query errors via GET /api/errors
+		const errorsRes = await fetch(`${baseUrl}/api/errors?topic=SPY`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(errorsRes.status, 200)
+		const errorsData = await errorsRes.json()
+		assert.ok(Array.isArray(errorsData))
+		assert.ok(errorsData.some(function(e) { return e.article_id === "art_test_err_1" }))
+
+		// 4. Retry errors via POST /api/errors/retry
+		const retryRes = await fetch(`${baseUrl}/api/errors/retry`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${adminToken}`
+			},
+			body: JSON.stringify({ topic: "SPY", article_id: "art_test_err_1" })
+		})
+		assert.equal(retryRes.status, 200)
+		const retryData = await retryRes.json()
+		assert.equal(retryData.ok, true)
+		assert.equal(retryData.retried, 1)
+
+		// 5. Backfill topic endpoint check (returns 503 when engine is not mounted in standalone test)
+		const backfillRes = await fetch(`${baseUrl}/api/topics/SPY/backfill`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${adminToken}`
+			},
+			body: JSON.stringify({ duration: "24h" })
+		})
+		assert.equal(backfillRes.status, 503)
+		const backfillData = await backfillRes.json()
+		assert.match(backfillData.error, /unavailable in standalone mode/)
+	})
+
 	await t.test("WebSocket connection, authentication, subscription and shift broadcasting", async function () {
 		const ws = new WebSocket(wsUrl)
 

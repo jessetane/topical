@@ -809,6 +809,60 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
+			name: "update_source",
+			description: "Update an existing ingestion source configuration.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: {
+						type: "string",
+						description: "The source ID to update."
+					},
+					name: {
+						type: "string",
+						description: "Optional updated display name."
+					},
+					description: {
+						type: "string",
+						description: "Optional updated description."
+					},
+					mode: {
+						type: "string",
+						description: "Optional updated source mode ('pull' or 'push')."
+					},
+					url: {
+						type: ["string", "null"],
+						description: "Optional updated source URL."
+					},
+					parameters: {
+						type: "object",
+						description: "Optional updated parameters."
+					},
+					is_public: {
+						type: "boolean",
+						description: "Optional updated visibility setting."
+					}
+				},
+				required: ["id"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					owner_id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					mode: { type: "string" },
+					url: { type: ["string", "null"] },
+					parameters: { type: ["object", "null"] },
+					is_public: { type: "boolean" },
+					created_at: { type: "number" },
+					updated_at: { type: "number" }
+				},
+				required: ["id", "name", "mode"]
+			}
+		},
+		{
 			name: "delete_source",
 			description: "Delete an ingestion source configuration by ID.",
 			inputSchema: {
@@ -1813,6 +1867,39 @@ export function createMcpHandler (options = {}) {
 			} catch (err) {
 				return { isError: true, content: [{ type: "text", text: err.message }] }
 			}
+		}
+
+		if (name === "update_source") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
+			}
+			if (!args.id) {
+				return { isError: true, content: [{ type: "text", text: "Source ID is required." }] }
+			}
+			const existing = db.sources.get(args.id, user.id) || (hasCapability(user, "admin") ? db.sources.get(args.id, "") : null)
+			if (!existing) {
+				return { isError: true, content: [{ type: "text", text: `Source not found: ${args.id}` }] }
+			}
+			const targetOwner = existing.owner_id
+			if (targetOwner !== user.id && !hasCapability(user, "admin")) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Access denied" }] }
+			}
+			const updateData = {}
+			if (args.name !== undefined) updateData.name = args.name
+			if (args.description !== undefined) updateData.description = args.description
+			if (args.mode !== undefined) updateData.mode = args.mode
+			if (args.url !== undefined) updateData.url = args.url
+			if (args.parameters !== undefined) updateData.parameters = args.parameters
+			if (args.is_public !== undefined) updateData.is_public = args.is_public ? 1 : 0
+			const updated = db.sources.update(args.id, targetOwner, updateData)
+			if (!updated) {
+				return { isError: true, content: [{ type: "text", text: `Source not found: ${args.id}` }] }
+			}
+			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
 		}
 
 		if (name === "delete_source") {

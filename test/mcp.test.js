@@ -719,6 +719,23 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const sourcesList = JSON.parse(listSrc.result.content[0].text)
 		assert.ok(sourcesList.some(function(s) { return s.id === "reuters_wire" }))
 
+		// 2b. Update source
+		const updateSrc = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 411,
+			method: "tools/call",
+			params: {
+				name: "update_source",
+				arguments: {
+					id: "reuters_wire",
+					name: "Reuters Wire (Updated)"
+				}
+			}
+		}, authToken)
+		assert.equal(updateSrc.result.isError, undefined)
+		const updatedSrcData = JSON.parse(updateSrc.result.content[0].text)
+		assert.equal(updatedSrcData.name, "Reuters Wire (Updated)")
+
 		// 3. Ingest article via MCP
 		const ingestRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
