@@ -1558,7 +1558,8 @@ export function createMcpHandler (options = {}) {
 			}
 			const limit = Math.min(200, Math.max(1, parseInt(args.limit || "20", 10)))
 			const offset = Math.max(0, parseInt(args.offset || "0", 10))
-			let articles = []
+			let topicId = null
+			let ownerId = null
 			if (args.topic) {
 				const parsed = resolveTopicRef(args.topic, user)
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
@@ -1566,10 +1567,10 @@ export function createMcpHandler (options = {}) {
 				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
-				articles = db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, limit, null, offset)
-			} else {
-				articles = db.articles.getRecent ? db.articles.getRecent(limit, { offset, userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
+				topicId = parsed.id
+				ownerId = parsed.owner_id
 			}
+			const articles = db.articles ? db.articles.getArticles({ topicId, ownerId, limit, offset }) : []
 			return { content: [{ type: "text", text: JSON.stringify(articles, null, "\t") }] }
 		}
 

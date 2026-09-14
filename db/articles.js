@@ -72,7 +72,8 @@ export function createArticles (db) {
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
 		getArticlesForTopic: function(topicId, ownerId, limit, since, offset) { return getArticlesForTopic(db, topicId, ownerId, limit, since, offset) },
-		getRecent: function(limit, options) { return getRecent(db, limit, options) }
+		getArticles: function(limitOrOptions, options) { return getArticles(db, limitOrOptions, options) },
+		getRecent: function(limit, options) { return getArticles(db, limit, options) }
 	}
 }
 
@@ -138,36 +139,58 @@ export function updateSources (db, id, sources) {
 	db.prepare("UPDATE articles SET sources = ? WHERE id = ?").run(str, id)
 }
 
-export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null, offset = 0) {
-	const parsed = normalizeKey(topicId, ownerId)
-	const lim = Math.min(200, Math.max(1, parseInt(limit || 50, 10)))
-	const off = Math.max(0, parseInt(offset || 0, 10))
+export function getArticles (db, limitOrOptions = 50, options = {}) {
+	let opts = options
+	let lim = 50
+	if (typeof limitOrOptions === "number") {
+		lim = limitOrOptions
+		opts = options || {}
+	} else if (limitOrOptions && typeof limitOrOptions === "object") {
+		lim = limitOrOptions.limit || 50
+		opts = limitOrOptions
+	}
+	const limit = Math.min(200, Math.max(1, parseInt(lim || 50, 10)))
+	const offset = Math.max(0, parseInt(opts.offset || 0, 10))
+	const since = opts.since !== undefined && opts.since !== null ? Number(opts.since) : null
+	if (opts.topicId || opts.topic) {
+		const rawTopic = opts.topicId || opts.topic
+		const parsed = normalizeKey(rawTopic, opts.ownerId)
+		let query = `
+			SELECT DISTINCT a.*
+			FROM articles a
+			LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
+			LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ?
+			WHERE (r.article_id IS NOT NULL OR e.article_id IS NOT NULL)
+		`
+		const params = [parsed.owner_id, parsed.id, parsed.owner_id, parsed.id]
+		if (since !== null) {
+			query += ` AND COALESCE(a.ingested_at, a.published_at, 0) >= ?`
+			params.push(since)
+		}
+		query += ` ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+		params.push(limit, offset)
+		const rows = db.prepare(query).all(...params)
+		return rows.map(hydrateArticleRow)
+	}
 	let query = `
-		SELECT DISTINCT a.*
+		SELECT a.*
 		FROM articles a
-		LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
-		LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ?
-		WHERE (r.article_id IS NOT NULL OR e.article_id IS NOT NULL)
 	`
-	const params = [parsed.owner_id, parsed.id, parsed.owner_id, parsed.id]
-	if (since !== null && since !== undefined) {
-		query += ` AND COALESCE(a.ingested_at, a.published_at, 0) >= ?`
-		params.push(Number(since))
+	const params = []
+	if (since !== null) {
+		query += ` WHERE COALESCE(a.ingested_at, a.published_at, 0) >= ?`
+		params.push(since)
 	}
 	query += ` ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
-	params.push(lim, off)
+	params.push(limit, offset)
 	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)
 }
 
+export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null, offset = 0) {
+	return getArticles(db, { topicId, ownerId, limit, since, offset })
+}
+
 export function getRecent (db, limit = 50, options = {}) {
-	const lim = Math.min(200, Math.max(1, parseInt(limit || 50, 10)))
-	const off = Math.max(0, parseInt((options && options.offset) || 0, 10))
-	const rows = db.prepare(`
-		SELECT a.*
-		FROM articles a
-		ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC
-		LIMIT ? OFFSET ?
-	`).all(lim, off)
-	return rows.map(hydrateArticleRow)
+	return getArticles(db, { ...options, limit })
 }

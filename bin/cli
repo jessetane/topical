@@ -903,7 +903,7 @@ if (flags.serve && !flags.noEngine) {
 
 	if (flags.articles) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const articles = parsed ? store.getArticlesForTopic(parsed.id, parsed.owner_id, 20) : store.getRecentArticles(20)
+		const articles = store.getArticles({ topicId: parsed?.id, ownerId: parsed?.owner_id, limit: 20 })
 		if (flags.json) {
 			console.log(JSON.stringify(articles))
 		} else {

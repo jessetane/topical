@@ -72,8 +72,12 @@ export class Store {
 		return this.articles.getArticlesForTopic(topicId, ownerId, limit, since, offset)
 	}
 
+	getArticles(limitOrOptions = 50, options = {}) {
+		return this.articles.getArticles(limitOrOptions, options)
+	}
+
 	getRecentArticles(limit = 50, options = {}) {
-		return this.articles.getRecent(limit, options)
+		return this.articles.getArticles(limit, options)
 	}
 
 	// Topic methods
