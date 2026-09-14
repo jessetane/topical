@@ -99,7 +99,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
 	assert.equal(processAttempts, 3, "No extra LLM processArticle calls should occur")
 
-	// Test MCP Tools: get_pipeline_errors and retry_pipeline_errors
+	// Test MCP Tools: get_execution_errors and retry_execution_errors
 	const mcp = createMcpHandler({
 		db: engine.store,
 		engine: engine,
@@ -107,7 +107,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	})
 
 	// Query via MCP
-	const listRes = await mcp.executeTool("get_pipeline_errors", {
+	const listRes = await mcp.executeTool("get_execution_errors", {
 		token: "admin-secret-key",
 		topic: "AAPL",
 		stage: "analysis"
@@ -118,7 +118,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	assert.equal(parsedLogs[0].article_id, "poison_art")
 
 	// Retry via MCP
-	const retryRes = await mcp.executeTool("retry_pipeline_errors", {
+	const retryRes = await mcp.executeTool("retry_execution_errors", {
 		token: "admin-secret-key",
 		topic: "AAPL",
 		article_id: "poison_art"

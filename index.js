@@ -250,7 +250,7 @@ export class SentinelEngine extends EventTarget {
 		return { watched: current }
 	}
 
-	clearPipelineErrors(topicQualified, articleId = null) {
+	clearExecutionErrors(topicQualified, articleId = null) {
 		if (topicQualified && articleId) {
 			this.failedEvaluations.delete(`${toQualifiedTopicId(topicQualified)}:${articleId}`)
 		} else if (topicQualified) {

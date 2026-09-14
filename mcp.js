@@ -1098,15 +1098,15 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
-			name: "get_pipeline_errors",
-			description: "Query quarantined or failed pipeline errors across routing, processing, analysis, and synthesis (admin or topic owner).",
+			name: "get_execution_errors",
+			description: "Query quarantined or failed execution logs across routing, processing, analysis, and synthesis (admin or topic owner).",
 			inputSchema: {
 				type: "object",
 				properties: {
 					stage: {
 						type: "string",
 						enum: ["all", "routing", "processing", "analysis", "synthesis"],
-						description: "Pipeline stage to filter by (default: 'all')."
+						description: "Execution stage to filter by (default: 'all')."
 					},
 					topic: {
 						type: "string",
@@ -1146,8 +1146,8 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
-			name: "retry_pipeline_errors",
-			description: "Clear error logs and retry failed pipeline tasks across routing, processing, analysis, or synthesis (admin or topic owner).",
+			name: "retry_execution_errors",
+			description: "Clear error logs and retry failed execution tasks across routing, processing, analysis, or synthesis (admin or topic owner).",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -1158,7 +1158,7 @@ export function createMcpHandler (options = {}) {
 					stage: {
 						type: "string",
 						enum: ["all", "routing", "processing", "analysis", "synthesis"],
-						description: "Pipeline stage to retry (default: 'all')."
+						description: "Execution stage to retry (default: 'all')."
 					},
 					article_id: {
 						type: "string",
@@ -1965,7 +1965,7 @@ export function createMcpHandler (options = {}) {
 			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
 		}
 
-		if (name === "get_pipeline_errors") {
+		if (name === "get_execution_errors") {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
@@ -2009,7 +2009,7 @@ export function createMcpHandler (options = {}) {
 			return { content: [{ type: "text", text: JSON.stringify(logs, null, "\t") }] }
 		}
 
-		if (name === "retry_pipeline_errors") {
+		if (name === "retry_execution_errors") {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
@@ -2031,10 +2031,8 @@ export function createMcpHandler (options = {}) {
 				const res = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
 				retriedCount = res ? res.changes : 0
 			}
-			if (engine && typeof engine.clearPipelineErrors === "function") {
-				engine.clearPipelineErrors(toQualifiedTopicId(parsed), args.article_id || null)
-			} else if (engine && typeof engine.clearEvaluationFailure === "function") {
-				engine.clearEvaluationFailure(toQualifiedTopicId(parsed), args.article_id || null)
+			if (engine && typeof engine.clearExecutionErrors === "function") {
+				engine.clearExecutionErrors(toQualifiedTopicId(parsed), args.article_id || null)
 			}
 			return {
 				content: [{
@@ -2042,7 +2040,7 @@ export function createMcpHandler (options = {}) {
 					text: JSON.stringify({
 						ok: true,
 						retried: retriedCount,
-						message: `Cleared ${retriedCount} pipeline error(s) for ${toQualifiedTopicId(parsed)}. Re-processing will occur on the next poll cycle.`
+						message: `Cleared ${retriedCount} execution error(s) for ${toQualifiedTopicId(parsed)}. Re-processing will occur on the next poll cycle.`
 					}, null, "\t")
 				}]
 			}
