@@ -27,8 +27,6 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 	store.insertEvaluationLog({ article_id: "art1", topic_id: "HTGC", owner_id: "", old_score: 0, new_score: 0.2, score_delta: 0.2, significance: "LOW", reason: "Good deal" })
 	store.insertEvaluationLog({ article_id: "art2", topic_id: "NVDA", owner_id: "", old_score: 0, new_score: 0.5, score_delta: 0.5, significance: "MEDIUM", reason: "Earnings" })
 
-	store.insertShiftEvent({ topic_id: "HTGC", owner_id: "", old_score: 0, new_score: 0.2, score_delta: 0.2, significance: "LOW", summary: "HTGC score shift" })
-
 	store.upsertThesis({ topic_id: "HTGC", owner_id: "", score: 0.2, confidence: 0.8, thesis_summary: "HTGC Thesis summary" })
 
 	await t.test("Store.resetTopicEvaluations removes scoring data and retains raw articles", function() {
@@ -39,13 +37,12 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 		assert.equal(result.topic_id, "HTGC")
 		assert.equal(result.owner_id, "")
 		assert.equal(result.evaluations_deleted, 1)
-		assert.equal(result.shifts_deleted, 1)
 		assert.equal(result.theses_deleted, 1)
 		assert.equal(result.routing_logs_deleted, 1)
 
 		assert.equal(store.hasEvaluationLog("art1", "HTGC", ""), false)
 		assert.equal(store.getThesis("HTGC", ""), null)
-		assert.equal(store.getRecentShiftEvents("HTGC", "", 10).length, 0)
+		assert.equal(store.getShifts("HTGC", "", 10).length, 0)
 
 		// Check that other topic (NVDA) is untouched
 		assert.equal(store.hasEvaluationLog("art2", "NVDA", ""), true)

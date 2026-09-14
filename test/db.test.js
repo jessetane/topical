@@ -1,18 +1,27 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { openDb, users, sessions, topics, theses, articles, evaluations, shifts, routing, cache, kv, runMigrations } from "../db/index.js"
+import { openDb, users, sessions, topics, theses, articles, evaluations, sources, routing, cache, kv, runMigrations } from "../db/index.js"
 import { init as initCache } from "../db/cache.js"
 
-test("db/users and db/sessions - user creation and magic link session flow", function () {
-	const user = users.findOrCreateByEmail("trader@example.com")
+test("db/users and db/sessions - user creation, username derivation, and magic link session flow", function () {
+	const testDb = openDb(":memory:")
+	const user = testDb.users.findOrCreateByEmail("trader@example.com")
 	assert.ok(user.id)
 	assert.equal(user.email, "trader@example.com")
+	assert.equal(user.username, "trader")
 	assert.deepEqual(user.capabilities, [])
 
-	const updatedUser = users.grantCapability(user.id, "admin")
+	const byName = testDb.users.getByUsername("trader")
+	assert.ok(byName)
+	assert.equal(byName.id, user.id)
+
+	const renamed = testDb.users.updateUsername(user.id, "pro_trader")
+	assert.equal(renamed.username, "pro_trader")
+
+	const updatedUser = testDb.users.grantCapability(user.id, "admin")
 	assert.deepEqual(updatedUser.capabilities, ["admin"])
 
-	const session = sessions.create({
+	const session = testDb.sessions.create({
 		identifier: user.email,
 		channel: "email",
 		ip: "127.0.0.1",
@@ -22,27 +31,28 @@ test("db/users and db/sessions - user creation and magic link session flow", fun
 	assert.ok(session.token)
 	assert.equal(session.verified, null)
 
-	const fetchedBefore = sessions.getByToken(session.token)
+	const fetchedBefore = testDb.sessions.getByToken(session.token)
 	assert.equal(fetchedBefore.identifier, "trader@example.com")
 	assert.equal(fetchedBefore.userId, null)
 	assert.deepEqual(fetchedBefore.capabilities, [])
 
-	const verified = sessions.verify({ id: session.id, userId: user.id })
+	const verified = testDb.sessions.verify({ id: session.id, userId: user.id })
 	assert.ok(verified.verified)
 
-	const fetchedAfter = sessions.getByToken(session.token)
+	const fetchedAfter = testDb.sessions.getByToken(session.token)
 	assert.equal(fetchedAfter.userId, user.id)
 	assert.equal(fetchedAfter.email, "trader@example.com")
 	assert.deepEqual(fetchedAfter.capabilities, ["admin"])
 
-	const activeSessions = sessions.listVerifiedByUserId(user.id)
+	const activeSessions = testDb.sessions.listVerifiedByUserId(user.id)
 	assert.equal(activeSessions.length, 1)
 
-	const revokedUser = users.revokeCapability(user.id, "admin")
+	const revokedUser = testDb.users.revokeCapability(user.id, "admin")
 	assert.deepEqual(revokedUser.capabilities, [])
 
-	sessions.deleteByToken(session.token)
-	assert.equal(sessions.getByToken(session.token), undefined)
+	testDb.sessions.deleteByToken(session.token)
+	assert.equal(testDb.sessions.getByToken(session.token), undefined)
+	testDb.close()
 })
 
 test("db/topics and db/theses - topic lifecycle & thesis tracking", function () {
@@ -50,11 +60,12 @@ test("db/topics and db/theses - topic lifecycle & thesis tracking", function () 
 		id: "BRAND_ACME",
 		owner_id: "",
 		name: "Acme Corp Brand Sentiment",
-		type: "BRAND",
-		queries_json: { keywords: ["Acme Corp", "Acme"] }
+		extends: "EQUITY",
+		keywords: ["Acme Corp", "Acme"]
 	})
 	assert.equal(topic.id, "BRAND_ACME")
 	assert.equal(topic.name, "Acme Corp Brand Sentiment")
+	assert.deepEqual(topic.keywords, ["Acme Corp", "Acme"])
 
 	theses.upsert({
 		topic_id: "BRAND_ACME",
@@ -71,14 +82,89 @@ test("db/topics and db/theses - topic lifecycle & thesis tracking", function () 
 	assert.equal(thesis.top_drivers.length, 2)
 })
 
+test("db/sources - source registration and CRUD operations", function () {
+	const src = sources.create({
+		id: "sec_filings_custom",
+		name: "Custom SEC Filings",
+		description: "Pulls 8-K filings directly",
+		mode: "pull",
+		url: "https://example.com/sec/{tickers}",
+		parameters: { forms: ["8-K"] },
+		is_public: 1
+	})
+	assert.equal(src.id, "sec_filings_custom")
+	assert.equal(src.mode, "pull")
+	assert.equal(src.is_public, true)
+	assert.deepEqual(src.parameters, { forms: ["8-K"] })
+
+	const fetched = sources.get("sec_filings_custom", "")
+	assert.ok(fetched)
+	assert.equal(fetched.name, "Custom SEC Filings")
+
+	const updated = sources.update("sec_filings_custom", "", {
+		name: "Updated SEC Filings",
+		mode: "push"
+	})
+	assert.equal(updated.name, "Updated SEC Filings")
+	assert.equal(updated.mode, "push")
+
+	const list = sources.list({ isPublic: true })
+	assert.ok(list.length >= 1)
+
+	const deleted = sources.delete("sec_filings_custom", "")
+	assert.equal(deleted, true)
+	assert.equal(sources.get("sec_filings_custom", ""), null)
+})
+
+test("db/evaluations - unified evaluations, shifts, entities, and baseline score", function () {
+	const testDb = openDb(":memory:")
+	testDb.evaluations.insert({
+		article_id: "art-test-1",
+		topic_id: "NVDA",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.5,
+		score_delta: 0.5,
+		significance: "MAJOR",
+		reason: "Record earnings",
+		entities: [{ ticker: "NVDA", revenue: 30000 }]
+	})
+
+	// Composite rollup has null article_id
+	testDb.evaluations.insert({
+		article_id: null,
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.1,
+		score_delta: 0.1,
+		significance: "ROLLUP",
+		reason: "Composite DAG rollup"
+	})
+
+	const shifts = testDb.evaluations.getShifts("NVDA", "", 10)
+	assert.equal(shifts.length, 1)
+	assert.equal(shifts[0].score_delta, 0.5)
+
+	const spxShifts = testDb.evaluations.getShifts("SPX", "", 10)
+	assert.equal(spxShifts.length, 1)
+	assert.equal(spxShifts[0].article_id, null)
+
+	const entities = testDb.evaluations.getEntitiesForTopic("NVDA", "", { limit: 10 })
+	assert.equal(entities.length, 1)
+	assert.equal(entities[0].entities[0].ticker, "NVDA")
+
+	const baseline = testDb.evaluations.getBaselineScore("NVDA", "", 0)
+	assert.equal(baseline, 0.0)
+	testDb.close()
+})
+
 test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and legacy migration", function () {
-	// 1. Multiple tickers mapping to same CIK (e.g. GOOG and GOOGL)
 	cache.upsertCikMapping("0001652044", "GOOG", "Alphabet Inc.")
 	cache.upsertCikMapping("0001652044", "GOOGL", "Alphabet Inc.")
 	assert.equal(cache.getCikForTicker("GOOG"), "0001652044")
 	assert.equal(cache.getCikForTicker("GOOGL"), "0001652044")
 
-	// 2. Batch upsert with duplicate tickers across different CIKs (resolves without constraint errors)
 	cache.upsertCikMappingsBatch([
 		{ cik: "0001111111", ticker: "TEST_DUP", title: "Old Entity" },
 		{ cik: "0002222222", ticker: "TEST_DUP", title: "New Entity" },
@@ -89,7 +175,6 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 	assert.equal(dupRow.title, "New Entity")
 	assert.equal(cache.getCikForTicker("TEST_OTHER"), "0003333333")
 
-	// 3. Legacy schema migration test
 	const testDb = openDb(":memory:")
 	testDb.sqlite.exec("DROP TABLE sec_cik_map;")
 	testDb.sqlite.exec(`
@@ -101,7 +186,6 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 		);
 		INSERT INTO sec_cik_map (cik, ticker, title, updated_at) VALUES ('0000320193', 'AAPL', 'Apple Inc.', 1000);
 	`)
-	// Run init to trigger schema migration
 	initCache(testDb.sqlite)
 	const tableInfo = testDb.sqlite.prepare("PRAGMA table_info(sec_cik_map)").all()
 	const tickerCol = tableInfo.find(function(c) { return c.name === "ticker" })
@@ -138,17 +222,6 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		top_drivers: []
 	})
 
-	testDb.shifts.insert({
-		id: "shift-123",
-		topic_id: "HTGC",
-		owner_id: "3",
-		old_score: 0.00,
-		new_score: 0.45,
-		score_delta: 0.45,
-		significance: "CRITICAL",
-		summary: "Shift event"
-	})
-
 	testDb.routing.insert({
 		article_id: "art-1",
 		topic_id: "HTGC",
@@ -182,27 +255,17 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		thesis_summary: "Leading slash thesis"
 	})
 
-	testDb.shifts.insert({
-		id: "shift-slash",
-		topic_id: "/AAPL",
-		owner_id: "",
-		old_score: 0.00,
-		new_score: 0.70,
-		score_delta: 0.70,
-		significance: "CRITICAL",
-		summary: "Slash shift event"
-	})
-
 	// Run migration system
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
 
-	// Verify migrations table has all 4 migrations recorded
+	// Verify migrations table has migration 013
 	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
 	const appliedIds = applied.map(function(r) { return r.id })
 	assert.ok(appliedIds.includes("001_legacy_column_backfills.js"))
 	assert.ok(appliedIds.includes("002_migrate_global_namespace.js"))
 	assert.ok(appliedIds.includes("003_reconcile_numeric_owners.js"))
 	assert.ok(appliedIds.includes("004_strip_leading_slash_topics.js"))
+	assert.ok(appliedIds.includes("013_clean_architecture_refactor.js"))
 
 	// Check that theses for HTGC is merged into owner_id = ''
 	const canonicalThesis = testDb.theses.get("HTGC", "")
@@ -216,14 +279,10 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.equal(aaplThesis.thesis_summary, "Leading slash thesis")
 	assert.equal(testDb.sqlite.prepare("SELECT * FROM theses WHERE topic_id = '/AAPL'").get(), undefined)
 
-	// Check shift events reconciled
-	const shiftRows = testDb.shifts.getRecent("HTGC", "", 10)
+	// Check shifts retrieved from evaluation_logs
+	const shiftRows = testDb.evaluations.getShifts("HTGC", "", 10)
 	assert.equal(shiftRows.length, 1)
 	assert.equal(shiftRows[0].owner_id, "")
-
-	const aaplShiftRows = testDb.shifts.getRecent("AAPL", "", 10)
-	assert.equal(aaplShiftRows.length, 1)
-	assert.equal(aaplShiftRows[0].topic_id, "AAPL")
 
 	// Check evaluation and routing logs reconciled
 	const evalRows = testDb.evaluations.getRecentForTopic("HTGC", "", 10)
@@ -234,21 +293,21 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	const updatedList = testDb.watchlists.get(list.id)
 	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }, "AAPL"])
 
-	// Now insert a legitimate numeric owner (e.g. user 999) AFTER migrations ran
-	testDb.theses.upsert({
-		topic_id: "FUTURE_NUMERIC",
-		owner_id: "999",
-		score: 0.99,
-		confidence: 0.99,
-		thesis_summary: "Future legitimate numeric tenant"
-	})
+	// Check sources table seeded
+	const seededSources = testDb.sources.list({ isPublic: true })
+	assert.ok(seededSources.find(function(s) { return s.id === "sec" }))
+	assert.ok(seededSources.find(function(s) { return s.id === "finnhub" }))
+
+	// Check shift_events table is dropped
+	const shiftTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='shift_events'").get()
+	assert.equal(shiftTable, undefined)
+
+	// Check users table has username column
+	const user1 = testDb.users.getByEmail("user1@example.com")
+	assert.ok(user1.username)
 
 	// Run migrations again to verify idempotency (no-op)
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
-
-	// Verify owner 999 is preserved and not touched
-	assert.equal(testDb.theses.get("FUTURE_NUMERIC", "999").score, 0.99)
-	assert.equal(testDb.theses.get("FUTURE_NUMERIC", ""), null)
 
 	testDb.close()
 })

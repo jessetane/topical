@@ -1,4 +1,18 @@
 export async function up ({ sqlite }) {
+	sqlite.exec(`
+		CREATE TABLE IF NOT EXISTS shift_events (
+			id TEXT PRIMARY KEY,
+			topic_id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT '',
+			old_score REAL,
+			new_score REAL,
+			score_delta REAL,
+			significance TEXT,
+			summary TEXT,
+			trigger_article_ids TEXT,
+			created_at INTEGER NOT NULL
+		);
+	`)
 	const userCols = sqlite.prepare("PRAGMA table_info(users)").all().map(function(c) { return c.name })
 	if (!userCols.includes("capabilities")) {
 		sqlite.exec("ALTER TABLE users ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]';")

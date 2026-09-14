@@ -8,7 +8,7 @@ import * as topicsModule from "./topics.js"
 import * as thesesModule from "./theses.js"
 import * as articlesModule from "./articles.js"
 import * as evaluationsModule from "./evaluations.js"
-import * as shiftsModule from "./shifts.js"
+import * as sourcesModule from "./sources.js"
 import * as routingModule from "./routing.js"
 import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
@@ -31,7 +31,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const theses = thesesModule.createTheses(sqlite)
 	const articles = articlesModule.createArticles(sqlite)
 	const evaluations = evaluationsModule.createEvaluations(sqlite)
-	const shifts = shiftsModule.createShifts(sqlite)
+	const sources = sourcesModule.createSources(sqlite)
 	const routing = routingModule.createRouting(sqlite)
 	const cache = cacheModule.createCache(sqlite)
 	const kv = kvModule.createKV(sqlite)
@@ -52,7 +52,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		theses,
 		articles,
 		evaluations,
-		shifts,
+		sources,
 		routing,
 		cache,
 		kv,
@@ -64,6 +64,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 
 const defaultBundle = createDb()
 await runMigrations({ sqlite: defaultBundle.sqlite, db: defaultBundle })
+defaultBundle.topics.seedStandardTopics()
 
 export const sqlite = defaultBundle.sqlite
 export const users = defaultBundle.users
@@ -72,7 +73,7 @@ export const topics = defaultBundle.topics
 export const theses = defaultBundle.theses
 export const articles = defaultBundle.articles
 export const evaluations = defaultBundle.evaluations
-export const shifts = defaultBundle.shifts
+export const sources = defaultBundle.sources
 export const routing = defaultBundle.routing
 export const cache = defaultBundle.cache
 export const kv = defaultBundle.kv

@@ -9,14 +9,11 @@ export function init (db) {
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL,
 			name TEXT NOT NULL,
-			topics TEXT NOT NULL DEFAULT '[]',
-			emails TEXT NOT NULL DEFAULT '[]',
-			channels TEXT NOT NULL DEFAULT '["email"]',
-			webhook_url TEXT,
-			min_delta REAL,
-			min_confidence REAL,
-			debounce_ms INTEGER NOT NULL DEFAULT 15000,
 			is_active INTEGER NOT NULL DEFAULT 1,
+			topics TEXT NOT NULL DEFAULT '[]',
+			triggers TEXT NOT NULL DEFAULT '{}',
+			destinations TEXT NOT NULL DEFAULT '{}',
+			delivery TEXT NOT NULL DEFAULT '{}',
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -25,28 +22,43 @@ export function init (db) {
 	`)
 }
 
-export function normalizeTopicItem (item, defaultMinDelta = null, defaultMinConfidence = null) {
+export function normalizeTopicItem (item, defaultTriggers = {}) {
 	if (!item) return null
+	const defMinDelta = defaultTriggers.min_delta !== undefined ? defaultTriggers.min_delta : 0
+	const defMinConf = defaultTriggers.min_confidence !== undefined ? defaultTriggers.min_confidence : 0
+	const defEvents = Array.isArray(defaultTriggers.events) ? defaultTriggers.events : ["processed", "analyzed", "synthesized"]
 	if (typeof item === "string") {
 		const parsed = parseTopicId(item)
 		return {
 			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
 			owner_id: parsed.owner_id,
-			min_delta: defaultMinDelta,
-			min_confidence: defaultMinConfidence
+			triggers: {
+				min_delta: defMinDelta,
+				min_confidence: defMinConf,
+				events: defEvents
+			}
 		}
 	}
 	if (typeof item === "object" && item.topic) {
 		const parsed = parseTopicId(item.topic)
-		const itemDelta = (item.min_delta !== undefined && item.min_delta !== null) ? Number(item.min_delta) : defaultMinDelta
-		const itemConf = (item.min_confidence !== undefined && item.min_confidence !== null) ? Number(item.min_confidence) : defaultMinConfidence
+		const trig = item.triggers || {}
+		const itemDelta = trig.min_delta !== undefined && trig.min_delta !== null
+			? Number(trig.min_delta)
+			: (item.min_delta !== undefined && item.min_delta !== null ? Number(item.min_delta) : defMinDelta)
+		const itemConf = trig.min_confidence !== undefined && trig.min_confidence !== null
+			? Number(trig.min_confidence)
+			: (item.min_confidence !== undefined && item.min_confidence !== null ? Number(item.min_confidence) : defMinConf)
+		const itemEvents = Array.isArray(trig.events) ? trig.events : defEvents
 		return {
 			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
 			owner_id: parsed.owner_id,
-			min_delta: itemDelta,
-			min_confidence: itemConf
+			triggers: {
+				min_delta: itemDelta,
+				min_confidence: itemConf,
+				events: itemEvents
+			}
 		}
 	}
 	return null
@@ -56,12 +68,23 @@ export function hydrate (row) {
 	if (!row) return null
 	const out = { ...row }
 	try { out.topics = JSON.parse(row.topics || "[]") } catch (e) { out.topics = [] }
-	try { out.emails = JSON.parse(row.emails || "[]") } catch (e) { out.emails = [] }
-	try { out.channels = JSON.parse(row.channels || "[]") } catch (e) { out.channels = ["email"] }
+	try { out.triggers = JSON.parse(row.triggers || "{}") } catch (e) { out.triggers = {} }
+	try { out.destinations = JSON.parse(row.destinations || "{}") } catch (e) { out.destinations = {} }
+	try { out.delivery = JSON.parse(row.delivery || "{}") } catch (e) { out.delivery = {} }
 	out.is_active = out.is_active === 1
-	out.min_delta = row.min_delta !== null && row.min_delta !== undefined ? Number(row.min_delta) : null
-	out.min_confidence = row.min_confidence !== null && row.min_confidence !== undefined ? Number(row.min_confidence) : null
-	out.debounce_ms = Number(out.debounce_ms)
+	out.triggers = {
+		min_delta: out.triggers.min_delta !== undefined && out.triggers.min_delta !== null ? Number(out.triggers.min_delta) : 0,
+		min_confidence: out.triggers.min_confidence !== undefined && out.triggers.min_confidence !== null ? Number(out.triggers.min_confidence) : 0,
+		events: Array.isArray(out.triggers.events) ? out.triggers.events : ["processed", "analyzed", "synthesized"]
+	}
+	out.destinations = {
+		emails: Array.isArray(out.destinations.emails) ? out.destinations.emails : [],
+		webhooks: Array.isArray(out.destinations.webhooks) ? out.destinations.webhooks : []
+	}
+	out.delivery = {
+		cadence: out.delivery.cadence || "realtime",
+		debounce_ms: out.delivery.debounce_ms !== undefined ? Number(out.delivery.debounce_ms) : 15000
+	}
 	return out
 }
 
@@ -88,36 +111,61 @@ export function create (db, data) {
 		throw new Error(`Watchlist exceeds maximum allowed topics (${MAX_TOPICS_PER_WATCHLIST})`)
 	}
 
+	if (data.delivery && data.delivery.cadence && data.delivery.cadence !== "realtime") {
+		throw new Error(`Cadence "${data.delivery.cadence}" is not supported. Only "realtime" cadence is supported.`)
+	}
+
 	const id = data.id || randomUUID()
 	const now = Date.now()
 	const topicsStr = JSON.stringify(rawTopics)
-	const emailsStr = Array.isArray(data.emails) ? JSON.stringify(data.emails) : (data.email ? JSON.stringify([data.email]) : "[]")
-	const channelsStr = Array.isArray(data.channels) ? JSON.stringify(data.channels) : JSON.stringify(["email"])
-	const minDelta = (data.min_delta !== undefined && data.min_delta !== null) ? Number(data.min_delta) : null
-	const minConfidence = (data.min_confidence !== undefined && data.min_confidence !== null) ? Number(data.min_confidence) : null
-	const debounceMs = data.debounce_ms !== undefined ? Number(data.debounce_ms) : 15000
-	const webhookUrl = data.webhook_url || null
-	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
 
+	const rawTrig = data.triggers || {}
+	const triggers = {
+		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null
+			? Number(rawTrig.min_delta)
+			: (data.min_delta !== undefined && data.min_delta !== null ? Number(data.min_delta) : 0),
+		min_confidence: rawTrig.min_confidence !== undefined && rawTrig.min_confidence !== null
+			? Number(rawTrig.min_confidence)
+			: (data.min_confidence !== undefined && data.min_confidence !== null ? Number(data.min_confidence) : 0),
+		events: Array.isArray(rawTrig.events)
+			? rawTrig.events
+			: (Array.isArray(data.events) ? data.events : ["processed", "analyzed", "synthesized"])
+	}
+	const triggersStr = JSON.stringify(triggers)
+	const rawDest = data.destinations || {}
+	const destinations = {
+		emails: Array.isArray(rawDest.emails)
+			? rawDest.emails
+			: (Array.isArray(data.emails) ? data.emails : []),
+		webhooks: Array.isArray(rawDest.webhooks)
+			? rawDest.webhooks
+			: (data.webhook_url ? [data.webhook_url] : (Array.isArray(data.webhooks) ? data.webhooks : []))
+	}
+	const destinationsStr = JSON.stringify(destinations)
+	const rawDeliv = data.delivery || {}
+	const delivery = {
+		cadence: rawDeliv.cadence || data.cadence || "realtime",
+		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null
+			? Number(rawDeliv.debounce_ms)
+			: (data.debounce_ms !== undefined && data.debounce_ms !== null ? Number(data.debounce_ms) : 15000)
+	}
+	const deliveryStr = JSON.stringify(delivery)
+	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
 	db.prepare(`
-		INSERT INTO watchlists (id, user_id, name, topics, emails, channels, webhook_url, min_delta, min_confidence, debounce_ms, is_active, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`).run(
 		id,
 		data.user_id,
 		data.name.trim(),
-		topicsStr,
-		emailsStr,
-		channelsStr,
-		webhookUrl,
-		minDelta,
-		minConfidence,
-		debounceMs,
 		isActive,
+		topicsStr,
+		triggersStr,
+		destinationsStr,
+		deliveryStr,
 		now,
 		now
 	)
-
 	return get(db, id)
 }
 
@@ -129,7 +177,6 @@ export function get (db, id) {
 export function update (db, id, data) {
 	const existing = get(db, id)
 	if (!existing) return null
-
 	const name = data.name !== undefined ? data.name.trim() : existing.name
 	if (data.name !== undefined && !name) {
 		throw new Error("Watchlist name cannot be empty")
@@ -141,49 +188,63 @@ export function update (db, id, data) {
 		}
 		topicsStr = JSON.stringify(Array.isArray(data.topics) ? data.topics : [])
 	}
-
-	let emailsStr = JSON.stringify(existing.emails)
-	if (data.emails !== undefined) {
-		emailsStr = JSON.stringify(Array.isArray(data.emails) ? data.emails : (data.emails ? [data.emails] : []))
-	} else if (data.email !== undefined) {
-		emailsStr = JSON.stringify(data.email ? [data.email] : [])
+	if (data.delivery && data.delivery.cadence && data.delivery.cadence !== "realtime") {
+		throw new Error(`Cadence "${data.delivery.cadence}" is not supported. Only "realtime" cadence is supported.`)
 	}
-
-	let channelsStr = JSON.stringify(existing.channels)
-	if (data.channels !== undefined) {
-		channelsStr = JSON.stringify(Array.isArray(data.channels) ? data.channels : (data.channels ? [data.channels] : ["email"]))
+	if (data.cadence && data.cadence !== "realtime") {
+		throw new Error(`Cadence "${data.cadence}" is not supported. Only "realtime" cadence is supported.`)
 	}
-
-	const webhookUrl = data.webhook_url !== undefined ? data.webhook_url : existing.webhook_url
-	const minDelta = data.min_delta !== undefined ? (data.min_delta !== null ? Number(data.min_delta) : null) : existing.min_delta
-	const minConfidence = data.min_confidence !== undefined ? (data.min_confidence !== null ? Number(data.min_confidence) : null) : existing.min_confidence
-	const debounceMs = data.debounce_ms !== undefined ? Number(data.debounce_ms) : existing.debounce_ms
+	const rawTrig = data.triggers || {}
+	const triggers = {
+		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null
+			? Number(rawTrig.min_delta)
+			: (data.min_delta !== undefined && data.min_delta !== null ? Number(data.min_delta) : existing.triggers.min_delta),
+		min_confidence: rawTrig.min_confidence !== undefined && rawTrig.min_confidence !== null
+			? Number(rawTrig.min_confidence)
+			: (data.min_confidence !== undefined && data.min_confidence !== null ? Number(data.min_confidence) : existing.triggers.min_confidence),
+		events: Array.isArray(rawTrig.events)
+			? rawTrig.events
+			: (Array.isArray(data.events) ? data.events : existing.triggers.events)
+	}
+	const triggersStr = JSON.stringify(triggers)
+	const rawDest = data.destinations || {}
+	const destinations = {
+		emails: Array.isArray(rawDest.emails)
+			? rawDest.emails
+			: (Array.isArray(data.emails) ? data.emails : existing.destinations.emails),
+		webhooks: Array.isArray(rawDest.webhooks)
+			? rawDest.webhooks
+			: (data.webhook_url ? [data.webhook_url] : (Array.isArray(data.webhooks) ? data.webhooks : existing.destinations.webhooks))
+	}
+	const destinationsStr = JSON.stringify(destinations)
+	const rawDeliv = data.delivery || {}
+	const delivery = {
+		cadence: rawDeliv.cadence || data.cadence || existing.delivery.cadence,
+		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null
+			? Number(rawDeliv.debounce_ms)
+			: (data.debounce_ms !== undefined && data.debounce_ms !== null ? Number(data.debounce_ms) : existing.delivery.debounce_ms)
+	}
+	const deliveryStr = JSON.stringify(delivery)
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : (existing.is_active ? 1 : 0)
 	const now = Date.now()
 
 	db.prepare(`
 		UPDATE watchlists SET
 			name = ?,
-			topics = ?,
-			emails = ?,
-			channels = ?,
-			webhook_url = ?,
-			min_delta = ?,
-			min_confidence = ?,
-			debounce_ms = ?,
 			is_active = ?,
+			topics = ?,
+			triggers = ?,
+			destinations = ?,
+			delivery = ?,
 			updated_at = ?
 		WHERE id = ?
 	`).run(
 		name,
-		topicsStr,
-		emailsStr,
-		channelsStr,
-		webhookUrl,
-		minDelta,
-		minConfidence,
-		debounceMs,
 		isActive,
+		topicsStr,
+		triggersStr,
+		destinationsStr,
+		deliveryStr,
 		now,
 		id
 	)
@@ -206,7 +267,7 @@ export function listActive (db) {
 	return rows.map(function(row) {
 		const hydrated = hydrate(row)
 		hydrated.normalized_topics = hydrated.topics.map(function(t) {
-			return normalizeTopicItem(t, hydrated.min_delta, hydrated.min_confidence)
+			return normalizeTopicItem(t, hydrated.triggers)
 		}).filter(Boolean)
 		return hydrated
 	})

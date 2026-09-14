@@ -10,7 +10,7 @@ export class Store {
 		this.theses = this.bundle.theses
 		this.articles = this.bundle.articles
 		this.evaluations = this.bundle.evaluations
-		this.shifts = this.bundle.shifts
+		this.sources = this.bundle.sources
 		this.routing = this.bundle.routing
 		this.cache = this.bundle.cache
 		this.kv = this.bundle.kv
@@ -122,17 +122,13 @@ export class Store {
 		return this.theses.deleteThesis(topicId, ownerId)
 	}
 
-	// Shift methods
-	insertShiftEvent(event) {
-		return this.shifts.insert(event)
-	}
-
-	getRecentShiftEvents(topicId = null, ownerId = null, limit = 20) {
-		return this.shifts.getRecent(topicId, ownerId, limit)
+	// Shift methods (unified in evaluation_logs)
+	getShifts(topicId = null, ownerId = null, limit = 20, options = {}) {
+		return this.evaluations.getShifts(topicId, ownerId, limit, options)
 	}
 
 	getBaselineScore(topicId, ownerId = DEFAULT_OWNER, cutoffMs = 0) {
-		return this.shifts.getBaselineScore(topicId, ownerId, cutoffMs)
+		return this.evaluations.getBaselineScore(topicId, ownerId, cutoffMs)
 	}
 
 	// Evaluation methods
@@ -156,6 +152,10 @@ export class Store {
 		return this.evaluations.hasLog(articleId, topicId, ownerId)
 	}
 
+	getEntitiesForTopic(topicId, ownerId = DEFAULT_OWNER, options = {}) {
+		return this.evaluations.getEntitiesForTopic(topicId, ownerId, options)
+	}
+
 	getScoreHistory(topicId, ownerId = DEFAULT_OWNER, sinceTimestamp = 0, limit = 500) {
 		return this.evaluations.getScoreHistory(topicId, ownerId, sinceTimestamp, limit)
 	}
@@ -163,14 +163,12 @@ export class Store {
 	resetTopicEvaluations(topicId, ownerId = DEFAULT_OWNER) {
 		const parsed = this.topics.normalizeKey(topicId, ownerId)
 		const evalsRes = this.evaluations.deleteForTopic(parsed.id, parsed.owner_id)
-		const shiftsRes = this.shifts.deleteForTopic(parsed.id, parsed.owner_id)
 		const thesisRes = this.db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 		const routingRes = this.routing.deleteForTopic(parsed.id, parsed.owner_id)
 		return {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
 			evaluations_deleted: evalsRes.changes,
-			shifts_deleted: shiftsRes.changes,
 			theses_deleted: thesisRes.changes,
 			routing_logs_deleted: routingRes.changes
 		}
@@ -178,14 +176,35 @@ export class Store {
 
 	resetCompositeRollup(topicId, ownerId = DEFAULT_OWNER) {
 		const parsed = this.topics.normalizeKey(topicId, ownerId)
-		const shiftsRes = this.shifts.deleteForTopic(parsed.id, parsed.owner_id)
+		const evalsRes = this.evaluations.deleteForTopic(parsed.id, parsed.owner_id)
 		const thesisRes = this.theses.deleteThesis(parsed.id, parsed.owner_id)
 		return {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
-			shifts_deleted: shiftsRes.changes,
+			evaluations_deleted: evalsRes.changes,
 			theses_deleted: thesisRes.changes
 		}
+	}
+
+	// Sources methods
+	getSource(id, ownerId = "") {
+		return this.sources.get(id, ownerId)
+	}
+
+	listSources(filter = {}) {
+		return this.sources.list(filter)
+	}
+
+	createSource(data) {
+		return this.sources.create(data)
+	}
+
+	updateSource(id, ownerId = "", data = {}) {
+		return this.sources.update(id, ownerId, data)
+	}
+
+	deleteSource(id, ownerId = "") {
+		return this.sources.delete(id, ownerId)
 	}
 
 	// Routing methods
@@ -250,7 +269,7 @@ export class Store {
 		return {
 			symbol: topic.id,
 			company_name: topic.name,
-			keywords: topic.queries_json ? topic.queries_json.keywords : []
+			keywords: topic.keywords || []
 		}
 	}
 
@@ -259,13 +278,10 @@ export class Store {
 			id: meta.symbol,
 			owner_id: DEFAULT_OWNER,
 			name: meta.company_name || meta.symbol,
-			type: "EQUITY",
+			extends: "EQUITY",
 			is_public: 1,
-			queries_json: {
-				tickers: [meta.symbol],
-				keywords: meta.keywords || [meta.company_name || meta.symbol]
-			},
-			config_json: meta.config_json || {}
+			tickers: [meta.symbol],
+			keywords: meta.keywords || [meta.company_name || meta.symbol]
 		})
 	}
 

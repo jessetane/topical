@@ -1,11 +1,14 @@
 export async function up ({ sqlite }) {
-	// 1. Delete global dummy topics that shadow a user-owned topic with the same id
-	sqlite.exec(`
-		DELETE FROM topics 
-		WHERE owner_id = '' 
-		  AND type = 'EQUITY'
-		  AND EXISTS (SELECT 1 FROM topics t2 WHERE t2.owner_id != '' AND t2.id = topics.id);
-	`)
+	const topicCols = sqlite.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	if (topicCols.includes("type")) {
+		// 1. Delete global dummy topics that shadow a user-owned topic with the same id
+		sqlite.exec(`
+			DELETE FROM topics 
+			WHERE owner_id = '' 
+			  AND type = 'EQUITY'
+			  AND EXISTS (SELECT 1 FROM topics t2 WHERE t2.owner_id != '' AND t2.id = topics.id);
+		`)
+	}
 
 	// 2. Qualify watchlist topics that belong to user topics
 	try {

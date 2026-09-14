@@ -19,10 +19,10 @@ export function init (db) {
 			title TEXT,
 			content TEXT,
 			source TEXT,
-			sources_json TEXT,
+			sources TEXT,
 			published_at INTEGER,
 			ingested_at INTEGER,
-			raw_json TEXT
+			raw TEXT
 		);
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
@@ -49,9 +49,14 @@ export function computeUrlHash (url) {
 export function hydrateArticleRow (row) {
 	if (!row) return null
 	try {
-		row.sources = JSON.parse(row.sources_json || "[]")
+		row.sources = JSON.parse(row.sources || "[]")
 	} catch {
 		row.sources = []
+	}
+	try {
+		row.raw = row.raw ? (typeof row.raw === "string" ? JSON.parse(row.raw) : row.raw) : {}
+	} catch {
+		row.raw = {}
 	}
 	return row
 }
@@ -89,9 +94,9 @@ export function insert (db, article) {
 	const id = article.id || createHash("sha256").update(fingerprint + ":" + (article.published_at || Date.now())).digest("hex").slice(0, 16)
 	const now = Date.now()
 	const sourcesStr = JSON.stringify(article.sources || [])
-	const rawJsonStr = typeof article.raw_json === "object" ? JSON.stringify(article.raw_json) : (article.raw_json || "{}")
+	const rawStr = typeof article.raw === "object" ? JSON.stringify(article.raw) : (article.raw || "{}")
 	const res = db.prepare(`
-		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, sources_json, published_at, ingested_at, raw_json)
+		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, sources, published_at, ingested_at, raw)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING
 	`).run(
@@ -105,7 +110,7 @@ export function insert (db, article) {
 		sourcesStr,
 		article.published_at || now,
 		now,
-		rawJsonStr
+		rawStr
 	)
 	if (res.changes === 0) {
 		return { inserted: false, reason: "duplicate_conflict", id }
@@ -130,7 +135,7 @@ export function getLatestPublishedAt (db, source = null) {
 export function updateSources (db, id, sources) {
 	if (!id || !Array.isArray(sources)) return
 	const str = JSON.stringify(sources)
-	db.prepare("UPDATE articles SET sources_json = ? WHERE id = ?").run(str, id)
+	db.prepare("UPDATE articles SET sources = ? WHERE id = ?").run(str, id)
 }
 
 export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null) {
@@ -192,4 +197,3 @@ export function getRecent (db, limit = 50, options = {}) {
 	}
 	return rows.map(hydrateArticleRow)
 }
-
