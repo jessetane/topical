@@ -5,10 +5,7 @@
 	"is_public": true,
 	"extends": "EQUITY",
 	"tickers": [
-		"BRK.B",
-		"BRK-B",
-		"BRK.A",
-		"BRK-A"
+		"BRK-B"
 	],
 	"keywords": [
 		"Berkshire Hathaway",
