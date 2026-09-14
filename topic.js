@@ -93,13 +93,13 @@ export function validateTopicSource(src) {
 		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string.`)
 	}
 	const s = src.trim()
-	if (s.startsWith("rss:http://") || s.startsWith("rss:https://") || s.startsWith("rss:")) {
+	if (s.startsWith("http://") || s.startsWith("https://")) {
 		return true
 	}
-	if (/^(finnhub|sec|stocktwits)(:[A-Za-z0-9_./:-]+)?(\/[A-Za-z0-9_.-]+)?$/i.test(s)) {
+	if (/^[A-Za-z0-9_./:-]+$/i.test(s)) {
 		return true
 	}
-	throw new Error(`Invalid source: "${src}". All sources must explicitly specify a recognized source type (e.g., rss:https://..., finnhub, sec, stocktwits).`)
+	throw new Error(`Invalid source: "${src}". All sources must be a valid URL (http/https) or registered source ID.`)
 }
 
 export function validateTopicDefinition(topic) {

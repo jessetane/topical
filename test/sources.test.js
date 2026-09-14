@@ -290,11 +290,11 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	const equityTopic = {
 		id: "NVDA",
 		extends: "EQUITY",
-		sources: ["finnhub", "sec", "stocktwits", "rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["finnhub", "sec", "stocktwits", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
-		sources: ["rss:https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/"]
+		sources: ["https://newyorkyimby.com/feed/", "https://www.brownstoner.com/feed/"]
 	}
 	const customEmptyTopic = {
 		id: "EMPTY_CUSTOM",
@@ -324,21 +324,21 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 })
 
 test("isArticleSourceAllowedForTopic: matches origin sources descriptor and multi-source origins", function() {
-	const topicA = { id: "TOPIC_A", type: "CUSTOM", sources: ["rss:https://feed-a.com/rss"] }
-	const topicB = { id: "TOPIC_B", type: "CUSTOM", sources: ["rss:https://feed-b.com/rss"] }
+	const topicA = { id: "TOPIC_A", type: "CUSTOM", sources: ["https://feed-a.com/rss"] }
+	const topicB = { id: "TOPIC_B", type: "CUSTOM", sources: ["https://feed-b.com/rss"] }
 	const topicC = { id: "NVDA", type: "EQUITY", sources: ["stocktwits"] }
 
 	const artA = {
 		id: "art_a",
 		source: "RSS News",
 		title: "Feed A article",
-		sources: ["rss:https://feed-a.com/rss", "rss:feed-a.com"]
+		sources: ["https://feed-a.com/rss", "feed-a.com"]
 	}
 	const dedupedArt = {
 		id: "art_multi",
 		source: "RSS News",
 		title: "Multi-feed article",
-		sources: ["rss:https://feed-a.com/rss", "rss:https://feed-b.com/rss"]
+		sources: ["https://feed-a.com/rss", "https://feed-b.com/rss"]
 	}
 
 	assert.equal(isArticleSourceAllowedForTopic(topicA, artA), true)
@@ -362,7 +362,7 @@ test("Router.routeArticles: prevents non-subscribing topics from being evaluated
 		id: "NYC_RE_PROJECTS",
 		name: "NYC Real Estate",
 		type: "CUSTOM",
-		sources: ["rss:https://www.brownstoner.com/feed/"]
+		sources: ["https://www.brownstoner.com/feed/"]
 	}
 
 	let evaluatedCandidateCount = 0
@@ -395,7 +395,7 @@ test("Harvesters skip fetching when no active leaf topics declare their source",
 		{
 			id: "NYC_RE_PROJECTS",
 			type: "CUSTOM",
-			sources: ["rss:https://newyorkyimby.com/feed/"]
+			sources: ["https://newyorkyimby.com/feed/"]
 		}
 	]
 	const stSource = new StockTwitsSource()
@@ -410,28 +410,28 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 	const nvdaTopic = {
 		id: "NVDA",
 		extends: "EQUITY",
-		sources: ["rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const amdTopic = {
 		id: "AMD",
 		extends: "EQUITY",
-		sources: ["rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
-		sources: ["rss:https://newyorkyimby.com/feed/"]
+		sources: ["https://newyorkyimby.com/feed/"]
 	}
 	const yahooNewsArt = {
 		id: "yahoo_1",
 		source: "RSS News",
 		title: "Nvidia GPU pricing cuts heat up competition with AMD",
-		sources: ["rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA", "rss:feeds.finance.yahoo.com", "rss:yahoo.com"]
+		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA", "feeds.finance.yahoo.com", "yahoo.com"]
 	}
 	const yimbyArt = {
 		id: "yimby_1",
 		source: "RSS News",
 		title: "Skyscraper topped out in Midtown",
-		sources: ["rss:https://newyorkyimby.com/feed/post-1", "rss:newyorkyimby.com"]
+		sources: ["https://newyorkyimby.com/feed/post-1", "newyorkyimby.com"]
 	}
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, yahooNewsArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, yahooNewsArt), true)
@@ -443,7 +443,7 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 
 test("Domain and provider sources isolate when configured", function() {
 	const secTopic = { id: "EQUITY_TRACKER", type: "EQUITY", sources: ["sec"] }
-	const customTopic = { id: "NYC_RE_PROJECTS", type: "CUSTOM", sources: ["rss:newyorkyimby.com"] }
+	const customTopic = { id: "NYC_RE_PROJECTS", type: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }
 	const secFiling = {
 		id: "sec_nvda_123",
 		source: "SEC_EDGAR",
@@ -454,7 +454,7 @@ test("Domain and provider sources isolate when configured", function() {
 		id: "yimby_456",
 		source: "RSS News",
 		title: "New Development in Brooklyn",
-		sources: ["rss:newyorkyimby.com"]
+		sources: ["https://newyorkyimby.com/feed"]
 	}
 	assert.equal(isArticleSourceAllowedForTopic(secTopic, secFiling), true)
 	assert.equal(isArticleSourceAllowedForTopic(secTopic, yimbyArticle), false)
@@ -655,52 +655,52 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 		tickers: ["FOOD", "DINE"],
 		keywords: ["restaurant week", "michelin"]
 	}
-	assert.deepEqual(interpolateTopicTemplate("rss:https://eater.com/{borough}/feed", customTopic), ["rss:https://eater.com/brooklyn/feed"])
-	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={id}", customTopic), ["rss:https://news.google.com/rss/search?q=NYC_REST_WEEK"])
-	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={tickers}", customTopic), [
-		"rss:https://news.google.com/rss/search?q=FOOD",
-		"rss:https://news.google.com/rss/search?q=DINE"
+	assert.deepEqual(interpolateTopicTemplate("https://eater.com/{borough}/feed", customTopic), ["https://eater.com/brooklyn/feed"])
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={id}", customTopic), ["https://news.google.com/rss/search?q=NYC_REST_WEEK"])
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={tickers}", customTopic), [
+		"https://news.google.com/rss/search?q=FOOD",
+		"https://news.google.com/rss/search?q=DINE"
 	])
-	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={keywords}", customTopic), [
-		"rss:https://news.google.com/rss/search?q=restaurant%20week",
-		"rss:https://news.google.com/rss/search?q=michelin"
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={keywords}", customTopic), [
+		"https://news.google.com/rss/search?q=restaurant%20week",
+		"https://news.google.com/rss/search?q=michelin"
 	])
 	// Repeated placeholder should cleanly substitute both instances without combinatorial cross-matching
 	assert.deepEqual(interpolateTopicTemplate("https://api.com/v1/{tickers}?sym={tickers}", customTopic), [
 		"https://api.com/v1/FOOD?sym=FOOD",
 		"https://api.com/v1/DINE?sym=DINE"
 	])
-	assert.deepEqual(interpolateTopicTemplate("rss:https://site.com/{missing_field}", customTopic), [])
+	assert.deepEqual(interpolateTopicTemplate("https://site.com/{missing_field}", customTopic), [])
 
 	const cashtagTopic = {
 		id: "NVDA",
 		keywords: ["$NVDA", "$100B"]
 	}
-	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={keywords}", cashtagTopic), [
-		"rss:https://news.google.com/rss/search?q=%24NVDA",
-		"rss:https://news.google.com/rss/search?q=%24100B"
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={keywords}", cashtagTopic), [
+		"https://news.google.com/rss/search?q=%24NVDA",
+		"https://news.google.com/rss/search?q=%24100B"
 	])
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {
-	const nvdaTopic = { id: "NVDA", extends: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], tickers: ["NVDA"] }
-	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], tickers: ["AMD"] }
-	const restTopic = { id: "REST_WEEK", sources: ["rss:https://foodnyc.com/feed"] }
+	const nvdaTopic = { id: "NVDA", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], tickers: ["NVDA"] }
+	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], tickers: ["AMD"] }
+	const restTopic = { id: "REST_WEEK", sources: ["https://foodnyc.com/feed"] }
 
 	// Post fetched on behalf of NVDA via template carries both its un-expanded template descriptor and concrete origin
 	const nvdaPost = {
 		id: "rss_post_nvda",
 		source: "RSS News",
 		title: "Nvidia GPU pricing cuts vs AMD",
-		sources: ["rss:https://news.google.com/rss/search?q=NVDA", "rss:https://news.google.com/rss/search?q={tickers}"]
+		sources: ["https://news.google.com/rss/search?q=NVDA", "https://news.google.com/rss/search?q={tickers}"]
 	}
 
-	// Post fetched for Restaurant Week via literal rss:https://foodnyc.com/feed
+	// Post fetched for Restaurant Week via literal https://foodnyc.com/feed
 	const restPost = {
 		id: "rss_post_food",
 		source: "RSS News",
 		title: "Top 10 Restaurant Week spots",
-		sources: ["rss:https://foodnyc.com/feed"]
+		sources: ["https://foodnyc.com/feed"]
 	}
 
 	// Both NVDA and AMD match the shared template
@@ -708,13 +708,13 @@ test("Un-expanded template matching pools shared template rules while isolating 
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, nvdaPost), true)
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, nvdaPost), false)
 
-	// Only Restaurant Week matches literal rss:https://foodnyc.com/feed
+	// Only Restaurant Week matches literal https://foodnyc.com/feed
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, restPost), true)
 })
 
-test("Topic source validation enforces explicit source type prefixes", async function() {
+test("Topic source validation enforces valid URLs or recognized source IDs", async function() {
 	const { validateTopicSource, validateTopicDefinition } = await import("../topic.js")
 
 	// Valid explicit sources
@@ -724,35 +724,15 @@ test("Topic source validation enforces explicit source type prefixes", async fun
 	assert.equal(validateTopicSource("sec:filings"), true)
 	assert.equal(validateTopicSource("stocktwits"), true)
 	assert.equal(validateTopicSource("stocktwits:NVDA"), true)
-	assert.equal(validateTopicSource("rss:https://newyorkyimby.com/feed/"), true)
-	assert.equal(validateTopicSource("rss:http://example.com/rss"), true)
-	assert.equal(validateTopicSource("rss:https://news.google.com/rss/search?q={keywords}"), true)
-
-	// Invalid sources without prefix
-	assert.throws(function() {
-		validateTopicSource("https://newyorkyimby.com/feed/")
-	}, /All sources must explicitly specify a recognized source type/)
-
-	assert.throws(function() {
-		validateTopicSource("http://example.com/rss")
-	}, /All sources must explicitly specify a recognized source type/)
-
-	assert.throws(function() {
-		validateTopicSource("random_unrecognized_source")
-	}, /All sources must explicitly specify a recognized source type/)
+	assert.equal(validateTopicSource("https://newyorkyimby.com/feed/"), true)
+	assert.equal(validateTopicSource("http://example.com/rss"), true)
+	assert.equal(validateTopicSource("https://news.google.com/rss/search?q={keywords}"), true)
 
 	// validateTopicDefinition integration
 	assert.ok(validateTopicDefinition({
 		id: "TEST_TOPIC",
-		sources: ["rss:https://example.com/feed", "stocktwits"]
+		sources: ["https://example.com/feed", "stocktwits"]
 	}))
-
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "TEST_TOPIC",
-			sources: ["https://example.com/feed"]
-		})
-	}, /All sources must explicitly specify a recognized source type/)
 })
 
 test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async function() {

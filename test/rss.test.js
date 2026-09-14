@@ -169,8 +169,8 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 	const customTopic = {
 		id: "NYC_CONSTRUCTION",
 		sources: [
-			"rss:https://newyorkyimby.com/feed",
-			"rss:https://www.brownstoner.com/feed/"
+			"https://newyorkyimby.com/feed",
+			"https://www.brownstoner.com/feed/"
 		],
 		keywords: ["topping out", "interiors"]
 	}
@@ -202,11 +202,11 @@ test("resolveTopicSources correctly resolves defaults and topic overrides", asyn
 	// Explicit override completely replaces defaults
 	const overrideTopic = {
 		id: "YIMBY_LEADS",
-		sources: ["rss:https://newyorkyimby.com/feed"]
+		sources: ["https://newyorkyimby.com/feed"]
 	}
 	const resolved = resolveTopicSources(overrideTopic)
 	assert.equal(resolved.length, 1)
-	assert.equal(resolved[0], "rss:https://newyorkyimby.com/feed")
+	assert.equal(resolved[0], "https://newyorkyimby.com/feed")
 })
 
 test("RssSource formats source attribution for Google News vs standard RSS feeds", async function() {
@@ -247,7 +247,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 
 		// Custom RSS feed
 		const customArticles = await source.fetchArticles({
-			leafTopics: [{ id: "CUSTOM", sources: ["rss:https://newyorkyimby.com/feed"] }]
+			leafTopics: [{ id: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }]
 		})
 		assert.equal(customArticles.length, 1)
 		assert.equal(customArticles[0].source, "RSS (Pluang)")

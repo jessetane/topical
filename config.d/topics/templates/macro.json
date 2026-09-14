@@ -5,7 +5,7 @@
 	"is_template": true,
 	"is_public": true,
 	"sources": [
-		"rss:https://news.google.com/rss/search?q={keywords}"
+		"https://news.google.com/rss/search?q={keywords}"
 	],
 	"routing": {
 		"rules": "Focus on macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, and geopolitical dynamics.",

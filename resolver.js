@@ -297,8 +297,7 @@ export function extractTopicTickers(topic) {
 
 export function extractDomainDescriptors(urlOrDomain) {
 	if (!urlOrDomain || typeof urlOrDomain !== "string") return []
-	let raw = urlOrDomain.trim()
-	if (raw.startsWith("rss:")) raw = raw.slice(4).trim()
+	const raw = urlOrDomain.trim()
 	let host = ""
 	try {
 		if (raw.startsWith("http://") || raw.startsWith("https://")) {
@@ -386,10 +385,9 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 	const rawSqlite = getRawSqlite(db)
 	for (const src of sources) {
 		if (typeof src !== "string") continue
-		const rawS = src.trim().toLowerCase()
-		if (!rawS) continue
-		const s = rawS.startsWith("rss:") ? rawS.slice(4).trim() : rawS
-		if (artSourcesList.includes(rawS) || artSourcesList.includes(s)) {
+		const s = src.trim().toLowerCase()
+		if (!s) continue
+		if (artSourcesList.includes(s)) {
 			return true
 		}
 		if (s.startsWith("http://") || s.startsWith("https://")) {
@@ -399,8 +397,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 					return true
 				}
 				for (const item of artSourcesList) {
-					const cleanItem = item.startsWith("rss:") ? item.slice(4).trim() : item
-					if (cleanItem === srcHost || cleanItem.endsWith("." + srcHost) || srcHost.endsWith("." + cleanItem)) {
+					if (item === srcHost || item.endsWith("." + srcHost) || srcHost.endsWith("." + item)) {
 						return true
 					}
 				}
@@ -409,10 +406,10 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 				return true
 			}
 		} else {
-			if (artSource === s || artSource === rawS || artSource.startsWith(s + ":") || artSource.startsWith(s + "_") || s.startsWith(artSource + ":") || s.startsWith(artSource + "_") || artSource.endsWith("/" + s)) {
+			if (artSource === s || artSource.startsWith(s + ":") || artSource.startsWith(s + "_") || s.startsWith(artSource + ":") || s.startsWith(artSource + "_") || artSource.endsWith("/" + s)) {
 				return true
 			}
-			if (article.is_sec_filing && (s === "sec" || rawS === "sec")) {
+			if (article.is_sec_filing && s === "sec") {
 				return true
 			}
 			if (sourcesRepo) {
@@ -443,7 +440,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		const hasRssSource = sources.some(function(src) {
 			if (typeof src !== "string") return false
 			const rawS = src.trim().toLowerCase()
-			return rawS.startsWith("rss:") || rawS.startsWith("http://") || rawS.startsWith("https://") || rawS === "rss"
+			return rawS.startsWith("http://") || rawS.startsWith("https://") || rawS === "rss"
 		})
 		if (hasRssSource) return true
 	}

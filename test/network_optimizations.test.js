@@ -79,9 +79,9 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 
 	try {
 		const leafTopics = [
-			{ id: "NVDA", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["rss:https://news.google.com/rss/search?q={tickers}", "rss:https://news.google.com/rss/search?q={keywords}"] },
-			{ id: "NVDA_LEAF", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["rss:https://news.google.com/rss/search?q={tickers}", "rss:https://news.google.com/rss/search?q={keywords}"] },
-			{ id: "AI_CHIPS", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["rss:https://news.google.com/rss/search?q={tickers}", "rss:https://news.google.com/rss/search?q={keywords}"] }
+			{ id: "NVDA", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={keywords}"] },
+			{ id: "NVDA_LEAF", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={keywords}"] },
+			{ id: "AI_CHIPS", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={keywords}"] }
 		]
 
 		await source.fetchArticles({ leafTopics })

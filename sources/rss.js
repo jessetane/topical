@@ -22,10 +22,7 @@ export function expandTopicRssFeeds(topic, db = null) {
 	const feedUrls = []
 	for (const src of sources) {
 		if (typeof src !== "string") continue
-		let rawUrl = src.trim()
-		if (rawUrl.toLowerCase().startsWith("rss:")) {
-			rawUrl = rawUrl.slice(4).trim()
-		}
+		const rawUrl = src.trim()
 		if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
 		const expanded = interpolateTopicTemplate(rawUrl, topic)
 		for (const u of expanded) {
@@ -168,9 +165,6 @@ export class RssSource extends BaseSource {
 			for (const src of sources) {
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
-				if (rawUrl.toLowerCase().startsWith("rss:")) {
-					rawUrl = rawUrl.slice(4).trim()
-				}
 				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
 					if (src !== "finnhub" && !src.startsWith("finnhub:") && src !== "stocktwits" && !src.startsWith("stocktwits:")) {
 						console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
@@ -186,7 +180,6 @@ export class RssSource extends BaseSource {
 					uniqueFeeds.add(u)
 					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
 					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
-					feedToOriginTemplates.get(u).add(`rss:${rawUrl.toLowerCase()}`)
 					if (src.toLowerCase() === "sec" || /sec\.gov/i.test(rawUrl)) {
 						feedToOriginTemplates.get(u).add("sec")
 					}

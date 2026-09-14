@@ -270,7 +270,7 @@ export function createMcpHandler (options = {}) {
 					sources: {
 						type: "array",
 						items: { type: "string" },
-						description: "Array of specific sources with explicit type prefix to monitor for this topic (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
+						description: "Array of specific sources (URLs like 'https://...' or registered source IDs like 'finnhub', 'sec', 'stocktwits')."
 					},
 					routing: {
 						type: "object",

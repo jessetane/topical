@@ -309,7 +309,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					name: "NYC Interior Design Leads",
 					extends: "CUSTOM",
 					is_public: false,
-					sources: ["rss:https://newyorkyimby.com/feed", "rss:https://www.brownstoner.com/feed/"],
+					sources: ["https://newyorkyimby.com/feed", "https://www.brownstoner.com/feed/"],
 					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"],
 					processing: { rules: "Extract interior design leads" }
 				}
@@ -319,7 +319,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const createdTopic = JSON.parse(createTopicCall.result.content[0].text)
 		assert.equal(createdTopic.id, "NYC_INTERIORS")
 		assert.equal(createdTopic.is_public, false)
-		assert.ok(createdTopic.sources.includes("rss:https://newyorkyimby.com/feed"))
+		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 
 		// Inspect topic templates via list_templates tool
 		const listTemplatesCall = await handler.handleRpcMessage({

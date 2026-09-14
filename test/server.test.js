@@ -171,8 +171,8 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				extends: "CUSTOM",
 				is_public: false,
 				sources: [
-					"rss:https://newyorkyimby.com/feed",
-					"rss:https://www.brownstoner.com/feed/"
+					"https://newyorkyimby.com/feed",
+					"https://www.brownstoner.com/feed/"
 				],
 				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
 				description: "Tracks NYC residential developments for interior design art curation leads.",
@@ -183,7 +183,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const createdTopic = await createRes.json()
 		assert.equal(createdTopic.id, "NYC_CONSTRUCTION")
 		assert.equal(createdTopic.is_public, false)
-		assert.ok(createdTopic.sources.includes("rss:https://newyorkyimby.com/feed"))
+		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 		assert.ok(createdTopic.keywords.includes("Topping Out"))
 		assert.equal(createdTopic.processing.rules, "Extract interior design art curation leads")
 
