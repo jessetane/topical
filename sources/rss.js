@@ -136,7 +136,7 @@ export class RssSource extends BaseSource {
 		const desc = (item.description || "").trim()
 		const title = (item.title || "").trim()
 		if (!desc && !title) return true
-		if (/8-K|10-Q|10-K|SC 13D|6-K/i.test(title) || item.is_sec_filing) return false
+		if (/8-K|10-Q|10-K|SC 13D|6-K/i.test(title)) return false
 		const words = (title || desc).split(/\s+/).filter(Boolean).length
 		if (words < this.minWords) return true
 		const combined = `${title} ${desc}`
@@ -180,9 +180,7 @@ export class RssSource extends BaseSource {
 					uniqueFeeds.add(u)
 					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
 					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
-					if (src.toLowerCase() === "sec" || /sec\.gov/i.test(rawUrl)) {
-						feedToOriginTemplates.get(u).add("sec")
-					}
+					if (src) feedToOriginTemplates.get(u).add(src.toLowerCase())
 				}
 			}
 		}
@@ -230,7 +228,6 @@ export class RssSource extends BaseSource {
 					const feedTicker = cikMatch ? decodeURIComponent(cikMatch[1]).toUpperCase() : null
 					for (const item of parsed) {
 						if (item.publishedAt < cutoff) continue
-						item.is_sec_filing = Boolean(isSec)
 						if (this.isLowContent(item)) continue
 						const normalizedUrl = this.normalizeUrl(item.url)
 						const domainDescs = extractDomainDescriptors(feedUrl)
@@ -238,8 +235,7 @@ export class RssSource extends BaseSource {
 						const originSources = Array.from(new Set([
 							feedUrl.toLowerCase(),
 							...domainDescs,
-							...templates,
-							...(isSec ? ["sec", "sec_edgar"] : [])
+							...templates
 						]))
 						const isGoogleNews = /news\.google\.com/i.test(feedUrl) || /google\.com\/rss/i.test(feedUrl)
 						let sourceName = "RSS News"
@@ -261,7 +257,6 @@ export class RssSource extends BaseSource {
 							source: sourceName,
 							published_at: item.publishedAt,
 							sources: originSources,
-							is_sec_filing: Boolean(isSec),
 							raw: item
 						}
 						if (this.isDuplicate(art, store, batch)) continue

@@ -209,9 +209,8 @@ test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", asyn
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
 		assert.equal(articles[0].source, "SEC EDGAR")
-		assert.equal(articles[0].is_sec_filing, true)
 		assert.ok(articles[0].title.includes("AAPL"))
-		assert.ok(articles[0].sources.includes("sec"))
+		assert.ok(articles[0].sources.includes("sec.gov"))
 	} finally {
 		globalThis.fetch = originalFetch
 	}
