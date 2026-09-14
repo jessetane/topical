@@ -43,9 +43,10 @@ export class StockTwitsSource extends BaseSource {
 	async fetchArticles(options = {}) {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
+		const store = options.store || null
 		const targetSymbols = []
 		for (const topic of leafTopics) {
-			const sources = resolveTopicSources(topic)
+			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
 			if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:")) })) {
 				continue
 			}
@@ -57,7 +58,6 @@ export class StockTwitsSource extends BaseSource {
 		}
 		if (targetSymbols.length === 0) return []
 		const symbols = targetSymbols
-		const store = options.store || null
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
 		const articles = []

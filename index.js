@@ -410,7 +410,7 @@ export class SentinelEngine extends EventTarget {
 						leafTopics: activeLeafTopics
 					})
 				} catch (err) {
-					console.error(`[Engine] Error running feed ${source.name}:`, err.message)
+					console.error(`[Engine] Error running feed source "${source.name}":`, err.stack || err.message)
 					return []
 				}
 			}.bind(this)))

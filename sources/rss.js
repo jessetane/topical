@@ -164,15 +164,23 @@ export class RssSource extends BaseSource {
 		const feedToOriginTemplates = new Map()
 
 		for (const topic of topicsToSearch) {
-			const sources = resolveTopicSources(topic, store?.db || null)
+			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
 			for (const src of sources) {
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
 				if (rawUrl.toLowerCase().startsWith("rss:")) {
 					rawUrl = rawUrl.slice(4).trim()
 				}
-				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
+				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+					if (src !== "finnhub" && !src.startsWith("finnhub:") && src !== "stocktwits" && !src.startsWith("stocktwits:")) {
+						console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
+					}
+					continue
+				}
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
+				if (expanded.length === 0) {
+					console.warn(`[RssSource] Template interpolation produced no URLs for template "${rawUrl}" on topic "${topic.id || topic}".`)
+				}
 				for (const u of expanded) {
 					if (!u) continue
 					uniqueFeeds.add(u)
@@ -210,15 +218,21 @@ export class RssSource extends BaseSource {
 					if (!res || !res.ok) {
 						const httpStatus = res?.status || status || 0
 						const statusText = res?.statusText || "Unknown"
-						console.error(`[RssSource] HTTP ${httpStatus} (${statusText}) fetching ${sourceTag} feed [${feedUrl}]`)
-						if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, httpStatus, `HTTP ${httpStatus} (${statusText})`)
-						else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						const errBody = res ? await res.text().catch(function() { return "" }) : ""
+						const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
+						const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
+						console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]: ${fullErrMsg}`)
+						if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, httpStatus, recordErrMsg)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, httpStatus, recordErrMsg)
 						return
 					}
 					if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, sourceTag)
 					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, sourceTag)
 					const xmlText = await res.text()
 					const parsed = parseXml(xmlText)
+					if (!Array.isArray(parsed) || parsed.length === 0) {
+						console.warn(`[RssSource] ${sourceTag} feed [${feedUrl}] returned 0 parseable items (response size: ${xmlText ? xmlText.length : 0} bytes).`)
+					}
 					const cikMatch = /[?&]CIK=([^&]+)/i.exec(feedUrl)
 					const feedTicker = cikMatch ? decodeURIComponent(cikMatch[1]).toUpperCase() : null
 					for (const item of parsed) {
@@ -261,7 +275,7 @@ export class RssSource extends BaseSource {
 						articles.push(art)
 					}
 				} catch (err) {
-					console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]:`, err.message)
+					console.error(`[RssSource] Exception fetching ${sourceTag} feed [${feedUrl}]:`, err.stack || err.message)
 					if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, 0, err.message)
 					else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, 0, err.message)
 				}

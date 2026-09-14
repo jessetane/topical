@@ -325,3 +325,52 @@ test("RssSource resolves registered pull source sec from database and pulls comp
 	}
 })
 
+test("RssSource resolves sec source from store and fetches filings for ACI and ABNB", async function() {
+	const source = new RssSource()
+	const { createDb } = await import("../db/index.js")
+	const bundle = createDb(":memory:")
+	const originalFetch = globalThis.fetch
+	const fetchedUrls = []
+	const nowIso = new Date().toISOString()
+
+	globalThis.fetch = async function(url) {
+		fetchedUrls.push(url)
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			text: async function() {
+				return `<?xml version="1.0" encoding="ISO-8859-1" ?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>8-K - Current report</title>
+    <link href="${url}/filing-8k.htm" />
+    <summary type="html">&lt;b&gt;Item 2.02 Results of Operations&lt;/b&gt;</summary>
+    <updated>${nowIso}</updated>
+  </entry>
+</feed>`
+			}
+		}
+	}
+
+	try {
+		const articles = await source.fetchArticles({
+			store: { db: bundle.sqlite, bundle, sources: bundle.sources },
+			leafTopics: [
+				{ id: "ACI", extends: "EQUITY", tickers: ["ACI"] },
+				{ id: "ABNB", extends: "EQUITY", tickers: ["ABNB"] }
+			]
+		})
+
+		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=ACI") }))
+		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=ABNB") }))
+		const secArticles = articles.filter(function(a) { return a.source === "SEC EDGAR" })
+		assert.equal(secArticles.length, 2)
+		assert.ok(secArticles.some(function(a) { return a.title.includes("[SEC: ACI]") }))
+		assert.ok(secArticles.some(function(a) { return a.title.includes("[SEC: ABNB]") }))
+	} finally {
+		globalThis.fetch = originalFetch
+		bundle.sqlite.close()
+	}
+})
+

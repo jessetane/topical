@@ -58,7 +58,7 @@ export class FinnhubSource extends BaseSource {
 		let hasAnySubscribedTopic = false
 		const targetTickers = []
 		for (const topic of leafTopics) {
-			const sources = resolveTopicSources(topic)
+			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
 			let topicHasFinnhub = false
 			for (const s of sources) {
 				if (typeof s === "string" && (s === "finnhub" || s.startsWith("finnhub:"))) {
