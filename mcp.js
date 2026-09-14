@@ -1,6 +1,5 @@
 import RpcEngine from "rpc-engine"
-import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER } from "./topic.js"
-import { listTypeDefinitions, getTypeDefinition, getDefaultPromptsForType } from "./types.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
 
@@ -152,38 +151,35 @@ export function createMcpHandler (options = {}) {
 						owner_id: { type: "string" },
 						name: { type: "string" },
 						description: { type: "string" },
-						type: { type: "string" },
-						eval_mode: { type: "string" },
+						is_template: { type: "boolean" },
+						extends: { type: ["string", "null"] },
 						is_public: { type: "boolean" },
 						keywords: { type: "array", items: { type: "string" } },
 						tickers: { type: "array", items: { type: "string" } },
 						sources: { type: ["array", "null"], items: { type: "string" } },
-						prompts: { type: "object" },
+						routing: { type: ["object", "null"] },
+						processing: { type: ["object", "null"] },
+						analysis: { type: ["object", "null"] },
+						synthesis: { type: ["object", "null"] },
 						dependencies: { type: "object" },
 						config: { type: "object" },
 						score: { type: "number" },
 						confidence: { type: "number" },
 						updated_at: { type: "number" }
 					},
-					required: ["id", "type"]
+					required: ["id"]
 				}
 			}
 		},
 		{
-			name: "list_topic_types",
-			description: "List supported topic type archetypes (CUSTOM, EQUITY, MACRO, COMPOSITE, INDEX) with their default routing_rules, evaluation_rules, sources, and config settings. When creating or updating topics, custom rules in the 'prompts' object ('routing_rules' for the article router, 'evaluation_rules' for scoring/detection, and optional 'extract' schema) customize the underlying engine templates. Pass an optional 'type' and 'eval_mode' to inspect a specific archetype.",
+			name: "list_templates",
+			description: "List supported topic templates and blueprints (e.g. EQUITY, MACRO). Pass an optional 'template' name to inspect a specific archetype.",
 			inputSchema: {
 				type: "object",
 				properties: {
-					type: {
+					template: {
 						type: "string",
-						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
-						description: "Optional specific topic type archetype to inspect."
-					},
-					eval_mode: {
-						type: "string",
-						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
-						description: "Optional evaluation mode ('sentiment' or 'signal') when inspecting a specific type."
+						description: "Optional specific topic template to inspect."
 					}
 				}
 			},
@@ -192,26 +188,62 @@ export function createMcpHandler (options = {}) {
 				items: {
 					type: "object",
 					properties: {
-						type: { type: "string" },
-						eval_mode: { type: "string" },
-						prompts: {
-							type: "object",
-							properties: {
-								routing_rules: { type: "string" },
-								evaluation_rules: { type: "string" },
-								extract: { type: "object" }
-							}
-						},
-						config: { type: "object" },
-						sources: { type: "array", items: { type: "string" } }
+						id: { type: "string" },
+						name: { type: "string" },
+						description: { type: "string" },
+						is_template: { type: "boolean" },
+						sources: { type: "array", items: { type: "string" } },
+						routing: { type: "object" },
+						processing: { type: "object" },
+						analysis: { type: "object" },
+						synthesis: { type: "object" }
 					},
-					required: ["type", "prompts"]
+					required: ["id"]
+				}
+			}
+		},
+		{
+			name: "list_topic_types",
+			description: "List supported topic templates and blueprints (alias for list_templates).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					type: {
+						type: "string",
+						description: "Optional specific topic type / template archetype to inspect."
+					},
+					template: {
+						type: "string",
+						description: "Optional specific template to inspect."
+					},
+					eval_mode: {
+						type: "string",
+						description: "Optional evaluation mode."
+					}
+				}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						name: { type: "string" },
+						description: { type: "string" },
+						is_template: { type: "boolean" },
+						sources: { type: "array", items: { type: "string" } },
+						routing: { type: "object" },
+						processing: { type: "object" },
+						analysis: { type: "object" },
+						synthesis: { type: "object" }
+					},
+					required: ["id"]
 				}
 			}
 		},
 		{
 			name: "create_topic",
-			description: "Create a custom topic. Essential fields for LLM tracking: 'id', 'name', 'description', 'eval_mode' ('sentiment' vs 'signal'), optional 'sources' (RSS URLs), and 'prompts' ({ routing_rules, evaluation_rules, extract }).",
+			description: "Create a custom topic. Fields: 'id', 'name', 'description', 'extends' (blueprint template), optional 'sources' (RSS URLs), and 4-stage pipeline configs ('routing', 'processing', 'analysis', 'synthesis').",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -225,30 +257,40 @@ export function createMcpHandler (options = {}) {
 					},
 					description: {
 						type: "string",
-						description: "Summary of what this topic tracks. Used by the LLM router to match articles and by LLM scorers as default evaluation criteria."
+						description: "Summary of what this topic tracks."
 					},
-					eval_mode: {
+					extends: {
 						type: "string",
-						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
-						description: "Evaluation mode: 'sentiment' (-1.0 to +1.0 continuous narrative score) or 'signal' (binary lead/event detection with structured entity extraction). Default: 'sentiment'."
+						description: "Base template archetype to inherit from (e.g. 'EQUITY', 'MACRO', 'CUSTOM')."
+					},
+					is_template: {
+						type: "boolean",
+						description: "Whether this topic acts as a blueprint template (default: false)."
 					},
 					sources: {
 						type: "array",
 						items: { type: "string" },
 						description: "Array of specific sources with explicit type prefix to monitor for this topic (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
 					},
-					prompts: {
+					routing: {
 						type: "object",
-						description: "Optional LLM prompt guidance: { routing_rules: 'Guidance for LLM router', evaluation_rules: 'Criteria for LLM scorer/evaluator', extract: { field: 'type' } (entity extraction schema for signal mode) }."
+						description: "Stage 1 routing configuration and rules."
 					},
-					type: {
-						type: "string",
-						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
-						description: "Topic type (default: 'CUSTOM')."
+					processing: {
+						type: "object",
+						description: "Stage 2 processing configuration, entity extraction schema, and rules."
+					},
+					analysis: {
+						type: "object",
+						description: "Stage 3 analysis configuration, factor rubrics, and rules."
+					},
+					synthesis: {
+						type: "object",
+						description: "Stage 4 synthesis configuration and thesis rules."
 					},
 					dependencies: {
 						type: "object",
-						description: "Constituent topic weights if topic type is COMPOSITE (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
+						description: "Constituent topic weights if topic is composite (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
 					},
 					is_public: {
 						type: "boolean",
@@ -278,25 +320,28 @@ export function createMcpHandler (options = {}) {
 					owner_id: { type: "string" },
 					name: { type: "string" },
 					description: { type: "string" },
-					type: { type: "string" },
-					eval_mode: { type: "string" },
+					is_template: { type: "boolean" },
+					extends: { type: ["string", "null"] },
 					is_public: { type: "boolean" },
 					keywords: { type: "array", items: { type: "string" } },
 					tickers: { type: "array", items: { type: "string" } },
 					sources: { type: ["array", "null"], items: { type: "string" } },
-					prompts: { type: "object" },
+					routing: { type: ["object", "null"] },
+					processing: { type: ["object", "null"] },
+					analysis: { type: ["object", "null"] },
+					synthesis: { type: ["object", "null"] },
 					dependencies: { type: "object" },
 					config: { type: "object" },
 					score: { type: "number" },
 					confidence: { type: "number" },
 					updated_at: { type: "number" }
 				},
-				required: ["id", "type"]
+				required: ["id"]
 			}
 		},
 		{
 			name: "update_topic",
-			description: "Update an existing custom topic's name, description, RSS sources, evaluation mode, or custom LLM prompts.",
+			description: "Update an existing custom topic's configuration, pipeline stages, or templates.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -310,26 +355,32 @@ export function createMcpHandler (options = {}) {
 					},
 					description: {
 						type: "string",
-						description: "Optional updated summary (used in LLM router and scorer)."
+						description: "Optional updated summary."
 					},
-					eval_mode: {
+					extends: {
 						type: "string",
-						enum: ["sentiment", "signal", "SENTIMENT", "SIGNAL"],
-						description: "Optional updated evaluation mode ('sentiment' vs 'signal')."
+						description: "Optional updated blueprint archetype."
 					},
 					sources: {
 						type: "array",
 						items: { type: "string" },
 						description: "Optional updated array of sources with explicit type prefix (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
 					},
-					prompts: {
+					routing: {
 						type: "object",
-						description: "Optional updated LLM prompts ({ routing_rules, evaluation_rules, extract })."
+						description: "Optional updated Stage 1 routing config."
 					},
-					type: {
-						type: "string",
-						enum: ["CUSTOM", "EQUITY", "MACRO", "COMPOSITE", "INDEX", "custom", "equity", "macro", "composite", "index"],
-						description: "Optional updated topic type."
+					processing: {
+						type: "object",
+						description: "Optional updated Stage 2 processing config."
+					},
+					analysis: {
+						type: "object",
+						description: "Optional updated Stage 3 analysis config."
+					},
+					synthesis: {
+						type: "object",
+						description: "Optional updated Stage 4 synthesis config."
 					},
 					dependencies: {
 						type: "object",
@@ -363,20 +414,23 @@ export function createMcpHandler (options = {}) {
 					owner_id: { type: "string" },
 					name: { type: "string" },
 					description: { type: "string" },
-					type: { type: "string" },
-					eval_mode: { type: "string" },
+					is_template: { type: "boolean" },
+					extends: { type: ["string", "null"] },
 					is_public: { type: "boolean" },
 					keywords: { type: "array", items: { type: "string" } },
 					tickers: { type: "array", items: { type: "string" } },
 					sources: { type: ["array", "null"], items: { type: "string" } },
-					prompts: { type: "object" },
+					routing: { type: ["object", "null"] },
+					processing: { type: ["object", "null"] },
+					analysis: { type: ["object", "null"] },
+					synthesis: { type: ["object", "null"] },
 					dependencies: { type: "object" },
 					config: { type: "object" },
 					score: { type: "number" },
 					confidence: { type: "number" },
 					updated_at: { type: "number" }
 				},
-				required: ["id", "type"]
+				required: ["id"]
 			}
 		},
 		{
@@ -426,8 +480,7 @@ export function createMcpHandler (options = {}) {
 						properties: {
 							id: { type: "string" },
 							owner_id: { type: "string" },
-							name: { type: "string" },
-							type: { type: "string" }
+							name: { type: "string" }
 						}
 					},
 					thesis: {
@@ -439,6 +492,38 @@ export function createMcpHandler (options = {}) {
 							top_drivers: { type: "array", items: { type: "string" } },
 							factor_attribution: { type: "object" }
 						}
+					}
+				}
+			}
+		},
+		{
+			name: "get_topic_entities",
+			description: "Get structured entities extracted during Stage 2 processing for a topic.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					topic: {
+						type: "string",
+						description: "Topic symbol or ID."
+					},
+					limit: {
+						type: "number",
+						description: "Maximum number of entity records to return (default: 20)."
+					}
+				},
+				required: ["topic"]
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						topic_id: { type: "string" },
+						owner_id: { type: "string" },
+						entities: { type: "array" },
+						article_title: { type: "string" },
+						article_source: { type: "string" },
+						created_at: { type: "number" }
 					}
 				}
 			}
@@ -510,6 +595,157 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
+			name: "ingest_article",
+			description: "Ingest a news article or data item into the Sentinel pipeline.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					title: {
+						type: "string",
+						description: "Article title."
+					},
+					content: {
+						type: "string",
+						description: "Article body content / text."
+					},
+					url: {
+						type: "string",
+						description: "Original article URL."
+					},
+					source: {
+						type: "string",
+						description: "Source identifier or name."
+					},
+					published_at: {
+						type: "number",
+						description: "Unix epoch timestamp in milliseconds."
+					}
+				},
+				required: ["title"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					id: { type: "string" },
+					routed_count: { type: "number" }
+				},
+				required: ["ok"]
+			}
+		},
+		{
+			name: "list_sources",
+			description: "List configured news/data ingestion sources.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					mode: {
+						type: "string",
+						description: "Optional source mode filter (e.g. 'pull', 'push')."
+					},
+					is_public: {
+						type: "boolean",
+						description: "Optional filter for public sources."
+					}
+				}
+			},
+			outputSchema: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						owner_id: { type: "string" },
+						name: { type: "string" },
+						description: { type: "string" },
+						mode: { type: "string" },
+						url: { type: "string" },
+						parameters: { type: "object" },
+						is_public: { type: "boolean" },
+						created_at: { type: "number" },
+						updated_at: { type: "number" }
+					},
+					required: ["id", "name", "mode"]
+				}
+			}
+		},
+		{
+			name: "create_source",
+			description: "Create an ingestion source configuration.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: {
+						type: "string",
+						description: "Unique source identifier (e.g. 'bloomberg_rss')."
+					},
+					name: {
+						type: "string",
+						description: "Display name for the source."
+					},
+					description: {
+						type: "string",
+						description: "Optional description of the source."
+					},
+					mode: {
+						type: "string",
+						description: "Source mode: 'pull' (polled/RSS) or 'push' (webhook/realtime). Default: 'pull'."
+					},
+					url: {
+						type: "string",
+						description: "Source URL (e.g. RSS feed endpoint)."
+					},
+					parameters: {
+						type: "object",
+						description: "Optional extra parameters."
+					},
+					is_public: {
+						type: "boolean",
+						description: "Whether the source is public (default: false)."
+					}
+				},
+				required: ["id", "name"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					owner_id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					mode: { type: "string" },
+					url: { type: "string" },
+					parameters: { type: "object" },
+					is_public: { type: "boolean" },
+					created_at: { type: "number" },
+					updated_at: { type: "number" }
+				},
+				required: ["id", "name", "mode"]
+			}
+		},
+		{
+			name: "delete_source",
+			description: "Delete an ingestion source configuration by ID.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					id: {
+						type: "string",
+						description: "The source ID to delete."
+					}
+				},
+				required: ["id"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					deleted: { type: "string" }
+				},
+				required: ["ok", "deleted"]
+			}
+		},
+		{
 			name: "list_watchlists",
 			description: "List watchlists configured for the authenticated user.",
 			inputSchema: {
@@ -524,14 +760,15 @@ export function createMcpHandler (options = {}) {
 						id: { type: "string" },
 						user_id: { type: "string" },
 						name: { type: "string" },
+						is_active: { type: "boolean" },
 						topics: { type: "array" },
-						emails: { type: "array", items: { type: "string" } },
-						channels: { type: "array", items: { type: "string" } },
-						webhook_url: { type: "string" },
-						min_delta: { type: "number" },
-						debounce_ms: { type: "integer" },
-						is_active: { type: "boolean" }
-					}
+						triggers: { type: "object" },
+						destinations: { type: "object" },
+						delivery: { type: "object" },
+						created_at: { type: "number" },
+						updated_at: { type: "number" }
+					},
+					required: ["id", "name"]
 				}
 			}
 		},
@@ -547,7 +784,19 @@ export function createMcpHandler (options = {}) {
 					},
 					topics: {
 						type: "array",
-						description: "Array of topic symbols (e.g. ['AAPL', 'alex/NYC_RE_PROJECTS']). Can also include objects with custom min_delta thresholds for sentiment topics: [{ topic: 'NVDA', min_delta: 0.20 }]."
+						description: "Array of topic symbols (e.g. ['AAPL', 'alex/NYC_RE_PROJECTS']) or topic objects with custom triggers."
+					},
+					triggers: {
+						type: "object",
+						description: "Alert triggers: { min_delta, min_confidence, events }."
+					},
+					destinations: {
+						type: "object",
+						description: "Alert destinations: { emails: [...], webhooks: [...] }."
+					},
+					delivery: {
+						type: "object",
+						description: "Alert delivery settings: { cadence: 'realtime', debounce_ms: 15000 }."
 					},
 					emails: {
 						type: "array",
@@ -565,11 +814,15 @@ export function createMcpHandler (options = {}) {
 					},
 					min_delta: {
 						type: "number",
-						description: "Optional minimum score shift required to trigger an alert (default: null = notify on all shifts). Applies to continuous sentiment evaluations; discrete signal-mode topics trigger directly on detected events."
+						description: "Optional minimum score shift required to trigger an alert."
 					},
 					min_confidence: {
 						type: "number",
-						description: "Optional minimum confidence threshold (0.0 to 1.0) required to trigger an alert (default: null = notify on all detections)."
+						description: "Optional minimum confidence threshold (0.0 to 1.0) required to trigger an alert."
+					},
+					debounce_ms: {
+						type: "integer",
+						description: "Optional debounce duration in milliseconds."
 					}
 				},
 				required: ["name"]
@@ -580,17 +833,20 @@ export function createMcpHandler (options = {}) {
 					id: { type: "string" },
 					user_id: { type: "string" },
 					name: { type: "string" },
+					is_active: { type: "boolean" },
 					topics: { type: "array" },
-					emails: { type: "array", items: { type: "string" } },
-					min_delta: { type: ["number", "null"] },
-					min_confidence: { type: ["number", "null"] },
-					is_active: { type: "boolean" }
-				}
+					triggers: { type: "object" },
+					destinations: { type: "object" },
+					delivery: { type: "object" },
+					created_at: { type: "number" },
+					updated_at: { type: "number" }
+				},
+				required: ["id", "name"]
 			}
 		},
 		{
 			name: "update_watchlist",
-			description: "Update an existing alert watchlist (e.g. name, topics, notification channels, email recipients, webhook URL, delta threshold, confidence threshold, or active status).",
+			description: "Update an existing alert watchlist.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -604,7 +860,19 @@ export function createMcpHandler (options = {}) {
 					},
 					topics: {
 						type: "array",
-						description: "Optional updated array of topic symbols (or objects with custom min_delta or min_confidence thresholds)."
+						description: "Optional updated array of topic symbols or objects."
+					},
+					triggers: {
+						type: "object",
+						description: "Optional updated triggers: { min_delta, min_confidence, events }."
+					},
+					destinations: {
+						type: "object",
+						description: "Optional updated destinations: { emails, webhooks }."
+					},
+					delivery: {
+						type: "object",
+						description: "Optional updated delivery: { cadence, debounce_ms }."
 					},
 					emails: {
 						type: "array",
@@ -614,19 +882,19 @@ export function createMcpHandler (options = {}) {
 					channels: {
 						type: "array",
 						items: { type: "string" },
-						description: "Optional updated alert notification channels (e.g. ['email', 'websocket', 'webhook'])."
+						description: "Optional updated alert notification channels."
 					},
 					webhook_url: {
 						type: ["string", "null"],
-						description: "Optional updated webhook URL for alert delivery (or null to clear)."
+						description: "Optional updated webhook URL."
 					},
 					min_delta: {
 						type: ["number", "null"],
-						description: "Optional updated minimum score delta required to trigger an alert (or null to clear filter)."
+						description: "Optional updated minimum score delta."
 					},
 					min_confidence: {
 						type: ["number", "null"],
-						description: "Optional updated minimum confidence threshold required to trigger an alert (or null to clear filter)."
+						description: "Optional updated minimum confidence threshold."
 					},
 					debounce_ms: {
 						type: "integer",
@@ -645,14 +913,13 @@ export function createMcpHandler (options = {}) {
 					id: { type: "string" },
 					user_id: { type: "string" },
 					name: { type: "string" },
+					is_active: { type: "boolean" },
 					topics: { type: "array" },
-					emails: { type: "array", items: { type: "string" } },
-					channels: { type: "array", items: { type: "string" } },
-					webhook_url: { type: ["string", "null"] },
-					min_delta: { type: ["number", "null"] },
-					min_confidence: { type: ["number", "null"] },
-					debounce_ms: { type: "integer" },
-					is_active: { type: "boolean" }
+					triggers: { type: "object" },
+					destinations: { type: "object" },
+					delivery: { type: "object" },
+					created_at: { type: "number" },
+					updated_at: { type: "number" }
 				},
 				required: ["id", "name"]
 			}
@@ -935,18 +1202,17 @@ export function createMcpHandler (options = {}) {
 			return { content: [{ type: "text", text: JSON.stringify(results.map(function(t) { return formatTopic(t) }), null, "\t") }] }
 		}
 
-		if (name === "list_topic_types") {
-			const type = args.type
-			const evalMode = args.eval_mode || "sentiment"
+		if (name === "list_topic_types" || name === "list_templates") {
+			const type = args.type || args.template
 			if (type && typeof type === "string" && type.trim()) {
-				const result = getTypeDefinition(type.trim(), evalMode)
+				const result = getTemplate(type.trim(), db)
 				if (!result) {
-					return { isError: true, content: [{ type: "text", text: `Invalid topic type: ${type}` }] }
+					return { isError: true, content: [{ type: "text", text: `Invalid topic template: ${type}` }] }
 				}
 				return { content: [{ type: "text", text: JSON.stringify(result, null, "\t") }] }
 			}
-			const allTypes = listTypeDefinitions(evalMode)
-			return { content: [{ type: "text", text: JSON.stringify(allTypes, null, "\t") }] }
+			const allTemplates = listTemplates(db)
+			return { content: [{ type: "text", text: JSON.stringify(allTemplates, null, "\t") }] }
 		}
 
 		if (name === "create_topic") {
@@ -976,36 +1242,46 @@ export function createMcpHandler (options = {}) {
 			if (targetOwner !== user.id && !hasCapability(user, "admin")) {
 				return { isError: true, content: [{ type: "text", text: `Forbidden: Cannot create topic under namespace '${targetOwner}'.` }] }
 			}
-			const queries = {
-				keywords: Array.isArray(args.keywords) ? args.keywords : [],
-				tickers: Array.isArray(args.tickers) ? args.tickers : []
+			let extendsRef = args.extends || (args.type && args.type !== "CUSTOM" ? args.type : null)
+			if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
+				extendsRef = null
+			}
+			if (extendsRef && !getTemplate(extendsRef, db)) {
+				return { isError: true, content: [{ type: "text", text: `Invalid template reference: ${extendsRef}` }] }
 			}
 			const sources = Array.isArray(args.sources) ? args.sources : null
-			const prompts = (typeof args.prompts === "object" && args.prompts !== null) ? args.prompts : {}
 			const dependencies = (typeof args.dependencies === "object" && args.dependencies !== null) ? args.dependencies : {}
 			const config = (typeof args.config === "object" && args.config !== null) ? args.config : {}
 			const isPublic = args.is_public ? 1 : 0
-			const evalMode = args.eval_mode || "sentiment"
-			const topicType = args.type || "CUSTOM"
+			let routing = (typeof args.routing === "object" && args.routing !== null) ? args.routing : null
+			let processing = (typeof args.processing === "object" && args.processing !== null) ? args.processing : null
+			let analysis = (typeof args.analysis === "object" && args.analysis !== null) ? args.analysis : null
+			let synthesis = (typeof args.synthesis === "object" && args.synthesis !== null) ? args.synthesis : null
+			if (args.prompts && typeof args.prompts === "object") {
+				if (args.prompts.routing_rules && !routing) routing = { rules: args.prompts.routing_rules }
+				if (args.prompts.evaluation_rules && !analysis) analysis = { rules: args.prompts.evaluation_rules }
+				if (args.prompts.extract && !processing) processing = { extract: args.prompts.extract }
+			}
+			if (args.eval_mode === "signal" && !processing) {
+				processing = { rules: args.description || "" }
+			}
 			const topicDef = {
 				id: topicId,
 				owner_id: targetOwner,
 				name: args.name || topicId,
 				description: args.description || "",
-				type: topicType,
-				eval_mode: evalMode,
+				extends: extendsRef,
+				is_template: args.is_template ? 1 : 0,
 				is_public: isPublic,
-				keywords: queries.keywords,
-				tickers: queries.tickers,
+				keywords: Array.isArray(args.keywords) ? args.keywords : [],
+				tickers: Array.isArray(args.tickers) ? args.tickers : [],
 				sources: sources,
-				prompts: prompts,
+				routing: routing,
+				processing: processing,
+				analysis: analysis,
+				synthesis: synthesis,
 				dependencies: dependencies,
 				config: config,
-				queries_json: queries,
-				sources_json: sources,
-				prompts_json: prompts,
-				dependencies_json: dependencies,
-				config_json: config,
 				updated_at: Date.now()
 			}
 			try {
@@ -1049,36 +1325,30 @@ export function createMcpHandler (options = {}) {
 			if (!existing) {
 				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
 			}
-			const queries = {
-				keywords: Array.isArray(args.keywords) ? args.keywords : (existing.queries_json?.keywords || []),
-				tickers: Array.isArray(args.tickers) ? args.tickers : (existing.queries_json?.tickers || [])
+			let extendsRef = args.extends !== undefined ? args.extends : (args.type && args.type !== "CUSTOM" ? args.type : existing.extends)
+			if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
+				extendsRef = null
 			}
-			const sources = args.sources !== undefined ? (Array.isArray(args.sources) ? args.sources : null) : existing.sources_json
-			const prompts = args.prompts !== undefined ? args.prompts : existing.prompts_json
-			const dependencies = args.dependencies !== undefined ? args.dependencies : existing.dependencies_json
-			const config = args.config !== undefined ? args.config : existing.config_json
-			const isPublic = args.is_public !== undefined ? (args.is_public ? 1 : 0) : existing.is_public
-			const evalMode = args.eval_mode !== undefined ? args.eval_mode : existing.eval_mode
-			const topicType = args.type !== undefined ? args.type : existing.type
+			if (extendsRef && !getTemplate(extendsRef, db)) {
+				return { isError: true, content: [{ type: "text", text: `Invalid template reference: ${extendsRef}` }] }
+			}
 			const topicDef = {
 				id: parsed.id,
 				owner_id: parsed.owner_id,
 				name: args.name !== undefined ? args.name : existing.name,
 				description: args.description !== undefined ? args.description : existing.description,
-				type: topicType,
-				eval_mode: evalMode,
-				is_public: isPublic,
-				keywords: queries.keywords,
-				tickers: queries.tickers,
-				sources: sources,
-				prompts: prompts,
-				dependencies: dependencies,
-				config: config,
-				queries_json: queries,
-				sources_json: sources,
-				prompts_json: prompts,
-				dependencies_json: dependencies,
-				config_json: config,
+				extends: extendsRef,
+				is_template: args.is_template !== undefined ? (args.is_template ? 1 : 0) : (existing.is_template ? 1 : 0),
+				is_public: args.is_public !== undefined ? (args.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
+				keywords: args.keywords !== undefined ? (Array.isArray(args.keywords) ? args.keywords : []) : existing.keywords,
+				tickers: args.tickers !== undefined ? (Array.isArray(args.tickers) ? args.tickers : []) : existing.tickers,
+				sources: args.sources !== undefined ? (Array.isArray(args.sources) ? args.sources : null) : existing.sources,
+				routing: args.routing !== undefined ? args.routing : existing.routing,
+				processing: args.processing !== undefined ? args.processing : existing.processing,
+				analysis: args.analysis !== undefined ? args.analysis : existing.analysis,
+				synthesis: args.synthesis !== undefined ? args.synthesis : existing.synthesis,
+				dependencies: args.dependencies !== undefined ? args.dependencies : existing.dependencies,
+				config: args.config !== undefined ? args.config : existing.config,
 				updated_at: Date.now()
 			}
 			try {
@@ -1155,11 +1425,34 @@ export function createMcpHandler (options = {}) {
 			if (!topic && !thesis) {
 				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
 			}
-			const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+			const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
 			if (!isAllowed) {
 				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
 			}
 			return { content: [{ type: "text", text: JSON.stringify({ topic: formatTopic(topic), thesis }, null, "\t") }] }
+		}
+
+		if (name === "get_topic_entities") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
+			}
+			const topicRef = args.topic
+			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
+			}
+			const parsed = resolveTopicRef(topicRef.trim(), user)
+			if (!parsed || !parsed.id) {
+				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
+			}
+			const topic = db.topics.get(parsed.id, parsed.owner_id)
+			const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+			if (!isAllowed) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
+			}
+			const limit = Math.min(100, parseInt(args.limit || "20", 10))
+			const entities = db.evaluations.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit })
+			return { content: [{ type: "text", text: JSON.stringify(entities, null, "\t") }] }
 		}
 
 		if (name === "get_recent_shifts") {
@@ -1172,13 +1465,13 @@ export function createMcpHandler (options = {}) {
 			if (args.topic) {
 				const parsed = resolveTopicRef(args.topic, user)
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
 				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
-				shifts = db.shifts.getRecent(parsed.id, parsed.owner_id, limit)
+				shifts = db.evaluations.getShifts(parsed.id, parsed.owner_id, limit)
 			} else {
-				shifts = db.shifts.getRecent(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
+				shifts = db.evaluations.getShifts(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
 			}
 			return { content: [{ type: "text", text: JSON.stringify(shifts, null, "\t") }] }
 		}
@@ -1193,7 +1486,7 @@ export function createMcpHandler (options = {}) {
 			if (args.topic) {
 				const parsed = resolveTopicRef(args.topic, user)
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const isAllowed = topic?.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
+				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
 				if (!isAllowed) {
 					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 				}
@@ -1202,6 +1495,100 @@ export function createMcpHandler (options = {}) {
 				articles = db.articles.getRecent ? db.articles.getRecent(limit, { userId: user.id, isAdmin: hasCapability(user, "admin") }) : []
 			}
 			return { content: [{ type: "text", text: JSON.stringify(articles, null, "\t") }] }
+		}
+
+		if (name === "ingest_article") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
+			}
+			const art = args.article || args
+			if (!art || !art.title) {
+				return { isError: true, content: [{ type: "text", text: "Article title is required." }] }
+			}
+			const articleObj = {
+				id: art.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+				title: art.title,
+				content: art.content || art.body || "",
+				url: art.url || "",
+				source: art.source || "api",
+				published_at: art.published_at || Date.now()
+			}
+			let routedCount = 0
+			if (engine && typeof engine.ingestArticles === "function") {
+				const results = await engine.ingestArticles([articleObj])
+				routedCount = results?.routedCount || (Array.isArray(results) ? results.length : 1)
+			} else if (db.articles) {
+				db.articles.insert(articleObj)
+			}
+			return { content: [{ type: "text", text: JSON.stringify({ ok: true, id: articleObj.id, routed_count: routedCount }, null, "\t") }] }
+		}
+
+		if (name === "list_sources") {
+			const user = resolveAuth(args.token)
+			const isAdmin = user && hasCapability(user, "admin")
+			const filter = {}
+			if (args.mode) filter.mode = args.mode
+			if (args.type) filter.mode = args.type
+			if (args.is_public !== undefined) filter.isPublic = args.is_public
+			if (!isAdmin) {
+				filter.ownerId = user ? user.id : ""
+				filter.isPublic = true
+			}
+			const sources = db.sources ? db.sources.list(filter) : []
+			return { content: [{ type: "text", text: JSON.stringify(sources, null, "\t") }] }
+		}
+
+		if (name === "create_source") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
+			}
+			if (!args.id || !args.name) {
+				return { isError: true, content: [{ type: "text", text: "Source id and name are required." }] }
+			}
+			const ownerId = (hasCapability(user, "admin") && args.owner_id !== undefined) ? args.owner_id : user.id
+			try {
+				const created = db.sources.create({
+					id: args.id,
+					owner_id: ownerId,
+					name: args.name,
+					description: args.description || "",
+					mode: args.mode || "pull",
+					url: args.url || null,
+					parameters: args.parameters || null,
+					is_public: args.is_public ? 1 : 0
+				})
+				return { content: [{ type: "text", text: JSON.stringify(created, null, "\t") }] }
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: err.message }] }
+			}
+		}
+
+		if (name === "delete_source") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
+			}
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
+			}
+			if (!args.id) {
+				return { isError: true, content: [{ type: "text", text: "Source ID is required." }] }
+			}
+			const ownerId = (hasCapability(user, "admin") && args.owner_id !== undefined) ? args.owner_id : user.id
+			const existing = db.sources.get(args.id, ownerId)
+			if (!existing) {
+				return { isError: true, content: [{ type: "text", text: `Source not found: ${args.id}` }] }
+			}
+			db.sources.delete(args.id, ownerId)
+			return { content: [{ type: "text", text: JSON.stringify({ ok: true, deleted: args.id }, null, "\t") }] }
 		}
 
 		if (name === "list_watchlists") {
@@ -1216,8 +1603,8 @@ export function createMcpHandler (options = {}) {
 				thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
 			}
 			const enriched = lists.map(function(list) {
-				const enrichedTopics = list.topics.map(function(item) {
-					const normalized = db.watchlists.normalizeTopicItem(item, list.min_delta, list.min_confidence)
+				const enrichedTopics = (list.topics || []).map(function(item) {
+					const normalized = db.watchlists.normalizeTopicItem(item, list.triggers)
 					if (!normalized) return item
 					const thesis = thesesMap.get(normalized.topic)
 					return {
@@ -1240,7 +1627,6 @@ export function createMcpHandler (options = {}) {
 			if (!isPaid(user)) {
 				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
 			}
-			const emails = Array.isArray(args.emails) && args.emails.length > 0 ? args.emails : (user.email ? [user.email] : [])
 			let created = null
 			try {
 				const topics = args.topics !== undefined ? validateAndQualifyWatchlistTopics(args.topics, user) : []
@@ -1248,13 +1634,16 @@ export function createMcpHandler (options = {}) {
 					user_id: user.id,
 					name: args.name,
 					topics: topics,
-					emails: emails,
-					channels: args.channels || ["email"],
-					webhook_url: args.webhook_url || null,
-					min_delta: args.min_delta !== undefined ? args.min_delta : null,
-					min_confidence: args.min_confidence !== undefined ? args.min_confidence : null,
-					debounce_ms: args.debounce_ms !== undefined ? args.debounce_ms : 15000,
-					is_active: true
+					triggers: args.triggers,
+					destinations: args.destinations,
+					delivery: args.delivery,
+					emails: args.emails,
+					channels: args.channels,
+					webhook_url: args.webhook_url,
+					min_delta: args.min_delta,
+					min_confidence: args.min_confidence,
+					debounce_ms: args.debounce_ms,
+					is_active: args.is_active !== undefined ? args.is_active : true
 				})
 			} catch (err) {
 				return { isError: true, content: [{ type: "text", text: err.message }] }
@@ -1291,6 +1680,9 @@ export function createMcpHandler (options = {}) {
 					return { isError: true, content: [{ type: "text", text: err.message }] }
 				}
 			}
+			if (args.triggers !== undefined) updateData.triggers = args.triggers
+			if (args.destinations !== undefined) updateData.destinations = args.destinations
+			if (args.delivery !== undefined) updateData.delivery = args.delivery
 			if (args.emails !== undefined) updateData.emails = args.emails
 			if (args.email !== undefined && args.emails === undefined) updateData.emails = [args.email]
 			if (args.channels !== undefined) updateData.channels = args.channels

@@ -1,6 +1,6 @@
 ---
 name: {{APP_SLUG_LOWER}}
-description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, market surveillance, watchlists, and real-time sentiment streams.
+description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, market surveillance, watchlists, and real-time intelligence streams.
 ---
 
 # {{APP_NAME}} API Reference
@@ -14,9 +14,9 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 * **Default User Focus**: In introductions, summaries, and suggestions, prioritize direct, interactive intelligence workflows:
   * **Market Sentiment & Top Movers**: Summarizing overall market stance, top scoring equities/composites, and recent sentiment shifts.
   * **Narrative Theses & Factor Attribution**: Explaining deep qualitative theses, factor breakdowns, and key catalysts for specific assets (e.g. SPX, NVDA, AAPL).
-  * **Watchlists & Alerting**: Viewing and setting up alert watchlists with customizable delta thresholds and notifications (email / webhook).
-  * **Live Activity & News**: Reviewing the latest shift events and evaluated news articles impacting sentiment.
-* **Secondary / Power User & Admin Capabilities**: Provide custom topic deletion, raw factor attribution analysis, programmatic webhook setup, and WebSocket stream integration on request.
+  * **Watchlists & Alerting**: Viewing and setting up alert watchlists with customizable delta triggers, event subscriptions, and delivery destinations (email / webhook).
+  * **Live Activity & News**: Reviewing the latest shifts, extracted entities, and evaluated articles across the 4-stage intelligence pipeline.
+* **Secondary / Power User & Admin Capabilities**: Provide custom topic deletion, raw factor attribution analysis, programmatic webhook setup, decoupled source ingestion, and WebSocket stream integration on request.
 * **Communication Tone**: Crisp, insightful, and decision-ready—deliver an engaging, app-like experience with clear options and actionable takeaways rather than dry technical API documentation.
 
 ## Immediate Initialization Protocol
@@ -63,25 +63,31 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 
 ---
 
-## Core Domain Model
+## Core Architecture: 4-Stage Intelligence Pipeline
 
-The system organizes market intelligence and sentiment tracking into four core concepts:
+Information moves through four sequential stages:
 
-* **Topics & Composites**: Tracked market assets, equities (e.g. `NVDA`, `AAPL`), macro indicators, and composite indices (e.g. `SPX`, `QQQ`). Topics carry sentiment scores (-1.0 to +1.0), confidence levels, narrative theses, and factor attributions.
-* **Shifts & Catalysts**: Material changes in topic sentiment score exceeding significance thresholds, accompanied by narrative summaries and key news catalysts.
-* **Watchlists**: User-configured monitoring portfolios with custom delta triggers (`min_delta`), debounce timing, email notifications, and webhook delivery.
-* **Articles & Ingestion Streams**: Multi-source ingested feeds (SEC filings, financial news, RSS, social streams) mapped to topic graphs with evaluated sentiment impacts.
+1. **Stage 1 (Routing)**: Fast semantic triage and relevance filtering against candidate topics (`routing.rules`, `routing.threshold`).
+2. **Stage 2 (Processing)**: Deep document extraction and gating rule execution (`processing.extract`, `processing.gate`, `processing.rules`).
+3. **Stage 3 (Analysis)**: Quantitative sentiment scoring and factor attribution (`analysis.rules`).
+4. **Stage 4 (Synthesis)**: Macro narrative synthesis and baseline tracking (`synthesis.rules`, `synthesis.drift_threshold`).
 
 ---
 
 ## REST Endpoints
 
-### 1. Topics, Theses & Market Intelligence
+### 1. Topics, Theses & Intelligence
 
 #### List All Topics
 - **Method:** `GET`
 - **Path:** `/api/topics`
+- **Query Parameters:** `is_template=true` (filter templates only).
 - **Response:** JSON array of registered topics, sentiment scores (-1.0 to 1.0), and confidence levels.
+
+#### List Templates (Blueprints)
+- **Method:** `GET`
+- **Path:** `/api/templates`
+- **Response:** JSON array of abstract blueprint templates (e.g. `EQUITY`, `MACRO`).
 
 #### Get Topic Thesis & Factor Attribution
 - **Method:** `GET`
@@ -100,32 +106,25 @@ The system organizes market intelligence and sentiment tracking into four core c
   }
   ```
 
-#### Recent Shift Events
+#### Extracted Entities
 - **Method:** `GET`
-- **Path:** `/api/shifts`
-- **Query Parameters:**
-  - `topic` (optional): Filter shifts by topic ID.
-  - `limit` (optional): Number of shift records (default: 20).
-- **Response:** Chronological timeline of material score shift events.
+- **Path:** `/api/topics/<topic_id>/entities`
+- **Query Parameters:** `since` (timestamp ms), `limit` (default: 50).
+- **Response:** List of structured entities extracted during Stage 2 document processing.
+
+#### Recent Score Shifts
+- **Method:** `GET`
+- **Path:** `/api/shifts` (or `/api/topics/<topic_id>/shifts`)
+- **Query Parameters:** `topic`, `limit` (default: 20).
+- **Response:** Chronological timeline of material score shifts (`score_delta != 0`).
 
 #### Ingested Article Timeline
 - **Method:** `GET`
 - **Path:** `/api/articles`
-- **Query Parameters:**
-  - `topic` (optional): Filter articles by topic ID.
-  - `limit` (optional): Number of articles (default: 20).
+- **Query Parameters:** `topic`, `limit` (default: 20).
 - **Response:** Ingested articles and evaluated impact scores.
 
-#### List Topic Types & Default Prompt Rules
-- **Method:** `GET`
-- **Path:** `/api/types` (or `/api/types/<type>?eval_mode=<sentiment|signal>`)
-- **Response:** Array or object containing supported topic archetypes (`CUSTOM`, `EQUITY`, `MACRO`, `COMPOSITE`, `INDEX`) with their default `routing_rules`, `evaluation_rules`, default `config`, and `sources`.
-- **Note on Prompts:** {{APP_NAME}} uses system prompt templates that are customized by topic-level rule snippets passed in the `prompts` object:
-  - `routing_rules`: Guidance for whether an incoming article matches this topic during the router phase.
-  - `evaluation_rules`: Guidance for score impact in `sentiment` mode (-1.0 to +1.0) or detection criteria in `signal` mode.
-  - `extract` *(signal mode only)*: Target JSON schema for structured entity extraction.
-
-#### Create Custom Topic
+#### Create Topic
 - **Method:** `POST`
 - **Path:** `/api/topics`
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
@@ -134,206 +133,175 @@ The system organizes market intelligence and sentiment tracking into four core c
   {
     "id": "NYC_CONSTRUCTION",
     "name": "NYC Construction & Design Leads",
-    "type": "CUSTOM",
-    "eval_mode": "signal",
     "is_public": false,
+    "extends": "EQUITY",
     "sources": [
       "https://newyorkyimby.com/feed",
-      "https://www.brownstoner.com/feed/",
-      "https://www.dezeen.com/tag/new-york/feed/"
+      "https://www.brownstoner.com/feed/"
     ],
-    "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation", "Sales Gallery"],
+    "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
     "description": "Tracks NYC residential developments for interior design art curation leads.",
-    "prompts": {
-      "routing_rules": "Focus on NYC residential architecture, topping out milestones, and interior fit-out announcements.",
-      "evaluation_rules": "Match articles reporting NYC new construction reaching topping out or beginning sales gallery curation.",
+    "routing": {
+      "rules": "Focus on NYC residential architecture, topping out milestones, and interior fit-outs.",
+      "threshold": 0.40
+    },
+    "processing": {
+      "rules": "Match articles reporting NYC new construction reaching topping out.",
       "extract": {
         "project_name": "Name of the building or development",
         "address": "Street address in NYC",
         "developer": "Name of the developer"
       }
+    },
+    "analysis": {
+      "rules": "Score pricing premium and lender risk."
+    },
+    "synthesis": {
+      "rules": "Synthesize weekly trajectory of luxury vs affordable residential delivery."
     }
   }
   ```
-- **Response:** Created topic object.
 
-#### Update Custom Topic
+#### Update Topic
 - **Method:** `PUT`
 - **Path:** `/api/topics/<topic_id>`
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
-- **Body:**
-  ```json
-  {
-    "name": "NYC Construction & Design Leads (Updated)",
-    "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation", "Sales Gallery"],
-    "sources": [
-      "https://newyorkyimby.com/feed",
-      "https://www.brownstoner.com/feed/"
-    ],
-    "is_public": true
-  }
-  ```
 - **Response:** Updated topic object.
 
 #### Delete Topic *(Admin or Topic Owner)*
 - **Method:** `DELETE`
 - **Path:** `/api/topics/<topic_id>[?force=true]`
 - **Headers:** `Authorization: Bearer <token>`
-- **Response:** `{"ok": true, "deleted": "<topic_id>"}` (Returns HTTP 400 if referenced in an active watchlist unless `force=true`).
+- **Response:** `{"ok": true, "deleted": "<topic_id>"}`
 
 ---
 
-### 2. Watchlists & Notifications
+### 2. Ingestion & Sources
 
-#### List User Watchlists
+#### Ingest Article / Event
+- **Method:** `POST`
+- **Path:** `/api/ingest`
+- **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+- **Body:** CloudEvents v1.0, JSON Feed, or plain article object:
+  ```json
+  {
+    "source": "alice/court_foreclosures",
+    "title": "Default Notice: 100 Wall Street Commercial Office",
+    "content": "A notice of foreclosure auction was filed in NY Supreme Court...",
+    "url": "https://court-filings.ny/case/98124",
+    "published_at": 1757764500000
+  }
+  ```
+- **Response:** HTTP 202 Accepted `{ "received": 1, "enqueued": true }`
+
+#### List Decoupled Sources
+- **Method:** `GET`
+- **Path:** `/api/sources`
+- **Headers:** `Authorization: Bearer <token>`
+- **Response:** JSON array of available sources (public and owned).
+
+#### Create Source
+- **Method:** `POST`
+- **Path:** `/api/sources`
+- **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+- **Body:**
+  ```json
+  {
+    "id": "court_foreclosures",
+    "name": "NY Foreclosure Auction Filings",
+    "mode": "push",
+    "description": "Legal notices for commercial foreclosure auctions",
+    "is_public": false
+  }
+  ```
+
+---
+
+### 3. Watchlists & Notifications
+
+#### List Watchlists
 - **Method:** `GET`
 - **Path:** `/api/watchlists`
 - **Headers:** `Authorization: Bearer <token>`
-- **Response:** JSON array of watchlists with current topic score summaries.
 
-#### Get Watchlist Details
-- **Method:** `GET`
-- **Path:** `/api/watchlists/:id`
-- **Headers:** `Authorization: Bearer <token>`
-- **Response:** Watchlist object with configured topics, alert channels, and threshold settings.
-
-#### Create Watchlist
+#### Create Watchlist (4-Section Schema)
 - **Method:** `POST`
 - **Path:** `/api/watchlists`
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
 - **Body:**
   ```json
   {
-    "name": "Core Portfolio",
-    "topics": ["SPX", "ACI", { "topic": "NVDA", "min_delta": 0.20 }],
-    "emails": ["analyst@example.com"],
-    "channels": ["email", "websocket"],
-    "webhook_url": "https://api.example.com/alerts",
-    "min_delta": 0.05,
-    "debounce_ms": 15000
+    "name": "Core Surveillance Radar",
+    "is_active": true,
+    "topics": [
+      "SPX",
+      "ACI",
+      { "topic": "NVDA", "triggers": { "min_delta": 0.20 } }
+    ],
+    "triggers": {
+      "min_delta": 0.05,
+      "min_confidence": 0.70,
+      "events": ["processed", "analyzed", "synthesized"]
+    },
+    "destinations": {
+      "emails": ["analyst@example.com"],
+      "webhooks": [
+        { "url": "https://api.example.com/alerts", "secret": "whsec_abc123" }
+      ]
+    },
+    "delivery": {
+      "cadence": "realtime",
+      "debounce_ms": 15000
+    }
   }
   ```
-- **Parameters:**
-  - `name` (required, string): Name of the watchlist.
-  - `topics` (optional, array): Array of topic IDs/symbols (e.g. `["SPX", "alex/NYC_RE_PROJECTS"]`) or topic override objects with custom thresholds (e.g. `[{"topic": "NVDA", "min_delta": 0.20}, {"topic": "NYC_RE_PROJECTS", "min_confidence": 0.85}]`).
-  - `min_delta` (optional, number, default: `null`): Minimum score change threshold required to trigger an alert on continuous sentiment topics. If unset (`null`), all detected score shifts trigger alerts. Ignored for discrete `signal`-mode topics.
-  - `min_confidence` (optional, number, default: `null`): Minimum model confidence threshold ($0.0 \to 1.0$) required to trigger an alert. If unset (`null`), all detected matching signals trigger alerts.
-  - `emails` (optional, array): Recipient email addresses (defaults to user's account email).
-  - `channels` (optional, array, default: `["email"]`): Delivery channels (`"email"`, `"websocket"`, `"webhook"`).
-  - `webhook_url` (optional, string): Destination URL for webhook notifications.
-  - `debounce_ms` (optional, number, default: `15000`): Debounce window before dispatching batched alerts.
-- **Response:** Created watchlist object.
 
 #### Update Watchlist
-- **Method:** `PUT`, `PATCH`
+- **Method:** `PUT`
 - **Path:** `/api/watchlists/:id`
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
-- **Body:**
-  ```json
-  {
-    "name": "Updated Core Portfolio",
-    "topics": ["SPX", "NVDA", { "topic": "AAPL", "min_delta": 0.10 }],
-    "emails": ["analyst@example.com", "alerts@example.com"],
-    "channels": ["email", "webhook"],
-    "webhook_url": "https://api.example.com/v2/alerts",
-    "min_delta": 0.08,
-    "debounce_ms": 30000,
-    "is_active": true
-  }
-  ```
-- **Response:** Updated watchlist object.
 
 #### Delete Watchlist
 - **Method:** `DELETE`
 - **Path:** `/api/watchlists/:id`
 - **Headers:** `Authorization: Bearer <token>`
-- **Response:** `{ "ok": true, "deleted": "<id>" }`
 
 ---
 
-### 3. Session & Account Management
+### 4. User Profile & Account Management
 
-#### List Active Sessions
-- **Method:** `GET`
-- **Path:** `/api/sessions`
-- **Headers:** `Authorization: Bearer <token>`
-- **Response:** JSON array of active user sessions.
+#### Update Profile / Username
+- **Method:** `PATCH`
+- **Path:** `/api/user`
+- **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
+- **Body:** `{ "username": "alice" }`
 
-#### Sign Out / Revoke Session
-- **Method:** `DELETE`
-- **Path:** `/api/sessions` (revokes current session) or `/api/sessions/<token>`
-- **Headers:** `Authorization: Bearer <token>`
-- **Response:** `{ "ok": true, "deleted": "<token>" }`
-
----
-
-### 4. User & Capability Management *(Admin Only)*
-
-The service uses capabilities to control resource creation and administration:  
-
-* `admin`: Full administrative access (user management, global/default topics, viewing/managing all tenant resources).  
-* `paid`: Write access entitlement for user-owned resources (creating/updating/deleting custom topics and watchlists).  
-
-#### List Users
+#### List Users *(Admin Only)*
 - **Method:** `GET`
 - **Path:** `/api/users`
 - **Headers:** `Authorization: Bearer <admin-token>`
-- **Response:** JSON array of registered users with assigned capabilities.
 
-#### Get User Details
-- **Method:** `GET`
-- **Path:** `/api/users/<user_id_or_email>`
-- **Headers:** `Authorization: Bearer <admin-token>`
-- **Response:** User object with ID, email, capabilities, and creation timestamp.
-
-#### Grant Capability
+#### Grant / Revoke Capability *(Admin Only)*
 - **Method:** `POST`
-- **Path:** `/api/users/<user_id_or_email>/grant`
+- **Path:** `/api/users/<user_id_or_email>/grant` (or `/revoke`)
 - **Headers:** `Authorization: Bearer <admin-token>`, `Content-Type: application/json`
 - **Body:** `{ "capability": "admin" }`
-- **Response:** Updated user object.
-
-#### Revoke Capability
-- **Method:** `POST`
-- **Path:** `/api/users/<user_id_or_email>/revoke`
-- **Headers:** `Authorization: Bearer <admin-token>`, `Content-Type: application/json`
-- **Body:** `{ "capability": "admin" }`
-- **Response:** Updated user object.
-
-#### Set Capabilities
-- **Method:** `PUT`
-- **Path:** `/api/users/<user_id_or_email>/capabilities`
-- **Headers:** `Authorization: Bearer <admin-token>`, `Content-Type: application/json`
-- **Body:** `{ "capabilities": ["admin"] }`
-- **Response:** Updated user object.
 
 ---
 
-### 5. System Health
+### 5. System Health & Real-Time Stream
 
 #### Health Check
 - **Method:** `GET`
 - **Path:** `/api/health`
 - **Response:** `{ "status": "ok", "service": "{{APP_SLUG_LOWER}}" }`
 
----
-
-### 6. Real-Time WebSocket Stream
-
-Connect via WebSocket to receive live shift notifications and score changes:
-
+#### Real-Time WebSocket Stream
 - **URL**: `ws://<host>:<port>/ws` (or `wss://...`)
-- **Authentication**: Send `{ "action": "auth", "token": "<bearer-token>" }` on connection.
-- **Subscribe to Topics**: Send `{ "action": "subscribe", "topics": ["NVDA", "SPY"] }`.
-- **Live Event Frame**:
-  ```json
-  {
-    "event": "shift",
-    "topic": "NVDA",
-    "old_score": 0.20,
-    "new_score": 0.65,
-    "delta": 0.45,
-    "significance": "HIGH",
-    "summary": "Record data center revenue exceeding expectations."
-  }
-  ```
+- **Authentication**: Send `{ "action": "auth", "token": "<bearer-token>" }`.
+- **Subscribe**: Send `{ "action": "subscribe", "topics": ["NVDA", "SPX"] }`.
+- **Stream Events**:
+  - `routed`: Topic match confirmation.
+  - `processed`: Extracted document entities and passed gates.
+  - `analyzed`: Quantitative sentiment scores and deltas.
+  - `synthesized`: Qualitative macro narratives and top catalysts.

@@ -100,11 +100,15 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
 
 * **`topics`**: Registry of unified topic definitions:
   * `(owner_id, id)` Primary Key
-  * `type`: `'EQUITY' | 'MACRO' | 'COMPOSITE' | 'CUSTOM'`
-  * `queries_json`: Generic query definitions for leaves (`{"tickers": [...], "keywords": [...]}`)
-  * `dependencies_json`: Weighted map for composites (`{"NVDA": 0.4, "FED_RATES": -0.2}`)
-  * `prompts_json`: Topic-level routing and scoring prompt overrides
-  * `config_json`: Metadata (e.g. `relevance_threshold`, `normalize_weights`, `llm_drift_threshold`, `synthesis_ttl_ms`)
+  * `extends`: Inherited template ID (e.g. `'EQUITY'`, `'MACRO'`)
+  * `is_template`: Blueprint flag (`1` for templates, `0` for leaf/composite topics)
+  * `tickers`: Array of ticker symbols
+  * `keywords`: Array of search keywords
+  * `dependencies`: Weighted map for composite topics (`{"NVDA": 0.4, "FED_RATES": -0.2}`)
+  * `routing`: Stage 1 routing rules, threshold, and max words
+  * `processing`: Stage 2 entity extraction schema and gate rules
+  * `analysis`: Stage 3 quantitative sentiment rules
+  * `synthesis`: Stage 4 macro narrative rules and drift thresholds
 * **`theses`**: Current score state, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key
   * `score`: Normalized $[-1.0 \dots +1.0]$
@@ -113,9 +117,10 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
   * `thesis_summary`: High-level narrative summary
   * `top_drivers`: Active catalysts and key movers
   * `factor_attribution`: JSON breakdown of constituent weights, scores, and contributions
-* **`shift_events`**: Immutable ledger of score shifts and significance thresholds (`CRITICAL`, `MAJOR`, `MODERATE`, `LOW`, `ROLLUP`).
-* **`evaluation_logs`**: Detailed log mapping articles to scored topics with delta and rationale.
+* **`evaluation_logs`**: Unified ledger of evaluations, score shifts (`score_delta != 0`), structured entities, and composite rollups (`article_id = NULL`).
 * **`articles`**: Decoupled, immutable raw news stream with SHA-256 URL and content fingerprinting.
+* **`sources`**: Decoupled information streams for push and pull ingestion.
+* **`watchlists`**: 4-section monitoring configurations (`topics`, `triggers`, `destinations`, `delivery`).
 
 ---
 
@@ -170,7 +175,7 @@ bin/cli --serve --port 8080
 ### Running Background Ingestion Daemon Only
 
 ```bash
-bin/cli --daemon --topic SPX,NVDA,FED_RATES
+bin/cli --daemon --topics SPX,NVDA,FED_RATES
 ```
 
 ### Registering / Updating Topics
@@ -179,18 +184,17 @@ bin/cli --daemon --topic SPX,NVDA,FED_RATES
 bin/cli --set-topic '{
   "id": "AI_CHIPS",
   "name": "Semiconductor AI Basket",
-  "type": "COMPOSITE",
-  "dependencies_json": {
+  "dependencies": {
     "NVDA": 0.6,
     "AMD": 0.4
   }
 }'
 ```
 
-### Viewing Built-in Types & Default Prompts
+### Viewing Built-in Templates & Stages
 
 ```bash
-bin/cli --types
+bin/cli --templates
 ```
 
 ### Recomposing Composite Historical Timeline

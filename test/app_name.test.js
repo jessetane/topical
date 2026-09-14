@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { createHttpHandler } from "../http.js"
-import { SecSource } from "../sources/sec.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 
 test("APP_NAME environment variable and option configurability suite", async function (t) {

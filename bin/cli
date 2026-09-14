@@ -4,12 +4,12 @@ process.loadEnvFile()
 import { SentinelEngine } from "../index.js"
 import { Store } from "../store.js"
 import { createSentinelServer } from "../server.js"
-import { TopicType, DefaultPrompts, DefaultTypeConfigs } from "../types.js"
-import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER } from "../topic.js"
+import { Significance } from "../types.js"
+import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
 import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
 import { getEffectiveThreshold } from "../routers/vector.js"
 import { loadEngineConfig } from "../config.js"
-import { resolveTopic } from "../resolver.js"
+import { resolveTopic, resolveEffectiveTopic } from "../resolver.js"
 import { backfillHistoricalArticles } from "../backfill.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 
@@ -40,7 +40,7 @@ Usage:
   bin/cli --users [--json]
   bin/cli --grant CAPABILITY --user "user@domain.com" [--json]
   bin/cli --revoke CAPABILITY --user "user@domain.com" [--json]
-  bin/cli --types
+  bin/cli --templates [--json]
   bin/cli --articles [--topic NVDA] [--all]
   bin/cli --shifts [--topic SPY] [--json]
   bin/cli --reset ID [--json]
@@ -70,7 +70,7 @@ Options:
   --users                List all users and their capabilities
   --grant CAP            Grant a capability (e.g. admin, paid) to a user specified with --user
   --revoke CAP           Revoke a capability from a user specified with --user
-  --types                Show built-in base topic types and prompt templates
+  --templates, --types   Show built-in base topic templates & blueprints
   --articles             List article timeline for a topic (or all ingested articles)
   -a, --all              Include zero-impact / unchanged score articles in --topic and --articles listing
   --shifts               Show recent shift events
@@ -189,7 +189,7 @@ function parseArgs() {
 			flags.all = true
 		} else if (arg === "--shifts") {
 			flags.shifts = true
-		} else if (arg === "--types") {
+		} else if (arg === "--types" || arg === "--templates") {
 			flags.showTypes = true
 		} else if (arg === "--json") {
 			flags.json = true
@@ -319,11 +319,19 @@ if (flags.help) {
 
 if (flags.showTypes) {
 	const appName = process.env.APP_NAME || "Sentinel"
-	console.log(`\n=== ${appName.toUpperCase()} TOPIC TYPES & DEFAULT PROMPTS ===`)
-	for (const [type, prompts] of Object.entries(DefaultPrompts)) {
-		console.log(`\n[Type: ${type}]`)
-		console.log(`  Routing Rules:    ${prompts.routing_rules}`)
-		console.log(`  Evaluation Rules: ${prompts.evaluation_rules || prompts.scoring_rules}`)
+	const templates = listTemplates()
+	if (flags.json) {
+		console.log(JSON.stringify(templates, null, 2))
+	} else {
+		console.log(`\n=== ${appName.toUpperCase()} TOPIC BLUEPRINTS & TEMPLATES ===`)
+		for (const t of templates) {
+			console.log(`\n[Template: ${t.id}] - ${t.name || ""}`)
+			if (t.description) console.log(`  Description:  ${t.description}`)
+			if (t.routing?.rules) console.log(`  Routing:      ${t.routing.rules}`)
+			if (t.processing?.rules) console.log(`  Processing:   ${t.processing.rules}`)
+			if (t.analysis?.rules) console.log(`  Analysis:     ${t.analysis.rules}`)
+			if (t.synthesis?.rules) console.log(`  Synthesis:    ${t.synthesis.rules}`)
+		}
 	}
 	process.exit(0)
 }
@@ -671,8 +679,8 @@ if (flags.pruneTopics) {
 	}
 	const compositeDepKeys = new Set()
 	for (const t of allTopics) {
-		if (t.dependencies_json && typeof t.dependencies_json === "object") {
-			for (const dep of Object.keys(t.dependencies_json)) {
+		if (t.dependencies && typeof t.dependencies === "object") {
+			for (const dep of Object.keys(t.dependencies)) {
 				compositeDepKeys.add(toQualifiedTopicId(parseTopicId(dep)))
 			}
 		}
@@ -866,7 +874,7 @@ if (flags.serve && !flags.noEngine) {
 		store.close()
 	} else if (flags.shifts) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const shifts = parsed ? store.getRecentShiftEvents(parsed.id, parsed.owner_id, 20) : store.getRecentShiftEvents(null, null, 20)
+		const shifts = parsed ? store.getShifts(parsed.id, parsed.owner_id, 20) : store.getShifts(null, null, 20)
 		if (flags.json) {
 			console.log(JSON.stringify(shifts))
 		} else {
@@ -897,63 +905,28 @@ if (flags.serve && !flags.noEngine) {
 				store.close()
 				process.exit(0)
 			}
-			const engineCfg = loadEngineConfig()
-			const typePrompts = (DefaultPrompts && DefaultPrompts[topic.type]) || {}
-			const typeCfg = (DefaultTypeConfigs && DefaultTypeConfigs[topic.type]) || {}
-			const topicPrompts = typeof topic.prompts_json === "string" ? JSON.parse(topic.prompts_json || "{}") : (topic.prompts_json || {})
-			const topicCfg = typeof topic.config_json === "string" ? JSON.parse(topic.config_json || "{}") : (topic.config_json || {})
-			const topicQueries = typeof topic.queries_json === "string" ? JSON.parse(topic.queries_json || "{}") : (topic.queries_json || {})
-			const topicDeps = typeof topic.dependencies_json === "string" ? JSON.parse(topic.dependencies_json || "{}") : (topic.dependencies_json || {})
-
-			const effectiveThreshold = getEffectiveThreshold(topic, engineCfg, DefaultTypeConfigs)
-			const effectiveEvalRules = topicPrompts.evaluation_rules || typePrompts.evaluation_rules || ""
-			const effectivePrompts = {
-				routing_rules: topicPrompts.routing_rules || typePrompts.routing_rules || "",
-				evaluation_rules: effectiveEvalRules
-			}
-			const isComposite = topic.type === TopicType.COMPOSITE
-			const effectiveConfig = isComposite ? {
-				normalize_weights: topicCfg.normalize_weights ?? typeCfg.normalize_weights ?? true,
-				llm_drift_threshold: topicCfg.llm_drift_threshold ?? typeCfg.llm_drift_threshold ?? engineCfg.llm_drift_threshold ?? 0.10,
-				synthesis_ttl_ms: topicCfg.synthesis_ttl_ms ?? typeCfg.synthesis_ttl_ms ?? engineCfg.synthesis_ttl_ms ?? 86400000
-			} : {
-				relevance_threshold: effectiveThreshold,
-				max_backfill_articles: topicCfg.max_backfill_articles ?? typeCfg.max_backfill_articles ?? engineCfg.max_backfill_articles ?? 15,
-				llm_drift_threshold: topicCfg.llm_drift_threshold ?? typeCfg.llm_drift_threshold ?? engineCfg.llm_drift_threshold ?? 0.10,
-				synthesis_ttl_ms: topicCfg.synthesis_ttl_ms ?? typeCfg.synthesis_ttl_ms ?? engineCfg.synthesis_ttl_ms ?? 86400000
-			}
-
-			const normalized = {
-				id: topic.id,
-				owner_id: topic.owner_id,
-				name: topic.name,
-				type: topic.type,
-				is_public: topic.is_public !== undefined ? topic.is_public : 1,
-				queries: topicQueries,
-				prompts: effectivePrompts,
-				dependencies: topicDeps,
-				config: effectiveConfig,
-				overrides: topicCfg,
-				prompt_overrides: topicPrompts
-			}
-
+			const effectiveTopic = resolveEffectiveTopic(topic, store.db)
+			const isComposite = Boolean(effectiveTopic.dependencies && Object.keys(effectiveTopic.dependencies).length > 0)
 			if (flags.json) {
-				console.log(JSON.stringify(normalized, null, 2))
+				console.log(JSON.stringify(effectiveTopic, null, 2))
 			} else {
 				console.log(`\n${"=".repeat(80)}`)
-				console.log(`TOPIC CONFIGURATION: ${topic.owner_id}/${topic.id} (${topic.name || topic.id})`)
+				console.log(`TOPIC CONFIGURATION: ${effectiveTopic.owner_id ? `${effectiveTopic.owner_id}/` : ""}${effectiveTopic.id} (${effectiveTopic.name || effectiveTopic.id})`)
 				console.log(`${"=".repeat(80)}`)
-				console.log(`Type:                  ${topic.type}`)
-				console.log(`Public:                ${topic.is_public ? "yes" : "no"}`)
-				if (topicQueries.tickers && topicQueries.tickers.length > 0) {
-					console.log(`Tickers:               ${topicQueries.tickers.join(", ")}`)
+				if (effectiveTopic.extends) console.log(`Extends:               ${effectiveTopic.extends}`)
+				console.log(`Public:                ${effectiveTopic.is_public ? "yes" : "no"}`)
+				if (effectiveTopic.tickers && effectiveTopic.tickers.length > 0) {
+					console.log(`Tickers:               ${effectiveTopic.tickers.join(", ")}`)
 				}
-				if (topicQueries.keywords && topicQueries.keywords.length > 0) {
-					console.log(`Keywords:              ${topicQueries.keywords.join(", ")}`)
+				if (effectiveTopic.keywords && effectiveTopic.keywords.length > 0) {
+					console.log(`Keywords:              ${effectiveTopic.keywords.join(", ")}`)
 				}
-				const depEntries = Object.entries(topicDeps)
+				if (effectiveTopic.sources && effectiveTopic.sources.length > 0) {
+					console.log(`Sources:               ${effectiveTopic.sources.join(", ")}`)
+				}
+				const depEntries = Object.entries(effectiveTopic.dependencies || {})
 				if (depEntries.length > 0) {
-					const normMap = normalizeWeights(topicDeps)
+					const normMap = normalizeWeights(effectiveTopic.dependencies)
 					console.log(`\n[Constituent Dependencies] (${depEntries.length} items)`)
 					console.log(`  ${"Constituent".padEnd(28)} ${"Raw Weight".padEnd(12)} ${"Normalized".padEnd(12)}`)
 					console.log(`  ${"-".repeat(52)}`)
@@ -966,33 +939,26 @@ if (flags.serve && !flags.noEngine) {
 						console.log(`  ${qualifiedDep.padEnd(28)} ${rawStr} ${normStr}`)
 					}
 				}
-
-				console.log(`\n[Effective Config]`)
-				if (isComposite) {
-					console.log(`  Normalize Weights:     ${effectiveConfig.normalize_weights}`)
-					console.log(`  LLM Drift Threshold:   ${effectiveConfig.llm_drift_threshold}${topicCfg.llm_drift_threshold !== undefined ? " (topic override)" : (typeCfg.llm_drift_threshold !== undefined ? ` (from ${topic.type} type)` : " (engine default)")}`)
-					console.log(`  Synthesis TTL:         ${effectiveConfig.synthesis_ttl_ms}ms (${(effectiveConfig.synthesis_ttl_ms / 3600000).toFixed(0)}h)`)
-				} else {
-					console.log(`  Relevance Threshold:   ${effectiveConfig.relevance_threshold}${topicCfg.relevance_threshold !== undefined ? " (topic override)" : (typeCfg.relevance_threshold !== undefined ? ` (from ${topic.type} type)` : " (engine default)")}`)
-					console.log(`  Max Backfill Articles: ${effectiveConfig.max_backfill_articles}`)
-					console.log(`  LLM Drift Threshold:   ${effectiveConfig.llm_drift_threshold}${topicCfg.llm_drift_threshold !== undefined ? " (topic override)" : (typeCfg.llm_drift_threshold !== undefined ? ` (from ${topic.type} type)` : " (engine default)")}`)
-					console.log(`  Synthesis TTL:         ${effectiveConfig.synthesis_ttl_ms}ms (${(effectiveConfig.synthesis_ttl_ms / 3600000).toFixed(0)}h)`)
+				console.log(`\n[Pipeline Stages]`)
+				if (effectiveTopic.routing) {
+					console.log(`  Routing:`)
+					console.log(`    Rules:     ${effectiveTopic.routing.rules || "None"}`)
+					if (effectiveTopic.routing.threshold !== undefined) console.log(`    Threshold: ${effectiveTopic.routing.threshold}`)
 				}
-
-				console.log(`\n[Effective Prompts]`)
-				console.log(`  Routing Rules:`)
-				console.log(`    ${effectivePrompts.routing_rules || "None"}`)
-				console.log(`  Evaluation Rules:`)
-				console.log(`    ${effectivePrompts.evaluation_rules || "None"}`)
-
-				const overrideKeys = Object.keys(topicCfg)
-				console.log(`\n[Explicit Overrides in DB]`)
-				if (overrideKeys.length === 0) {
-					console.log(`  None (inheriting all defaults from ${topic.type} type archetype)`)
-				} else {
-					for (const k of overrideKeys) {
-						console.log(`  ${k}: ${JSON.stringify(topicCfg[k])}`)
-					}
+				if (effectiveTopic.processing) {
+					console.log(`  Processing:`)
+					if (effectiveTopic.processing.rules) console.log(`    Rules:     ${effectiveTopic.processing.rules}`)
+					if (effectiveTopic.processing.extract) console.log(`    Extract:   ${JSON.stringify(effectiveTopic.processing.extract)}`)
+				}
+				if (effectiveTopic.analysis) {
+					console.log(`  Analysis:`)
+					console.log(`    Rules:     ${effectiveTopic.analysis.rules || "None"}`)
+				}
+				if (effectiveTopic.synthesis) {
+					console.log(`  Synthesis:`)
+					console.log(`    Rules:     ${effectiveTopic.synthesis.rules || "None"}`)
+					if (effectiveTopic.synthesis.drift_threshold !== undefined) console.log(`    Drift:     ${effectiveTopic.synthesis.drift_threshold}`)
+					if (effectiveTopic.synthesis.ttl_ms !== undefined) console.log(`    TTL:       ${effectiveTopic.synthesis.ttl_ms}ms`)
 				}
 				console.log("")
 			}
@@ -1015,7 +981,8 @@ if (flags.serve && !flags.noEngine) {
 			process.exit(0)
 		}
 
-		const type = topic ? topic.type : "UNKNOWN"
+		const isCompositeTopicDef = Boolean(topic?.dependencies && Object.keys(topic.dependencies).length > 0)
+		const type = topic ? (topic.extends || (isCompositeTopicDef ? "COMPOSITE" : "CUSTOM")) : "UNKNOWN"
 		const score = thesis ? thesis.score : 0.0
 		const scoreStr = score > 0 ? `+${score.toFixed(2)}` : score.toFixed(2)
 		const confStr = thesis ? `${(thesis.confidence * 100).toFixed(0)}%` : "0%"
@@ -1037,7 +1004,7 @@ if (flags.serve && !flags.noEngine) {
 			}
 		}
 
-		if (type === TopicType.COMPOSITE && thesis && thesis.factor_attribution) {
+		if (isCompositeTopicDef && thesis && thesis.factor_attribution) {
 			const rows = []
 			for (const [constituentId, attr] of Object.entries(thesis.factor_attribution)) {
 				const normWeight = attr.norm_weight || 0.0

@@ -105,8 +105,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		testDb.topics.upsert({
 			id: "SPY",
 			name: "S&P 500 ETF",
-			type: "INDEX",
-			queries_json: { tickers: ["SPY"] }
+			tickers: ["SPY"]
 		})
 		testDb.theses.upsert({
 			topic_id: "SPY",
@@ -169,24 +168,24 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({
 				id: "NYC_CONSTRUCTION",
 				name: "NYC Construction Leads",
-				type: "CUSTOM",
-				eval_mode: "signal",
+				extends: "CUSTOM",
 				is_public: false,
 				sources: [
 					"rss:https://newyorkyimby.com/feed",
 					"rss:https://www.brownstoner.com/feed/"
 				],
 				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
-				description: "Tracks NYC residential developments for interior design art curation leads."
+				description: "Tracks NYC residential developments for interior design art curation leads.",
+				processing: { rules: "Extract interior design art curation leads" }
 			})
 		})
 		assert.equal(createRes.status, 201)
 		const createdTopic = await createRes.json()
 		assert.equal(createdTopic.id, "NYC_CONSTRUCTION")
-		assert.equal(createdTopic.eval_mode, "signal")
 		assert.equal(createdTopic.is_public, false)
 		assert.ok(createdTopic.sources.includes("rss:https://newyorkyimby.com/feed"))
 		assert.ok(createdTopic.keywords.includes("Topping Out"))
+		assert.equal(createdTopic.processing.rules, "Extract interior design art curation leads")
 
 		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)
 		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
@@ -250,14 +249,14 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const implicitPrivateTopic = await implicitPrivateRes.json()
 		assert.equal(implicitPrivateTopic.is_public, false)
 
-		// 5b. Invalid topic type or eval_mode returns 400
+		// 5b. Invalid topic template or stage returns 400
 		const invalidTypeRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${authToken}`
 			},
-			body: JSON.stringify({ id: "INVALID_TOPIC", type: "INVALID_TYPE" })
+			body: JSON.stringify({ id: "INVALID_TOPIC", extends: "INVALID_TEMPLATE" })
 		})
 		assert.equal(invalidTypeRes.status, 400)
 
@@ -267,31 +266,29 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				"content-type": "application/json",
 				"authorization": `Bearer ${authToken}`
 			},
-			body: JSON.stringify({ id: "INVALID_EVAL", type: "CUSTOM", eval_mode: "quantum" })
+			body: JSON.stringify({ id: "INVALID_STAGE", extends: "EQUITY", routing: "not-an-object" })
 		})
 		assert.equal(invalidEvalRes.status, 400)
 
-		// 5c. GET /api/types returns default prompt rules for topic types
+		// 5c. GET /api/types and /api/templates returns blueprint templates
 		const listTypesRes = await fetch(`${baseUrl}/api/types`)
 		assert.equal(listTypesRes.status, 200)
 		const listTypesData = await listTypesRes.json()
 		assert.ok(Array.isArray(listTypesData.types))
-		assert.ok(listTypesData.types.length >= 5)
+		assert.ok(listTypesData.types.length >= 2)
 
-		const customTypeRes = await fetch(`${baseUrl}/api/types/CUSTOM`)
-		assert.equal(customTypeRes.status, 200)
-		const customTypeData = await customTypeRes.json()
-		assert.equal(customTypeData.type, "CUSTOM")
-		assert.equal(customTypeData.eval_mode, "sentiment")
-		assert.ok(customTypeData.prompts.routing_rules.includes("domain-specific catalysts"))
-		assert.ok(customTypeData.prompts.evaluation_rules.includes("Evaluate user-defined"))
+		const equityTypeRes = await fetch(`${baseUrl}/api/types/EQUITY`)
+		assert.equal(equityTypeRes.status, 200)
+		const equityTypeData = await equityTypeRes.json()
+		assert.equal(equityTypeData.id, "EQUITY")
+		assert.ok(equityTypeData.routing.rules.includes("Focus on corporate developments"))
+		assert.ok(equityTypeData.analysis.rules.includes("Score expected price pressure"))
 
-		const equitySignalRes = await fetch(`${baseUrl}/api/types/EQUITY?eval_mode=signal`)
-		assert.equal(equitySignalRes.status, 200)
-		const equitySignalData = await equitySignalRes.json()
-		assert.equal(equitySignalData.type, "EQUITY")
-		assert.equal(equitySignalData.eval_mode, "signal")
-		assert.ok(equitySignalData.prompts.extract !== undefined)
+		const macroTypeRes = await fetch(`${baseUrl}/api/templates/MACRO`)
+		assert.equal(macroTypeRes.status, 200)
+		const macroTypeData = await macroTypeRes.json()
+		assert.equal(macroTypeData.id, "MACRO")
+		assert.ok(macroTypeData.routing.rules.includes("macroeconomic data releases"))
 
 		const invalidTypeParamRes = await fetch(`${baseUrl}/api/types/INVALID_TYPE`)
 		assert.equal(invalidTypeParamRes.status, 400)
@@ -350,7 +347,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(user2GetUnprefixedData.topic.name, "Community AI Alpha")
 
 		// Insert private shift event for user 1 topic
-		testDb.shifts.insert({
+		testDb.evaluations.insert({
 			topic_id: "NYC_CONSTRUCTION",
 			owner_id: createdTopic.owner_id,
 			old_score: 0.1,

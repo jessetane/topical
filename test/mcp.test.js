@@ -25,8 +25,8 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 	testDb.topics.upsert({
 		id: "NVDA",
 		name: "NVIDIA Corporation",
-		type: "EQUITY",
-		queries_json: { tickers: ["NVDA"] }
+		extends: "EQUITY",
+		tickers: ["NVDA"]
 	})
 	testDb.theses.upsert({
 		topic_id: "NVDA",
@@ -276,7 +276,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const createdWl = JSON.parse(createWl.result.content[0].text)
 		assert.equal(createdWl.name, "AI Equities")
 
-		// Update watchlist (change name and notification channels) via MCP
+		// Update watchlist (change name and notification destinations/triggers) via MCP
 		const updateWl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 10,
@@ -286,19 +286,16 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				arguments: {
 					id: createdWl.id,
 					name: "AI & Semi Equities",
-					channels: ["email", "webhook"],
-					webhook_url: "https://example.com/alerts",
-					min_delta: 0.12,
-					min_confidence: 0.88
+					destinations: { emails: ["trader@market.io"], webhooks: ["https://example.com/alerts"] },
+					triggers: { min_delta: 0.12, min_confidence: 0.88 }
 				}
 			}
 		}, authToken)
 		const updatedWl = JSON.parse(updateWl.result.content[0].text)
 		assert.equal(updatedWl.name, "AI & Semi Equities")
-		assert.deepEqual(updatedWl.channels, ["email", "webhook"])
-		assert.equal(updatedWl.webhook_url, "https://example.com/alerts")
-		assert.equal(updatedWl.min_delta, 0.12)
-		assert.equal(updatedWl.min_confidence, 0.88)
+		assert.deepEqual(updatedWl.destinations.webhooks, ["https://example.com/alerts"])
+		assert.equal(updatedWl.triggers.min_delta, 0.12)
+		assert.equal(updatedWl.triggers.min_confidence, 0.88)
 
 		// Create custom topic via MCP
 		const createTopicCall = await handler.handleRpcMessage({
@@ -310,68 +307,64 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				arguments: {
 					id: "NYC_INTERIORS",
 					name: "NYC Interior Design Leads",
-					type: "CUSTOM",
-					eval_mode: "signal",
+					extends: "CUSTOM",
 					is_public: false,
 					sources: ["rss:https://newyorkyimby.com/feed", "rss:https://www.brownstoner.com/feed/"],
-					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"]
+					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"],
+					processing: { rules: "Extract interior design leads" }
 				}
 			}
 		}, authToken)
 		assert.equal(createTopicCall.result.isError, undefined)
 		const createdTopic = JSON.parse(createTopicCall.result.content[0].text)
 		assert.equal(createdTopic.id, "NYC_INTERIORS")
-		assert.equal(createdTopic.eval_mode, "signal")
 		assert.equal(createdTopic.is_public, false)
 		assert.ok(createdTopic.sources.includes("rss:https://newyorkyimby.com/feed"))
 
-		// Inspect topic types via list_topic_types tool (all types)
-		const listTypesCall = await handler.handleRpcMessage({
+		// Inspect topic templates via list_templates tool
+		const listTemplatesCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 109,
 			method: "tools/call",
 			params: {
-				name: "list_topic_types",
+				name: "list_templates",
 				arguments: {}
 			}
 		}, authToken)
-		assert.equal(listTypesCall.result.isError, undefined)
-		const allTypesList = JSON.parse(listTypesCall.result.content[0].text)
-		assert.ok(Array.isArray(allTypesList))
-		assert.ok(allTypesList.length >= 5)
+		assert.equal(listTemplatesCall.result.isError, undefined)
+		const allTemplatesList = JSON.parse(listTemplatesCall.result.content[0].text)
+		assert.ok(Array.isArray(allTemplatesList))
+		assert.ok(allTemplatesList.length >= 2)
 
-		// Inspect single topic type via list_topic_types
-		const customPromptsCall = await handler.handleRpcMessage({
+		// Inspect single topic template via list_templates
+		const macroTemplateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 110,
 			method: "tools/call",
 			params: {
-				name: "list_topic_types",
-				arguments: { type: "CUSTOM", eval_mode: "sentiment" }
+				name: "list_templates",
+				arguments: { template: "MACRO" }
 			}
 		}, authToken)
-		assert.equal(customPromptsCall.result.isError, undefined)
-		const customPrompts = JSON.parse(customPromptsCall.result.content[0].text)
-		assert.equal(customPrompts.type, "CUSTOM")
-		assert.equal(customPrompts.eval_mode, "sentiment")
-		assert.ok(customPrompts.prompts.routing_rules.includes("domain-specific catalysts"))
-		assert.ok(customPrompts.prompts.evaluation_rules.includes("Evaluate user-defined"))
+		assert.equal(macroTemplateCall.result.isError, undefined)
+		const macroTemplate = JSON.parse(macroTemplateCall.result.content[0].text)
+		assert.equal(macroTemplate.id, "MACRO")
+		assert.ok(macroTemplate.analysis.rules.length > 0)
 
-		const signalPromptsCall = await handler.handleRpcMessage({
+		const equityTemplateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 111,
 			method: "tools/call",
 			params: {
-				name: "list_topic_types",
-				arguments: { type: "EQUITY", eval_mode: "signal" }
+				name: "list_templates",
+				arguments: { template: "EQUITY" }
 			}
 		}, authToken)
-		const signalPrompts = JSON.parse(signalPromptsCall.result.content[0].text)
-		assert.equal(signalPrompts.type, "EQUITY")
-		assert.equal(signalPrompts.eval_mode, "signal")
-		assert.ok(signalPrompts.prompts.extract !== undefined)
+		const equityTemplate = JSON.parse(equityTemplateCall.result.content[0].text)
+		assert.equal(equityTemplate.id, "EQUITY")
+		assert.ok(equityTemplate.processing !== undefined)
 
-		// Invalid topic type returns error
+		// Invalid topic template returns error
 		const invalidCreateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 112,
@@ -380,7 +373,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				name: "create_topic",
 				arguments: {
 					id: "INVALID_MCP_TOPIC",
-					type: "INVALID_TYPE"
+					extends: "NON_EXISTENT_TEMPLATE"
 				}
 			}
 		}, authToken)
@@ -530,13 +523,13 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const privateTopicData = JSON.parse(createPrivateTopicCall.result.content[0].text)
 
 		// Insert shift for private topic
-		testDb.shifts.insert({
+		testDb.evaluations.insert({
 			topic_id: "PRIVATE_VAULT",
 			owner_id: privateTopicData.owner_id,
 			old_score: 0.1,
 			new_score: 0.6,
 			score_delta: 0.5,
-			summary: "Exclusive private vault shift"
+			reason: "Exclusive private vault shift"
 		})
 
 		// Create another user session for isolation testing
@@ -686,5 +679,104 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, "test-admin-secret")
 		assert.equal(notFoundCall.result.isError, true)
 		assert.ok(notFoundCall.result.content[0].text.includes("User not found"))
+	})
+
+	await t.test("MCP Extended Tools (sources, ingestion, entity extraction)", async function () {
+		const { createMcpHandler } = await import("../mcp.js")
+		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl, adminKey: "test-admin-secret" })
+
+		// 1. Create source via MCP
+		const createSrc = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 40,
+			method: "tools/call",
+			params: {
+				name: "create_source",
+				arguments: {
+					id: "reuters_wire",
+					name: "Reuters Wire",
+					mode: "pull",
+					url: "https://reuters.com/wire/rss",
+					is_public: true
+				}
+			}
+		}, authToken)
+		assert.equal(createSrc.result.isError, undefined)
+		const srcData = JSON.parse(createSrc.result.content[0].text)
+		assert.equal(srcData.id, "reuters_wire")
+
+		// 2. List sources
+		const listSrc = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 41,
+			method: "tools/call",
+			params: {
+				name: "list_sources",
+				arguments: {}
+			}
+		}, authToken)
+		assert.equal(listSrc.result.isError, undefined)
+		const sourcesList = JSON.parse(listSrc.result.content[0].text)
+		assert.ok(sourcesList.some(function(s) { return s.id === "reuters_wire" }))
+
+		// 3. Ingest article via MCP
+		const ingestRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 42,
+			method: "tools/call",
+			params: {
+				name: "ingest_article",
+				arguments: {
+					title: "NVIDIA announces new AI chips",
+					content: "NVIDIA launched next-generation datacenter GPUs.",
+					url: "https://reuters.com/tech/nvidia-ai-chips",
+					source: "reuters_wire"
+				}
+			}
+		}, authToken)
+		assert.equal(ingestRes.result.isError, undefined)
+		const ingestData = JSON.parse(ingestRes.result.content[0].text)
+		assert.equal(ingestData.ok, true)
+
+		// 4. Insert evaluation log with extracted entities
+		testDb.evaluations.insert({
+			article_id: ingestData.id,
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.65,
+			new_score: 0.75,
+			score_delta: 0.10,
+			significance: "MEDIUM",
+			reason: "Positive GPU announcement",
+			entities: [{ name: "Blackwell", type: "PRODUCT" }]
+		})
+
+		// 5. Get topic entities via MCP
+		const entitiesRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 43,
+			method: "tools/call",
+			params: {
+				name: "get_topic_entities",
+				arguments: { topic: "NVDA" }
+			}
+		}, authToken)
+		assert.equal(entitiesRes.result.isError, undefined)
+		const entitiesData = JSON.parse(entitiesRes.result.content[0].text)
+		assert.ok(Array.isArray(entitiesData))
+		assert.ok(entitiesData.length > 0)
+		assert.equal(entitiesData[0].entities[0].name, "Blackwell")
+
+		// 6. Delete source via MCP
+		const delSrc = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 44,
+			method: "tools/call",
+			params: {
+				name: "delete_source",
+				arguments: { id: "reuters_wire" }
+			}
+		}, authToken)
+		assert.equal(delSrc.result.isError, undefined)
 	})
 })
