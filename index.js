@@ -10,6 +10,7 @@ import { resolveTopic, resolveEffectiveTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
 import { Significance } from "./types.js"
+import { parseDurationMs, backfillHistoricalArticles } from "./backfill.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
 
@@ -209,7 +210,6 @@ export class SentinelEngine extends EventTarget {
 	}
 
 	async watchTopics(topics = []) {
-		const newLeavesToBackfill = []
 		for (const ref of topics) {
 			const qualified = toQualifiedTopicId(ref)
 			this.explicitTopics.add(qualified)
@@ -218,24 +218,11 @@ export class SentinelEngine extends EventTarget {
 				const topic = await resolveTopic(qualified, this.store)
 				if (topic && isCompositeTopic(topic)) {
 					await this.hydrateCompositeMath(topic)
-				} else if (topic) {
-					newLeavesToBackfill.push(topic)
 				}
 			}
 		}
-
 		const current = Array.from(this.watchedTopics)
 		this.broadcastEvent("watched_topics_updated", { watched: current })
-
-		if (newLeavesToBackfill.length > 0) {
-			try {
-				await this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
-				await this.backfillUnevaluatedArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
-			} catch (err) {
-				console.error("[Engine] Network backfill error:", err.message)
-			}
-		}
-
 		return { watched: current }
 	}
 
@@ -266,28 +253,11 @@ export class SentinelEngine extends EventTarget {
 	async reloadWatchlists() {
 		const prev = new Set(this.watchedTopics)
 		this.loadActiveWatchlistTopics()
-		const newlyAdded = []
 		for (const topicId of this.watchedTopics) {
 			if (!prev.has(topicId)) {
-				newlyAdded.push(topicId)
-			}
-		}
-		if (newlyAdded.length > 0) {
-			const newLeavesToBackfill = []
-			for (const qualified of newlyAdded) {
-				const topic = await resolveTopic(qualified, this.store)
+				const topic = await resolveTopic(topicId, this.store)
 				if (topic && isCompositeTopic(topic)) {
 					await this.hydrateCompositeMath(topic)
-				} else if (topic) {
-					newLeavesToBackfill.push(topic)
-				}
-			}
-			if (newLeavesToBackfill.length > 0) {
-				try {
-					await this.backfillNetworkArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
-					await this.backfillUnevaluatedArticles(newLeavesToBackfill, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
-				} catch (err) {
-					console.error("[Engine] Network backfill error:", err.message)
 				}
 			}
 		}
@@ -419,11 +389,6 @@ export class SentinelEngine extends EventTarget {
 			if (activeLeafTopics.length === 0) {
 				console.log("[Engine] No active leaf topics. Polling deferred.")
 				return
-			}
-			try {
-				await this.backfillUnevaluatedArticles(activeLeafTopics, { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
-			} catch (err) {
-				console.error("[Engine] Poll cycle backfill error:", err.message)
 			}
 			const allArticles = []
 			const results = await Promise.allSettled(this.sources.map(async function(source) {
@@ -991,12 +956,217 @@ export class SentinelEngine extends EventTarget {
 		}
 	}
 
+	async backfillTopic(topicRef, options = {}) {
+		const parsed = parseTopicId(topicRef)
+		const qualified = toQualifiedTopicId(parsed)
+		const windowStr = options.duration || options.windowStr || options.window || "3d"
+		let lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
+		const maxAllowedLookbackMs = 5 * 24 * 3600000
+		if (lookbackMs > maxAllowedLookbackMs) lookbackMs = maxAllowedLookbackMs
+		const maxArticles = Number.isInteger(options.maxArticles) && options.maxArticles > 0 ? Math.min(options.maxArticles, 100) : 100
+		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : (options.networkFetch !== undefined ? Boolean(options.networkFetch) : true)
+		const lookbackCutoff = Date.now() - lookbackMs
+		const self = this
+
+		const leafRefs = await this.dagResolver.getActiveLeaves([qualified], function(id, owner) {
+			return self.store.getTopic(id, owner)
+		})
+		const leafTopics = []
+		for (const ref of leafRefs) {
+			const lParsed = parseTopicId(ref)
+			const resolved = this.store.getTopic(lParsed.id, lParsed.owner_id) || await resolveTopic(ref, this.store)
+			if (resolved && !isCompositeTopic(resolved) && !resolved.is_template) {
+				leafTopics.push(resolved)
+			}
+		}
+		if (leafTopics.length === 0) {
+			const topTopic = this.store.getTopic(parsed.id, parsed.owner_id) || await resolveTopic(qualified, this.store)
+			if (topTopic && !isCompositeTopic(topTopic) && !topTopic.is_template) {
+				leafTopics.push(topTopic)
+			}
+		}
+
+		let totalFetched = 0
+		let totalInserted = 0
+		if (fetchFeeds && leafTopics.length > 0) {
+			for (const source of this.sources) {
+				try {
+					const articles = await source.fetchArticles({
+						store: this.store,
+						leafTopics: leafTopics,
+						lookbackMs: lookbackMs
+					})
+					for (const art of articles) {
+						if (!art || (!art.title && !art.url && !art.id)) continue
+						totalFetched++
+						const res = this.store.insertArticle(art)
+						if (res.inserted) {
+							totalInserted++
+							this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
+						} else if (res.id && Array.isArray(art.sources) && art.sources.length > 0 && typeof this.store.updateArticleSources === "function") {
+							const existingDb = this.store.getArticle(res.id)
+							if (existingDb) {
+								const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+								this.store.updateArticleSources(res.id, combined)
+							}
+						}
+					}
+				} catch (err) {
+					console.error(`[Engine] Error running backfill network fetch for ${source.name}:`, err.message)
+				}
+			}
+		}
+
+		let totalRouted = 0
+		if (leafTopics.length > 0 && this.router && typeof this.router.routeArticles === "function") {
+			const topicUnroutedMap = new Map()
+			const allUnroutedArticlesMap = new Map()
+			for (const topic of leafTopics) {
+				const unroutedArticles = this.store.getIncompleteArticlesForTopic(topic, "routing", { maxArticles, lookbackCutoff })
+				if (unroutedArticles.length > 0) {
+					topicUnroutedMap.set(toQualifiedTopicId(topic), { topic: topic, articles: unroutedArticles })
+					for (const art of unroutedArticles) {
+						if (art.id && !allUnroutedArticlesMap.has(art.id)) {
+							allUnroutedArticlesMap.set(art.id, art)
+						}
+					}
+				}
+			}
+			if (allUnroutedArticlesMap.size > 0) {
+				const uniqueArticles = Array.from(allUnroutedArticlesMap.values())
+				const routingResults = await this.router.routeArticles(uniqueArticles, leafTopics, this.store)
+				const routingLogsToInsert = []
+				for (const [qTopic, entry] of topicUnroutedMap.entries()) {
+					const lParsed = parseTopicId(qTopic)
+					for (const art of entry.articles) {
+						if (!art.id) continue
+						const matched = new Set((routingResults.get(art.id) || []).map(toQualifiedTopicId))
+						const isMatch = matched.has(qTopic)
+						routingLogsToInsert.push({
+							article_id: art.id,
+							topic_id: lParsed.id,
+							owner_id: lParsed.owner_id,
+							matched: isMatch ? 1 : 0,
+							meta_json: { provider: this.router?.provider?.name || "Router" }
+						})
+						totalRouted++
+					}
+				}
+				if (routingLogsToInsert.length > 0) {
+					this.store.insertRoutingLogsBatch(routingLogsToInsert)
+				}
+			}
+		}
+
+		const modifiedLeaves = new Set()
+		const allBackfillArticles = []
+		let totalScored = 0
+		for (const topic of leafTopics) {
+			const qTopic = toQualifiedTopicId(topic)
+			let verifiedArticles = this.store.getIncompleteArticlesForTopic(topic, "evaluation", { maxArticles, lookbackCutoff })
+			if (verifiedArticles.length === 0) continue
+			const now = Date.now()
+			verifiedArticles = verifiedArticles.filter(function(art) {
+				const failKey = `${qTopic}:${art.id || ""}`
+				const failEntry = this.failedEvaluations.get(failKey)
+				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) {
+					return false
+				}
+				return true
+			}.bind(this))
+			if (verifiedArticles.length === 0) continue
+			totalScored += verifiedArticles.length
+			allBackfillArticles.push(...verifiedArticles)
+			await this.enqueueTopicScoring(qTopic, verifiedArticles, modifiedLeaves, "Scoring backfill article")
+		}
+
+		if (modifiedLeaves.size > 0) {
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), allBackfillArticles)
+		}
+
+		const targetTopic = this.store.getTopic(parsed.id, parsed.owner_id) || await resolveTopic(qualified, this.store)
+		if (targetTopic && isCompositeTopic(targetTopic)) {
+			await this.hydrateCompositeMath(targetTopic)
+		}
+
+		const thesis = this.store.getThesis(parsed.id, parsed.owner_id)
+		return {
+			ok: true,
+			topic: qualified,
+			leaves: leafTopics.map(toQualifiedTopicId),
+			window: windowStr,
+			lookback_ms: lookbackMs,
+			max_articles: maxArticles,
+			total_fetched: totalFetched,
+			total_inserted: totalInserted,
+			total_routed: totalRouted,
+			total_scored: totalScored,
+			thesis: thesis
+		}
+	}
+
+	async retryExecutionErrors(topicRef, articleId = null) {
+		const parsed = parseTopicId(topicRef)
+		const qualified = toQualifiedTopicId(parsed)
+		this.clearExecutionErrors(qualified, articleId)
+
+		let retriedCount = 0
+		if (articleId) {
+			const res = this.store.evaluations.deleteForArticleTopic(articleId, parsed.id, parsed.owner_id)
+			retriedCount = res ? res.changes : 0
+		} else {
+			const res = this.store.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
+			retriedCount = res ? res.changes : 0
+		}
+
+		const self = this
+		const leafRefs = await this.dagResolver.getActiveLeaves([qualified], function(id, owner) {
+			return self.store.getTopic(id, owner)
+		})
+		const leafTopics = []
+		for (const ref of leafRefs) {
+			const lParsed = parseTopicId(ref)
+			const resolved = this.store.getTopic(lParsed.id, lParsed.owner_id) || await resolveTopic(ref, this.store)
+			if (resolved && !isCompositeTopic(resolved) && !resolved.is_template) {
+				leafTopics.push(resolved)
+			}
+		}
+		if (leafTopics.length === 0) {
+			const topTopic = this.store.getTopic(parsed.id, parsed.owner_id) || await resolveTopic(qualified, this.store)
+			if (topTopic && !isCompositeTopic(topTopic) && !topTopic.is_template) {
+				leafTopics.push(topTopic)
+			}
+		}
+
+		const modifiedLeaves = new Set()
+		const scoredArticles = []
+		for (const lTopic of leafTopics) {
+			const qLeaf = toQualifiedTopicId(lTopic)
+			let articlesToScore = []
+			if (articleId) {
+				const art = this.store.getArticle(articleId)
+				if (art) articlesToScore.push(art)
+			} else {
+				articlesToScore = this.store.getIncompleteArticlesForTopic(lTopic, "evaluation", { maxArticles: 100, lookbackCutoff: 0 })
+			}
+			if (articlesToScore.length > 0) {
+				scoredArticles.push(...articlesToScore)
+				await this.enqueueTopicScoring(qLeaf, articlesToScore, modifiedLeaves, "Retrying failed article")
+			}
+		}
+		if (modifiedLeaves.size > 0) {
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), scoredArticles)
+		}
+
+		return { ok: true, retried: retriedCount }
+	}
+
 	async backfillNetworkArticles(newLeaves, options = {}) {
 		if (!newLeaves || newLeaves.length === 0) return
 		const startMs = Date.now()
-		const lookbackMs = options.lookbackMs || (7 * 24 * 3600000)
+		const lookbackMs = options.lookbackMs || (3 * 24 * 3600000)
 		const topicRefs = newLeaves.map(toQualifiedTopicId).join(", ")
-		console.log(`[Engine] Starting 7-day historical backfill from feeds for [${topicRefs}]...`)
+		console.log(`[Engine] Starting historical backfill from feeds for [${topicRefs}]...`)
 
 		let totalIngested = 0
 		for (const source of this.sources) {
@@ -1034,14 +1204,14 @@ export class SentinelEngine extends EventTarget {
 		}
 
 		const elapsedMs = Date.now() - startMs
-		console.log(`[Engine] 7-day historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${totalIngested} new article(s) ingested).`)
+		console.log(`[Engine] Historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${totalIngested} new article(s) ingested).`)
 	}
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return
-		const maxArticles = options.maxArticles || 10
-		const lookbackCutoff = options.lookbackMs !== undefined && options.lookbackMs !== null ? (options.lookbackMs > 0 ? Date.now() - options.lookbackMs : 0) : Date.now() - (7 * 24 * 3600000)
+		const maxArticles = options.maxArticles || 100
+		const lookbackCutoff = options.lookbackMs !== undefined && options.lookbackMs !== null ? (options.lookbackMs > 0 ? Date.now() - options.lookbackMs : 0) : Date.now() - (3 * 24 * 3600000)
 
 		const topicsToCheck = []
 		for (const t of rawTopics) {

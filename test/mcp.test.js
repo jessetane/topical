@@ -1007,5 +1007,95 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(topicArticles.some(function (a) { return a.id === "art_nvda_mcp_2" }))
 		assert.ok(!topicArticles.some(function (a) { return a.id === "art_unrouted_mcp_1" }))
 	})
+
+	await t.test("MCP backfill_topic: enforces ownership permissions and runs on-demand backfill", async function () {
+		const { createMcpHandler } = await import("../mcp.js")
+		const mockEngine = {
+			backfillTopic: async function(topicQualified, options) {
+				return {
+					ok: true,
+					topic: topicQualified,
+					window: options.duration,
+					total_fetched: 5,
+					total_inserted: 2,
+					total_routed: 2,
+					total_scored: 2,
+					thesis: { score: 0.8, confidence: 0.9, thesis_summary: "Backfill thesis" }
+				}
+			},
+			retryExecutionErrors: async function(topicQualified, articleId) {
+				return { ok: true, retried: 1 }
+			}
+		}
+		const handler = createMcpHandler({ db: testDb, engine: mockEngine, appName: "Sentinel Test", appUrl: baseUrl })
+
+		// Non-admin attempting to backfill public/shared topic -> Forbidden
+		const sharedBackfillRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 70,
+			method: "tools/call",
+			params: {
+				name: "backfill_topic",
+				arguments: { topic: "NVDA" }
+			}
+		}, authToken)
+		assert.equal(sharedBackfillRes.result.isError, true)
+		assert.match(sharedBackfillRes.result.content[0].text, /Only admins can backfill shared\/public topics/)
+
+		// Create user-owned private topic
+		const user = testDb.users.getByEmail("trader@market.io")
+		testDb.topics.upsert({
+			id: "my_tech",
+			owner_id: user.id,
+			name: "Trader Tech",
+			extends: "EQUITY"
+		})
+
+		// Topic owner backfills their private topic -> Success
+		const ownerBackfillRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 71,
+			method: "tools/call",
+			params: {
+				name: "backfill_topic",
+				arguments: { topic: "my_tech", duration: "3d" }
+			}
+		}, authToken)
+		assert.equal(ownerBackfillRes.result.isError, undefined)
+		const backfillData = JSON.parse(ownerBackfillRes.result.content[0].text)
+		assert.equal(backfillData.ok, true)
+		assert.equal(backfillData.total_scored, 2)
+
+		// Admin user backfills public topic -> Success
+		testDb.users.grantCapability(user.id, "admin")
+		const adminBackfillRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 72,
+			method: "tools/call",
+			params: {
+				name: "backfill_topic",
+				arguments: { topic: "NVDA", duration: "5d" }
+			}
+		}, authToken)
+		assert.equal(adminBackfillRes.result.isError, undefined)
+		const adminBackfillData = JSON.parse(adminBackfillRes.result.content[0].text)
+		assert.equal(adminBackfillData.ok, true)
+		assert.equal(adminBackfillData.topic, "NVDA")
+
+		// retry_execution_errors actively retries error via engine
+		const retryRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 73,
+			method: "tools/call",
+			params: {
+				name: "retry_execution_errors",
+				arguments: { topic: "NVDA" }
+			}
+		}, authToken)
+		assert.equal(retryRes.result.isError, undefined)
+		const retryData = JSON.parse(retryRes.result.content[0].text)
+		assert.equal(retryData.ok, true)
+		assert.equal(retryData.retried, 1)
+	})
 })
 

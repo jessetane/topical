@@ -135,7 +135,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	engine.stop()
 })
 
-test("Automated Poll Cycle Backfill: runPollCycle automatically reconciles pending unevaluated articles", async function() {
+test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand backfill evaluates pending articles", async function() {
 	const dbPath = "tmp/test_poll_cycle_backfill.db"
 	rmSync(dbPath, { force: true })
 
@@ -196,8 +196,12 @@ test("Automated Poll Cycle Backfill: runPollCycle automatically reconciles pendi
 		matched: 1
 	})
 
-	// Run poll cycle: should automatically backfill unscored_art_1 before fetching new articles
+	// Run routine poll cycle: should NOT automatically backfill historical articles
 	await engine.runPollCycle()
+	assert.equal(processedArticles.length, 0, "runPollCycle should not automatically backfill historical backlog")
+
+	// Trigger on-demand backfill: should evaluate pending articles
+	await engine.backfillTopic("MSFT", { fetchFeeds: false, duration: "24h" })
 
 	assert.equal(processedArticles.length, 1)
 	assert.equal(processedArticles[0].articleId, "unscored_art_1")

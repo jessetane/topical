@@ -180,3 +180,96 @@ test("SentinelEngine.backfillUnevaluatedArticles routes and scores unrouted arti
 	rmSync(dbPath, { force: true })
 })
 
+test("SentinelEngine.backfillTopic processes articles in strictly ascending chronological order (ASC)", async function() {
+	const dbPath = "tmp/test_sentinel_chronological_backfill.db"
+	rmSync(dbPath, { force: true })
+	const store = new Store(dbPath)
+
+	store.upsertTopic({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons Companies",
+		extends: "EQUITY",
+		tickers: ["ACI"]
+	})
+
+	const now = Date.now()
+	const artOldest = {
+		id: "art_t_minus_3d",
+		title: "Albertsons 3 Days Ago",
+		content: "Older event",
+		published_at: now - (3 * 86400000 - 1000)
+	}
+	const artMiddle = {
+		id: "art_t_minus_2d",
+		title: "Albertsons 2 Days Ago",
+		content: "Middle event",
+		published_at: now - (2 * 86400000)
+	}
+	const artNewest = {
+		id: "art_t_minus_1h",
+		title: "Albertsons 1 Hour Ago",
+		content: "Newest event",
+		published_at: now - (3600000)
+	}
+
+	store.insertArticle(artNewest)
+	store.insertArticle(artOldest)
+	store.insertArticle(artMiddle)
+
+	const { SentinelEngine } = await import("../index.js")
+	const engine = new SentinelEngine({ dbPath: dbPath })
+
+	engine.router = {
+		provider: { name: "MockRouter" },
+		routeArticles: async function(articles) {
+			const matches = new Map()
+			for (const a of articles) {
+				matches.set(a.id, ["ACI"])
+			}
+			return matches
+		}
+	}
+
+	const scoringSequence = []
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		processArticle: async function(s, topicRef, article) {
+			scoringSequence.push(article.id)
+			s.insertEvaluationLog({
+				article_id: article.id,
+				topic_id: "ACI",
+				owner_id: "",
+				old_score: 0,
+				new_score: 0.5,
+				score_delta: 0.5,
+				significance: "MODERATE",
+				reason: `Processed ${article.id}`,
+				created_at: Date.now()
+			})
+			return {
+				topicId: "ACI",
+				ownerId: "",
+				qualifiedId: "ACI",
+				thesis: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis_summary: "Updated thesis" },
+				analyzed: { score: 0.5, reason: `Processed ${article.id}` },
+				isShift: false,
+				score_delta: 0.5
+			}
+		}
+	}
+
+	const res = await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", maxArticles: 100 })
+
+	assert.equal(res.ok, true)
+	assert.equal(res.total_routed, 3)
+	assert.equal(res.total_scored, 3)
+
+	// Verify the articles were scored from oldest to newest
+	assert.deepEqual(scoringSequence, ["art_t_minus_3d", "art_t_minus_2d", "art_t_minus_1h"], "Scoring must be performed forward in time from oldest to newest")
+
+	engine.stop()
+	store.close()
+	rmSync(dbPath, { force: true })
+})
+

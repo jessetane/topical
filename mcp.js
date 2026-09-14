@@ -460,6 +460,46 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
+			name: "backfill_topic",
+			description: "Explicitly backfill historical articles and evaluate thesis for a topic (topic owner or admin only).",
+			inputSchema: {
+				type: "object",
+				properties: {
+					topic: {
+						type: "string",
+						description: "Topic symbol or ID (e.g. 'ACI' or 'alex/leads') to backfill."
+					},
+					duration: {
+						type: "string",
+						description: "Lookback duration (e.g. '24h', '3d', '5d'). Defaults to '3d', max '5d'."
+					},
+					fetch_feeds: {
+						type: "boolean",
+						description: "Whether to fetch historical articles from external RSS/SEC/Finnhub feeds (default: true)."
+					},
+					max_articles: {
+						type: "integer",
+						description: "Maximum recent articles to evaluate in chronological order (default: 100, max: 100)."
+					}
+				},
+				required: ["topic"]
+			},
+			outputSchema: {
+				type: "object",
+				properties: {
+					ok: { type: "boolean" },
+					topic: { type: "string" },
+					window: { type: "string" },
+					total_fetched: { type: "integer" },
+					total_inserted: { type: "integer" },
+					total_routed: { type: "integer" },
+					total_scored: { type: "integer" },
+					thesis: { type: ["object", "null"] }
+				},
+				required: ["ok", "topic"]
+			}
+		},
+		{
 			name: "get_topic_thesis",
 			description: "Get detailed narrative thesis, top catalysts, confidence score, and factor attribution for a topic (e.g. SPX, NVDA, AAPL).",
 			inputSchema: {
@@ -1532,6 +1572,53 @@ export function createMcpHandler (options = {}) {
 			}
 		}
 
+		if (name === "backfill_topic") {
+			const user = resolveAuth(args.token)
+			if (!user) {
+				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
+			}
+			if (!isPaid(user)) {
+				return { isError: true, content: [{ type: "text", text: "Forbidden: Write operations require a paid account." }] }
+			}
+			const topicRef = args.topic
+			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
+				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
+			}
+			const parsed = resolveTopicRef(topicRef.trim(), user)
+			if (!parsed || !parsed.id) {
+				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
+			}
+			const existing = db.topics.get(parsed.id, parsed.owner_id)
+			if (!existing) {
+				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
+			}
+			const isOwner = parsed.owner_id === user.id
+			const isAdmin = hasCapability(user, "admin")
+			if (parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === "") {
+				if (!isAdmin) {
+					return { isError: true, content: [{ type: "text", text: "Forbidden: Only admins can backfill shared/public topics." }] }
+				}
+			} else if (!isOwner && !isAdmin) {
+				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
+			}
+			try {
+				const duration = args.duration || "3d"
+				const fetchFeeds = args.fetch_feeds !== undefined ? Boolean(args.fetch_feeds) : true
+				const maxArticles = Math.min(100, Math.max(1, parseInt(args.max_articles || "100", 10)))
+				if (engine && typeof engine.backfillTopic === "function") {
+					const res = await engine.backfillTopic(toQualifiedTopicId(parsed), {
+						duration: duration,
+						fetchFeeds: fetchFeeds,
+						maxArticles: maxArticles
+					})
+					return { content: [{ type: "text", text: JSON.stringify(res, null, "\t") }] }
+				}
+				return { isError: true, content: [{ type: "text", text: "Engine backfill is unavailable in standalone mode." }] }
+			} catch (err) {
+				return { isError: true, content: [{ type: "text", text: err.message }] }
+			}
+		}
+
 		if (name === "get_topic_thesis") {
 			const user = resolveAuth(args.token)
 			if (!user) {
@@ -2024,15 +2111,20 @@ export function createMcpHandler (options = {}) {
 				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
 			}
 			let retriedCount = 0
-			if (args.article_id) {
-				const res = db.evaluations.deleteForArticleTopic(args.article_id, parsed.id, parsed.owner_id)
-				retriedCount = res ? res.changes : 0
+			if (engine && typeof engine.retryExecutionErrors === "function") {
+				const res = await engine.retryExecutionErrors(toQualifiedTopicId(parsed), args.article_id || null)
+				retriedCount = res ? res.retried : 0
 			} else {
-				const res = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
-				retriedCount = res ? res.changes : 0
-			}
-			if (engine && typeof engine.clearExecutionErrors === "function") {
-				engine.clearExecutionErrors(toQualifiedTopicId(parsed), args.article_id || null)
+				if (args.article_id) {
+					const res = db.evaluations.deleteForArticleTopic(args.article_id, parsed.id, parsed.owner_id)
+					retriedCount = res ? res.changes : 0
+				} else {
+					const res = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
+					retriedCount = res ? res.changes : 0
+				}
+				if (engine && typeof engine.clearExecutionErrors === "function") {
+					engine.clearExecutionErrors(toQualifiedTopicId(parsed), args.article_id || null)
+				}
 			}
 			return {
 				content: [{
@@ -2040,7 +2132,7 @@ export function createMcpHandler (options = {}) {
 					text: JSON.stringify({
 						ok: true,
 						retried: retriedCount,
-						message: `Cleared ${retriedCount} execution error(s) for ${toQualifiedTopicId(parsed)}. Re-processing will occur on the next poll cycle.`
+						message: `Retried ${retriedCount} execution error(s) for ${toQualifiedTopicId(parsed)}.`
 					}, null, "\t")
 				}]
 			}

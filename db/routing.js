@@ -84,7 +84,7 @@ export function get (db, articleId, topicId, ownerId = DEFAULT_OWNER) {
 
 export function getIncompleteArticlesForTopic (db, topic, stage = "routing", options = {}) {
 	const parsed = normalizeKey(topic.id, topic.owner_id)
-	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 15)
+	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
 	let raw = []
 	if (stage === "routing") {
