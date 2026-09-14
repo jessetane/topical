@@ -3,7 +3,6 @@ import { DAGResolver } from "./dag.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { resolveTopic } from "./resolver.js"
 import { FinnhubSource } from "./sources/finnhub.js"
-import { SecSource } from "./sources/sec.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
 
@@ -69,7 +68,6 @@ export async function backfillHistoricalArticles(options = {}) {
 
 		const sources = options.sources || [
 			new FinnhubSource(),
-			new SecSource(),
 			new StockTwitsSource(),
 			new RssSource()
 		]

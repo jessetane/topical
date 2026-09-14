@@ -115,15 +115,18 @@ export class FinnhubSource extends BaseSource {
 							}
 							const pubTime = item.datetime ? item.datetime * 1000 : Date.now()
 							if (cutoff > 0 && pubTime < cutoff) continue
+							const sourceName = item.source && item.source !== "Finnhub"
+								? `Finnhub News (${item.source})`
+								: "Finnhub News"
 							const art = {
 								id: `finnhub_${item.id}`,
 								url: item.url,
 								title: item.headline,
 								content: item.summary,
-								source: item.source || "Finnhub",
+								source: sourceName,
 								published_at: pubTime,
 								sources: ["finnhub"],
-								raw_json: item
+								raw: item
 							}
 							if (this.isDuplicate(art, store, batch)) continue
 							articles.push(art)
@@ -166,15 +169,18 @@ export class FinnhubSource extends BaseSource {
 							for (const item of companyData) {
 								const pubTime = item.datetime ? item.datetime * 1000 : Date.now()
 								if (cutoff > 0 && pubTime < cutoff) continue
+								const compSourceName = item.source && item.source !== "Finnhub"
+									? `Finnhub Company News (${item.source})`
+									: "Finnhub Company News"
 								const art = {
 									id: `finnhub_company_${item.id}`,
 									url: item.url,
 									title: item.headline,
 									content: item.summary,
-									source: "Finnhub Company News",
+									source: compSourceName,
 									published_at: pubTime,
 									sources: ["finnhub"],
-									raw_json: item
+									raw: item
 								}
 								if (this.isDuplicate(art, store, batch)) continue
 								articles.push(art)

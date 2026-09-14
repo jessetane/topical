@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { RssSource } from "../sources/rss.js"
-import { SecSource } from "../sources/sec.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 import { isArticleSourceAllowedForTopic, extractTopicTickers, interpolateTopicTemplate } from "../resolver.js"
 import { Router } from "../router.js"
@@ -34,7 +33,7 @@ test("FinnhubSource: gracefully handles 503 Service Unavailable without throwing
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", queries_json: { tickers: ["AAPL"] } }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", extends: "EQUITY", tickers: ["AAPL"] }] })
 		assert.ok(Array.isArray(articles))
 		assert.equal(articles.length, 0)
 	} finally {
@@ -89,7 +88,7 @@ test("FinnhubSource: parses general and company news correctly", async function(
 
 	try {
 		const articles = await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", queries_json: { tickers: ["AAPL"] } }],
+			leafTopics: [{ id: "AAPL", extends: "EQUITY", tickers: ["AAPL"] }],
 			lookbackMs: 86400000
 		})
 		assert.equal(articles.length, 2)
@@ -97,7 +96,9 @@ test("FinnhubSource: parses general and company news correctly", async function(
 			validateArticleShape(art)
 		}
 		assert.equal(articles[0].id, "finnhub_1001")
+		assert.equal(articles[0].source, "Finnhub News (Reuters)")
 		assert.equal(articles[1].id, "finnhub_company_2001")
+		assert.equal(articles[1].source, "Finnhub Company News (Bloomberg)")
 	} finally {
 		globalThis.fetch = originalFetch
 	}
@@ -122,7 +123,7 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 		}
 	}
 
-	const leafTopics = [{ id: "TSLA", type: "EQUITY", queries_json: { tickers: ["TSLA"] } }]
+	const leafTopics = [{ id: "TSLA", extends: "EQUITY", tickers: ["TSLA"] }]
 	try {
 		const errArticles = await source.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
@@ -161,9 +162,8 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 	}
 })
 
-test("SecSource: handles 503 and parses Atom entry feeds", async function() {
-	const source = new SecSource()
-	source.minIntervalMs = 0
+test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", async function() {
+	const source = new RssSource()
 	const originalFetch = globalThis.fetch
 
 	globalThis.fetch = async function() {
@@ -174,7 +174,7 @@ test("SecSource: handles 503 and parses Atom entry feeds", async function() {
 		}
 	}
 
-	const leafTopics = [{ id: "AAPL", type: "EQUITY", sources: ["sec"], queries_json: { tickers: ["AAPL"] } }]
+	const leafTopics = [{ id: "AAPL", extends: "EQUITY", sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"], tickers: ["AAPL"] }]
 	try {
 		const errArticles = await source.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
@@ -208,7 +208,10 @@ test("SecSource: handles 503 and parses Atom entry feeds", async function() {
 		const articles = await source.fetchArticles({ leafTopics })
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
-		assert.ok(articles[0].id.startsWith("sec_"))
+		assert.equal(articles[0].source, "SEC EDGAR")
+		assert.equal(articles[0].is_sec_filing, true)
+		assert.ok(articles[0].title.includes("AAPL"))
+		assert.ok(articles[0].sources.includes("sec"))
 	} finally {
 		globalThis.fetch = originalFetch
 	}
@@ -227,7 +230,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", queries_json: { keywords: ["oil"] } }] })
+		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", keywords: ["oil"] }] })
 		assert.ok(Array.isArray(errArticles))
 		assert.equal(errArticles.length, 0)
 	} finally {
@@ -260,7 +263,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", queries_json: { keywords: ["oil"] } }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", keywords: ["oil"] }] })
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
 		assert.equal(articles[0].title, "Global crude oil prices stabilize after supply updates")
@@ -286,18 +289,16 @@ test("TokenBucket: enforces minimum spacing between requests to prevent micro-bu
 test("isArticleSourceAllowedForTopic: filters sources by topic configuration", function() {
 	const equityTopic = {
 		id: "NVDA",
-		type: "EQUITY",
+		extends: "EQUITY",
 		sources: ["finnhub", "sec", "stocktwits", "rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
-		type: "CUSTOM",
-		sources_json: ["rss:https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/"]
+		sources: ["rss:https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/"]
 	}
 	const customEmptyTopic = {
 		id: "EMPTY_CUSTOM",
-		type: "CUSTOM",
-		sources_json: []
+		sources: []
 	}
 
 	const stocktwitsArt = { id: "stocktwits_123", source: "StockTwits", title: "NVDA looking strong" }
@@ -315,10 +316,11 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, secArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, rssArt), true)
 
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, stocktwitsArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), false)
+	// Unrestricted topic with empty sources allows all sources
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, stocktwitsArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), true)
 })
 
 test("isArticleSourceAllowedForTopic: matches origin sources descriptor and multi-source origins", function() {
@@ -402,25 +404,21 @@ test("Harvesters skip fetching when no active leaf topics declare their source",
 	const finnhubSource = new FinnhubSource("fake_key")
 	const finnhubArticles = await finnhubSource.fetchArticles({ leafTopics: customOnlyTopics })
 	assert.equal(finnhubArticles.length, 0)
-	const secSource = new SecSource()
-	const secArticles = await secSource.fetchArticles({ leafTopics: customOnlyTopics })
-	assert.equal(secArticles.length, 0)
 })
 
 test("Domain-level RSS matching enables competitor cross-routing across shared providers while isolating niche domains", function() {
 	const nvdaTopic = {
 		id: "NVDA",
-		type: "EQUITY",
+		extends: "EQUITY",
 		sources: ["rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const amdTopic = {
 		id: "AMD",
-		type: "EQUITY",
+		extends: "EQUITY",
 		sources: ["rss:https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
-		type: "CUSTOM",
 		sources: ["rss:https://newyorkyimby.com/feed/"]
 	}
 	const yahooNewsArt = {
@@ -485,7 +483,7 @@ test("SemanticDeduplicator.deduplicateArticleBatch merges origin sources across 
 	assert.ok(result.uniqueArticles[0].sources.includes("https://apnews.com/rss/business"))
 })
 
-test("Database persists and hydrates article sources_json", function() {
+test("Database persists and hydrates article sources", function() {
 	const db = createDb(":memory:")
 	const inserted = db.articles.insert({
 		id: "art_persisted_1",
@@ -530,16 +528,16 @@ test("Store.getArticle returns hydrated article with sources", function() {
 })
 
 test("extractTopicTickers extracts explicitly declared tickers and returns empty for untracked topics", function() {
-	const equityTopic = { id: "NVDA", type: "EQUITY", queries_json: { tickers: ["NVDA"] } }
+	const equityTopic = { id: "NVDA", extends: "EQUITY", tickers: ["NVDA"] }
 	assert.deepEqual(extractTopicTickers(equityTopic), ["NVDA"])
 
-	const multiTickerTopic = { id: "ENERGY", type: "MACRO", queries_json: JSON.stringify({ tickers: ["USO", "XLE"] }) }
+	const multiTickerTopic = { id: "ENERGY", extends: "MACRO", tickers: ["USO", "XLE"] }
 	assert.deepEqual(extractTopicTickers(multiTickerTopic), ["USO", "XLE"])
 
-	const macroUntracked = { id: "INFLATION", type: "MACRO", queries_json: { keywords: ["CPI", "PPI"] } }
+	const macroUntracked = { id: "INFLATION", extends: "MACRO", keywords: ["CPI", "PPI"] }
 	assert.deepEqual(extractTopicTickers(macroUntracked), [])
 
-	const customUntracked = { id: "alex/NYC_RE_PROJECTS", type: "CUSTOM", sources: ["https://example.com/rss"] }
+	const customUntracked = { id: "alex/NYC_RE_PROJECTS", sources: ["https://example.com/rss"] }
 	assert.deepEqual(extractTopicTickers(customUntracked), [])
 })
 
@@ -562,9 +560,9 @@ test("FinnhubSource: only fetches general news and skips company-news for macro 
 		const macroLeaf = [
 			{
 				id: "INFLATION",
-				type: "MACRO",
+				extends: "MACRO",
 				sources: ["finnhub"],
-				queries_json: { keywords: ["inflation"] }
+				keywords: ["inflation"]
 			}
 		]
 		await source.fetchArticles({ leafTopics: macroLeaf })
@@ -624,9 +622,9 @@ test("FinnhubSource: uses single general firehose request during steady state an
 	}
 
 	const leafTopics = [
-		{ id: "NVDA", type: "EQUITY", sources: ["finnhub"], queries_json: { tickers: ["NVDA"] } },
-		{ id: "AAPL", type: "EQUITY", sources: ["finnhub"], queries_json: { tickers: ["AAPL"] } },
-		{ id: "MSFT", type: "EQUITY", sources: ["finnhub"], queries_json: { tickers: ["MSFT"] } }
+		{ id: "NVDA", extends: "EQUITY", sources: ["finnhub"], tickers: ["NVDA"] },
+		{ id: "AAPL", extends: "EQUITY", sources: ["finnhub"], tickers: ["AAPL"] },
+		{ id: "MSFT", extends: "EQUITY", sources: ["finnhub"], tickers: ["MSFT"] }
 	]
 
 	try {
@@ -649,15 +647,13 @@ test("FinnhubSource: uses single general firehose request during steady state an
 	}
 })
 
-test("interpolateTopicTemplate: dynamically resolves arbitrary topic and queries_json fields", function() {
+test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", function() {
 	const customTopic = {
 		id: "NYC_REST_WEEK",
 		name: "NYC Restaurant Week",
-		queries_json: {
-			borough: "brooklyn",
-			tickers: ["FOOD", "DINE"],
-			keywords: ["restaurant week", "michelin"]
-		}
+		borough: "brooklyn",
+		tickers: ["FOOD", "DINE"],
+		keywords: ["restaurant week", "michelin"]
 	}
 	assert.deepEqual(interpolateTopicTemplate("rss:https://eater.com/{borough}/feed", customTopic), ["rss:https://eater.com/brooklyn/feed"])
 	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={id}", customTopic), ["rss:https://news.google.com/rss/search?q=NYC_REST_WEEK"])
@@ -678,9 +674,7 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic and queries
 
 	const cashtagTopic = {
 		id: "NVDA",
-		queries_json: {
-			keywords: ["$NVDA", "$100B"]
-		}
+		keywords: ["$NVDA", "$100B"]
 	}
 	assert.deepEqual(interpolateTopicTemplate("rss:https://news.google.com/rss/search?q={keywords}", cashtagTopic), [
 		"rss:https://news.google.com/rss/search?q=%24NVDA",
@@ -689,9 +683,9 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic and queries
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {
-	const nvdaTopic = { id: "NVDA", type: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], queries_json: { tickers: ["NVDA"] } }
-	const amdTopic = { id: "AMD", type: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], queries_json: { tickers: ["AMD"] } }
-	const restTopic = { id: "REST_WEEK", type: "CUSTOM", sources: ["rss:https://foodnyc.com/feed"] }
+	const nvdaTopic = { id: "NVDA", extends: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], tickers: ["NVDA"] }
+	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["rss:https://news.google.com/rss/search?q={tickers}"], tickers: ["AMD"] }
+	const restTopic = { id: "REST_WEEK", sources: ["rss:https://foodnyc.com/feed"] }
 
 	// Post fetched on behalf of NVDA via template carries both its un-expanded template descriptor and concrete origin
 	const nvdaPost = {
@@ -718,26 +712,6 @@ test("Un-expanded template matching pools shared template rules while isolating 
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, restPost), true)
-})
-
-test("SecSource: returns empty array immediately when leafTopics is empty or contains no SEC tickers", async function() {
-	const source = new SecSource()
-	const originalFetch = globalThis.fetch
-	let fetchCalled = false
-	globalThis.fetch = async function() {
-		fetchCalled = true
-		return { status: 200, ok: true, text: async function() { return "<feed></feed>" } }
-	}
-	try {
-		const resEmpty = await source.fetchArticles({ leafTopics: [] })
-		assert.deepEqual(resEmpty, [])
-		assert.equal(fetchCalled, false)
-		const resNoSec = await source.fetchArticles({ leafTopics: [{ id: "INFLATION", type: "MACRO", sources: ["finnhub"] }] })
-		assert.deepEqual(resNoSec, [])
-		assert.equal(fetchCalled, false)
-	} finally {
-		globalThis.fetch = originalFetch
-	}
 })
 
 test("Topic source validation enforces explicit source type prefixes", async function() {
@@ -770,14 +744,12 @@ test("Topic source validation enforces explicit source type prefixes", async fun
 	// validateTopicDefinition integration
 	assert.ok(validateTopicDefinition({
 		id: "TEST_TOPIC",
-		type: "CUSTOM",
 		sources: ["rss:https://example.com/feed", "stocktwits"]
 	}))
 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "TEST_TOPIC",
-			type: "CUSTOM",
 			sources: ["https://example.com/feed"]
 		})
 	}, /All sources must explicitly specify a recognized source type/)
@@ -785,23 +757,32 @@ test("Topic source validation enforces explicit source type prefixes", async fun
 
 test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async function() {
 	const { up } = await import("../db/migrations/011_require_rss_prefix_on_topic_sources.js")
-	const db = createDb(":memory:")
-	
-	db.sqlite.prepare(`
+	const { DatabaseSync } = await import("node:sqlite")
+	const sqlite = new DatabaseSync(":memory:")
+	sqlite.exec(`
+		CREATE TABLE topics (
+			id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT '',
+			name TEXT,
+			type TEXT,
+			sources_json TEXT,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (owner_id, id)
+		);
+	`)
+	sqlite.prepare(`
 		INSERT INTO topics (id, owner_id, name, type, sources_json, updated_at)
 		VALUES ('NYC_LEADS', '', 'NYC Leads', 'CUSTOM', '["https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/", "stocktwits:stocks"]', 1700000000000)
 	`).run()
-
-	await up({ sqlite: db.sqlite })
-
-	const row = db.sqlite.prepare("SELECT sources_json FROM topics WHERE id = 'NYC_LEADS'").get()
+	await up({ sqlite: sqlite })
+	const row = sqlite.prepare("SELECT sources_json FROM topics WHERE id = 'NYC_LEADS'").get()
 	const parsed = JSON.parse(row.sources_json)
 	assert.deepEqual(parsed, [
 		"rss:https://newyorkyimby.com/feed/",
 		"rss:https://www.brownstoner.com/feed/",
 		"stocktwits:stocks"
 	])
-	db.sqlite.close()
+	sqlite.close()
 })
 
 

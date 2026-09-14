@@ -61,8 +61,9 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
-		type: "EQUITY",
-		queries_json: { tickers: ["ACI"], keywords: ["Albertsons Companies", "Safeway"] }
+		extends: "EQUITY",
+		tickers: ["ACI"],
+		keywords: ["Albertsons Companies", "Safeway"]
 	})
 
 	const mockSource = new MockHistoricalSource()

@@ -6,6 +6,7 @@ import { resolveTopicSources, extractDomainDescriptors, interpolateTopicTemplate
 import Queue from "queue"
 
 const rssConfig = loadSourceConfig("rss")
+const secConfig = loadSourceConfig("sec")
 
 export function cleanHtmlText(raw) {
 	if (!raw || typeof raw !== "string") return ""
@@ -16,14 +17,15 @@ export function cleanHtmlText(raw) {
 	return text.replace(/\s+/g, " ").trim()
 }
 
-export function expandTopicRssFeeds(topic) {
-	const sources = resolveTopicSources(topic)
+export function expandTopicRssFeeds(topic, db = null) {
+	const sources = resolveTopicSources(topic, db)
 	const feedUrls = []
 	for (const src of sources) {
 		if (typeof src !== "string") continue
-		const trimmed = src.trim()
-		if (!trimmed.toLowerCase().startsWith("rss:")) continue
-		const rawUrl = trimmed.slice(4).trim()
+		let rawUrl = src.trim()
+		if (rawUrl.toLowerCase().startsWith("rss:")) {
+			rawUrl = rawUrl.slice(4).trim()
+		}
 		if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
 		const expanded = interpolateTopicTemplate(rawUrl, topic)
 		for (const u of expanded) {
@@ -38,8 +40,10 @@ export class RssSource extends BaseSource {
 		super("RSS_News")
 		this.maxAgeMs = rssConfig.max_age_ms || (24 * 60 * 60 * 1000)
 		this.userAgent = userAgent || process.env.RSS_USER_AGENT || rssConfig.user_agent || "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
+		const currentAppName = process.env.APP_NAME || "App"
+		this.secUserAgent = process.env.SEC_USER_AGENT || secConfig.user_agent || `${currentAppName}Bot admin@localhost`
 		this.concurrency = rssConfig.concurrency || 20
-		this.minWords = rssConfig.min_words !== undefined ? rssConfig.min_words : 25
+		this.minWords = rssConfig.min_words !== undefined ? rssConfig.min_words : 4
 	}
 
 	hashId(input) {
@@ -64,6 +68,8 @@ export class RssSource extends BaseSource {
 
 	parseXml(xmlText) {
 		const items = []
+		if (!xmlText || typeof xmlText !== "string") return items
+
 		const itemRegex = /<item>([\s\S]*?)<\/item>/gi
 		let match
 
@@ -94,6 +100,37 @@ export class RssSource extends BaseSource {
 			}
 		}
 
+		if (items.length === 0) {
+			const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi
+			while ((match = entryRegex.exec(xmlText)) !== null) {
+				const block = match[1]
+				const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block)
+				const linkMatch = /<link[^>]+href=["']([^"']+)["']/i.exec(block) || /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block)
+				const updatedMatch = /<updated[^>]*>([\s\S]*?)<\/updated>/i.exec(block) || /<published[^>]*>([\s\S]*?)<\/published>/i.exec(block) || /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block)
+				const descMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(block) || /<content[^>]*>([\s\S]*?)<\/content>/i.exec(block) || /<description[^>]*>([\s\S]*?)<\/description>/i.exec(block)
+				const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block)
+
+				const rawTitle = titleMatch ? titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
+				const title = rawTitle ? cleanHtmlText(rawTitle) : ""
+				const url = linkMatch ? linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
+				const updatedStr = updatedMatch ? updatedMatch[1].trim() : ""
+				const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
+				const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : "Atom Feed"
+
+				const publishedAt = updatedStr ? new Date(updatedStr).getTime() : Date.now()
+
+				if (title || url) {
+					items.push({
+						title: title,
+						url: url,
+						description: description,
+						publishedAt: isNaN(publishedAt) ? Date.now() : publishedAt,
+						source: newsSource
+					})
+				}
+			}
+		}
+
 		return items
 	}
 
@@ -102,16 +139,13 @@ export class RssSource extends BaseSource {
 		const desc = (item.description || "").trim()
 		const title = (item.title || "").trim()
 		if (!desc && !title) return true
-		
-		const descWords = (desc || title).split(/\s+/).filter(Boolean).length
-		if (descWords < this.minWords) return true
-
-		const cleanDesc = desc.toLowerCase().replace(/[^a-z0-9]/g, "")
-		const cleanTitle = title.toLowerCase().replace(/[^a-z0-9]/g, "")
-		if (cleanDesc && cleanTitle && (cleanDesc === cleanTitle || cleanDesc.startsWith(cleanTitle) || cleanTitle.startsWith(cleanDesc))) {
-			if (descWords < 25) return true
-		}
-
+		if (/8-K|10-Q|10-K|SC 13D|6-K/i.test(title) || item.is_sec_filing) return false
+		const words = (title || desc).split(/\s+/).filter(Boolean).length
+		if (words < this.minWords) return true
+		const combined = `${title} ${desc}`
+		if (/\b(?:grows|trims|lowers|raises|increases|decreases|boosts|sheds)\s+(?:stock\s+|its\s+|their\s+)?(?:position|stake|holdings)\s+in\b/i.test(combined)) return true
+		if (/\b(?:acquires|purchases|sells)\s+\d+[\d,]*\s+shares\s+of\b/i.test(combined)) return true
+		if (/\b(?:options?\s+chain|quotes\s*&\s*news)\b/i.test(combined) || /\b\d{6}[CP]\d{6,8}\b/i.test(combined)) return true
 		return false
 	}
 
@@ -130,26 +164,30 @@ export class RssSource extends BaseSource {
 		const feedToOriginTemplates = new Map()
 
 		for (const topic of topicsToSearch) {
-			const sources = resolveTopicSources(topic)
+			const sources = resolveTopicSources(topic, store?.db || null)
 			for (const src of sources) {
 				if (typeof src !== "string") continue
-				const trimmed = src.trim()
-				if (!trimmed.toLowerCase().startsWith("rss:")) continue
-				const rawUrl = trimmed.slice(4).trim()
+				let rawUrl = src.trim()
+				if (rawUrl.toLowerCase().startsWith("rss:")) {
+					rawUrl = rawUrl.slice(4).trim()
+				}
 				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
 				for (const u of expanded) {
 					if (!u) continue
 					uniqueFeeds.add(u)
 					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
-					feedToOriginTemplates.get(u).add(src.trim().toLowerCase())
 					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
 					feedToOriginTemplates.get(u).add(`rss:${rawUrl.toLowerCase()}`)
+					if (src.toLowerCase() === "sec" || /sec\.gov/i.test(rawUrl)) {
+						feedToOriginTemplates.get(u).add("sec")
+					}
 				}
 			}
 		}
 
 		const userAgent = this.userAgent
+		const secUserAgent = this.secUserAgent
 		const parseXml = this.parseXml.bind(this)
 		const feedQueue = new Queue({
 			concurrency: this.concurrency,
@@ -157,53 +195,75 @@ export class RssSource extends BaseSource {
 		})
 		for (const feedUrl of uniqueFeeds) {
 			feedQueue.push(async function() {
+				const isSec = /sec\.gov/i.test(feedUrl)
+				const sourceTag = isSec ? "SEC" : "RSS"
+				const headers = isSec
+					? { "User-Agent": secUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
+					: { "User-Agent": userAgent }
 				try {
-					const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, {
-						headers: {
-							"User-Agent": userAgent
-						}
-					})
+					const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
 					if (notModified) {
-						if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, "RSS")
-						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, "RSS")
+						if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, sourceTag)
+						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, sourceTag)
 						return
 					}
 					if (!res || !res.ok) {
 						const httpStatus = res?.status || status || 0
 						const statusText = res?.statusText || "Unknown"
-						console.error(`[RssSource] HTTP ${httpStatus} (${statusText}) fetching RSS feed [${feedUrl}]`)
-						if (store?.recordSourceError) store.recordSourceError(feedUrl, "RSS", httpStatus, `HTTP ${httpStatus} (${statusText})`)
-						else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, "RSS", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						console.error(`[RssSource] HTTP ${httpStatus} (${statusText}) fetching ${sourceTag} feed [${feedUrl}]`)
+						if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, httpStatus, `HTTP ${httpStatus} (${statusText})`)
+						else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, httpStatus, `HTTP ${httpStatus} (${statusText})`)
 						return
 					}
-					if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, "RSS")
-					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, "RSS")
+					if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, sourceTag)
+					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, sourceTag)
 					const xmlText = await res.text()
 					const parsed = parseXml(xmlText)
+					const cikMatch = /[?&]CIK=([^&]+)/i.exec(feedUrl)
+					const feedTicker = cikMatch ? decodeURIComponent(cikMatch[1]).toUpperCase() : null
 					for (const item of parsed) {
 						if (item.publishedAt < cutoff) continue
+						item.is_sec_filing = Boolean(isSec)
 						if (this.isLowContent(item)) continue
 						const normalizedUrl = this.normalizeUrl(item.url)
 						const domainDescs = extractDomainDescriptors(feedUrl)
 						const templates = feedToOriginTemplates.get(feedUrl) ? Array.from(feedToOriginTemplates.get(feedUrl)) : []
-						const originSources = Array.from(new Set([feedUrl.toLowerCase(), ...domainDescs, ...templates]))
+						const originSources = Array.from(new Set([
+							feedUrl.toLowerCase(),
+							...domainDescs,
+							...templates,
+							...(isSec ? ["sec", "sec_edgar"] : [])
+						]))
+						const isGoogleNews = /news\.google\.com/i.test(feedUrl) || /google\.com\/rss/i.test(feedUrl)
+						let sourceName = "RSS News"
+						if (isSec) {
+							sourceName = "SEC EDGAR"
+						} else if (isGoogleNews) {
+							sourceName = (item.source && item.source !== "RSS Feed" && item.source !== "Atom Feed") ? `Google News RSS (${item.source})` : "Google News RSS"
+						} else if (item.source && item.source !== "RSS Feed" && item.source !== "Atom Feed") {
+							sourceName = `RSS (${item.source})`
+						}
+						const finalTitle = isSec && feedTicker && !item.title.toUpperCase().includes(feedTicker)
+							? `[SEC: ${feedTicker}] ${item.title}`
+							: item.title
 						const art = {
-							id: this.hashId(normalizedUrl || item.title),
+							id: this.hashId(normalizedUrl || finalTitle),
 							url: normalizedUrl || item.url,
-							title: item.title,
-							content: item.description || item.title,
-							source: item.source !== "RSS Feed" ? `RSS (${item.source})` : "RSS News",
+							title: finalTitle,
+							content: item.description || finalTitle,
+							source: sourceName,
 							published_at: item.publishedAt,
 							sources: originSources,
-							raw_json: item
+							is_sec_filing: Boolean(isSec),
+							raw: item
 						}
 						if (this.isDuplicate(art, store, batch)) continue
 						articles.push(art)
 					}
 				} catch (err) {
-					console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]:`, err.message)
-					if (store?.recordSourceError) store.recordSourceError(feedUrl, "RSS", 0, err.message)
-					else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, "RSS", 0, err.message)
+					console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]:`, err.message)
+					if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, 0, err.message)
+					else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, 0, err.message)
 				}
 			}.bind(this))
 		}

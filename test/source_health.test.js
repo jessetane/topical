@@ -102,7 +102,7 @@ test("RssSource logs HTTP errors and records error status to store", async funct
 
 	const topic = {
 		id: "TEST_TOPIC",
-		sources_json: JSON.stringify(["rss:https://blocked.example.com/feed/"])
+		sources: ["rss:https://blocked.example.com/feed/"]
 	}
 
 	const articles = await source.fetchArticles({

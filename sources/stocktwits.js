@@ -138,7 +138,7 @@ export class StockTwitsSource extends BaseSource {
 										is_chatter_spike: spikeInfo.isSpike,
 										chatter_ratio: spikeInfo.ratio,
 										sources: ["stocktwits"],
-										raw_json: msg
+										raw: msg
 									}
 									if (this.isDuplicate(art, store, batch)) continue
 									articles.push(art)
@@ -157,7 +157,7 @@ export class StockTwitsSource extends BaseSource {
 								is_chatter_spike: true,
 								chatter_ratio: spikeInfo.ratio,
 								sources: ["stocktwits"],
-								raw_json: { symbol, volume, ratio: spikeInfo.ratio }
+								raw: { symbol, volume, ratio: spikeInfo.ratio }
 							}
 							if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)
 						}

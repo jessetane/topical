@@ -4,7 +4,6 @@ import { BaseSource } from "../sources/base.js"
 import { RssSource } from "../sources/rss.js"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
-import { SecSource } from "../sources/sec.js"
 import { Store } from "../store.js"
 import { unlinkSync } from "node:fs"
 
@@ -80,9 +79,9 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 
 	try {
 		const leafTopics = [
-			{ id: "NVDA", queries_json: { tickers: ["NVDA"], keywords: ["Nvidia AI"] } },
-			{ id: "NVDA_LEAF", queries_json: { tickers: ["NVDA"], keywords: ["Nvidia AI"] } },
-			{ id: "AI_CHIPS", queries_json: { tickers: ["NVDA"], keywords: ["Nvidia AI"] } }
+			{ id: "NVDA", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["rss:https://news.google.com/rss/search?q={tickers}", "rss:https://news.google.com/rss/search?q={keywords}"] },
+			{ id: "NVDA_LEAF", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["rss:https://news.google.com/rss/search?q={tickers}", "rss:https://news.google.com/rss/search?q={keywords}"] },
+			{ id: "AI_CHIPS", extends: "EQUITY", tickers: ["NVDA"], keywords: ["Nvidia AI"], sources: ["rss:https://news.google.com/rss/search?q={tickers}", "rss:https://news.google.com/rss/search?q={keywords}"] }
 		]
 
 		await source.fetchArticles({ leafTopics })
@@ -151,7 +150,7 @@ test("StockTwitsSource: tracks since message ID per symbol", async function() {
 	}
 
 	try {
-		const leafTopics = [{ id: "AAPL", type: "EQUITY", queries_json: { tickers: ["AAPL"] } }]
+		const leafTopics = [{ id: "AAPL", extends: "EQUITY", tickers: ["AAPL"], sources: ["stocktwits"] }]
 		await source.fetchArticles({ leafTopics })
 		assert.equal(source.lastMessageIds.get("AAPL"), 5010)
 		assert.ok(!queriedUrls[0].includes("since="))
@@ -164,50 +163,22 @@ test("StockTwitsSource: tracks since message ID per symbol", async function() {
 	}
 })
 
-test("SecSource & Store: bulk saves CIK mappings avoiding repeat company_tickers.json downloads", async function() {
+test("Store: bulk saves CIK mappings avoiding repeat queries", async function() {
 	const dbPath = "tmp/test_sec_bulk.db"
 	try { unlinkSync(dbPath) } catch (e) {}
 	const store = new Store(dbPath)
-	const source = new SecSource()
-	const originalFetch = globalThis.fetch
-
-	let tickerJsonFetchCount = 0
-	globalThis.fetch = async function(url) {
-		if (url.includes("company_tickers.json")) {
-			tickerJsonFetchCount++
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: () => null },
-				json: async () => ({
-					"0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." },
-					"1": { cik_str: 1045810, ticker: "NVDA", title: "NVIDIA CORP" },
-					"2": { cik_str: 1652044, ticker: "GOOG", title: "Alphabet Inc." },
-					"3": { cik_str: 1652044, ticker: "GOOGL", title: "Alphabet Inc." },
-					"4": { cik_str: 9999999, ticker: "AAPL", title: "Duplicate Old CIK" }
-				})
-			}
-		}
-		return { status: 200, ok: true, headers: { get: () => null }, text: async () => "" }
-	}
 
 	try {
-		const cik = await source.lazyLookupCikForTicker(store, "AAPL")
-		assert.equal(cik, "0009999999")
-		assert.equal(tickerJsonFetchCount, 1)
+		store.upsertCikMappingsBatch([
+			{ cik: "0000320193", ticker: "AAPL", title: "Apple Inc." },
+			{ cik: "0001045810", ticker: "NVDA", title: "NVIDIA CORP" },
+			{ cik: "0001652044", ticker: "GOOG", title: "Alphabet Inc." }
+		])
 
-		// NVDA, GOOG, GOOGL should already be stored in SQLite via bulk upsert
-		const nvdaCik = store.getCikForTicker("NVDA")
-		assert.equal(nvdaCik, "0001045810")
+		assert.equal(store.getCikForTicker("AAPL"), "0000320193")
+		assert.equal(store.getCikForTicker("NVDA"), "0001045810")
 		assert.equal(store.getCikForTicker("GOOG"), "0001652044")
-		assert.equal(store.getCikForTicker("GOOGL"), "0001652044")
-
-		// Another lookup should hit SQLite without fetching over network
-		const cik2 = await source.lazyLookupCikForTicker(store, "NVDA")
-		assert.equal(cik2, "0001045810")
-		assert.equal(tickerJsonFetchCount, 1)
 	} finally {
-		globalThis.fetch = originalFetch
 		store.close()
 		try { unlinkSync(dbPath) } catch (e) {}
 	}

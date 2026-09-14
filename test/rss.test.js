@@ -51,36 +51,38 @@ test("RssSource strips HTML tags and Google News URL links from descriptions", f
 	assert.equal(parsed[0].description.includes("<a"), false)
 })
 
-test("RssSource isLowContent filters out one-liners and headline duplicate stubs", function() {
+test("RssSource isLowContent filters out robo-spam stubs while allowing valid headlines", function() {
 	const source = new RssSource()
-
-	// 1. One-liner MarketBeat stub (content is identical to title, < 25 words)
 	const marketBeatStub = {
 		title: "Cidel Asset Management Inc. Grows Stock Position in Meta Platforms, Inc. $META - MarketBeat",
 		description: "Cidel Asset Management Inc. Grows Stock Position in Meta Platforms, Inc. $META MarketBeat"
 	}
 	assert.equal(source.isLowContent(marketBeatStub), true)
-
-	// 2. Empty description stub
 	const emptyDescStub = {
 		title: "180 Wealth Advisors LLC Trims Stock Position in Apple Inc. $AAPL",
 		description: ""
 	}
 	assert.equal(source.isLowContent(emptyDescStub), true)
-
-	// 3. Short fragment under minWords (< 15 words)
 	const shortStub = {
 		title: "Tech update",
-		description: "Some quick brief note about trading today."
+		description: ""
 	}
 	assert.equal(source.isLowContent(shortStub), true)
-
-	// 4. Real article with substantive description
+	const optionsChainStub = {
+		title: "ABNB 260828 172.50C (ABNB260828C172500) Stock Options Chain | Quotes & News - Moomoo",
+		description: ""
+	}
+	assert.equal(source.isLowContent(optionsChainStub), true)
 	const realArticle = {
 		title: "Federal Reserve Signals Potential Interest Rate Cut in September",
 		description: "Federal Reserve officials indicated during today's monetary policy symposium that easing inflationary pressures and softening labor market conditions may warrant an initial benchmark rate reduction at the upcoming FOMC meeting."
 	}
 	assert.equal(source.isLowContent(realArticle), false)
+	const googleNewsHeadline = {
+		title: "Airbnb (ABNB) Faces Fresh EU Pressure On Short Term Rentals - simplywall.st",
+		description: "Airbnb (ABNB) Faces Fresh EU Pressure On Short Term Rentals simplywall.st"
+	}
+	assert.equal(source.isLowContent(googleNewsHeadline), false)
 })
 
 test("BaseScorer safeParseJson handles markdown fences, preamble, and raw JSON", async function() {
@@ -153,31 +155,24 @@ test("BaseScorer calculateSignificance and validateOutput derive significance de
 
 test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately", async function() {
 	const { expandTopicRssFeeds } = await import("../sources/rss.js")
-
 	// 1. Topic inheriting EQUITY defaults
 	const equityTopic = {
 		id: "NVDA",
-		type: "EQUITY",
-		queries_json: {
-			tickers: ["NVDA"],
-			keywords: ["NVIDIA", "Blackwell"]
-		}
+		extends: "EQUITY",
+		tickers: ["NVDA"],
+		keywords: ["NVIDIA", "Blackwell"]
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
-	assert.ok(equityFeeds.some(f => f.includes("search?q=NVDA")))
-	assert.ok(equityFeeds.some(f => f.includes("search?q=") && f.includes("NVIDIA")))
+	assert.ok(equityFeeds.some(function(f) { return f.includes("search?q=NVDA") }))
 
 	// 2. Custom topic with explicit static feeds
 	const customTopic = {
 		id: "NYC_CONSTRUCTION",
-		type: "CUSTOM",
 		sources: [
 			"rss:https://newyorkyimby.com/feed",
 			"rss:https://www.brownstoner.com/feed/"
 		],
-		queries_json: {
-			keywords: ["topping out", "interiors"]
-		}
+		keywords: ["topping out", "interiors"]
 	}
 	const customFeeds = expandTopicRssFeeds(customTopic)
 	assert.equal(customFeeds.length, 2)
@@ -187,33 +182,146 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 	// 3. Topic with multiple tickers
 	const multiTickerTopic = {
 		id: "GOOGL",
-		type: "EQUITY",
-		queries_json: {
-			tickers: ["GOOGL", "GOOG"],
-			keywords: ["Google"]
-		}
+		extends: "EQUITY",
+		tickers: ["GOOGL", "GOOG"],
+		keywords: ["Google"]
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
-	assert.ok(multiFeeds.some(f => f.includes("search?q=GOOGL")))
-	assert.ok(multiFeeds.some(f => f.includes("search?q=GOOG")))
+	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=GOOGL") }))
+	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=GOOG") }))
 })
 
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
 	const { resolveTopicSources } = await import("../resolver.js")
-
-	// Type defaults
-	assert.ok(resolveTopicSources({ type: "EQUITY" }).includes("finnhub"))
-	assert.ok(resolveTopicSources({ type: "EQUITY" }).includes("sec"))
-	assert.ok(resolveTopicSources({ type: "MACRO" }).includes("finnhub"))
-	assert.equal(resolveTopicSources({ type: "CUSTOM" }).length, 0)
+	// Template inheritance
+	assert.ok(resolveTopicSources({ extends: "EQUITY" }).includes("finnhub"))
+	assert.ok(resolveTopicSources({ extends: "EQUITY" }).includes("sec"))
+	assert.ok(resolveTopicSources({ extends: "MACRO" }).some(function(s) { return s.includes("google.com") }))
+	assert.equal(resolveTopicSources({ id: "CUSTOM" }).length, 0)
 
 	// Explicit override completely replaces defaults
 	const overrideTopic = {
 		id: "YIMBY_LEADS",
-		type: "CUSTOM",
 		sources: ["rss:https://newyorkyimby.com/feed"]
 	}
 	const resolved = resolveTopicSources(overrideTopic)
 	assert.equal(resolved.length, 1)
 	assert.equal(resolved[0], "rss:https://newyorkyimby.com/feed")
 })
+
+test("RssSource formats source attribution for Google News vs standard RSS feeds", async function() {
+	const source = new RssSource()
+	const originalFetch = globalThis.fetch
+	const nowUtc = new Date().toUTCString()
+	const xmlContent = `
+		<rss version="2.0">
+			<channel>
+				<title>Feed</title>
+				<item>
+					<title>Airbnb expands host protection policy with new security features</title>
+					<link>https://example.com/abnb-news</link>
+					<pubDate>${nowUtc}</pubDate>
+					<description>Airbnb announced expanded host protection policies and verification tools today across North American markets to improve stay reliability and guest trust.</description>
+					<source>Pluang</source>
+				</item>
+			</channel>
+		</rss>
+	`
+
+	globalThis.fetch = async function() {
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			text: async function() { return xmlContent }
+		}
+	}
+
+	try {
+		// Google News RSS feed
+		const gnewsArticles = await source.fetchArticles({
+			leafTopics: [{ id: "ABNB", extends: "EQUITY", tickers: ["ABNB"] }]
+		})
+		assert.equal(gnewsArticles.length, 1)
+		assert.equal(gnewsArticles[0].source, "Google News RSS (Pluang)")
+
+		// Custom RSS feed
+		const customArticles = await source.fetchArticles({
+			leafTopics: [{ id: "CUSTOM", sources: ["rss:https://newyorkyimby.com/feed"] }]
+		})
+		assert.equal(customArticles.length, 1)
+		assert.equal(customArticles[0].source, "RSS (Pluang)")
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
+test("RssSource parses Atom entry feeds and extracts entries correctly", function() {
+	const source = new RssSource()
+	const nowIso = new Date().toISOString()
+	const atomXml = `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>SEC Filings</title>
+  <entry>
+    <title>8-K - Current report</title>
+    <link href="https://www.sec.gov/Archives/edgar/data/320193/000032019326000100/aapl-8k.htm" />
+    <summary type="html">&lt;b&gt;Item 2.02 Results of Operations&lt;/b&gt;</summary>
+    <updated>${nowIso}</updated>
+  </entry>
+</feed>`
+
+	const parsed = source.parseXml(atomXml)
+	assert.equal(parsed.length, 1)
+	assert.equal(parsed[0].title, "8-K - Current report")
+	assert.equal(parsed[0].url, "https://www.sec.gov/Archives/edgar/data/320193/000032019326000100/aapl-8k.htm")
+	assert.equal(parsed[0].description, "Item 2.02 Results of Operations")
+	assert.equal(typeof parsed[0].publishedAt, "number")
+})
+
+test("RssSource resolves registered pull source sec from database and pulls company 8-K feed", async function() {
+	const { createDb } = await import("../db/index.js")
+	const db = createDb(":memory:")
+	const source = new RssSource()
+	const originalFetch = globalThis.fetch
+	const fetchedUrls = []
+
+	globalThis.fetch = async function(url) {
+		fetchedUrls.push(url)
+		const nowIso = new Date().toISOString()
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			text: async function() {
+				return `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>SEC Filings</title>
+  <entry>
+    <title>8-K - Current report</title>
+    <link href="https://www.sec.gov/Archives/edgar/data/320193/000032019326000100/aapl-8k.htm" />
+    <summary type="html">&lt;b&gt;Item 2.02 Results of Operations&lt;/b&gt;</summary>
+    <updated>${nowIso}</updated>
+  </entry>
+</feed>`
+			}
+		}
+	}
+
+	try {
+		const articles = await source.fetchArticles({
+			store: { db },
+			leafTopics: [{ id: "AAPL", extends: "EQUITY", sources: ["sec"], tickers: ["AAPL"] }]
+		})
+
+		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=AAPL") }))
+		assert.equal(articles.length, 1)
+		assert.equal(articles[0].source, "SEC EDGAR")
+		assert.equal(articles[0].is_sec_filing, true)
+		assert.ok(articles[0].title.includes("AAPL"))
+		assert.ok(articles[0].sources.includes("sec"))
+	} finally {
+		globalThis.fetch = originalFetch
+		db.close()
+	}
+})
+
