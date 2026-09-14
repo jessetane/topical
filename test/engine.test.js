@@ -531,8 +531,8 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 	})
 
 	// Before routing, art_apple_1 is unrouted for both AAPL and ACI
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 1)
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "ACI", owner_id: "" }).length, 1)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "routing").length, 1)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "routing").length, 1)
 
 	// Record routing: matched=1 for AAPL, matched=0 for ACI
 	store.insertRoutingLog({
@@ -551,15 +551,15 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 	})
 
 	// After recording, no unrouted articles remain for either topic
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "ACI", owner_id: "" }).length, 0)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "routing").length, 0)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "routing").length, 0)
 
 	// Matched unscored query finds art_apple_1 for AAPL, but NOT for ACI
-	const aaplUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "" })
+	const aaplUnscored = store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "evaluation")
 	assert.equal(aaplUnscored.length, 1)
 	assert.equal(aaplUnscored[0].id, "art_apple_1")
 
-	const aciUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "ACI", owner_id: "" })
+	const aciUnscored = store.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "evaluation")
 	assert.equal(aciUnscored.length, 0)
 
 	// Log evaluation for AAPL
@@ -576,7 +576,7 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 	})
 
 	// Now matched unscored for AAPL is empty as well
-	assert.equal(store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "evaluation").length, 0)
 
 	store.close()
 })
@@ -603,14 +603,14 @@ test("Store supports insertRoutingLogsBatch in a transaction", async function() 
 
 	store.insertRoutingLogsBatch(logs)
 
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
-	assert.equal(store.getUnroutedArticlesForTopic({ id: "MSFT", owner_id: "" }).length, 0)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "routing").length, 0)
+	assert.equal(store.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "routing").length, 0)
 
-	const aaplUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "AAPL", owner_id: "" })
+	const aaplUnscored = store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "evaluation")
 	assert.equal(aaplUnscored.length, 1)
 	assert.equal(aaplUnscored[0].id, "art_batch_1")
 
-	const msftUnscored = store.getMatchedUnscoredArticlesForTopic({ id: "MSFT", owner_id: "" })
+	const msftUnscored = store.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "evaluation")
 	assert.equal(msftUnscored.length, 0)
 
 	store.close()

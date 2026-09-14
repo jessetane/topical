@@ -33,8 +33,6 @@ export function createRouting (db) {
 		get: function(articleId, topicId, ownerId) { return get(db, articleId, topicId, ownerId) },
 		getLogs: function(options) { return getLogs(db, options) },
 		getIncompleteArticlesForTopic: function(topic, stage, options) { return getIncompleteArticlesForTopic(db, topic, stage, options) },
-		getUnroutedArticlesForTopic: function(topic, maxArticles, lookbackCutoff) { return getUnroutedArticlesForTopic(db, topic, maxArticles, lookbackCutoff) },
-		getMatchedUnscoredArticlesForTopic: function(topic, maxArticles, lookbackCutoff) { return getMatchedUnscoredArticlesForTopic(db, topic, maxArticles, lookbackCutoff) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
 	}
 }
@@ -108,14 +106,6 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 		`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
 	}
 	return raw.map(hydrateArticleRow).reverse()
-}
-
-export function getUnroutedArticlesForTopic (db, topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
-	return getIncompleteArticlesForTopic(db, topic, "routing", { maxArticles, lookbackCutoff })
-}
-
-export function getMatchedUnscoredArticlesForTopic (db, topic, maxArticles = 15, lookbackCutoff = Date.now() - 7 * 24 * 3600000) {
-	return getIncompleteArticlesForTopic(db, topic, "evaluation", { maxArticles, lookbackCutoff })
 }
 
 export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
