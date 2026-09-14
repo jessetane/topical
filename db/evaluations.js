@@ -82,6 +82,8 @@ export function createEvaluations (db) {
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) },
+		deleteSince: function(topicId, ownerId, sinceMs) { return deleteSince(db, topicId, ownerId, sinceMs) },
+		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
 		delete: function(id) { return deleteEvaluation(db, id) },
 		deleteForArticleTopic: function(articleId, topicId, ownerId) { return deleteForArticleTopic(db, articleId, topicId, ownerId) },
 		deleteFailedForTopic: function(topicId, ownerId) { return deleteFailedForTopic(db, topicId, ownerId) }
@@ -289,6 +291,22 @@ export function getScoreHistory (db, topicId, ownerId = DEFAULT_OWNER, sinceTime
 export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
 	return db.prepare("DELETE FROM evaluation_logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+}
+
+export function deleteSince (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0) {
+	const parsed = normalizeKey(topicId, ownerId)
+	return db.prepare("DELETE FROM evaluation_logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ?").run(parsed.owner_id, parsed.id, sinceMs)
+}
+
+export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
+	const parsed = normalizeKey(topicId, ownerId)
+	const row = db.prepare(`
+		SELECT new_score FROM evaluation_logs
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ?
+		ORDER BY created_at DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id, cutoffMs)
+	return row ? row.new_score : null
 }
 
 export function getLogs (db, options = {}) {

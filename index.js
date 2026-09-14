@@ -1063,10 +1063,27 @@ export class SentinelEngine extends EventTarget {
 		let totalScored = 0
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
-			let verifiedArticles = this.store.getIncompleteArticlesForTopic(topic, "evaluation", { maxArticles, lookbackCutoff })
-			if (verifiedArticles.length === 0) continue
+			const lParsed = parseTopicId(qTopic)
+			let candidateArticles = this.store.routing && typeof this.store.routing.getMatchedArticlesForTopic === "function"
+				? this.store.routing.getMatchedArticlesForTopic(topic, { maxArticles, lookbackCutoff })
+				: this.store.getIncompleteArticlesForTopic(topic, "evaluation", { maxArticles, lookbackCutoff })
+			if (!candidateArticles || candidateArticles.length === 0) continue
+			const oldestPublishedAt = candidateArticles[0].published_at || lookbackCutoff
+			const baselineScore = this.store.evaluations && typeof this.store.evaluations.getScoreAt === "function"
+				? this.store.evaluations.getScoreAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+				: null
+			if (this.store.evaluations && typeof this.store.evaluations.deleteSince === "function") {
+				this.store.evaluations.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+			}
+			const existingThesis = this.store.getThesis(lParsed.id, lParsed.owner_id)
+			if (existingThesis) {
+				existingThesis.score = baselineScore !== null ? baselineScore : 0
+				existingThesis.score_at_last_shift = existingThesis.score
+				this.store.upsertThesis(existingThesis)
+			}
+			this.clearExecutionErrors(qTopic)
 			const now = Date.now()
-			verifiedArticles = verifiedArticles.filter(function(art) {
+			candidateArticles = candidateArticles.filter(function(art) {
 				const failKey = `${qTopic}:${art.id || ""}`
 				const failEntry = this.failedEvaluations.get(failKey)
 				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) {
@@ -1074,10 +1091,10 @@ export class SentinelEngine extends EventTarget {
 				}
 				return true
 			}.bind(this))
-			if (verifiedArticles.length === 0) continue
-			totalScored += verifiedArticles.length
-			allBackfillArticles.push(...verifiedArticles)
-			await this.enqueueTopicScoring(qTopic, verifiedArticles, modifiedLeaves, "Scoring backfill article")
+			if (candidateArticles.length === 0) continue
+			totalScored += candidateArticles.length
+			allBackfillArticles.push(...candidateArticles)
+			await this.enqueueTopicScoring(qTopic, candidateArticles, modifiedLeaves, "Scoring backfill article")
 		}
 
 		if (modifiedLeaves.size > 0) {

@@ -33,6 +33,7 @@ export function createRouting (db) {
 		get: function(articleId, topicId, ownerId) { return get(db, articleId, topicId, ownerId) },
 		getLogs: function(options) { return getLogs(db, options) },
 		getIncompleteArticlesForTopic: function(topic, stage, options) { return getIncompleteArticlesForTopic(db, topic, stage, options) },
+		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) }
 	}
 }
@@ -105,6 +106,20 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 			LIMIT ?
 		`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
 	}
+	return raw.map(hydrateArticleRow).reverse()
+}
+
+export function getMatchedArticlesForTopic (db, topic, options = {}) {
+	const parsed = normalizeKey(topic.id, topic.owner_id)
+	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
+	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 3 * 24 * 3600000)
+	const raw = db.prepare(`
+		SELECT a.* FROM articles a
+		JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
+		WHERE a.published_at >= ?
+		ORDER BY a.published_at DESC
+		LIMIT ?
+	`).all(parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
 	return raw.map(hydrateArticleRow).reverse()
 }
 

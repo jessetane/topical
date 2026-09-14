@@ -273,3 +273,139 @@ test("SentinelEngine.backfillTopic processes articles in strictly ascending chro
 	rmSync(dbPath, { force: true })
 })
 
+test("SentinelEngine.backfillTopic preserves historical evaluations older than window and rewinds recent window", async function() {
+	const dbPath = "tmp/test_sentinel_targeted_rewind.db"
+	rmSync(dbPath, { force: true })
+	const store = new Store(dbPath)
+
+	store.upsertTopic({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons Companies",
+		extends: "EQUITY",
+		tickers: ["ACI"]
+	})
+
+	const now = Date.now()
+
+	// 1. Ancient evaluation from 30 days ago (Score 0.35)
+	const artAncient = {
+		id: "art_ancient_30d",
+		title: "Albertsons 30 Days Ago",
+		content: "Ancient news",
+		published_at: now - (30 * 86400000)
+	}
+	store.insertArticle(artAncient)
+	store.insertRoutingLog({ article_id: "art_ancient_30d", topic_id: "ACI", owner_id: "", matched: 1 })
+	store.insertEvaluationLog({
+		article_id: "art_ancient_30d",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: 0,
+		new_score: 0.35,
+		score_delta: 0.35,
+		significance: "MODERATE",
+		reason: "Ancient baseline move",
+		created_at: now - (30 * 86400000)
+	})
+
+	// 2. Recent evaluation from 1 hour ago (Score 0.8)
+	const artRecent = {
+		id: "art_recent_1h",
+		title: "Albertsons 1 Hour Ago",
+		content: "Recent news",
+		published_at: now - 3600000
+	}
+	store.insertArticle(artRecent)
+	store.insertRoutingLog({ article_id: "art_recent_1h", topic_id: "ACI", owner_id: "", matched: 1 })
+	store.insertEvaluationLog({
+		article_id: "art_recent_1h",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: 0.35,
+		new_score: 0.8,
+		score_delta: 0.45,
+		significance: "HIGH",
+		reason: "Recent move",
+		created_at: now - 3600000
+	})
+
+	// Set thesis as of 1 hour ago
+	store.upsertThesis({
+		topic_id: "ACI",
+		owner_id: "",
+		score: 0.8,
+		confidence: 0.9,
+		thesis_summary: "Recent thesis before backfill"
+	})
+
+	// 3. New historical article discovered from 2 days ago
+	const artDiscovered = {
+		id: "art_discovered_2d",
+		title: "Albertsons 2 Days Ago Discovered",
+		content: "Mid-window news",
+		published_at: now - (2 * 86400000)
+	}
+	store.insertArticle(artDiscovered)
+	store.insertRoutingLog({ article_id: "art_discovered_2d", topic_id: "ACI", owner_id: "", matched: 1 })
+
+	const { SentinelEngine } = await import("../index.js")
+	const engine = new SentinelEngine({ dbPath: dbPath })
+
+	const scoringSequence = []
+	let currentSimulatedScore = 0
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		processArticle: async function(s, topicRef, article) {
+			scoringSequence.push(article.id)
+			const currentThesis = s.getThesis("ACI", "")
+			const oldScore = currentThesis ? currentThesis.score : 0
+			const delta = article.id === "art_discovered_2d" ? 0.1 : 0.2
+			const newScore = oldScore + delta
+			currentSimulatedScore = newScore
+			s.insertEvaluationLog({
+				article_id: article.id,
+				topic_id: "ACI",
+				owner_id: "",
+				old_score: oldScore,
+				new_score: newScore,
+				score_delta: delta,
+				significance: "MODERATE",
+				reason: `Replayed ${article.id}`,
+				created_at: Date.now()
+			})
+			s.upsertThesis({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" })
+			return {
+				topicId: "ACI",
+				ownerId: "",
+				qualifiedId: "ACI",
+				thesis: { topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" },
+				analyzed: { score: newScore, reason: `Replayed ${article.id}` },
+				isShift: false,
+				score_delta: delta
+			}
+		}
+	}
+
+	// Trigger 3-day backfill
+	const res = await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", maxArticles: 100 })
+
+	assert.equal(res.ok, true)
+	// Must replay the 2-day-old article first, then the 1-hour-old article
+	assert.deepEqual(scoringSequence, ["art_discovered_2d", "art_recent_1h"])
+
+	// The 30-day-old evaluation MUST be preserved in DB!
+	const ancientEvals = store.evaluations.getForArticle("art_ancient_30d")
+	assert.ok(Array.isArray(ancientEvals) && ancientEvals.length > 0, "Evaluation from 30 days ago should be preserved")
+	assert.equal(ancientEvals[0].new_score, 0.35)
+
+	// Final score started from baseline 0.35 + 0.1 (2d) + 0.2 (1h) = 0.65
+	const finalThesis = store.getThesis("ACI", "")
+	assert.ok(finalThesis)
+	assert.ok(Math.abs(finalThesis.score - 0.65) < 0.001, `Final score should be 0.65, got ${finalThesis.score}`)
+
+	engine.stop()
+	store.close()
+	rmSync(dbPath, { force: true })
+})
+
