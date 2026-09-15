@@ -64,7 +64,6 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const res2 = await scorer.processArticle(store, "MSFT", art2)
 	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
 	assert.strictEqual(res2.duplicate, true)
-	assert.strictEqual(res2.shiftEvent, null)
 	assert.strictEqual(res2.thesis.score, 0.50)
 
 	// Verify evaluation log exists for duplicate

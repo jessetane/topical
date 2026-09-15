@@ -562,18 +562,10 @@ export class Engine extends EventTarget {
 									article: article
 								})
 							}
-							const isShift = res.isShift !== undefined ? res.isShift : Boolean(res.shiftEvent || (res.score_delta !== undefined ? res.score_delta !== 0 : true))
+							const isShift = res.isShift !== undefined ? res.isShift : (res.score_delta !== undefined ? res.score_delta !== 0 : true)
 							if (res.thesis) {
 								if (isShift && modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
 								console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
-							}
-							if (res.shiftEvent) {
-								console.log(`[Engine] SHIFT DETECTED for ${topicQualified}: ${res.shiftEvent.old_score} -> ${res.shiftEvent.new_score} (${res.shiftEvent.significance})`)
-								const shiftPayload = {
-									...res.shiftEvent,
-									article: article
-								}
-								this.broadcastEvent("shift_event", shiftPayload)
 							}
 						}
 					} catch (err) {
@@ -773,7 +765,7 @@ export class Engine extends EventTarget {
 				damping_enabled: effectiveConfig.damping_enabled
 			})
 			for (const shift of shifts) {
-				shift.id = this.store.insertEvaluationLog({
+				this.store.insertEvaluationLog({
 					article_id: null,
 					topic_id: shift.topic_id,
 					owner_id: shift.owner_id,
@@ -784,7 +776,6 @@ export class Engine extends EventTarget {
 					reason: shift.summary || "Composite score shift",
 					created_at: shift.created_at || Date.now()
 				})
-				this.broadcastEvent("shift_event", shift)
 				emittedShiftsCompSet.add(toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id }))
 			}
 		}
@@ -816,30 +807,19 @@ export class Engine extends EventTarget {
 			const lastShiftScore = compState.last_shift_score !== undefined ? compState.last_shift_score : 0.0
 			const cumulativeDelta = Math.round((finalRollup.score - lastShiftScore) * 10000) / 10000
 			if (!emittedShiftsCompSet.has(compQualified) && Math.abs(cumulativeDelta) >= compShiftThreshold) {
-				const shiftEvent = {
-					topic_id: parsed.id,
-					owner_id: parsed.owner_id,
-					symbol: parsed.id,
-					old_score: lastShiftScore,
-					new_score: finalRollup.score,
-					score_delta: cumulativeDelta,
-					significance: Math.abs(cumulativeDelta) >= 0.3 ? Significance.MAJOR : Significance.ROLLUP,
-					summary: `Composite score moved to ${finalRollup.score > 0 ? "+" : ""}${finalRollup.score.toFixed(2)}`,
-					trigger_article_ids: null,
-					created_at: Date.now()
-				}
-				shiftEvent.id = this.store.insertEvaluationLog({
+				const significance = Math.abs(cumulativeDelta) >= 0.3 ? Significance.MAJOR : Significance.ROLLUP
+				const summary = `Composite score moved to ${finalRollup.score > 0 ? "+" : ""}${finalRollup.score.toFixed(2)}`
+				this.store.insertEvaluationLog({
 					article_id: null,
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					old_score: lastShiftScore,
 					new_score: finalRollup.score,
 					score_delta: cumulativeDelta,
-					significance: shiftEvent.significance,
-					reason: shiftEvent.summary,
+					significance: significance,
+					reason: summary,
 					created_at: Date.now()
 				})
-				this.broadcastEvent("shift_event", shiftEvent)
 				compState.last_shift_score = finalRollup.score
 			}
 			const previousThesis = this.store.getThesis(parsed.id, parsed.owner_id)

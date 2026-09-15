@@ -661,8 +661,9 @@ test("Scorer suppresses shiftEvent when topic score is already clamped at bounda
 
 	// Thesis score remains -1.0
 	assert.equal(res.thesis.score, -1.0)
-	// shiftEvent must be null since effectiveDelta is 0 (score did not shift)
-	assert.strictEqual(res.shiftEvent, null)
+	// isShift must be false since effectiveDelta is 0 (score did not shift)
+	assert.strictEqual(res.isShift, false)
+	assert.strictEqual(res.score_delta, 0)
 
 	store.close()
 })

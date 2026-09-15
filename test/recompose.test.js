@@ -653,11 +653,6 @@ test("Engine: live cascade rollup preserves existing damping when an article eva
 		created_at: 2000
 	})
 
-	const shiftsEmitted = []
-	engine.on("shift_event", function(e) {
-		shiftsEmitted.push(e.detail)
-	})
-
 	await engine.executeCascadeRollupAndSynthesis(["LEAF_D1"], [artNeutral])
 
 	const compThesis = engine.store.getThesis("DAMPED_COMP", "")
@@ -665,7 +660,8 @@ test("Engine: live cascade rollup preserves existing damping when an article eva
 	assert.equal(compThesis.score, 0.30)
 	assert.equal(compThesis.factor_attribution["LEAF_D1"].damping_factor, 0.5)
 	assert.equal(compThesis.factor_attribution["LEAF_D2"].damping_factor, 0.5)
-	assert.equal(shiftsEmitted.length, 0)
+	const compShifts = engine.store.getShifts("DAMPED_COMP", "", 10)
+	assert.equal(compShifts.length, 0)
 })
 
 test("calculateTier1Rollup: preserves established base_score conviction and damps only marginal delta", function() {

@@ -81,8 +81,7 @@ export class Scorer {
 					topicId: parsed.id,
 					ownerId: parsed.owner_id,
 					qualifiedId: toQualifiedTopicId(parsed),
-					duplicate: true,
-					shiftEvent: null
+					duplicate: true
 				}
 			}
 		}
@@ -212,16 +211,6 @@ export class Scorer {
 				})
 			}
 		}
-		const shiftEvent = (hasAnalysis && effectiveDelta !== 0) ? {
-			topic_id: parsed.id,
-			owner_id: parsed.owner_id,
-			old_score: oldScore,
-			new_score: newScore,
-			score_delta: effectiveDelta,
-			significance: significance,
-			reason: analysisResult ? (analysisResult.reason || "") : "",
-			created_at: Date.now()
-		} : null
 		return {
 			topicId: parsed.id,
 			ownerId: parsed.owner_id,
@@ -230,7 +219,6 @@ export class Scorer {
 			processed: processResult,
 			analyzed: analysisResult,
 			isShift: effectiveDelta !== 0,
-			shiftEvent: shiftEvent,
 			score_delta: effectiveDelta,
 			match: processResult ? processResult.match : true
 		}

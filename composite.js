@@ -226,7 +226,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 	const shiftThreshold = typeof options.shiftThreshold === "number" ? options.shiftThreshold : 0.02
 	const modifiedSet = options.modifiedSet || null
 	const articleTimelines = options.articleTimelines || null
-	const shiftEvents = []
+	const compositeEvals = []
 
 	for (const ev of (evals || [])) {
 		const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
@@ -294,7 +294,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 			const stepDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
 
 			if (Math.abs(stepDelta) >= shiftThreshold) {
-				const shiftEvent = {
+				const evalLog = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					symbol: parsed.id,
@@ -306,7 +306,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 					trigger_article_ids: [article.id],
 					created_at: article.published_at || article.ingested_at || article.created_at || Date.now()
 				}
-				shiftEvents.push(shiftEvent)
+				compositeEvals.push(evalLog)
 				nextShiftScore = rollup.score
 			}
 
@@ -339,7 +339,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		}
 	}
 
-	return shiftEvents
+	return compositeEvals
 }
 
 export async function recomposeTopic(store, topicRef, options = {}) {

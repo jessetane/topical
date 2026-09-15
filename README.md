@@ -58,7 +58,7 @@ flowchart TD
     subgraph Storage ["5. SQLite Storage (data.db in WAL mode)"]
         DB_Topics[("topics (owner_id, id)")]
         DB_Theses[("theses (owner_id, topic_id)")]
-        DB_Logs[("evaluation_logs & shift_events")]
+        DB_Logs[("evaluation_logs (unified ledger)")]
         DB_Articles[("articles (immutable stream)")]
     end
 
@@ -228,9 +228,9 @@ ws.on("open", function () {
 
 ws.on("message", function (data) {
 	const message = JSON.parse(data.toString())
-	if (message.event === "shift") {
-		console.log(`[ALERT] ${message.topic} shifted: ${message.old_score} -> ${message.new_score} (${message.significance})`)
-		console.log(`Summary: ${message.summary}`)
+	if (message.event === "analyzed" || message.event === "thesis_updated") {
+		console.log(`[ALERT] ${message.topic}: Delta ${message.score_delta > 0 ? "+" : ""}${message.score_delta} (Score: ${message.score})`)
+		console.log(`Reason: ${message.reason || message.thesis_summary}`)
 	}
 })
 ```
