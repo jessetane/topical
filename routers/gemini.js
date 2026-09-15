@@ -5,7 +5,7 @@ import { loadPromptTemplate, loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
 const ARTICLE_BATCH_SIZE = (engineConfig.batch_sizes && engineConfig.batch_sizes.router) || 15
-const MAX_CANDIDATE_TOPICS = 30
+const MAX_CANDIDATE_TOPICS = 50
 
 export class GeminiRouter extends BaseRouter {
 	constructor(apiKey = process.env.GEMINI_API_KEY, model = engineConfig.default_model || "gemini-3.1-flash-lite") {
