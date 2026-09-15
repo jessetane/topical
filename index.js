@@ -517,6 +517,51 @@ export class Engine extends EventTarget {
 		}
 	}
 
+	_handleEvaluationError(topicQualified, article, err) {
+		const failKey = `${topicQualified}:${article?.id || ""}`
+		const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
+		console.error(`[Engine] Error scoring article "${article?.title || article?.id}" for ${topicQualified}:`, `${err.message}${causeMsg}`)
+		const prevFail = this.failedEvaluations.get(failKey) || { attempts: 0, lastError: "", lastAttemptAt: 0 }
+		const currentAttempts = prevFail.attempts + 1
+		this.failedEvaluations.set(failKey, {
+			attempts: currentAttempts,
+			lastError: err.message || String(err),
+			lastAttemptAt: Date.now()
+		})
+		if (currentAttempts >= this.maxEvaluationRetries) {
+			console.warn(`[Engine] Poison pill quarantined for ${topicQualified}: article "${article?.title || article?.id}" failed ${currentAttempts} times. Recording ERROR evaluation log.`)
+			const parsed = parseTopicId(topicQualified)
+			const currentThesis = this.store.getThesis(parsed.id, parsed.owner_id)
+			const oldScore = currentThesis ? currentThesis.score : 0.0
+			if (article?.id) {
+				this.store.insertEvaluationLog({
+					article_id: article.id,
+					topic_id: parsed.id,
+					owner_id: parsed.owner_id,
+					old_score: oldScore,
+					new_score: oldScore,
+					score_delta: 0,
+					significance: "ERROR",
+					reason: `Evaluation failed after ${currentAttempts} attempts: ${err.message}`,
+					metadata_json: {
+						error: err.message,
+						stack: err.stack,
+						attempts: currentAttempts,
+						quarantined_at: Date.now()
+					},
+					created_at: Date.now()
+				})
+			}
+			this.failedEvaluations.delete(failKey)
+			this.broadcastEvent("evaluation_error", {
+				topic: topicQualified,
+				article_id: article?.id,
+				error: err.message,
+				quarantined: true
+			})
+		}
+	}
+
 	enqueueTopicScoring(topicQualified, articles, modifiedLeavesSet = null, logPrefix = "Scoring article") {
 		const sortedArticles = [...articles].sort(function(a, b) {
 			const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
@@ -532,29 +577,60 @@ export class Engine extends EventTarget {
 			}
 		}
 		this.pendingScoringCount = (this.pendingScoringCount || 0) + sortedArticles.length
+		const self = this
+		const batchSize = (this.engineConfig.scorer && this.engineConfig.scorer.batch_size) || (this.engineConfig.batch_sizes && this.engineConfig.batch_sizes.scorer) || 10
 		return new Promise(function(resolveTopic) {
-			this.scoringQueue.push(async function() {
+			self.scoringQueue.push(async function() {
 				const inMemoryProcessed = []
-				for (const article of sortedArticles) {
-					const failKey = `${topicQualified}:${article.id || ""}`
-					const pendingCount = this.pendingScoringCount
-					console.log(`[Engine] ${logPrefix} "${article.title || article.id}" for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${this.scoringConcurrency}]`)
-					try {
-						const res = await this.scorer.processArticle(this.store, topicQualified, article, inMemoryProcessed)
-						inMemoryProcessed.push(article)
-						if (this.failedEvaluations.has(failKey)) {
-							this.failedEvaluations.delete(failKey)
+				for (let b = 0; b < sortedArticles.length; b += batchSize) {
+					const articleChunk = sortedArticles.slice(b, b + batchSize)
+					const pendingCount = self.pendingScoringCount
+					if (articleChunk.length === 1) {
+						console.log(`[Engine] ${logPrefix} "${articleChunk[0].title || articleChunk[0].id}" for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${self.scoringConcurrency}]`)
+					} else {
+						console.log(`[Engine] ${logPrefix} (batch of ${articleChunk.length}) for topic ${topicQualified}... [Queue: ${pendingCount} pending | Concurrency: ${self.scoringConcurrency}]`)
+					}
+					let batchResults = []
+					if (self.scorer && typeof self.scorer.processArticlesBatch === "function") {
+						try {
+							batchResults = await self.scorer.processArticlesBatch(self.store, topicQualified, articleChunk, inMemoryProcessed)
+						} catch (batchErr) {
+							for (const article of articleChunk) {
+								try {
+									const res = await self.scorer.processArticle(self.store, topicQualified, article, inMemoryProcessed)
+									batchResults.push({ ...res, article: article })
+								} catch (err) {
+									self._handleEvaluationError(topicQualified, article, err)
+								}
+							}
+						}
+					} else {
+						for (const article of articleChunk) {
+							try {
+								const res = await self.scorer.processArticle(self.store, topicQualified, article, inMemoryProcessed)
+								batchResults.push({ ...res, article: article })
+							} catch (err) {
+								self._handleEvaluationError(topicQualified, article, err)
+							}
+						}
+					}
+
+					for (const res of batchResults) {
+						const article = res.article || null
+						const failKey = `${topicQualified}:${article?.id || ""}`
+						if (self.failedEvaluations.has(failKey)) {
+							self.failedEvaluations.delete(failKey)
 						}
 						if (res && !res.alreadyEvaluated && !res.duplicate) {
-							if (res.processed) {
-								this.broadcastEvent("processed", {
+							if (res.processed && article) {
+								self.broadcastEvent("processed", {
 									topic: topicQualified,
 									result: res.processed,
 									article: article
 								})
 							}
-							if (res.analyzed) {
-								this.broadcastEvent("analyzed", {
+							if (res.analyzed && article) {
+								self.broadcastEvent("analyzed", {
 									topic: topicQualified,
 									result: res.analyzed,
 									thesis: res.thesis,
@@ -568,59 +644,18 @@ export class Engine extends EventTarget {
 								console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
 							}
 						}
-					} catch (err) {
-						const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
-						console.error(`[Engine] Error scoring article "${article.title || article.id}" for ${topicQualified}:`, `${err.message}${causeMsg}`)
-						const prevFail = this.failedEvaluations.get(failKey) || { attempts: 0, lastError: "", lastAttemptAt: 0 }
-						const currentAttempts = prevFail.attempts + 1
-						this.failedEvaluations.set(failKey, {
-							attempts: currentAttempts,
-							lastError: err.message || String(err),
-							lastAttemptAt: Date.now()
-						})
-						if (currentAttempts >= this.maxEvaluationRetries) {
-							console.warn(`[Engine] Poison pill quarantined for ${topicQualified}: article "${article.title || article.id}" failed ${currentAttempts} times. Recording ERROR evaluation log.`)
-							const parsed = parseTopicId(topicQualified)
-							const currentThesis = this.store.getThesis(parsed.id, parsed.owner_id)
-							const oldScore = currentThesis ? currentThesis.score : 0.0
-							if (article.id) {
-								this.store.insertEvaluationLog({
-									article_id: article.id,
-									topic_id: parsed.id,
-									owner_id: parsed.owner_id,
-									old_score: oldScore,
-									new_score: oldScore,
-									score_delta: 0,
-									significance: "ERROR",
-									reason: `Evaluation failed after ${currentAttempts} attempts: ${err.message}`,
-									metadata_json: {
-										error: err.message,
-										stack: err.stack,
-										attempts: currentAttempts,
-										quarantined_at: Date.now()
-									},
-									created_at: Date.now()
-								})
-							}
-							this.failedEvaluations.delete(failKey)
-							this.broadcastEvent("evaluation_error", {
-								topic: topicQualified,
-								article_id: article.id,
-								error: err.message,
-								quarantined: true
-							})
-						}
-					} finally {
-						this.pendingScoringCount = Math.max(0, (this.pendingScoringCount || 1) - 1)
-						if (this.scorer?.deduplicator?.untrackInFlightArticle) {
-							this.scorer.deduplicator.untrackInFlightArticle(topicQualified, article)
+					}
+					for (const article of articleChunk) {
+						self.pendingScoringCount = Math.max(0, (self.pendingScoringCount || 1) - 1)
+						if (self.scorer?.deduplicator?.untrackInFlightArticle) {
+							self.scorer.deduplicator.untrackInFlightArticle(topicQualified, article)
 						}
 					}
 				}
-				console.log(`[Engine] Finished scoring for topic ${topicQualified}. [Queue: ${this.pendingScoringCount} remaining]`)
+				console.log(`[Engine] Finished scoring for topic ${topicQualified}. [Queue: ${self.pendingScoringCount} remaining]`)
 				resolveTopic()
-			}.bind(this))
-		}.bind(this))
+			})
+		})
 	}
 
 	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = []) {

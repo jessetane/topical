@@ -63,6 +63,36 @@ export class BaseScorer {
 		}
 	}
 
+	buildProcessingBatchPrompt(topicRef, articles, context = {}, config = engineConfig) {
+		const parsed = parseTopicId(topicRef)
+		const qualifiedTopic = toQualifiedTopicId(parsed)
+		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
+		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
+		const processingConfig = context.processingConfig || (topic.processing || {})
+		const criteria = processingConfig.rules || topic.description || ""
+		const extractSchema = processingConfig.extract || null
+		let extractionInstructions = ""
+		let extractionSchemaJson = ""
+		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
+			extractionInstructions = "If match is true, extract the requested entity fields based on the text. If a field is not mentioned in the article, set its value to null. Do not hallucinate or guess."
+			const schemaIndented = JSON.stringify(extractSchema, null, 4).split("\n").map(function(line, idx) {
+				return idx === 0 ? line : `    ${line}`
+			}).join("\n")
+			extractionSchemaJson = `,\n    "entities": ${schemaIndented}`
+		}
+		const formattedArticles = articles.map(function(article, idx) {
+			const maxWords = getScorerMaxWords(article, config)
+			const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
+			return `[ARTICLE ${idx}]\nSource: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
+		}).join("\n\n")
+		const prompt = `You are an expert intelligence detector and structured information extractor.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${criteria}\n${extractionInstructions ? `${extractionInstructions}\n` : ""}Task:\nEvaluate each incoming article against the topic matching criteria independently.\nRespond ONLY with strict JSON containing a "results" array of evaluation objects with 0-based article_index matching the [ARTICLE N] headers:\n{\n  "results": [\n    {\n      "article_index": 0,\n      "match": boolean,\n      "confidence": number (0.0 to 1.0),\n      "reason": "1-sentence explanation of why it matched or was ignored"${extractionSchemaJson ? extractionSchemaJson : ""}\n    }\n  ]\n}\n\nIncoming Articles:\n${formattedArticles}`
+		return {
+			prompt,
+			qualifiedTopic,
+			topicLabel
+		}
+	}
+
 	buildAnalysisPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
@@ -205,6 +235,16 @@ export class BaseScorer {
 		throw new Error("evaluateProcessing must be implemented by concrete scorer provider")
 	}
 
+	async evaluateProcessingBatch(topicRef, articles, processingConfig = {}, context = {}) {
+		if (!articles || articles.length === 0) return []
+		const results = []
+		for (const article of articles) {
+			const res = await this.evaluateProcessing(topicRef, article, processingConfig, context)
+			results.push(res)
+		}
+		return results
+	}
+
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
 		throw new Error("evaluateAnalysis must be implemented by concrete scorer provider")
 	}
@@ -213,3 +253,4 @@ export class BaseScorer {
 		return this.evaluateAnalysis(symbol, currentThesis, article, context.analysisConfig || {}, context)
 	}
 }
+

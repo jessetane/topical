@@ -74,6 +74,58 @@ export class GeminiScorer extends BaseScorer {
 		}
 	}
 
+	async evaluateProcessingBatch(topicRef, articles, processingConfig = {}, context = {}) {
+		if (!articles || articles.length === 0) return []
+		if (articles.length === 1) {
+			const single = await this.evaluateProcessing(topicRef, articles[0], processingConfig, context)
+			return [single]
+		}
+		this.ensureAi()
+		const ctx = { ...context, processingConfig: processingConfig }
+		const { prompt, qualifiedTopic } = this.buildProcessingBatchPrompt(topicRef, articles, ctx, this.engineConfig || engineConfig)
+		console.log(`[GeminiScorer] Calling AI model (${this.model}) for batch processing evaluation of ${articles.length} articles on ${qualifiedTopic}...`)
+		let attempts = 0
+		while (attempts < 2) {
+			attempts++
+			try {
+				const startTime = Date.now()
+				const response = await this.ai.models.generateContent({
+					model: this.model,
+					contents: prompt,
+					config: {
+						responseMimeType: "application/json"
+					}
+				})
+				const text = response.text
+				const parsed = this.safeParseJson(text)
+				const items = Array.isArray(parsed?.results) ? parsed.results : (Array.isArray(parsed) ? parsed : [])
+				const latencyMs = Date.now() - startTime
+				const usageStr = this.formatUsageSummary(response.usageMetadata)
+				const results = articles.map(function(art, idx) {
+					const found = items.find(function(it) { return it && it.article_index === idx })
+					const fallbackResult = { match: false, confidence: 0, reason: "No evaluation returned in batch", entities: [] }
+					const itemResult = found ? { ...found } : fallbackResult
+					if (typeof itemResult.match !== "boolean") itemResult.match = false
+					if (typeof itemResult.confidence !== "number") itemResult.confidence = itemResult.match ? 0.8 : 0.0
+					if (typeof itemResult.reason !== "string") itemResult.reason = itemResult.match ? "Matched batch criteria" : "Ignored in batch"
+					const rawEnt = itemResult.entities
+					itemResult.entities = Array.isArray(rawEnt) ? rawEnt : (rawEnt ? [rawEnt] : [])
+					itemResult._latencyMs = Math.round(latencyMs / articles.length)
+					itemResult._usage = response.usageMetadata
+					return itemResult
+				})
+				console.log(`[GeminiScorer] AI batch processing evaluation complete for ${articles.length} articles on ${qualifiedTopic}${usageStr ? ` | ${usageStr}` : ""}`)
+				return results
+			} catch (err) {
+				console.error(`[GeminiScorer] Batch processing evaluation attempt ${attempts} failed:`, err.message)
+				if (attempts >= 2) {
+					console.warn(`[GeminiScorer] Falling back to sequential evaluation for ${articles.length} articles on ${qualifiedTopic}`)
+					return super.evaluateProcessingBatch(topicRef, articles, processingConfig, context)
+				}
+			}
+		}
+	}
+
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
 		if (!article) return currentThesis
 		this.ensureAi()

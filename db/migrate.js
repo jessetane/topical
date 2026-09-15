@@ -43,7 +43,7 @@ export async function runMigrations (options = {}) {
 			await migration.up({ sqlite, db })
 		}
 		const appliedAt = new Date().toISOString()
-		sqlite.prepare("INSERT INTO migrations (id, applied_at) VALUES (?, ?)").run(file, appliedAt)
+		sqlite.prepare("INSERT OR IGNORE INTO migrations (id, applied_at) VALUES (?, ?)").run(file, appliedAt)
 		console.log(`[db:migrate] completed migration: ${file}`)
 	}
 }
