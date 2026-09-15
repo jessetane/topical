@@ -648,7 +648,6 @@ export class Engine extends EventTarget {
 						leafThesis.score_at_last_synthesis = leafThesis.score
 						this.store.upsertThesis(leafThesis)
 						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
-						this.broadcastEvent("thesis_updated", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, thesis: leafThesis })
 						this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, thesis: leafThesis })
 					}
 				}
@@ -843,7 +842,6 @@ export class Engine extends EventTarget {
 				updated_at: Date.now()
 			}
 			this.store.upsertThesis(updatedThesis)
-			this.broadcastEvent("thesis_updated", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
 			this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
 			if (compState) {
 				compState.score = finalRollup.score
@@ -915,7 +913,6 @@ export class Engine extends EventTarget {
 							compThesis.score_at_last_synthesis = compThesis.score
 							compThesis.updated_at = Date.now()
 							this.store.upsertThesis(compThesis)
-							this.broadcastEvent("thesis_updated", { topic_id: compTopic.id, owner_id: compTopic.owner_id, thesis: compThesis })
 							this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, thesis: compThesis })
 						}
 						const remaining = Math.max(0, waveQueue.length - 1)

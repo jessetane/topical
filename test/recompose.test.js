@@ -448,7 +448,7 @@ test("Engine: cascade rollup does not let historical evaluations on untouched le
 	assert.equal(compThesis.score, 0.60)
 })
 
-test("Engine: cascade rollup broadcasts thesis_updated event when composite thesis is updated", async function(t) {
+test("Engine: cascade rollup broadcasts synthesized event when composite thesis is updated", async function(t) {
 	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-thesis-event-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
@@ -475,7 +475,7 @@ test("Engine: cascade rollup broadcasts thesis_updated event when composite thes
 	engine.watchedTopics.add("LEAF_X")
 	engine.watchedTopics.add("COMP_EVENT_TEST")
 	let receivedEvent = null
-	engine.addEventListener("thesis_updated", function(ev) {
+	engine.addEventListener("synthesized", function(ev) {
 		if (ev.detail && ev.detail.topic_id === "COMP_EVENT_TEST") {
 			receivedEvent = ev.detail
 		}

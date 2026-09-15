@@ -228,7 +228,7 @@ ws.on("open", function () {
 
 ws.on("message", function (data) {
 	const message = JSON.parse(data.toString())
-	if (message.event === "analyzed" || message.event === "thesis_updated") {
+	if (message.event === "analyzed" || message.event === "synthesized") {
 		console.log(`[ALERT] ${message.topic}: Delta ${message.score_delta > 0 ? "+" : ""}${message.score_delta} (Score: ${message.score})`)
 		console.log(`Reason: ${message.reason || message.thesis_summary}`)
 	}

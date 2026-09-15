@@ -616,7 +616,7 @@ test("Store supports insertRoutingLogsBatch in a transaction", async function() 
 	store.close()
 })
 
-test("Scorer suppresses shiftEvent when topic score is already clamped at boundary and delta does not move score", async function() {
+test("Scorer sets isShift false when topic score is already clamped at boundary and delta does not move score", async function() {
 	const dbPath = "tmp/test_sentinel_clamped_shift.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
