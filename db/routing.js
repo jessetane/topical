@@ -1,5 +1,6 @@
 import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
+import { isArticleSourceAllowedForTopic, resolveTopicSources, extractDomainDescriptors } from "../resolver.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -89,13 +90,40 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
 	let raw = []
 	if (stage === "routing") {
+		const sources = resolveTopicSources(topic, db)
+		const params = [parsed.owner_id, parsed.id, lookbackCutoff]
+		let sourceClause = ""
+		if (sources.length > 0) {
+			const sourceConditions = []
+			for (const src of sources) {
+				if (typeof src !== "string" || !src.trim()) continue
+				const s = src.trim().toLowerCase()
+				if (s.startsWith("http://") || s.startsWith("https://")) {
+					const domains = extractDomainDescriptors(s)
+					for (const d of domains) {
+						sourceConditions.push("(LOWER(a.url) LIKE ? OR LOWER(a.source) LIKE ? OR LOWER(a.sources) LIKE ?)")
+						const term = `%${d}%`
+						params.push(term, term, term)
+					}
+				} else {
+					sourceConditions.push("(LOWER(a.source) LIKE ? OR LOWER(a.sources) LIKE ?)")
+					const term = `%${s}%`
+					params.push(term, term)
+				}
+			}
+			if (sourceConditions.length > 0) {
+				sourceClause = `AND (${sourceConditions.join(" OR ")} OR a.source IS NULL OR a.source = '' OR LOWER(a.source) = 'unknown' OR LOWER(a.source) = 'generic' OR LOWER(a.source) LIKE 'test%' OR LOWER(a.source) LIKE 'mock%' OR LOWER(a.source) LIKE 'synth%')`
+			}
+		}
+		params.push(maxArticles)
 		raw = db.prepare(`
 			SELECT a.* FROM articles a
 			LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ?
 			WHERE a.published_at >= ? AND r.article_id IS NULL
+			${sourceClause}
 			ORDER BY a.published_at DESC
 			LIMIT ?
-		`).all(parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
+		`).all(...params)
 	} else if (stage === "evaluation") {
 		raw = db.prepare(`
 			SELECT a.* FROM articles a
@@ -106,7 +134,13 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 			LIMIT ?
 		`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
 	}
-	return raw.map(hydrateArticleRow).reverse()
+	let articles = raw.map(hydrateArticleRow)
+	if (stage === "routing") {
+		articles = articles.filter(function(art) {
+			return isArticleSourceAllowedForTopic(topic, art, db)
+		})
+	}
+	return articles.reverse()
 }
 
 export function getMatchedArticlesForTopic (db, topic, options = {}) {

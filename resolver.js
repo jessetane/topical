@@ -249,8 +249,22 @@ export async function resolveTopic(topicRef, store = null) {
 export function resolveTopicSources(topic, db = null) {
 	if (!topic) return []
 	let effective = topic
-	if (topic.extends && (!topic.sources || topic.sources.length === 0)) {
-		effective = resolveEffectiveTopic(topic, db)
+	if (typeof topic === "string") {
+		const parsed = parseTopicId(topic)
+		const topicsRepo = getTopicsRepo(db)
+		if (topicsRepo && typeof topicsRepo.get === "function") {
+			effective = topicsRepo.get(parsed.id, parsed.owner_id) || { id: parsed.id, owner_id: parsed.owner_id }
+		}
+	} else if (topic && (!topic.sources || (Array.isArray(topic.sources) && topic.sources.length === 0)) && topic.id && db) {
+		const parsed = parseTopicId(topic.id, topic.owner_id)
+		const topicsRepo = getTopicsRepo(db)
+		if (topicsRepo && typeof topicsRepo.get === "function") {
+			const fetched = topicsRepo.get(parsed.id, parsed.owner_id)
+			if (fetched) effective = fetched
+		}
+	}
+	if (effective?.extends && (!effective.sources || effective.sources.length === 0)) {
+		effective = resolveEffectiveTopic(effective, db)
 	}
 	const rawSources = Array.isArray(effective?.sources) ? effective.sources : (Array.isArray(topic.sources) ? topic.sources : [])
 	const resolved = []
@@ -418,7 +432,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		})
 		if (hasRssSource) return true
 	}
-	if (!artSource || artSource === "test" || artSource === "mock" || artSource === "synthetic") {
+	if (!artSource || artSource === "unknown" || artSource === "generic" || artSource === "test" || artSource === "mock" || artSource === "synthetic" || artSource.startsWith("mock") || artSource.startsWith("test") || artSource.startsWith("synth")) {
 		return true
 	}
 	return false

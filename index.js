@@ -6,7 +6,7 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
-import { resolveTopic, resolveEffectiveTopic } from "./resolver.js"
+import { resolveTopic, resolveEffectiveTopic, isArticleSourceAllowedForTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
 import { Significance } from "./types.js"
@@ -444,7 +444,16 @@ export class Engine extends EventTarget {
 			const artId = art.id
 			if (!artId) continue
 			const matchedTopics = new Set((routingResults.get(artId) || []).map(toQualifiedTopicId))
-			for (const topic of activeLeafTopics) {
+			let candidateTopics = activeLeafTopics
+			if (Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0) {
+				const targetSet = new Set(art.target_topic_ids.map(toQualifiedTopicId))
+				candidateTopics = activeLeafTopics.filter(function(t) { return targetSet.has(toQualifiedTopicId(t)) })
+			} else {
+				candidateTopics = activeLeafTopics.filter(function(t) {
+					return isArticleSourceAllowedForTopic(t, art, this.store)
+				}.bind(this))
+			}
+			for (const topic of candidateTopics) {
 				const qTopic = toQualifiedTopicId(topic)
 				const isMatch = matchedTopics.has(qTopic)
 				const parsed = parseTopicId(qTopic)
@@ -1043,6 +1052,7 @@ export class Engine extends EventTarget {
 					const lParsed = parseTopicId(qTopic)
 					for (const art of entry.articles) {
 						if (!art.id) continue
+						if (!isArticleSourceAllowedForTopic(entry.topic, art, this.store)) continue
 						const matched = new Set((routingResults.get(art.id) || []).map(toQualifiedTopicId))
 						const isMatch = matched.has(qTopic)
 						routingLogsToInsert.push({
@@ -1275,6 +1285,7 @@ export class Engine extends EventTarget {
 					const parsed = parseTopicId(qTopic)
 					for (const art of entry.articles) {
 						if (!art.id) continue
+						if (!isArticleSourceAllowedForTopic(entry.topic, art, this.store)) continue
 						const matched = new Set((routingResults.get(art.id) || []).map(toQualifiedTopicId))
 						const isMatch = matched.has(qTopic)
 						routingLogsToInsert.push({
