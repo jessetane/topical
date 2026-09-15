@@ -422,8 +422,8 @@ export class Engine extends EventTarget {
 			return ((a && a.published_at) || 0) - ((b && b.published_at) || 0)
 		})
 		let articlesToRoute = articles
-		if (this.scorer && this.scorer.deduplicator && typeof this.scorer.deduplicator.deduplicateArticleBatch === "function") {
-			const batchDedup = await this.scorer.deduplicator.deduplicateArticleBatch(articles)
+		if (this.scorer?.deduplicator?.deduplicateIngestedBatch) {
+			const batchDedup = await this.scorer.deduplicator.deduplicateIngestedBatch(articles, this.store)
 			articlesToRoute = batchDedup.uniqueArticles
 			if (batchDedup.duplicates && batchDedup.duplicates.length > 0) {
 				console.log(`[Engine] Suppressed ${batchDedup.duplicates.length} raw ingest near-duplicates [0 LLM tokens]`)

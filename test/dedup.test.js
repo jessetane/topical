@@ -412,3 +412,50 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 
+test("Semantic Deduplication - deduplicateIngestedBatch checks against historical store articles before routing", async function() {
+	const dbPath = "tmp/test_dedup_ingest_batch.db"
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+
+	const store = new Store(dbPath)
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78, lookbackMs: 86400000 })
+
+	// Older article in database from 2 hours ago
+	const historicalArticle = {
+		id: "hist_1",
+		title: "What the closure of Saudi Arabia's East-West pipeline could mean for oil flows",
+		content: "The temporary closure of Saudi East-West pipeline will redirect crude shipments through alternative channels.",
+		source: "Temple Daily Telegram",
+		published_at: Date.now() - 7200000
+	}
+	store.insertArticle(historicalArticle)
+
+	// Newly ingested batch with one duplicate of historical article and one novel article
+	const incomingBatch = [
+		{
+			id: "inc_dup",
+			title: "What the Closure of Saudi Arabia's East-West Pipeline Could Mean for Oil Flows",
+			content: "Closure of Saudi East-West pipeline redirects crude oil shipment routes across international energy markets.",
+			source: "The Daily Star",
+			published_at: Date.now() - 1000
+		},
+		{
+			id: "inc_novel",
+			title: "Federal Reserve signals potential rate adjustments in upcoming quarterly meeting",
+			content: "Central bank officials indicate benchmark interest rate policy may adjust based on labor market signals.",
+			source: "Reuters",
+			published_at: Date.now()
+		}
+	]
+
+	const result = await deduplicator.deduplicateIngestedBatch(incomingBatch, store)
+	assert.strictEqual(result.uniqueArticles.length, 1, "Only novel article should pass to routing")
+	assert.strictEqual(result.uniqueArticles[0].id, "inc_novel")
+	assert.strictEqual(result.duplicates.length, 1, "Historical near-duplicate must be suppressed before routing")
+	assert.strictEqual(result.duplicates[0].matchedArticle.id, "hist_1")
+	assert.ok(result.duplicates[0].similarity >= 0.78)
+
+	store.close()
+	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+
+

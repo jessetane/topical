@@ -195,4 +195,66 @@ export class SemanticDeduplicator {
 
 		return { uniqueArticles, duplicates }
 	}
+
+	async deduplicateIngestedBatch(articles = [], store = null, options = {}) {
+		if (!articles || articles.length === 0) {
+			return { uniqueArticles: [], duplicates: [] }
+		}
+		const effThreshold = options.threshold !== null && options.threshold !== undefined ? options.threshold : (this.threshold !== null ? this.threshold : Number(this.engineConfig.semantic_dedup_threshold ?? 0.82))
+		const effLookback = options.lookbackMs !== null && options.lookbackMs !== undefined ? options.lookbackMs : (this.lookbackMs !== null ? this.lookbackMs : Number(this.engineConfig.semantic_dedup_lookback_ms ?? 86400000))
+		let recentDbArticles = []
+		if (store && typeof store.getArticles === "function") {
+			const cutoff = Date.now() - effLookback
+			recentDbArticles = store.getArticles(300, { since: cutoff }) || []
+		}
+		const uniqueArticles = []
+		const duplicates = []
+		const uniqueVectors = []
+		for (const art of articles) {
+			const vec = await this.getArticleVector(art)
+			if (!vec) {
+				uniqueArticles.push(art)
+				continue
+			}
+			let maxSim = 0
+			let matched = null
+			for (let i = 0; i < uniqueArticles.length; i++) {
+				const uVec = uniqueVectors[i]
+				if (!uVec) continue
+				const sim = dotProduct(vec, uVec)
+				if (sim > maxSim) {
+					maxSim = sim
+					matched = uniqueArticles[i]
+				}
+			}
+			if (maxSim < effThreshold && recentDbArticles.length > 0) {
+				for (const prev of recentDbArticles) {
+					const prevId = prev.id || (prev.title + ":" + (prev.content || "").slice(0, 100))
+					const artId = art.id || (art.title + ":" + (art.content || "").slice(0, 100))
+					if (prevId === artId) continue
+					const prevVec = await this.getArticleVector(prev)
+					if (!prevVec) continue
+					const sim = dotProduct(vec, prevVec)
+					if (sim > maxSim) {
+						maxSim = sim
+						matched = prev
+					}
+				}
+			}
+			if (maxSim >= effThreshold && matched) {
+				if (Array.isArray(art.sources) && art.sources.length > 0) {
+					matched.sources = Array.from(new Set([...(matched.sources || []), ...art.sources]))
+				}
+				duplicates.push({
+					article: art,
+					matchedArticle: matched,
+					similarity: maxSim
+				})
+			} else {
+				uniqueArticles.push(art)
+				uniqueVectors.push(vec)
+			}
+		}
+		return { uniqueArticles, duplicates }
+	}
 }
