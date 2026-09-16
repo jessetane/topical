@@ -271,15 +271,69 @@ export function createMcpHandler (options = {}) {
 					},
 					routing: {
 						type: "object",
-						description: "Stage 1 routing configuration, relevance matching criteria ('match'), and threshold."
+						description: "Stage 1 semantic triage configuration.",
+						properties: {
+							match: {
+								type: "string",
+								description: "Relevancy matching criteria describing articles that should pass Stage 1 (e.g. 'Articles directly reporting on NYC residential architecture and new building permits')."
+							},
+							threshold: {
+								type: "number",
+								description: "Minimum semantic similarity / confidence threshold between 0.0 and 1.0 (e.g. 0.40)."
+							},
+							max_words: {
+								type: "number",
+								description: "Maximum word limit for article text during routing triage."
+							}
+						}
 					},
 					analysis: {
 						type: "object",
-						description: "Stage 2 analysis configuration, matching criteria ('match'), score delta rubric ('score_delta'), math formulas ('score_formula'), and entity extraction schema ('extract')."
+						description: "Stage 2 stateful analysis, factor scoring, and structured entity extraction configuration.",
+						properties: {
+							match: {
+								type: "string",
+								description: "Relevancy criteria for Stage 2. If article does not match this criteria, analysis returns match: false."
+							},
+							score_delta: {
+								type: "string",
+								description: "Qualitative scoring rubric explaining how to calculate numeric score delta (-1.0 to +1.0). Do NOT write 'SIGNAL = YES/NO' here; write guidelines for evaluating price/sentiment pressure."
+							},
+							score_formula: {
+								type: "string",
+								description: "Optional deterministic math formula using extracted variables (e.g. '(funding_amount > 10000000 ? 0.3 : 0.1)')."
+							},
+							extract: {
+								type: "object",
+								description: "Structured schema describing key/value entity fields to extract from matching articles (e.g. { 'project_name': 'string', 'address': 'string' })."
+							},
+							scoring: {
+								type: "boolean",
+								description: "Set to false if this topic only performs entity extraction without updating numerical sentiment scores."
+							},
+							max_words: {
+								type: "number",
+								description: "Maximum word limit for article content evaluated by LLM."
+							}
+						}
 					},
 					synthesis: {
 						type: "object",
-						description: "Stage 3 synthesis configuration, prompt directives ('prompt'), drift thresholds, and TTL."
+						description: "Stage 3 narrative synthesis configuration.",
+						properties: {
+							prompt: {
+								type: "string",
+								description: "Directives for synthesizing periodic narrative summaries and active catalysts."
+							},
+							drift_threshold: {
+								type: "number",
+								description: "Score deviation threshold before re-triggering narrative synthesis (e.g. 0.10)."
+							},
+							ttl_ms: {
+								type: "number",
+								description: "Maximum time in milliseconds before narrative thesis expires and re-synthesizes."
+							}
+						}
 					},
 					dependencies: {
 						type: "object",
@@ -360,15 +414,33 @@ export function createMcpHandler (options = {}) {
 					},
 					routing: {
 						type: "object",
-						description: "Optional updated Stage 1 routing config."
+						description: "Optional updated Stage 1 routing config ({ match, threshold, max_words }).",
+						properties: {
+							match: { type: "string", description: "Relevance matching criteria." },
+							threshold: { type: "number", description: "Minimum relevance threshold (0.0 - 1.0)." },
+							max_words: { type: "number", description: "Max word boundary." }
+						}
 					},
 					analysis: {
 						type: "object",
-						description: "Optional updated Stage 2 analysis config."
+						description: "Optional updated Stage 2 analysis config ({ match, score_delta, score_formula, extract, scoring, max_words }). Note: Use 'match' for relevancy criteria, 'score_delta' for qualitative scoring rubric (not SIGNAL = YES/NO), 'scoring: false' for pure entity extraction.",
+						properties: {
+							match: { type: "string", description: "Relevancy matching criteria." },
+							score_delta: { type: "string", description: "Sentiment scoring rubric guidelines." },
+							score_formula: { type: "string", description: "Deterministic calculation formula." },
+							extract: { type: "object", description: "Entity extraction JSON schema." },
+							scoring: { type: "boolean", description: "Whether to compute score updates (set false for pure extraction)." },
+							max_words: { type: "number", description: "Max word boundary." }
+						}
 					},
 					synthesis: {
 						type: "object",
-						description: "Optional updated Stage 3 synthesis config."
+						description: "Optional updated Stage 3 synthesis config ({ prompt, drift_threshold, ttl_ms }).",
+						properties: {
+							prompt: { type: "string", description: "Synthesis prompt directives." },
+							drift_threshold: { type: "number", description: "Drift trigger threshold." },
+							ttl_ms: { type: "number", description: "Thesis expiration TTL in ms." }
+						}
 					},
 					dependencies: {
 						type: "object",
