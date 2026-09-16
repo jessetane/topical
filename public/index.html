@@ -24,13 +24,25 @@
 				margin: auto;
 				align-items: center;
 			}
+			code {
+				cursor: pointer;
+			}
 		</style>
 	</head>
 	<body class=column>
 		<div class="view column">
 			<h1>{{APP_NAME}}</h1>
 			<h2><code>{{APP_URL}}/mcp</code></h2>
-			<p>{{APP_URL}}/skill</p>
+			<p><a href={{APP_URL}}/skill>{{APP_URL}}/skill</a></p>
 		</div>
 	</body>
+	<script>
+		document.querySelector('code').addEventListener('click', evt => {
+			const target = evt.target
+			const value = target.textContent
+			target.innerHTML = 'Copied!'
+			navigator.clipboard.writeText(value)
+			setTimeout(() => target.innerHTML = value, 500)
+		})
+	</script>
 </html>
