@@ -183,7 +183,8 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 		matched: 1
 	})
 
-	// Run routine poll cycle: should NOT automatically backfill historical articles
+	// Run routine poll cycle while running: should NOT automatically backfill historical backlog
+	engine.running = true
 	await engine.runPollCycle()
 	assert.equal(processedArticles.length, 0, "runPollCycle should not automatically backfill historical backlog")
 

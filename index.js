@@ -313,7 +313,7 @@ export class Engine {
 			return
 		}
 
-		const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: true })
+		const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
 		for (const source of this.sources) {
 			pollQueue.push(async function() {
 				try {
@@ -330,11 +330,9 @@ export class Engine {
 				}
 			}.bind(this))
 		}
-
-		await new Promise(function(resolve) {
-			pollQueue.on("end", resolve)
-		})
-
+		if (pollQueue.length > 0) {
+			await pollQueue.start()
+		}
 		const elapsed = Date.now() - startTime
 		this.scheduleNextPoll()
 	}
