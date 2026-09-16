@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join, dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { BaseScorer, calculateSignificance } from "./base.js"
+import { BaseScorer } from "./base.js"
 import { loadEngineConfig } from "../config.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -98,92 +98,38 @@ export class NativeScorer extends BaseScorer {
 
 	shutdown() {
 		if (this.childProcess) {
-			console.log("[NativeScorer] Terminating child native inference server...")
 			try {
 				this.childProcess.kill("SIGTERM")
+				setTimeout(function() {
+					if (this.childProcess) {
+						try { this.childProcess.kill("SIGKILL") } catch (e) {}
+					}
+				}.bind(this), 2000)
 			} catch (e) {}
 			this.childProcess = null
 		}
 	}
 
-	formatUsageSummary(usage, latencyMs) {
-		const timestamp = new Date().toISOString()
-		if (!usage) return `Time: ${timestamp} | Model: ${this.model} | Mode: native | Latency: ${latencyMs}ms`
-		const promptTokens = usage.prompt_tokens ?? "?"
-		const completionTokens = usage.completion_tokens ?? "?"
-		const totalTokens = usage.total_tokens ?? "?"
-		const tokPerSec = latencyMs > 0 && typeof completionTokens === "number" ? ((completionTokens / latencyMs) * 1000).toFixed(1) : "?"
-		return `Time: ${timestamp} | Model: ${this.model} | Mode: native | Tokens: in=${promptTokens}, out=${completionTokens}, total=${totalTokens} (${tokPerSec} tok/s) | Latency: ${latencyMs}ms`
-	}
-
-	async evaluateProcessing(topicRef, article, processingConfig = {}, context = {}) {
-		if (!article) return { match: false, confidence: 0, reason: "No article provided", entities: [] }
-		const ctx = { ...context, processingConfig: processingConfig }
-		const { prompt, qualifiedTopic } = this.buildProcessingPrompt(topicRef, article, ctx, this.engineConfig || engineConfig)
-		const payload = {
-			model: this.model,
-			messages: [
-				{
-					role: "system",
-					content: "You are an expert intelligence detector and structured information extractor. Respond ONLY with valid JSON matching the requested schema."
-				},
-				{
-					role: "user",
-					content: prompt
-				}
-			],
-			temperature: 0.1,
-			max_tokens: 500,
-			response_format: { type: "json_object" }
-		}
-		console.log(`[NativeScorer] Calling native inference server (${this.model}) for processing evaluation on ${qualifiedTopic}...`)
-		const startTime = Date.now()
-		let res
-		try {
-			res = await fetch(this.endpoint, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(payload)
-			})
-		} catch (err) {
-			const causeMsg = err.cause ? ` (cause: ${err.cause.message || err.cause.code || err.cause})` : ""
-			throw new Error(`[NativeScorer] Failed to connect to native server at ${this.endpoint}: ${err.message}${causeMsg}`)
-		}
-		if (!res.ok) {
-			const errText = await res.text()
-			let detailedMsg = errText
-			try {
-				const parsedErr = JSON.parse(errText)
-				if (parsedErr.error && parsedErr.error.message) {
-					detailedMsg = parsedErr.error.message
-				} else if (parsedErr.message) {
-					detailedMsg = parsedErr.message
-				}
-			} catch (e) {}
-			throw new Error(`[NativeScorer] Server error HTTP ${res.status}: ${detailedMsg}`)
-		}
-		const data = await res.json()
-		const latencyMs = Date.now() - startTime
-		const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
-		const result = this.safeParseJson(content)
-		this.validateProcessingOutput(result)
-		const usageStr = this.formatUsageSummary(data.usage, latencyMs)
-		console.log(`[NativeScorer] Native processing evaluation complete for ${qualifiedTopic}: match=${result.match} (confidence: ${result.confidence}) | ${usageStr}`)
-		result._latencyMs = latencyMs
-		result._usage = data.usage
-		return result
+	formatUsageSummary(usage, latencyMs = null) {
+		if (!usage) return latencyMs ? `${latencyMs}ms` : ""
+		const promptTokens = usage.prompt_tokens || 0
+		const completionTokens = usage.completion_tokens || 0
+		const totalTokens = usage.total_tokens || (promptTokens + completionTokens)
+		const parts = [`${totalTokens} tokens (${promptTokens} in / ${completionTokens} out)`]
+		if (latencyMs) parts.push(`${latencyMs}ms`)
+		return parts.join(" | ")
 	}
 
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
 		if (!article) return currentThesis
 		const ctx = { ...context, analysisConfig: analysisConfig }
-		const { prompt, qualifiedTopic } = this.buildAnalysisPrompt(topicRef, currentThesis, article, ctx, this.engineConfig || engineConfig)
+		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, article, ctx, this.engineConfig || engineConfig)
 		const payload = {
 			model: this.model,
 			messages: [
 				{
 					role: "system",
-					content: "You are an expert quantitative intelligence engine and stateful sentiment analyst. Respond ONLY with valid JSON matching the requested schema."
+					content: "You are an expert quantitative intelligence engine and stateful analyst. Respond ONLY with valid JSON matching the requested schema."
 				},
 				{
 					role: "user",
@@ -224,21 +170,25 @@ export class NativeScorer extends BaseScorer {
 		const latencyMs = Date.now() - startTime
 		const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
 		const result = this.safeParseJson(content)
-		this.validateOutput(result)
+		this.validateAnalysisOutput(result, { scoreFormula: scoreFormula })
 		const oldScore = currentThesis ? currentThesis.score : 0.0
-		const delta = Math.round(Number(result.score_delta !== undefined ? result.score_delta : (result.score - oldScore)) * 10000) / 10000
+		const delta = result.score_delta !== undefined ? result.score_delta : 0.0
 		const computedScore = Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000))
-		result.score_delta = delta
 		result.score = computedScore
-		result.significance = calculateSignificance(delta)
 		const usageStr = this.formatUsageSummary(data.usage, latencyMs)
-		console.log(`[NativeScorer] Native analysis complete for ${qualifiedTopic}: Delta ${delta > 0 ? "+" : ""}${delta} (New Score: ${computedScore}) [${result.significance}] | ${usageStr}`)
+		console.log(`[NativeScorer] Native analysis complete for ${qualifiedTopic}: match=${result.match} Delta ${delta > 0 ? "+" : ""}${delta} (New Score: ${computedScore}) | ${usageStr}`)
 		result._latencyMs = latencyMs
 		result._usage = data.usage
 		return result
 	}
 
-	async evaluateThesis(topicRef, currentThesis, article, context = {}) {
-		return this.evaluateAnalysis(topicRef, currentThesis, article, context.analysisConfig || {}, context)
+	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
+		if (!articles || articles.length === 0) return []
+		const results = []
+		for (const article of articles) {
+			const res = await this.evaluateAnalysis(topicRef, currentThesis, article, analysisConfig, context)
+			results.push(res)
+		}
+		return results
 	}
 }

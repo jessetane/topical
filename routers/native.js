@@ -135,13 +135,13 @@ export class NativeRouter extends BaseRouter {
 		for (const qRef of qualifiedTopics) {
 			const parsed = parseTopicId(qRef)
 			const topic = (store && typeof store.getTopic === "function") ? store.getTopic(parsed.id, parsed.owner_id) : (store instanceof Map ? store.get(qRef) : null)
-			const thesis = (store && typeof store.getThesis === "function") ? store.getThesis(parsed.id, parsed.owner_id) : null
+			const topicState = (store && typeof store.getTopicState === "function") ? store.getTopicState(parsed.id, parsed.owner_id) : null
 			const label = topic && topic.name ? `${qRef} (${topic.name})` : qRef
 			const description = topic && topic.description ? topic.description.trim() : ""
 			const routingRules = (topic && topic.routing && topic.routing.rules) ? topic.routing.rules : ""
 			let drivers = []
-			if (thesis && thesis.top_drivers) {
-				drivers = Array.isArray(thesis.top_drivers) ? thesis.top_drivers : (typeof thesis.top_drivers === "string" ? JSON.parse(thesis.top_drivers) : [])
+			if (topicState && topicState.top_drivers) {
+				drivers = Array.isArray(topicState.top_drivers) ? topicState.top_drivers : (typeof topicState.top_drivers === "string" ? JSON.parse(topicState.top_drivers) : [])
 			}
 			const catalystsStr = drivers.length > 0 ? drivers.join("; ") : ""
 			topicDetails.push({ ref: qRef, label: label, description: description, routingRules: routingRules, catalysts: catalystsStr })

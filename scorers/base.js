@@ -1,17 +1,7 @@
-import { Significance } from "../types.js"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
-import { loadPromptTemplate, loadEngineConfig, getScorerMaxWords } from "../config.js"
+import { loadEngineConfig, getScorerMaxWords } from "../config.js"
 
 const engineConfig = loadEngineConfig()
-
-export function calculateSignificance(scoreDelta, thresholds = engineConfig.significance_thresholds) {
-	const absDelta = Math.abs(Number(scoreDelta) || 0)
-	const th = thresholds || { critical: 0.25, major: 0.15, moderate: 0.08, low: 0.03 }
-	if (absDelta >= (th.critical ?? 0.25)) return Significance.CRITICAL
-	if (absDelta >= (th.major ?? 0.15)) return Significance.MAJOR
-	if (absDelta >= (th.moderate ?? 0.08)) return Significance.MODERATE
-	return Significance.LOW
-}
 
 export function normalizeEntities(rawEntities) {
 	if (!rawEntities) return []
@@ -22,150 +12,243 @@ export function normalizeEntities(rawEntities) {
 	return [String(rawEntities)]
 }
 
+export function evaluateFormula(formula, variables = {}) {
+	if (!formula || typeof formula !== "string") return 0.0
+	const sanitized = formula.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, function(varName) {
+		const val = variables[varName] !== undefined && variables[varName] !== null ? Number(variables[varName]) : 0.0
+		return isNaN(val) ? "0.0" : String(val)
+	})
+	if (!/^[\d\s\+\-\*\/\(\)\.\,]+$/.test(sanitized)) {
+		throw new Error(`Invalid score_formula syntax: "${formula}"`)
+	}
+	try {
+		const res = Function(`"use strict"; return (${sanitized})`)()
+		const num = Number(res)
+		return isNaN(num) ? 0.0 : Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
+	} catch (err) {
+		throw new Error(`Failed to evaluate score_formula "${formula}": ${err.message}`)
+	}
+}
+
+export function extractFormulaVariables(formula) {
+	if (!formula || typeof formula !== "string") return []
+	const matches = formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []
+	const mathKeywords = new Set(["Math", "min", "max", "abs", "round", "floor", "ceil", "avg"])
+	return Array.from(new Set(matches.filter(function(v) { return !mathKeywords.has(v) })))
+}
+
 export class BaseScorer {
 	constructor(name) {
 		this.name = name
-	}
-
-	buildProcessingPrompt(topicRef, article, context = {}, config = engineConfig) {
-		const parsed = parseTopicId(topicRef)
-		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-		const maxWords = getScorerMaxWords(article, config)
-		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
-		const formattedArticle = `Source: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
-		const processingConfig = context.processingConfig || (topic.processing || {})
-		const criteria = processingConfig.rules || topic.description || ""
-		const extractSchema = processingConfig.extract || null
-		let extractionInstructions = ""
-		let extractionSchemaJson = ""
-		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
-			extractionInstructions = "If match is true, extract the requested entity fields based on the text. If a field is not mentioned in the article, set its value to null. Do not hallucinate or guess."
-			const schemaIndented = JSON.stringify(extractSchema, null, 4).split("\n").map(function(line, idx) {
-				return idx === 0 ? line : `  ${line}`
-			}).join("\n")
-			extractionSchemaJson = `,\n  "entities": ${schemaIndented}`
-		}
-		const template = loadPromptTemplate("processing")
-		const prompt = template
-			? template
-				.replaceAll("{{topic_label}}", topicLabel)
-				.replaceAll("{{criteria}}", criteria)
-				.replaceAll("{{extraction_instructions}}", extractionInstructions ? `${extractionInstructions}\n` : "")
-				.replaceAll("{{extraction_schema_json}}", extractionSchemaJson)
-				.replaceAll("{{formatted_article}}", formattedArticle)
-			: `You are an expert intelligence detector and structured information extractor.\nEvaluate incoming article for Topic "${topicLabel}".`
-		return {
-			prompt,
-			qualifiedTopic,
-			topicLabel
-		}
-	}
-
-	buildProcessingBatchPrompt(topicRef, articles, context = {}, config = engineConfig) {
-		const parsed = parseTopicId(topicRef)
-		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-		const processingConfig = context.processingConfig || (topic.processing || {})
-		const criteria = processingConfig.rules || topic.description || ""
-		const extractSchema = processingConfig.extract || null
-		let extractionInstructions = ""
-		let extractionSchemaJson = ""
-		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
-			extractionInstructions = "If match is true, extract the requested entity fields based on the text. If a field is not mentioned in the article, set its value to null. Do not hallucinate or guess."
-			const schemaIndented = JSON.stringify(extractSchema, null, 4).split("\n").map(function(line, idx) {
-				return idx === 0 ? line : `    ${line}`
-			}).join("\n")
-			extractionSchemaJson = `,\n    "entities": ${schemaIndented}`
-		}
-		const formattedArticles = articles.map(function(article, idx) {
-			const maxWords = getScorerMaxWords(article, config)
-			const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
-			return `[ARTICLE ${idx}]\nSource: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
-		}).join("\n\n")
-		const prompt = `You are an expert intelligence detector and structured information extractor.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${criteria}\n${extractionInstructions ? `${extractionInstructions}\n` : ""}Task:\nEvaluate each incoming article against the topic matching criteria independently.\nRespond ONLY with strict JSON containing a "results" array of evaluation objects with 0-based article_index matching the [ARTICLE N] headers:\n{\n  "results": [\n    {\n      "article_index": 0,\n      "match": boolean,\n      "confidence": number (0.0 to 1.0),\n      "reason": "1-sentence explanation of why it matched or was ignored"${extractionSchemaJson ? extractionSchemaJson : ""}\n    }\n  ]\n}\n\nIncoming Articles:\n${formattedArticles}`
-		return {
-			prompt,
-			qualifiedTopic,
-			topicLabel
-		}
 	}
 
 	buildAnalysisPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
 		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const analysisConfig = context.analysisConfig || (topic.analysis || {})
-		const customScoringPrompt = analysisConfig.rules || ""
+		const analysisConfig = context.analysisConfig || topic.analysis || topic.processing || {}
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-		let lastEvaluatedAt = context.lastEvaluatedAt || null
-		let ageStr = "never"
-		if (currentThesis && currentThesis.updated_at) {
-			const diffMs = Date.now() - currentThesis.updated_at
-			const diffMins = Math.max(0, Math.round(diffMs / 60000))
-			if (diffMins < 60) ageStr = `${diffMins}m ago`
-			else if (diffMins < 1440) ageStr = `${Math.round(diffMins / 60)}h ago`
-			else ageStr = `${Math.round(diffMins / 1440)}d ago`
-		}
-		let topDrivers = []
-		if (currentThesis && currentThesis.top_drivers) {
-			if (Array.isArray(currentThesis.top_drivers)) {
-				topDrivers = currentThesis.top_drivers
-			} else if (typeof currentThesis.top_drivers === "string") {
-				try { topDrivers = JSON.parse(currentThesis.top_drivers) } catch (e) { topDrivers = [] }
-			}
-		}
-		const driversBlock = topDrivers.length > 0
-			? `- Active Catalysts:\n${topDrivers.map(function(d) { return `  * ${d}` }).join("\n")}`
-			: `- Active Catalysts: None registered`
+
+		const matchCriteria = analysisConfig.match || analysisConfig.rules || topic.description || `Articles directly relevant to ${topicLabel}.`
+		const scoreDeltaRules = analysisConfig.score_delta || (typeof analysisConfig.rules === "string" && analysisConfig.scoring !== false ? analysisConfig.rules : null)
+		const scoreFormula = analysisConfig.score_formula || null
+		const extractSchema = analysisConfig.extract || null
+		const hasScoring = Boolean(scoreDeltaRules || scoreFormula || topic.extends === "EQUITY" || topic.extends === "MACRO") && analysisConfig.scoring !== false
+
 		const maxWords = getScorerMaxWords(article, config)
 		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
 		const formattedArticle = `Source: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
-		const template = loadPromptTemplate("scorer")
-		const customRules = customScoringPrompt ? `Custom Topic Scoring Rules:\n${customScoringPrompt}\n` : ""
-		const predateNote = (lastEvaluatedAt && article.published_at && article.published_at < lastEvaluatedAt)
-			? `\nNote: This article (published ${new Date(article.published_at).toISOString()}) predates the most recently evaluated article (published ${new Date(lastEvaluatedAt).toISOString()}). The current thesis already reflects newer developments. Consider whether this article's impact is already priced into the current score and temper your adjustment accordingly — stale or already-absorbed news should produce minimal score movement.\n`
-			: ""
-		const prompt = template
-			? template
-				.replaceAll("{{topic_label}}", topicLabel)
-				.replaceAll("{{custom_rules}}", customRules)
-				.replaceAll("{{current_score}}", String(currentThesis ? currentThesis.score : 0.0))
-				.replaceAll("{{current_confidence}}", String(currentThesis ? currentThesis.confidence : 0.0))
-				.replaceAll("{{last_updated}}", ageStr)
-				.replaceAll("{{current_thesis}}", currentThesis ? currentThesis.thesis_summary : "No prior thesis state.")
-				.replaceAll("{{active_catalysts}}", driversBlock)
-				.replaceAll("{{formatted_article}}", formattedArticle)
-				.replaceAll("{{predate_note}}", predateNote)
-			: `You are an expert quantitative intelligence engine and stateful sentiment analyst.\nEvaluate incoming article for Topic "${topicLabel}".`
+
+		let stateSection = ""
+		let scoringSection = ""
+		let targetSchema = ""
+
+		let extractionInstructions = ""
+		let extractionSchemaJson = ""
+		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
+			extractionInstructions = "Extract the requested entity fields based on the text. If a field is not mentioned, set its value to null. Do not hallucinate."
+			const schemaIndented = JSON.stringify(extractSchema, null, 2).split("\n").map(function(line, idx) {
+				return idx === 0 ? line : `    ${line}`
+			}).join("\n")
+			extractionSchemaJson = `,\n    "entities": ${schemaIndented}`
+		}
+
+		if (hasScoring) {
+			let ageStr = "never"
+			if (currentThesis && currentThesis.updated_at) {
+				const diffMs = Date.now() - currentThesis.updated_at
+				const diffMins = Math.max(0, Math.round(diffMs / 60000))
+				if (diffMins < 60) ageStr = `${diffMins}m ago`
+				else if (diffMins < 1440) ageStr = `${Math.round(diffMins / 60)}h ago`
+				else ageStr = `${Math.round(diffMins / 1440)}d ago`
+			}
+			let topDrivers = []
+			if (currentThesis && currentThesis.top_drivers) {
+				if (Array.isArray(currentThesis.top_drivers)) {
+					topDrivers = currentThesis.top_drivers
+				} else if (typeof currentThesis.top_drivers === "string") {
+					try { topDrivers = JSON.parse(currentThesis.top_drivers) } catch (e) { topDrivers = [] }
+				}
+			}
+			const driversBlock = topDrivers.length > 0
+				? `- Active Catalysts:\n${topDrivers.map(function(d) { return `  * ${d}` }).join("\n")}`
+				: `- Active Catalysts: None registered`
+
+			stateSection = `Current Topic State:\n- Current Score: ${currentThesis ? currentThesis.score : 0.0} (Confidence: ${currentThesis ? currentThesis.confidence : 0.0})\n- Last Updated: ${ageStr}\n- Current Thesis: "${currentThesis ? currentThesis.thesis_summary : "No prior thesis state."}"\n${driversBlock}\n\n`
+			if (scoreDeltaRules) {
+				scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n- Noise & Echo Filter: If the news is immaterial PR, speculative fluff, or already reflected in the current thesis/catalysts, return score_delta 0.0.\n\n`
+			}
+
+			if (scoreFormula) {
+				targetSchema = `{\n  "match": true,\n  "summary": "1-sentence summary of key finding",\n  "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n}`
+			} else {
+				targetSchema = `{\n  "match": true,\n  "summary": "1-sentence summary of catalyst or finding",\n  "confidence": number (0.0 to 1.0),\n  "score_delta": number (-1.0 to +1.0 score shift, 0.0 for no shift)${extractionSchemaJson}\n}`
+			}
+		} else {
+			targetSchema = `{\n  "match": true,\n  "summary": "1-sentence summary of extracted event",\n  "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n}`
+		}
+
+		const prompt = `You are an expert quantitative intelligence analyst and stateful evaluator.
+
+Topic: ${topicLabel}
+
+Matching Criteria:
+${matchCriteria}
+
+${scoringSection}${stateSection}Task:
+1. Relevancy Check: If the article is irrelevant to the topic matching criteria or immaterial noise, return:
+{
+  "match": false,
+  "reason": "1-sentence explanation of why it was ignored"
+}
+
+2. If relevant (match is true), evaluate the article and respond ONLY with strict JSON matching this schema:
+${targetSchema}
+
+${extractionInstructions ? `${extractionInstructions}\n\n` : ""}Incoming Article:
+${formattedArticle}`
+
 		return {
 			prompt,
 			qualifiedTopic,
-			topicLabel
+			topicLabel,
+			hasScoring,
+			scoreFormula,
+			extractSchema
 		}
 	}
 
-	buildScoringPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
-		return this.buildAnalysisPrompt(topicRef, currentThesis, article, context, config)
+	buildAnalysisBatchPrompt(topicRef, currentThesis, articles, context = {}, config = engineConfig) {
+		const parsed = parseTopicId(topicRef)
+		const qualifiedTopic = toQualifiedTopicId(parsed)
+		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
+		const analysisConfig = context.analysisConfig || topic.analysis || topic.processing || {}
+		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
+
+		const matchCriteria = analysisConfig.match || analysisConfig.rules || topic.description || `Articles directly relevant to ${topicLabel}.`
+		const scoreDeltaRules = analysisConfig.score_delta || (typeof analysisConfig.rules === "string" && analysisConfig.scoring !== false ? analysisConfig.rules : null)
+		const scoreFormula = analysisConfig.score_formula || null
+		const extractSchema = analysisConfig.extract || null
+		const hasScoring = Boolean(scoreDeltaRules || scoreFormula || topic.extends === "EQUITY" || topic.extends === "MACRO") && analysisConfig.scoring !== false
+
+		let extractionInstructions = ""
+		let extractionSchemaJson = ""
+		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
+			extractionInstructions = "Extract the requested entity fields based on the text. If a field is not mentioned, set its value to null."
+			const schemaIndented = JSON.stringify(extractSchema, null, 2).split("\n").map(function(line, idx) {
+				return idx === 0 ? line : `        ${line}`
+			}).join("\n")
+			extractionSchemaJson = `,\n        "entities": ${schemaIndented}`
+		}
+
+		let targetSchema = ""
+		if (hasScoring && !scoreFormula) {
+			targetSchema = `{\n        "article_index": 0,\n        "match": true,\n        "summary": "1-sentence summary",\n        "confidence": number (0.0 to 1.0),\n        "score_delta": number (-1.0 to 1.0)${extractionSchemaJson}\n      }`
+		} else {
+			targetSchema = `{\n        "article_index": 0,\n        "match": true,\n        "summary": "1-sentence summary",\n        "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n      }`
+		}
+
+		const formattedArticles = articles.map(function(article, idx) {
+			const maxWords = getScorerMaxWords(article, config)
+			const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
+			return `[ARTICLE ${idx}]\nSource: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
+		}).join("\n\n")
+
+		const prompt = `You are an expert quantitative intelligence analyst and stateful evaluator.
+
+Topic: ${topicLabel}
+
+Matching Criteria:
+${matchCriteria}
+${scoreDeltaRules ? `\nScoring Rubric:\n${scoreDeltaRules}\n` : ""}
+Task:
+Evaluate each incoming article independently against the topic.
+Respond ONLY with strict JSON containing a "results" array of objects with 0-based article_index:
+{
+  "results": [
+    ${targetSchema}
+    // OR if not matching:
+    // { "article_index": 0, "match": false, "reason": "why ignored" }
+  ]
+}
+
+Incoming Articles:
+${formattedArticles}`
+
+		return {
+			prompt,
+			qualifiedTopic,
+			topicLabel,
+			hasScoring,
+			scoreFormula,
+			extractSchema
+		}
 	}
 
-	validateProcessingOutput(result) {
+	validateAnalysisOutput(result, options = {}) {
 		if (typeof result !== "object" || result === null) {
-			throw new Error("Processing output must be a valid JSON object")
+			throw new Error("Analysis output must be a valid JSON object")
 		}
-		if (typeof result.match !== "boolean") {
-			throw new Error("Processing output 'match' field must be a boolean")
+		if (result.match !== undefined && typeof result.match !== "boolean") {
+			throw new Error("'match' field must be a boolean")
 		}
-		if (typeof result.confidence !== "number" || result.confidence < 0.0 || result.confidence > 1.0) {
-			throw new Error("Processing output 'confidence' must be a number between 0.0 and 1.0")
+		if (result.confidence !== undefined && (typeof result.confidence !== "number" || result.confidence < 0 || result.confidence > 1)) {
+			throw new Error("'confidence' must be a number between 0.0 and 1.0")
 		}
-		if (typeof result.reason !== "string") {
-			throw new Error("Processing output 'reason' must be a string")
+		if (result.reason !== undefined && typeof result.reason !== "string") {
+			throw new Error("'reason' must be a string")
 		}
-		const rawEntities = result.entities
-		result.entities = Array.isArray(rawEntities) ? rawEntities : (rawEntities ? [rawEntities] : [])
+		if (result.reason === undefined && result.summary === undefined) {
+			throw new Error("'reason' must be a string")
+		}
+		if (result.match === false) {
+			result.match = false
+			result.score_delta = 0.0
+			result.reason = typeof result.reason === "string" ? result.reason : (result.match_reason || "Matching criteria not met")
+			result.summary = result.reason
+			return true
+		}
+		result.match = true
+		if (result.confidence !== undefined && result.confidence !== null) {
+			result.confidence = Math.max(0.0, Math.min(1.0, Number(result.confidence) || 0.8))
+		} else {
+			result.confidence = 0.8
+		}
+		if (result.summary === undefined && result.reason) {
+			result.summary = result.reason
+		}
+		if (!result.reason && result.summary) {
+			result.reason = result.summary
+		}
+		if (options.scoreFormula && result.entities) {
+			result.score_delta = evaluateFormula(options.scoreFormula, result.entities)
+		} else if (typeof result.score_delta === "number") {
+			result.score_delta = Math.max(-1.0, Math.min(1.0, Math.round(Number(result.score_delta) * 10000) / 10000))
+		} else if (typeof result.score === "number") {
+			result.score_delta = Math.max(-1.0, Math.min(1.0, Math.round(Number(result.score) * 10000) / 10000))
+		} else {
+			result.score_delta = 0.0
+		}
 		return true
 	}
 
@@ -198,59 +281,23 @@ export class BaseScorer {
 		}
 	}
 
-	validateOutput(result) {
-		if (typeof result !== "object" || result === null) {
-			throw new Error("Scorer output must be a valid JSON object")
-		}
-		if (typeof result.score_delta !== "number" && typeof result.score !== "number") {
-			throw new Error("score_delta must be a number representing the sentiment shift")
-		}
-		if (typeof result.confidence !== "number" || result.confidence < 0.0 || result.confidence > 1.0) {
-			throw new Error("Confidence must be a number between 0.0 and 1.0")
-		}
-		if (!result.significance) {
-			result.significance = calculateSignificance(result.score_delta)
-		} else {
-			const validSignificance = Object.values(Significance).concat(["MEDIUM", "HIGH"])
-			if (validSignificance.includes(result.significance)) {
-				if (result.significance === "MEDIUM") result.significance = Significance.MODERATE
-				if (result.significance === "HIGH") result.significance = Significance.MAJOR
-			} else {
-				throw new Error(`significance must be one of ${Object.values(Significance).join(", ")}`)
-			}
-		}
-		if (typeof result.reason !== "string") {
-			throw new Error("reason must be a string explaining the symbol evaluation rationale")
-		}
-		return true
-	}
-
 	async init() {
 	}
 
 	shutdown() {
 	}
 
-	async evaluateProcessing(topicRef, article, processingConfig = {}, context = {}) {
-		throw new Error("evaluateProcessing must be implemented by concrete scorer provider")
-	}
-
-	async evaluateProcessingBatch(topicRef, articles, processingConfig = {}, context = {}) {
-		if (!articles || articles.length === 0) return []
-		const results = []
-		for (const article of articles) {
-			const res = await this.evaluateProcessing(topicRef, article, processingConfig, context)
-			results.push(res)
-		}
-		return results
-	}
-
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
 		throw new Error("evaluateAnalysis must be implemented by concrete scorer provider")
 	}
 
-	async evaluateThesis(symbol, currentThesis, article, context = {}) {
-		return this.evaluateAnalysis(symbol, currentThesis, article, context.analysisConfig || {}, context)
+	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
+		if (!articles || articles.length === 0) return []
+		const results = []
+		for (const article of articles) {
+			const res = await this.evaluateAnalysis(topicRef, currentThesis, article, analysisConfig, context)
+			results.push(res)
+		}
+		return results
 	}
 }
-
