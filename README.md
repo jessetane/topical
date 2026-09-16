@@ -47,18 +47,18 @@ flowchart TD
         LocalVector --> RelevanceGate
     end
 
-    subgraph Pipeline ["4. Three-Stage Evaluation Pipeline"]
-        Stage1["Stage 1: Batch Leaf Scoring (Intra-topic Serial, Inter-topic Concurrent)"]
-        Stage2["Stage 2: Single Bottom-Up Tier 1 Math Rollup (Transaction)"]
-        Stage3["Stage 3: Level-by-Level Tier 2 Wave Synthesis (Wave 1 -> Wave 2 -> ...)"]
+    subgraph Pipeline ["4. Three-Stage Pipeline"]
+        Stage1["Stage 1: Routing (Vector / LLM Relevance Gate)"]
+        Stage2["Stage 2: Analysis (Serial Article Evaluation & Entity Extraction)"]
+        Stage3["Stage 3: Synthesis (Tier 1 Math Rollup & Tier 2 Narrative Synthesis)"]
         Stage1 --> Stage2
         Stage2 --> Stage3
     end
 
     subgraph Storage ["5. SQLite Storage (data.db in WAL mode)"]
         DB_Topics[("topics (owner_id, id)")]
-        DB_Theses[("theses (owner_id, topic_id)")]
-        DB_Logs[("evaluation_logs (unified ledger)")]
+        DB_TopicState[("topic_state (owner_id, topic_id)")]
+        DB_Logs[("logs (unified ledger: routing, analysis, synthesis, error)")]
         DB_Articles[("articles (immutable stream)")]
     end
 
@@ -76,19 +76,18 @@ flowchart TD
     CrossCheck -->|"Zero Candidates"| Stage1
     PrimaryRoute --> Stage1
     RelevanceGate -->|"Matched Topics"| Stage1
-    Stage1 --> DB_Theses
     Stage1 --> DB_Logs
-    Stage2 --> DB_Theses
+    Stage2 --> DB_TopicState
     Stage2 --> DB_Logs
-    Stage3 --> DB_Theses
+    Stage3 --> DB_TopicState
     Stage3 --> DB_Logs
-    DB_Theses --> WsServer
+    DB_TopicState --> WsServer
     DB_Logs --> WsServer
-    DB_Theses --> HttpServer
+    DB_TopicState --> HttpServer
     DB_Logs --> HttpServer
-    DB_Theses --> NotifyService
+    DB_TopicState --> NotifyService
     DB_Logs --> NotifyService
-    DB_Theses --> CLI
+    DB_TopicState --> CLI
     DB_Logs --> CLI
 ```
 
@@ -106,18 +105,25 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
   * `keywords`: Array of search keywords
   * `dependencies`: Weighted map for composite topics (`{"NVDA": 0.4, "FED_RATES": -0.2}`)
   * `routing`: Stage 1 routing rules, threshold, and max words
-  * `processing`: Stage 2 entity extraction schema and gate rules
-  * `analysis`: Stage 3 quantitative sentiment rules
-  * `synthesis`: Stage 4 macro narrative rules and drift thresholds
-* **`theses`**: Current score state, narrative synthesis, and factor attribution:
+  * `analysis`: Stage 2 relevancy, entity extraction, score_delta guidelines, and formula
+  * `synthesis`: Stage 3 macro narrative rules, drift thresholds, and TTL
+* **`topic_state`**: Current active score state, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key
   * `score`: Normalized $[-1.0 \dots +1.0]$
   * `confidence`: Coverage-discounted $[0.0 \dots 1.0]$
   * `score_at_last_synthesis`: Baseline score at previous LLM narrative synthesis
-  * `thesis_summary`: High-level narrative summary
+  * `score_at_last_shift`: Baseline score at previous alert shift
+  * `thesis_summary`: High-level qualitative narrative summary
   * `top_drivers`: Active catalysts and key movers
   * `factor_attribution`: JSON breakdown of constituent weights, scores, and contributions
-* **`evaluation_logs`**: Unified ledger of evaluations, score shifts (`score_delta != 0`), structured entities, and composite rollups (`article_id = NULL`).
+* **`logs`**: Unified system-wide ledger of events:
+  * `event`: `'routing'` | `'analysis'` | `'synthesis'` | `'error'`
+  * `topic_id`, `owner_id`: Qualified topic target
+  * `article_id`: Associated article identifier (if applicable)
+  * `matched`: 0 | 1 routing decision flag
+  * `old_score`, `new_score`, `score_delta`, `confidence`, `reason`
+  * `entities_json`: Structured entity extraction payload
+  * `metadata_json`: Provider telemetry, token usage, drift metrics, and error stack traces
 * **`articles`**: Decoupled, immutable raw news stream with SHA-256 URL and content fingerprinting.
 * **`sources`**: Decoupled information streams for push and pull ingestion.
 * **`watchlists`**: 4-section monitoring configurations (`topics`, `triggers`, `destinations`, `delivery`).
@@ -243,10 +249,10 @@ For local services with direct filesystem access, query the database with zero n
 import { Store } from "./store.js"
 
 const store = new Store()
-const thesis = store.theses.get("SPX", "")
+const state = store.topicState.get("SPX", "")
 
-console.log(`SPX Score: ${thesis.score} (Confidence: ${thesis.confidence})`)
-console.log("Attribution:", thesis.factor_attribution)
+console.log(`SPX Score: ${state.score} (Confidence: ${state.confidence})`)
+console.log("Attribution:", state.factor_attribution)
 ```
 
 ## 6. Environment Configuration

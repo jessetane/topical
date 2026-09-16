@@ -142,8 +142,11 @@ export function createWsServer (options = {}) {
 
 	function attachToEngine (engine) {
 		if (!engine) return
-		engine.addEventListener("routed", function(event) {
-			const d = event.detail || event
+		const subscribe = typeof engine.on === "function"
+			? function(event, handler) { engine.on(event, handler) }
+			: function(event, handler) { if (typeof engine.addEventListener === "function") engine.addEventListener(event, function(ev) { handler(ev.detail || ev) }) }
+
+		subscribe("routed", function(d) {
 			const topicRef = d.topic || (d.topic_id ? (d.owner_id ? `${d.owner_id}/${d.topic_id}` : d.topic_id) : null)
 			const art = d.article || null
 			const msg = {
@@ -164,43 +167,21 @@ export function createWsServer (options = {}) {
 			}
 			broadcast(topicRef, msg)
 		})
-		engine.addEventListener("processed", function(event) {
-			const d = event.detail || event
+
+		subscribe("analyzed", function(d) {
 			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
 			const res = d.result || d
 			const art = d.article || null
-			const msg = {
-				event: "processed",
-				topic: toQualifiedTopicId(topicRef),
-				match: res.match !== false,
-				confidence: res.confidence !== undefined ? res.confidence : 1.0,
-				reason: res.reason || "",
-				entities: res.entities !== undefined ? res.entities : null,
-				article: art ? {
-					id: art.id,
-					title: art.title,
-					url: art.url || null,
-					source: art.source,
-					published_at: art.published_at || null
-				} : null,
-				created_at: Date.now()
-			}
-			broadcast(topicRef, msg)
-		})
-		engine.addEventListener("analyzed", function(event) {
-			const d = event.detail || event
-			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
-			const res = d.result || d
-			const art = d.article || null
+			const st = d.state || d.thesis || null
 			const msg = {
 				event: "analyzed",
 				topic: toQualifiedTopicId(topicRef),
-				score_delta: d.score_delta !== undefined ? d.score_delta : res.score_delta,
-				score: d.thesis ? d.thesis.score : (res.score !== undefined ? res.score : null),
-				confidence: res.confidence !== undefined ? res.confidence : (d.thesis ? d.thesis.confidence : null),
-				significance: res.significance || null,
+				score_delta: d.score_delta !== undefined ? d.score_delta : (res.score_delta !== undefined ? res.score_delta : 0.0),
+				score: st ? st.score : (res.score !== undefined ? res.score : null),
+				confidence: res.confidence !== undefined ? res.confidence : (st ? st.confidence : null),
 				reason: res.reason || "",
-				thesis: d.thesis || null,
+				entities: res.entities !== undefined ? res.entities : (d.entities !== undefined ? d.entities : null),
+				state: st,
 				article: art ? {
 					id: art.id,
 					title: art.title,
@@ -212,18 +193,19 @@ export function createWsServer (options = {}) {
 			}
 			broadcast(topicRef, msg)
 		})
-		engine.addEventListener("synthesized", function(event) {
-			const d = event.detail || event
+
+		subscribe("synthesized", function(d) {
 			const topicRef = (d.owner_id && !String(d.topic_id).includes("/")) ? `${d.owner_id}/${d.topic_id}` : (d.topic_id || d.topic)
-			const th = d.thesis || {}
+			const st = d.state || d.thesis || {}
 			const msg = {
 				event: "synthesized",
 				topic: toQualifiedTopicId(topicRef),
-				score: th.score !== undefined ? th.score : null,
-				confidence: th.confidence !== undefined ? th.confidence : null,
-				thesis_summary: th.thesis_summary || "",
-				top_drivers: th.top_drivers || [],
-				updated_at: th.updated_at || Date.now()
+				score: st.score !== undefined ? st.score : null,
+				confidence: st.confidence !== undefined ? st.confidence : null,
+				thesis_summary: st.thesis_summary || "",
+				top_drivers: st.top_drivers || [],
+				factor_attribution: st.factor_attribution || null,
+				updated_at: st.updated_at || Date.now()
 			}
 			broadcast(topicRef, msg)
 		})

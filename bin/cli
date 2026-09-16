@@ -4,7 +4,6 @@ process.loadEnvFile()
 import { Engine } from "../index.js"
 import { Store } from "../store.js"
 import { createServer } from "../server.js"
-import { Significance } from "../types.js"
 import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
 import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
 import { getEffectiveThreshold } from "../routers/vector.js"
@@ -885,16 +884,14 @@ if (flags.serve && !flags.noEngine) {
 	const parsed = parseTopicId(flags.resetTopic)
 	const qualified = toQualifiedTopicId(parsed)
 	const store = new Store()
-	const resetData = store.resetTopicEvaluations(parsed.id, parsed.owner_id)
+	const resetData = store.resetTopic(parsed.id, parsed.owner_id)
 	store.close()
 	if (flags.json) {
 		console.log(JSON.stringify({ success: true, topic: qualified, direct_db: true, ...resetData }))
 	} else {
 		console.log(`\n[${appName}] Reset topic ${qualified} directly in SQLite database:`)
-		console.log(`  Evaluations deleted:  ${resetData.evaluations_deleted || 0}`)
-		console.log(`  Shifts deleted:       ${resetData.shifts_deleted || 0}`)
-		console.log(`  Theses deleted:       ${resetData.theses_deleted || 0}`)
-		console.log(`  Routing logs deleted: ${resetData.routing_logs_deleted || 0}`)
+		console.log(`  Logs deleted:         ${resetData.logs_deleted || 0}`)
+		console.log(`  Topic state deleted:  ${resetData.state_deleted || 0}`)
 		console.log(`  Raw articles:         Retained in database. Will rebuild on next backfill/start.`)
 	}
 	process.exit(0)
@@ -938,8 +935,8 @@ if (flags.serve && !flags.noEngine) {
 				for (const s of shifts) {
 					const topicKey = s.topic_id || s.symbol
 					console.log(`\n[${new Date(s.created_at).toLocaleTimeString()}] ${topicKey} (Event ID: ${s.id || "N/A"})`)
-					console.log(`  Delta: ${s.score_delta > 0 ? "+" : ""}${s.score_delta} (${s.old_score} -> ${s.new_score}) | Significance: ${s.significance}`)
-					console.log(`  Summary: ${s.summary}`)
+					console.log(`  Delta: ${s.score_delta > 0 ? "+" : ""}${s.score_delta} (${s.old_score} -> ${s.new_score})`)
+					if (s.reason) console.log(`  Reason: ${s.reason}`)
 				}
 			}
 		}
@@ -1020,10 +1017,10 @@ if (flags.serve && !flags.noEngine) {
 			process.exit(0)
 		}
 
-		const thesis = store.getThesis(parsed.id, parsed.owner_id)
+		const thesis = store.getTopicState(parsed.id, parsed.owner_id)
 
 		if (flags.json) {
-			console.log(JSON.stringify({ topic: topic, thesis: thesis }))
+			console.log(JSON.stringify({ topic: topic, state: thesis, thesis: thesis }))
 			store.close()
 			process.exit(0)
 		}
@@ -1099,10 +1096,10 @@ if (flags.serve && !flags.noEngine) {
 	} else {
 		// Default / --topics: Tabular listing
 		const allTopics = store.listTopics()
-		const allTheses = store.listTheses()
-		const thesesMap = new Map()
-		for (const th of allTheses) {
-			thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
+		const allStates = store.listTopicStates()
+		const stateMap = new Map()
+		for (const st of allStates) {
+			stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 		}
 
 		if (flags.json) {
@@ -1113,10 +1110,10 @@ if (flags.serve && !flags.noEngine) {
 			console.log("-".repeat(88))
 			for (const t of allTopics) {
 				const qualified = toQualifiedTopicId(t)
-				const thesis = thesesMap.get(qualified)
-				const scoreNum = thesis ? thesis.score : 0.0
-				const scoreStr = thesis ? (scoreNum > 0 ? `+${scoreNum.toFixed(2)}` : scoreNum.toFixed(2)) : " 0.00"
-				const confStr = thesis ? `${(thesis.confidence * 100).toFixed(0)}%` : "  0%"
+				const state = stateMap.get(qualified)
+				const scoreNum = state ? state.score : 0.0
+				const scoreStr = state ? (scoreNum > 0 ? `+${scoreNum.toFixed(2)}` : scoreNum.toFixed(2)) : " 0.00"
+				const confStr = state ? `${(state.confidence * 100).toFixed(0)}%` : "  0%"
 				console.log(`${qualified.padEnd(24)} ${t.type.padEnd(12)} ${scoreStr.padEnd(8)} ${confStr.padEnd(8)} ${t.owner_id.padEnd(10)} ${t.name || t.id}`)
 			}
 		}

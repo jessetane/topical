@@ -752,22 +752,22 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const lists = db.watchlists.listForUser(user.id)
-				const allTheses = db.theses.list()
-				const thesesMap = new Map()
-				for (const th of allTheses) {
-					thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
+				const allStates = db.topicState.list()
+				const stateMap = new Map()
+				for (const st of allStates) {
+					stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 				}
 
 				const enriched = lists.map(function(list) {
 					const enrichedTopics = list.topics.map(function(item) {
 						const normalized = db.watchlists.normalizeTopicItem(item, list.triggers)
 						if (!normalized) return item
-						const thesis = thesesMap.get(normalized.topic)
+						const state = stateMap.get(normalized.topic)
 						return {
 							...normalized,
-							score: thesis ? thesis.score : 0.0,
-							confidence: thesis ? thesis.confidence : 0.0,
-							thesis_summary: thesis ? thesis.thesis_summary : null
+							score: state ? state.score : 0.0,
+							confidence: state ? state.confidence : 0.0,
+							thesis_summary: state ? state.thesis_summary : null
 						}
 					})
 					return {
@@ -931,18 +931,18 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const allTopics = hasCapability(user, "admin") ? db.topics.list() : db.topics.list({ owner_id: user.id })
-				const allTheses = db.theses.list()
-				const thesesMap = new Map()
-				for (const th of allTheses) {
-					thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
+				const allStates = db.topicState.list()
+				const stateMap = new Map()
+				for (const st of allStates) {
+					stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 				}
 				const results = allTopics.map(function(t) {
-					const th = thesesMap.get(toQualifiedTopicId(t))
+					const st = stateMap.get(toQualifiedTopicId(t))
 					return {
 						...t,
-						score: th ? th.score : 0.0,
-						confidence: th ? th.confidence : 0.0,
-						updated_at: th ? th.updated_at : t.updated_at
+						score: st ? st.score : 0.0,
+						confidence: st ? st.confidence : 0.0,
+						updated_at: st ? st.updated_at : t.updated_at
 					}
 				})
 				sendJson(res, 200, results.map(formatTopic))
@@ -1088,7 +1088,7 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
-				const entities = db.evaluations.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit })
+				const entities = db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit })
 				sendJson(res, 200, entities)
 				return
 			}
@@ -1112,7 +1112,7 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
-				const shifts = db.evaluations.getShifts(parsed.id, parsed.owner_id, limit)
+				const shifts = db.logs.getShifts(parsed.id, parsed.owner_id, limit)
 				sendJson(res, 200, shifts)
 				return
 			}
@@ -1215,8 +1215,8 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const thesis = db.theses.get(parsed.id, parsed.owner_id)
-				if (!topic && !thesis) {
+				const state = db.topicState.get(parsed.id, parsed.owner_id)
+				if (!topic && !state) {
 					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
 					return
 				}
@@ -1225,7 +1225,7 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 					return
 				}
-				sendJson(res, 200, { topic: formatTopic(topic), thesis: thesis })
+				sendJson(res, 200, { topic: formatTopic(topic), state: state })
 				return
 			}
 
@@ -1236,21 +1236,17 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
+					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account." })
 					return
 				}
 				const topicRef = pathname.slice(12).trim()
-				if (!topicRef) {
-					sendJson(res, 400, { error: "Topic ID or reference is required" })
-					return
-				}
 				const parsed = resolveTopicRef(topicRef, user)
 				if (!parsed || !parsed.id) {
 					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
 					return
 				}
 				if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: `Forbidden. Access to delete topic denied: ${topicRef}` })
+					sendJson(res, 403, { error: `Forbidden: Access to delete topic denied: ${topicRef}` })
 					return
 				}
 				const existing = db.topics.get(parsed.id, parsed.owner_id)
@@ -1258,12 +1254,12 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
 					return
 				}
-				const force = parsedUrl.searchParams.get("force") === "true" || parsedUrl.searchParams.get("force") === "1"
 				try {
+					const force = parsedUrl.searchParams.get("force") === "true" || parsedUrl.searchParams.get("force") === "1"
 					if (engine && typeof engine.deleteTopic === "function") {
-						await engine.deleteTopic(toQualifiedTopicId(parsed), { force: force })
+						await engine.deleteTopic(toQualifiedTopicId(parsed), { force })
 					} else {
-						db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: force })
+						db.topics.deleteTopic(parsed.id, parsed.owner_id, { force })
 					}
 					if (engine && engine.dagResolver?.clearCache) {
 						engine.dagResolver.clearCache()
@@ -1292,9 +1288,9 @@ export function createHttpHandler (options = {}) {
 						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 						return
 					}
-					shifts = db.evaluations.getShifts(parsed.id, parsed.owner_id, limit)
+					shifts = db.logs.getShifts(parsed.id, parsed.owner_id, limit)
 				} else {
-					shifts = db.evaluations.getShifts(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
+					shifts = db.logs.getShifts(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
 				}
 				sendJson(res, 200, shifts)
 				return
@@ -1395,7 +1391,7 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			// Execution logs query across 4-stage pipeline
+			// Execution logs query across 3-stage pipeline
 			if (pathname === "/api/logs" && method === "GET") {
 				const user = await getAuth(req)
 				if (!user) {
@@ -1426,10 +1422,9 @@ export function createHttpHandler (options = {}) {
 				const options = {
 					topicId,
 					ownerId,
-					stage,
+					event: stage !== "all" ? stage : undefined,
 					articleId: parsedUrl.searchParams.get("article_id") || null,
 					minDelta: minDeltaParam !== null ? parseFloat(minDeltaParam) : null,
-					significance: parsedUrl.searchParams.get("significance") || null,
 					matched: matchedParam !== null ? (matchedParam === "true" || matchedParam === "1") : null,
 					since: sinceParam !== null ? parseInt(sinceParam, 10) : null,
 					until: untilParam !== null ? parseInt(untilParam, 10) : null,
@@ -1438,19 +1433,7 @@ export function createHttpHandler (options = {}) {
 					userId: user.id,
 					isAdmin: hasCapability(user, "admin")
 				}
-				let logs = []
-				if (stage === "routing") {
-					logs = db.routing ? db.routing.getLogs(options) : []
-				} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
-					logs = db.evaluations ? db.evaluations.getLogs(options) : []
-				} else {
-					const routingLogs = db.routing ? db.routing.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
-					const evalLogs = db.evaluations ? db.evaluations.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
-					const merged = [...routingLogs, ...evalLogs].sort(function (a, b) {
-						return (b.created_at || 0) - (a.created_at || 0)
-					})
-					logs = merged.slice(offset, offset + limit)
-				}
+				const logs = db.logs ? db.logs.getLogs(options) : []
 				sendJson(res, 200, logs)
 				return
 			}
@@ -1482,87 +1465,19 @@ export function createHttpHandler (options = {}) {
 				const options = {
 					topicId,
 					ownerId,
-					stage: stage !== "all" ? stage : undefined,
-					significance: "ERROR",
+					event: "error",
 					articleId: parsedUrl.searchParams.get("article_id") || null,
 					limit,
 					offset,
 					userId: user.id,
 					isAdmin: hasCapability(user, "admin")
 				}
-				let logs = []
-				if (stage === "routing") {
-					logs = db.routing ? db.routing.getLogs(options) : []
-				} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
-					logs = db.evaluations ? db.evaluations.getLogs(options) : []
-				} else {
-					logs = db.evaluations ? db.evaluations.getLogs(options) : []
-				}
+				const logs = db.logs ? db.logs.getLogs(options) : []
 				sendJson(res, 200, logs)
 				return
 			}
 
-			// Retry execution errors
-			if (((pathname === "/api/errors/retry" || pathname === "/api/execution-errors/retry") && method === "POST") || (pathname.startsWith("/api/topics/") && pathname.endsWith("/retry") && method === "POST")) {
-				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
-				const bodyStr = await getBody(req)
-				let body = {}
-				if (bodyStr) {
-					try { body = JSON.parse(bodyStr) } catch (e) {}
-				}
-				let topicRef = ""
-				if (pathname.startsWith("/api/topics/") && pathname.endsWith("/retry")) {
-					topicRef = pathname.slice(12, -6).trim()
-				} else {
-					topicRef = body.topic || parsedUrl.searchParams.get("topic") || ""
-				}
-				if (!topicRef) {
-					sendJson(res, 400, { error: "Topic is required" })
-					return
-				}
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
-					return
-				}
-				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-				if (!isAllowed) {
-					sendJson(res, 403, { error: `Forbidden: Access to private topic denied: ${topicRef}` })
-					return
-				}
-				const articleId = body.article_id || parsedUrl.searchParams.get("article_id") || null
-				let retriedCount = 0
-				if (engine && typeof engine.retryExecutionErrors === "function") {
-					const resRetry = await engine.retryExecutionErrors(toQualifiedTopicId(parsed), articleId)
-					retriedCount = resRetry ? resRetry.retried : 0
-				} else {
-					if (articleId) {
-						const resDelete = db.evaluations.deleteForArticleTopic(articleId, parsed.id, parsed.owner_id)
-						retriedCount = resDelete ? resDelete.changes : 0
-					} else {
-						const resDelete = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
-						retriedCount = resDelete ? resDelete.changes : 0
-					}
-					if (engine && typeof engine.clearExecutionErrors === "function") {
-						engine.clearExecutionErrors(toQualifiedTopicId(parsed), articleId)
-					}
-				}
-				sendJson(res, 200, {
-					ok: true,
-					retried: retriedCount,
-					message: `Retried ${retriedCount} execution error(s) for ${toQualifiedTopicId(parsed)}.`
-				})
-				return
-			}
+
 
 			// Fallback to ecstatic static files
 			statics(req, res, function() {

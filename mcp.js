@@ -243,7 +243,7 @@ export function createMcpHandler (options = {}) {
 		},
 		{
 			name: "create_topic",
-			description: "Create a custom topic. Fields: 'id', 'name', 'description', 'extends' (blueprint template), optional 'sources' (RSS URLs), and 4-stage pipeline configs ('routing', 'processing', 'analysis', 'synthesis').",
+			description: "Create a custom topic. Fields: 'id', 'name', 'description', 'extends' (blueprint template), optional 'sources' (RSS URLs), and 3-stage pipeline configs ('routing', 'analysis', 'synthesis').",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -500,8 +500,8 @@ export function createMcpHandler (options = {}) {
 			}
 		},
 		{
-			name: "get_topic_thesis",
-			description: "Get detailed narrative thesis, top catalysts, confidence score, and factor attribution for a topic (e.g. SPX, NVDA, AAPL).",
+			name: "get_topic_state",
+			description: "Get current topic state including active score, confidence, narrative thesis summary, top catalysts, and factor attribution for a topic (e.g. SPX, NVDA, AAPL).",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -523,54 +523,26 @@ export function createMcpHandler (options = {}) {
 							name: { type: "string" }
 						}
 					},
-					thesis: {
+					state: {
 						type: "object",
 						properties: {
 							score: { type: "number" },
 							confidence: { type: "number" },
+							score_at_last_synthesis: { type: ["number", "null"] },
+							score_at_last_shift: { type: ["number", "null"] },
 							thesis_summary: { type: "string" },
 							top_drivers: { type: "array", items: { type: "string" } },
-							factor_attribution: { type: "object" }
+							factor_attribution: { type: "object" },
+							last_article_id: { type: ["string", "null"] },
+							updated_at: { type: "number" }
 						}
 					}
 				}
 			}
 		},
 		{
-			name: "get_topic_entities",
-			description: "Get structured entities extracted during Stage 2 processing for a topic.",
-			inputSchema: {
-				type: "object",
-				properties: {
-					topic: {
-						type: "string",
-						description: "Topic symbol or ID."
-					},
-					limit: {
-						type: "number",
-						description: "Maximum number of entity records to return (default: 20)."
-					}
-				},
-				required: ["topic"]
-			},
-			outputSchema: {
-				type: "array",
-				items: {
-					type: "object",
-					properties: {
-						topic_id: { type: "string" },
-						owner_id: { type: "string" },
-						entities: { type: "array" },
-						article_title: { type: "string" },
-						article_source: { type: "string" },
-						created_at: { type: "number" }
-					}
-				}
-			}
-		},
-		{
 			name: "get_logs",
-			description: "Query execution logs across topic lifecycle stages: routing, processing, analysis, and synthesis.",
+			description: "Query execution logs across topic lifecycle stages: routing, analysis, synthesis, and errors.",
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -578,10 +550,15 @@ export function createMcpHandler (options = {}) {
 						type: "string",
 						description: "Optional topic symbol or ID (e.g. 'NVDA', 'alex/real_estate')."
 					},
+					event: {
+						type: "string",
+						enum: ["all", "routing", "analysis", "synthesis", "error"],
+						description: "Filter by execution event. Options: 'all', 'routing', 'analysis', 'synthesis', 'error' (default: 'all')."
+					},
 					stage: {
 						type: "string",
-						enum: ["all", "routing", "processing", "analysis", "synthesis"],
-						description: "Filter by execution stage. Options: 'all', 'routing', 'processing', 'analysis', 'synthesis' (default: 'all')."
+						enum: ["all", "routing", "analysis", "synthesis", "error"],
+						description: "Alias for event filter."
 					},
 					article_id: {
 						type: "string",
@@ -590,10 +567,6 @@ export function createMcpHandler (options = {}) {
 					min_delta: {
 						type: "number",
 						description: "Optional minimum score delta threshold (filters analysis/synthesis logs where |score_delta| >= min_delta)."
-					},
-					significance: {
-						type: "string",
-						description: "Optional significance level to filter by (e.g. 'LOW', 'MODERATE', 'HIGH', 'CRITICAL')."
 					},
 					matched: {
 						type: "boolean",
@@ -623,20 +596,20 @@ export function createMcpHandler (options = {}) {
 					type: "object",
 					properties: {
 						id: { type: "number" },
-						stage: { type: "string" },
+						event: { type: "string" },
 						topic_id: { type: "string" },
 						owner_id: { type: "string" },
 						article_id: { type: ["string", "null"] },
 						article_title: { type: ["string", "null"] },
 						article_source: { type: ["string", "null"] },
-						matched: { type: "boolean" },
-						old_score: { type: "number" },
-						new_score: { type: "number" },
-						score_delta: { type: "number" },
-						significance: { type: "string" },
+						matched: { type: ["boolean", "null"] },
+						old_score: { type: ["number", "null"] },
+						new_score: { type: ["number", "null"] },
+						score_delta: { type: ["number", "null"] },
+						confidence: { type: ["number", "null"] },
 						reason: { type: "string" },
-						entities: { type: "array" },
-						meta: { type: "object" },
+						entities: { type: ["object", "array", "null"] },
+						metadata_json: { type: ["object", "null"] },
 						created_at: { type: "number" }
 					}
 				}
@@ -1190,86 +1163,6 @@ export function createMcpHandler (options = {}) {
 				},
 				required: ["id", "email", "capabilities"]
 			}
-		},
-		{
-			name: "get_execution_errors",
-			description: "Query quarantined or failed execution logs across routing, processing, analysis, and synthesis (admin or topic owner).",
-			inputSchema: {
-				type: "object",
-				properties: {
-					stage: {
-						type: "string",
-						enum: ["all", "routing", "processing", "analysis", "synthesis"],
-						description: "Execution stage to filter by (default: 'all')."
-					},
-					topic: {
-						type: "string",
-						description: "Optional topic symbol (e.g. 'AAPL' or 'alex/leads') to filter errors."
-					},
-					article_id: {
-						type: "string",
-						description: "Optional specific article ID to filter by."
-					},
-					limit: {
-						type: "integer",
-						description: "Maximum number of error records to return (default: 50, max: 200)."
-					},
-					offset: {
-						type: "integer",
-						description: "Pagination offset."
-					}
-				}
-			},
-			outputSchema: {
-				type: "array",
-				items: {
-					type: "object",
-					properties: {
-						id: { type: "integer" },
-						stage: { type: "string" },
-						article_id: { type: ["string", "null"] },
-						article_title: { type: ["string", "null"] },
-						topic_id: { type: "string" },
-						owner_id: { type: "string" },
-						significance: { type: "string" },
-						reason: { type: "string" },
-						metadata_json: { type: ["object", "null"] },
-						created_at: { type: "number" }
-					}
-				}
-			}
-		},
-		{
-			name: "retry_execution_errors",
-			description: "Clear error logs and retry failed execution tasks across routing, processing, analysis, or synthesis (admin or topic owner).",
-			inputSchema: {
-				type: "object",
-				properties: {
-					topic: {
-						type: "string",
-						description: "Topic symbol to retry errors for."
-					},
-					stage: {
-						type: "string",
-						enum: ["all", "routing", "processing", "analysis", "synthesis"],
-						description: "Execution stage to retry (default: 'all')."
-					},
-					article_id: {
-						type: "string",
-						description: "Optional specific article ID to retry. If omitted, retries all failed errors for the topic."
-					}
-				},
-				required: ["topic"]
-			},
-			outputSchema: {
-				type: "object",
-				properties: {
-					ok: { type: "boolean" },
-					retried: { type: "integer" },
-					message: { type: "string" }
-				},
-				required: ["ok", "retried"]
-			}
 		}
 	]
 
@@ -1404,18 +1297,18 @@ export function createMcpHandler (options = {}) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token or sign in first." }] }
 			}
 			const allTopics = hasCapability(user, "admin") ? db.topics.list() : db.topics.list({ owner_id: user.id })
-			const allTheses = db.theses.list()
-			const thesesMap = new Map()
-			for (const th of allTheses) {
-				thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
+			const allStates = db.topicState ? db.topicState.list() : []
+			const stateMap = new Map()
+			for (const st of allStates) {
+				stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 			}
 			const results = allTopics.map(function(t) {
-				const th = thesesMap.get(toQualifiedTopicId(t))
+				const st = stateMap.get(toQualifiedTopicId(t))
 				return {
 					...t,
-					score: th ? th.score : 0.0,
-					confidence: th ? th.confidence : 0.0,
-					updated_at: th ? th.updated_at : t.updated_at
+					score: st ? st.score : 0.0,
+					confidence: st ? st.confidence : 0.0,
+					updated_at: st ? st.updated_at : t.updated_at
 				}
 			})
 			return { content: [{ type: "text", text: JSON.stringify(results.map(function(t) { return formatTopic(t) }), null, "\t") }] }
@@ -1673,7 +1566,7 @@ export function createMcpHandler (options = {}) {
 			}
 		}
 
-		if (name === "get_topic_thesis") {
+		if (name === "get_topic_state") {
 			const user = resolveAuth(args.token)
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
@@ -1687,38 +1580,15 @@ export function createMcpHandler (options = {}) {
 				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
 			}
 			const topic = db.topics.get(parsed.id, parsed.owner_id)
-			const thesis = db.theses.get(parsed.id, parsed.owner_id)
-			if (!topic && !thesis) {
+			const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
+			if (!topic && !state) {
 				return { isError: true, content: [{ type: "text", text: `Topic not found: ${topicRef}` }] }
 			}
 			const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
 			if (!isAllowed) {
 				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
 			}
-			return { content: [{ type: "text", text: JSON.stringify({ topic: formatTopic(topic), thesis }, null, "\t") }] }
-		}
-
-		if (name === "get_topic_entities") {
-			const user = resolveAuth(args.token)
-			if (!user) {
-				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
-			}
-			const topicRef = args.topic
-			if (!topicRef || typeof topicRef !== "string" || !topicRef.trim()) {
-				return { isError: true, content: [{ type: "text", text: "Topic reference is required." }] }
-			}
-			const parsed = resolveTopicRef(topicRef.trim(), user)
-			if (!parsed || !parsed.id) {
-				return { isError: true, content: [{ type: "text", text: `Invalid topic reference: ${topicRef}` }] }
-			}
-			const topic = db.topics.get(parsed.id, parsed.owner_id)
-			const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-			if (!isAllowed) {
-				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
-			}
-			const limit = Math.min(100, parseInt(args.limit || "20", 10))
-			const entities = db.evaluations.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit })
-			return { content: [{ type: "text", text: JSON.stringify(entities, null, "\t") }] }
+			return { content: [{ type: "text", text: JSON.stringify({ topic: formatTopic(topic), state }, null, "\t") }] }
 		}
 
 		if (name === "get_logs") {
@@ -1726,7 +1596,7 @@ export function createMcpHandler (options = {}) {
 			if (!user) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
-			const stage = args.stage || "all"
+			const event = args.event || args.stage || "all"
 			const limit = Math.min(200, Math.max(1, parseInt(args.limit || "50", 10)))
 			const offset = Math.max(0, parseInt(args.offset || "0", 10))
 			let topicId = null
@@ -1744,10 +1614,9 @@ export function createMcpHandler (options = {}) {
 			const options = {
 				topicId,
 				ownerId,
-				stage,
+				event,
 				articleId: args.article_id || null,
 				minDelta: args.min_delta !== undefined ? args.min_delta : null,
-				significance: args.significance || null,
 				matched: args.matched !== undefined ? args.matched : null,
 				since: args.since || null,
 				until: args.until || null,
@@ -1756,19 +1625,7 @@ export function createMcpHandler (options = {}) {
 				userId: user.id,
 				isAdmin: hasCapability(user, "admin")
 			}
-			let logs = []
-			if (stage === "routing") {
-				logs = db.routing ? db.routing.getLogs(options) : []
-			} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
-				logs = db.evaluations ? db.evaluations.getLogs(options) : []
-			} else {
-				const routingLogs = db.routing ? db.routing.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
-				const evalLogs = db.evaluations ? db.evaluations.getLogs({ ...options, limit: limit + offset, offset: 0 }) : []
-				const merged = [...routingLogs, ...evalLogs].sort(function (a, b) {
-					return (b.created_at || 0) - (a.created_at || 0)
-				})
-				logs = merged.slice(offset, offset + limit)
-			}
+			const logs = db.logs ? db.logs.getLogs(options) : []
 			return { content: [{ type: "text", text: JSON.stringify(logs, null, "\t") }] }
 		}
 
@@ -1928,21 +1785,21 @@ export function createMcpHandler (options = {}) {
 				return { isError: true, content: [{ type: "text", text: "Unauthorized. Please provide a valid auth token." }] }
 			}
 			const lists = db.watchlists.listForUser(user.id)
-			const allTheses = db.theses.list()
-			const thesesMap = new Map()
-			for (const th of allTheses) {
-				thesesMap.set(toQualifiedTopicId({ id: th.topic_id, owner_id: th.owner_id }), th)
+			const allStates = db.topicState ? db.topicState.list() : []
+			const stateMap = new Map()
+			for (const st of allStates) {
+				stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 			}
 			const enriched = lists.map(function(list) {
 				const enrichedTopics = (list.topics || []).map(function(item) {
 					const normalized = db.watchlists.normalizeTopicItem(item, list.triggers)
 					if (!normalized) return item
-					const thesis = thesesMap.get(normalized.topic)
+					const st = stateMap.get(normalized.topic)
 					return {
 						...normalized,
-						score: thesis ? thesis.score : 0.0,
-						confidence: thesis ? thesis.confidence : 0.0,
-						thesis_summary: thesis ? thesis.thesis_summary : null
+						score: st ? st.score : 0.0,
+						confidence: st ? st.confidence : 0.0,
+						thesis_summary: st ? st.thesis_summary : null
 					}
 				})
 				return { ...list, topics: enrichedTopics }
@@ -2137,92 +1994,6 @@ export function createMcpHandler (options = {}) {
 				return { isError: true, content: [{ type: "text", text: `User not found: ${target}` }] }
 			}
 			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
-		}
-
-		if (name === "get_execution_errors") {
-			const user = resolveAuth(args.token)
-			if (!user) {
-				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
-			}
-			const limit = Math.min(200, Math.max(1, parseInt(args.limit || "50", 10)))
-			const offset = Math.max(0, parseInt(args.offset || "0", 10))
-			const stage = args.stage || "all"
-			let topicId = null
-			let ownerId = null
-			if (args.topic) {
-				const parsed = resolveTopicRef(args.topic, user)
-				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-				if (!isAllowed) {
-					return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
-				}
-				topicId = parsed.id
-				ownerId = parsed.owner_id
-			}
-			const options = {
-				topicId,
-				ownerId,
-				stage: stage !== "all" ? stage : undefined,
-				significance: "ERROR",
-				articleId: args.article_id || null,
-				limit,
-				offset,
-				userId: user.id,
-				isAdmin: hasCapability(user, "admin")
-			}
-			let logs = []
-			if (stage === "routing") {
-				logs = db.routing ? db.routing.getLogs(options) : []
-			} else if (stage === "processing" || stage === "analysis" || stage === "synthesis") {
-				logs = db.evaluations ? db.evaluations.getLogs(options) : []
-			} else {
-				const routingErrors = db.routing ? db.routing.getLogs({ ...options, matched: 0 }) : []
-				const evalErrors = db.evaluations ? db.evaluations.getLogs(options) : []
-				logs = evalErrors
-			}
-			return { content: [{ type: "text", text: JSON.stringify(logs, null, "\t") }] }
-		}
-
-		if (name === "retry_execution_errors") {
-			const user = resolveAuth(args.token)
-			if (!user) {
-				return { isError: true, content: [{ type: "text", text: "Unauthorized." }] }
-			}
-			if (!args.topic) {
-				return { isError: true, content: [{ type: "text", text: "Topic is required." }] }
-			}
-			const parsed = resolveTopicRef(args.topic, user)
-			const topic = db.topics.get(parsed.id, parsed.owner_id)
-			const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-			if (!isAllowed) {
-				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${args.topic}` }] }
-			}
-			let retriedCount = 0
-			if (engine && typeof engine.retryExecutionErrors === "function") {
-				const res = await engine.retryExecutionErrors(toQualifiedTopicId(parsed), args.article_id || null)
-				retriedCount = res ? res.retried : 0
-			} else {
-				if (args.article_id) {
-					const res = db.evaluations.deleteForArticleTopic(args.article_id, parsed.id, parsed.owner_id)
-					retriedCount = res ? res.changes : 0
-				} else {
-					const res = db.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
-					retriedCount = res ? res.changes : 0
-				}
-				if (engine && typeof engine.clearExecutionErrors === "function") {
-					engine.clearExecutionErrors(toQualifiedTopicId(parsed), args.article_id || null)
-				}
-			}
-			return {
-				content: [{
-					type: "text",
-					text: JSON.stringify({
-						ok: true,
-						retried: retriedCount,
-						message: `Retried ${retriedCount} execution error(s) for ${toQualifiedTopicId(parsed)}.`
-					}, null, "\t")
-				}]
-			}
 		}
 
 		return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] }
