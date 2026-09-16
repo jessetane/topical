@@ -76,16 +76,30 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "BAD_RULES",
-			routing: { rules: 12345 }
+			id: "BAD_MATCH",
+			routing: { match: 12345 }
 		})
-	}, /routing.rules' must be a string/)
+	}, /routing.match' must be a string/)
+
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "BAD_DELTA",
+			analysis: { score_delta: 12345 }
+		})
+	}, /analysis.score_delta' must be a string/)
+
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "BAD_SYNTH_PROMPT",
+			synthesis: { prompt: 12345 }
+		})
+	}, /synthesis.prompt' must be a string/)
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_TOPIC-1.0",
 		extends: "EQUITY",
 		keywords: ["keyword1"],
-		routing: { rules: "some rules", threshold: 0.3 }
+		routing: { match: "some match criteria", threshold: 0.3 }
 	}))
 })
 
@@ -100,8 +114,9 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 						is_template: 1,
 						sources: ["sec", "finnhub"],
 						keywords: ["stock", "equity"],
-						routing: { threshold: 0.25, rules: "Match company news" },
-						analysis: { rules: "Score price pressure" }
+						routing: { threshold: 0.25, match: "Match company news" },
+						analysis: { score_delta: "Score price pressure" },
+						synthesis: { prompt: "Synthesize company equity thesis" }
 					}
 				}
 				if (id === "CYCLIC_A") {
@@ -130,8 +145,9 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 	assert.deepEqual(effective.tickers, ["NVDA"])
 	assert.deepEqual(effective.keywords, ["Nvidia", "GPU"])
 	assert.equal(effective.routing.threshold, 0.40)
-	assert.equal(effective.routing.rules, "Match company news")
-	assert.equal(effective.analysis.rules, "Score price pressure")
+	assert.equal(effective.routing.match, "Match company news")
+	assert.equal(effective.analysis.score_delta, "Score price pressure")
+	assert.equal(effective.synthesis.prompt, "Synthesize company equity thesis")
 	assert.equal(effective.is_template, false)
 
 	assert.throws(function() {

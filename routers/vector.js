@@ -16,7 +16,7 @@ export function buildTopicSemanticProfile(topic) {
 	const rawKeywords = (topic && Array.isArray(topic.keywords)) ? topic.keywords : []
 	const keywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") }).join(", ")
 	const description = (topic && topic.description) ? topic.description : ""
-	const routingRules = (topic && topic.routing && topic.routing.rules) ? topic.routing.rules : ""
+	const routingMatch = (topic && topic.routing && topic.routing.match) ? topic.routing.match : ""
 
 	const parts = []
 	if (name && name !== id) {
@@ -25,7 +25,7 @@ export function buildTopicSemanticProfile(topic) {
 		parts.push(id)
 	}
 	if (description) parts.push(description.trim().replace(/\.+$/, ""))
-	if (routingRules) parts.push(routingRules.trim().replace(/\.+$/, ""))
+	if (routingMatch) parts.push(routingMatch.trim().replace(/\.+$/, ""))
 	if (keywords) parts.push(keywords.trim().replace(/\.+$/, ""))
 
 	return parts.join(". ").trim()

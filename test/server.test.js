@@ -176,7 +176,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				],
 				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
 				description: "Tracks NYC residential developments for interior design art curation leads.",
-				analysis: { rules: "Extract interior design art curation leads" }
+				analysis: { match: "Extract interior design art curation leads" }
 			})
 		})
 		assert.equal(createRes.status, 201)
@@ -185,7 +185,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(createdTopic.is_public, false)
 		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 		assert.ok(createdTopic.keywords.includes("Topping Out"))
-		assert.equal(createdTopic.analysis.rules, "Extract interior design art curation leads")
+		assert.equal(createdTopic.analysis.match, "Extract interior design art curation leads")
 
 		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)
 		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
@@ -281,14 +281,14 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(equityTypeRes.status, 200)
 		const equityTypeData = await equityTypeRes.json()
 		assert.equal(equityTypeData.id, "EQUITY")
-		assert.ok(equityTypeData.routing.rules.includes("Focus on corporate developments"))
-		assert.ok(equityTypeData.analysis.rules.includes("Score expected price pressure"))
+		assert.ok(equityTypeData.routing.match.includes("Focus on corporate developments"))
+		assert.ok(equityTypeData.analysis.score_delta.includes("Score expected price pressure"))
 
 		const macroTypeRes = await fetch(`${baseUrl}/api/templates/MACRO`)
 		assert.equal(macroTypeRes.status, 200)
 		const macroTypeData = await macroTypeRes.json()
 		assert.equal(macroTypeData.id, "MACRO")
-		assert.ok(macroTypeData.routing.rules.includes("macroeconomic data releases"))
+		assert.ok(macroTypeData.routing.match.includes("macroeconomic data releases"))
 
 		const invalidTypeParamRes = await fetch(`${baseUrl}/api/types/INVALID_TYPE`)
 		assert.equal(invalidTypeParamRes.status, 400)

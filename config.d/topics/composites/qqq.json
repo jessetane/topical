@@ -13,7 +13,7 @@
 		"FED_RATES": -0.1
 	},
 	"synthesis": {
-		"rules": "Analyze constituent performance and sector weight drivers for broad index trajectory.",
+		"prompt": "Analyze constituent performance and sector weight drivers for broad index trajectory.",
 		"drift_threshold": 0.1,
 		"ttl_ms": 86400000
 	}

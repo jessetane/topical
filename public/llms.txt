@@ -68,9 +68,9 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 
 Information moves through three sequential stages:
 
-1. **Stage 1 (Routing)**: Fast semantic triage and relevance filtering against candidate topics (`routing.rules`, `routing.threshold`).  
-2. **Stage 2 (Analysis)**: Stateful quantitative scoring and structured entity extraction (`analysis.rules`, `analysis.extract`).  
-3. **Stage 3 (Synthesis)**: Bottom-up composite rollup and macro narrative synthesis (`synthesis.rules`, `synthesis.drift_threshold`).
+1. **Stage 1 (Routing)**: Fast semantic triage and relevance filtering against candidate topics (`routing.match`, `routing.threshold`).  
+2. **Stage 2 (Analysis)**: Stateful quantitative scoring and structured entity extraction (`analysis.match`, `analysis.score_delta`, `analysis.extract`).  
+3. **Stage 3 (Synthesis)**: Bottom-up composite rollup and macro narrative synthesis (`synthesis.prompt`, `synthesis.drift_threshold`).
 
 ---
 
@@ -148,11 +148,12 @@ Information moves through three sequential stages:
     "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
     "description": "Tracks NYC residential developments for interior design art curation leads.",
     "routing": {
-      "rules": "Focus on NYC residential architecture, topping out milestones, and interior fit-outs.",
+      "match": "Focus on NYC residential architecture, topping out milestones, and interior fit-outs.",
       "threshold": 0.40
     },
     "analysis": {
-      "rules": "Match articles reporting NYC new construction reaching topping out. Score pricing premium and lender risk.",
+      "match": "Articles reporting NYC new residential construction reaching topping out.",
+      "score_delta": "Score pricing premium and lender risk.",
       "extract": {
         "project_name": "Name of the building or development",
         "address": "Street address in NYC",
@@ -160,7 +161,7 @@ Information moves through three sequential stages:
       }
     },
     "synthesis": {
-      "rules": "Synthesize weekly trajectory of luxury vs affordable residential delivery."
+      "prompt": "Synthesize weekly trajectory of luxury vs affordable residential delivery."
     }
   }
   ```

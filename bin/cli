@@ -346,9 +346,10 @@ if (flags.showTypes) {
 		for (const t of templates) {
 			console.log(`\n[Template: ${t.id}] - ${t.name || ""}`)
 			if (t.description) console.log(`  Description:  ${t.description}`)
-			if (t.routing?.rules) console.log(`  Routing:      ${t.routing.rules}`)
-			if (t.analysis?.rules) console.log(`  Analysis:     ${t.analysis.rules}`)
-			if (t.synthesis?.rules) console.log(`  Synthesis:    ${t.synthesis.rules}`)
+			if (t.routing?.match) console.log(`  Routing Match: ${t.routing.match}`)
+			if (t.analysis?.match) console.log(`  Analysis Match: ${t.analysis.match}`)
+			if (t.analysis?.score_delta) console.log(`  Analysis Rubric: ${t.analysis.score_delta}`)
+			if (t.synthesis?.prompt) console.log(`  Synthesis:    ${t.synthesis.prompt}`)
 		}
 	}
 	process.exit(0)
@@ -991,19 +992,20 @@ if (flags.serve && !flags.noEngine) {
 				console.log(`\n[Pipeline Stages]`)
 				if (effectiveTopic.routing) {
 					console.log(`  Routing:`)
-					console.log(`    Rules:     ${effectiveTopic.routing.rules || "None"}`)
+					if (effectiveTopic.routing.match) console.log(`    Match:     ${effectiveTopic.routing.match}`)
 					if (effectiveTopic.routing.threshold !== undefined) console.log(`    Threshold: ${effectiveTopic.routing.threshold}`)
 				}
 				if (effectiveTopic.analysis) {
 					console.log(`  Analysis:`)
-					if (effectiveTopic.analysis.rules) console.log(`    Rules:     ${effectiveTopic.analysis.rules}`)
+					if (effectiveTopic.analysis.match) console.log(`    Match:     ${effectiveTopic.analysis.match}`)
+					if (effectiveTopic.analysis.score_delta) console.log(`    Rubric:    ${effectiveTopic.analysis.score_delta}`)
 					if (effectiveTopic.analysis.extract) console.log(`    Extract:   ${JSON.stringify(effectiveTopic.analysis.extract)}`)
-					if (effectiveTopic.analysis.scoring) console.log(`    Scoring:   ${JSON.stringify(effectiveTopic.analysis.scoring)}`)
+					if (effectiveTopic.analysis.scoring !== undefined) console.log(`    Scoring:   ${JSON.stringify(effectiveTopic.analysis.scoring)}`)
 					if (effectiveTopic.analysis.score_formula) console.log(`    Formula:   ${effectiveTopic.analysis.score_formula}`)
 				}
 				if (effectiveTopic.synthesis) {
 					console.log(`  Synthesis:`)
-					console.log(`    Rules:     ${effectiveTopic.synthesis.rules || "None"}`)
+					if (effectiveTopic.synthesis.prompt) console.log(`    Prompt:    ${effectiveTopic.synthesis.prompt}`)
 					if (effectiveTopic.synthesis.drift_threshold !== undefined) console.log(`    Drift:     ${effectiveTopic.synthesis.drift_threshold}`)
 					if (effectiveTopic.synthesis.ttl_ms !== undefined) console.log(`    TTL:       ${effectiveTopic.synthesis.ttl_ms}ms`)
 				}

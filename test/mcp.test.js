@@ -311,7 +311,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					is_public: false,
 					sources: ["https://newyorkyimby.com/feed", "https://www.brownstoner.com/feed/"],
 					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"],
-					analysis: { rules: "Extract interior design leads" }
+					analysis: { match: "Extract interior design leads" }
 				}
 			}
 		}, authToken)
@@ -349,7 +349,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(macroTemplateCall.result.isError, undefined)
 		const macroTemplate = JSON.parse(macroTemplateCall.result.content[0].text)
 		assert.equal(macroTemplate.id, "MACRO")
-		assert.ok(macroTemplate.analysis.rules.length > 0)
+		assert.ok(macroTemplate.analysis.score_delta.length > 0)
 
 		const equityTemplateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -362,7 +362,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, authToken)
 		const equityTemplate = JSON.parse(equityTemplateCall.result.content[0].text)
 		assert.equal(equityTemplate.id, "EQUITY")
-		assert.ok(equityTemplate.analysis !== undefined)
+		assert.ok(equityTemplate.analysis.score_delta !== undefined)
 
 		// Invalid topic template returns error
 		const invalidCreateCall = await handler.handleRpcMessage({

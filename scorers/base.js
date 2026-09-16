@@ -49,8 +49,8 @@ export class BaseScorer {
 		const analysisConfig = context.analysisConfig || topic.analysis || {}
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
-		const matchCriteria = analysisConfig.match || analysisConfig.rules || topic.description || `Articles directly relevant to ${topicLabel}.`
-		const scoreDeltaRules = analysisConfig.score_delta || (typeof analysisConfig.rules === "string" && analysisConfig.scoring !== false ? analysisConfig.rules : null)
+		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
+		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.scoring !== false) ? analysisConfig.score_delta : null
 		const scoreFormula = analysisConfig.score_formula || null
 		const extractSchema = analysisConfig.extract || null
 		const hasScoring = Boolean(scoreDeltaRules || scoreFormula || topic.extends === "EQUITY" || topic.extends === "MACRO") && analysisConfig.scoring !== false
@@ -145,8 +145,8 @@ ${formattedArticle}`
 		const analysisConfig = context.analysisConfig || topic.analysis || {}
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
-		const matchCriteria = analysisConfig.match || analysisConfig.rules || topic.description || `Articles directly relevant to ${topicLabel}.`
-		const scoreDeltaRules = analysisConfig.score_delta || (typeof analysisConfig.rules === "string" && analysisConfig.scoring !== false ? analysisConfig.rules : null)
+		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
+		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.scoring !== false) ? analysisConfig.score_delta : null
 		const scoreFormula = analysisConfig.score_formula || null
 		const extractSchema = analysisConfig.extract || null
 		const hasScoring = Boolean(scoreDeltaRules || scoreFormula || topic.extends === "EQUITY" || topic.extends === "MACRO") && analysisConfig.scoring !== false

@@ -15,6 +15,6 @@
 		"basis points"
 	],
 	"analysis": {
-		"rules": "Score intrinsically for the interest rate trajectory: +1.0 indicates hawkish policy, rising discount rates, higher-for-longer guidance, or rate hikes; -1.0 indicates dovish policy, rate cuts, or quantitative easing."
+		"score_delta": "Score intrinsically for the interest rate trajectory: +1.0 indicates hawkish policy, rising discount rates, higher-for-longer guidance, or rate hikes; -1.0 indicates dovish policy, rate cuts, or quantitative easing."
 	}
 }

@@ -172,8 +172,21 @@ export function validateTopicDefinition(topic) {
 			if (typeof st !== "object" || st === null) {
 				throw new Error(`Topic '${stage}' stage must be an object`)
 			}
-			if (st.rules !== undefined && typeof st.rules !== "string") {
-				throw new Error(`Topic '${stage}.rules' must be a string`)
+			if (st.match !== undefined && typeof st.match !== "string") {
+				throw new Error(`Topic '${stage}.match' must be a string`)
+			}
+			if (stage === "analysis") {
+				if (st.score_delta !== undefined && typeof st.score_delta !== "string") {
+					throw new Error("Topic 'analysis.score_delta' must be a string")
+				}
+				if (st.score_formula !== undefined && typeof st.score_formula !== "string") {
+					throw new Error("Topic 'analysis.score_formula' must be a string")
+				}
+			}
+			if (stage === "synthesis") {
+				if (st.prompt !== undefined && typeof st.prompt !== "string") {
+					throw new Error("Topic 'synthesis.prompt' must be a string")
+				}
 			}
 		}
 	}

@@ -138,13 +138,13 @@ export class NativeRouter extends BaseRouter {
 			const topicState = (store && typeof store.getTopicState === "function") ? store.getTopicState(parsed.id, parsed.owner_id) : null
 			const label = topic && topic.name ? `${qRef} (${topic.name})` : qRef
 			const description = topic && topic.description ? topic.description.trim() : ""
-			const routingRules = (topic && topic.routing && topic.routing.rules) ? topic.routing.rules : ""
+			const routingMatch = (topic && topic.routing && topic.routing.match) ? topic.routing.match : ""
 			let drivers = []
 			if (topicState && topicState.top_drivers) {
 				drivers = Array.isArray(topicState.top_drivers) ? topicState.top_drivers : (typeof topicState.top_drivers === "string" ? JSON.parse(topicState.top_drivers) : [])
 			}
 			const catalystsStr = drivers.length > 0 ? drivers.join("; ") : ""
-			topicDetails.push({ ref: qRef, label: label, description: description, routingRules: routingRules, catalysts: catalystsStr })
+			topicDetails.push({ ref: qRef, label: label, description: description, routingMatch: routingMatch, catalysts: catalystsStr })
 		}
 
 		const resultMap = new Map()
@@ -187,7 +187,7 @@ export class NativeRouter extends BaseRouter {
 			const parts = [`- Topic "${t.ref}": ${t.label}`]
 			if (t.description) parts.push(`Description: ${t.description}`)
 			if (t.catalysts) parts.push(`Active Catalysts: ${t.catalysts}`)
-			if (t.routingRules) parts.push(`Guidance: ${t.routingRules}`)
+			if (t.routingMatch) parts.push(`Guidance: ${t.routingMatch}`)
 			return parts.join(" | ")
 		}).join("\n")
 

@@ -123,8 +123,8 @@ export class Synthesizer {
 			constituentDetailLines.push(`  ... and ${entries.length - 12} other smaller constituent topic(s)`)
 		}
 
-		const customPrompt = compositeTopic?.synthesis?.rules || ""
-		const customRules = customPrompt ? `Custom Strategy Scoring Rules:\n${customPrompt}\n` : ""
+		const customPrompt = compositeTopic?.synthesis?.prompt || ""
+		const customRules = customPrompt ? `Custom Strategy Directives:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("synthesizer")
 		const prompt = template
 			? template
@@ -182,8 +182,8 @@ export class Synthesizer {
 			}
 		}
 
-		const customPrompt = leafTopic?.synthesis?.rules || ""
-		const customRules = customPrompt ? `Custom Topic Scoring Rules:\n${customPrompt}\n` : ""
+		const customPrompt = leafTopic?.synthesis?.prompt || ""
+		const customRules = customPrompt ? `Custom Topic Directives:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("leaf_synthesizer")
 
 		const prompt = template

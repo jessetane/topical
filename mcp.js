@@ -271,15 +271,15 @@ export function createMcpHandler (options = {}) {
 					},
 					routing: {
 						type: "object",
-						description: "Stage 1 routing configuration and rules."
+						description: "Stage 1 routing configuration, relevance matching criteria ('match'), and threshold."
 					},
 					analysis: {
 						type: "object",
-						description: "Stage 2 analysis configuration, factor rubrics, entity extraction schema, and rules."
+						description: "Stage 2 analysis configuration, matching criteria ('match'), score delta rubric ('score_delta'), math formulas ('score_formula'), and entity extraction schema ('extract')."
 					},
 					synthesis: {
 						type: "object",
-						description: "Stage 3 synthesis configuration and thesis rules."
+						description: "Stage 3 synthesis configuration, prompt directives ('prompt'), drift thresholds, and TTL."
 					},
 					dependencies: {
 						type: "object",

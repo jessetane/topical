@@ -104,9 +104,9 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
   * `tickers`: Array of ticker symbols
   * `keywords`: Array of search keywords
   * `dependencies`: Weighted map for composite topics (`{"NVDA": 0.4, "FED_RATES": -0.2}`)
-  * `routing`: Stage 1 routing rules, threshold, and max words
-  * `analysis`: Stage 2 relevancy, entity extraction, score_delta guidelines, and formula
-  * `synthesis`: Stage 3 macro narrative rules, drift thresholds, and TTL
+  * `routing`: Stage 1 routing matching criteria (`match`), threshold, and max words
+  * `analysis`: Stage 2 relevancy (`match`), score delta rubric (`score_delta`), entity extraction (`extract`), and math formula (`score_formula`)
+  * `synthesis`: Stage 3 narrative prompt directives (`prompt`), drift thresholds, and TTL
 * **`topic_state`**: Current active score state, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key
   * `score`: Normalized $[-1.0 \dots +1.0]$

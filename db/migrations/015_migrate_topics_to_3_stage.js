@@ -31,6 +31,17 @@ export async function up ({ sqlite, db }) {
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`)
 			for (const r of rows) {
+				let routingObj = null
+				if (r.routing) {
+					try { routingObj = typeof r.routing === "string" ? JSON.parse(r.routing) : r.routing } catch (e) {}
+				}
+				if (routingObj) {
+					if (routingObj.rules && !routingObj.match) {
+						routingObj.match = routingObj.rules
+						delete routingObj.rules
+					}
+				}
+
 				let analysisObj = null
 				if (r.analysis) {
 					try { analysisObj = typeof r.analysis === "string" ? JSON.parse(r.analysis) : r.analysis } catch (e) {}
@@ -41,14 +52,44 @@ export async function up ({ sqlite, db }) {
 				}
 				if (procObj) {
 					if (!analysisObj) analysisObj = {}
-					if (procObj.rules && !analysisObj.rules) analysisObj.rules = procObj.rules
 					if (procObj.extract && !analysisObj.extract) analysisObj.extract = procObj.extract
 					if (procObj.schema && !analysisObj.extract) analysisObj.extract = procObj.schema
 					if (procObj.max_words && !analysisObj.max_words) analysisObj.max_words = procObj.max_words
 					if (procObj.scoring !== undefined && analysisObj.scoring === undefined) analysisObj.scoring = procObj.scoring
 					if (procObj.score_formula && !analysisObj.score_formula) analysisObj.score_formula = procObj.score_formula
+					if (procObj.rules && !analysisObj.score_delta && !analysisObj.match) {
+						if (procObj.scoring === false) {
+							analysisObj.match = procObj.rules
+						} else {
+							analysisObj.score_delta = procObj.rules
+						}
+					}
 				}
+				if (analysisObj) {
+					if (analysisObj.rules) {
+						if (!analysisObj.score_delta && analysisObj.scoring !== false) {
+							analysisObj.score_delta = analysisObj.rules
+						} else if (!analysisObj.match) {
+							analysisObj.match = analysisObj.rules
+						}
+						delete analysisObj.rules
+					}
+				}
+
+				let synthesisObj = null
+				if (r.synthesis) {
+					try { synthesisObj = typeof r.synthesis === "string" ? JSON.parse(r.synthesis) : r.synthesis } catch (e) {}
+				}
+				if (synthesisObj) {
+					if (synthesisObj.rules && !synthesisObj.prompt) {
+						synthesisObj.prompt = synthesisObj.rules
+						delete synthesisObj.rules
+					}
+				}
+
+				const routingStr = routingObj ? JSON.stringify(routingObj) : null
 				const analysisStr = analysisObj ? JSON.stringify(analysisObj) : null
+				const synthesisStr = synthesisObj ? JSON.stringify(synthesisObj) : null
 				insertTopic.run(
 					r.id,
 					r.owner_id || "",
@@ -61,9 +102,9 @@ export async function up ({ sqlite, db }) {
 					r.keywords || "[]",
 					r.tickers || "[]",
 					r.dependencies || "{}",
-					r.routing || null,
+					routingStr,
 					analysisStr,
-					r.synthesis || null,
+					synthesisStr,
 					r.created_at || Date.now(),
 					r.updated_at || Date.now()
 				)

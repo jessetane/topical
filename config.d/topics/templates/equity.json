@@ -11,16 +11,17 @@
 		"https://news.google.com/rss/search?q={tickers}+{name}"
 	],
 	"routing": {
-		"rules": "Focus on corporate developments, earnings, SEC filings, product cycles, leadership changes, regulatory actions, and market share shifts directly impacting the equity.",
+		"match": "Focus on corporate developments, earnings, SEC filings, product cycles, leadership changes, regulatory actions, and market share shifts directly impacting the equity.",
 		"threshold": 0.40,
 		"max_words": 150
 	},
 	"analysis": {
-		"rules": "Score expected price pressure vs consensus (earnings/guidance surprises, material contracts, regulatory actions). Ignore routine PR and immaterial noise.",
+		"match": "Articles with direct, material financial or operational impact on the company.",
+		"score_delta": "Score expected price pressure vs consensus (earnings/guidance surprises, material contracts, regulatory actions). Ignore routine PR and immaterial noise.",
 		"max_words": 600
 	},
 	"synthesis": {
-		"rules": "Synthesize fundamental narrative trajectory, key earnings drivers, and valuation sentiment.",
+		"prompt": "Synthesize fundamental narrative trajectory, key earnings drivers, and valuation sentiment.",
 		"drift_threshold": 0.10,
 		"ttl_ms": 86400000
 	}

@@ -28,7 +28,7 @@ test("MockScorer: evaluates analysis offline without token usage", async functio
 	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
 	const currentThesis = { score: 0.2, confidence: 0.8, thesis_summary: "Initial thesis", top_drivers: ["Driver 1"] }
 	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
-	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { rules: "score earnings" }, {
+	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { score_delta: "score earnings" }, {
 		topic: { id: "NVDA", name: "Nvidia" }
 	})
 	assert.equal(analysisRes.match, true)
