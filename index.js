@@ -286,6 +286,7 @@ export class Engine extends EventTarget {
 			return
 		}
 
+		console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
 		const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
 		for (const source of this.sources) {
 			pollQueue.push(async function() {
@@ -307,6 +308,7 @@ export class Engine extends EventTarget {
 			await pollQueue.start()
 		}
 		const elapsed = Date.now() - startTime
+		console.log(`[Engine] Poll cycle completed in ${elapsed}ms`)
 		this.scheduleNextPoll()
 	}
 
