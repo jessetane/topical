@@ -73,8 +73,9 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 
 	// 3. Attempt 3 (hits maxEvaluationRetries = 3)
 	let errorEventEmitted = false
-	engine.on("evaluation_error", function(evt) {
-		if (evt.article_id === "poison_art" && evt.quarantined) {
+	engine.addEventListener("evaluation_error", function(evt) {
+		const detail = evt.detail || evt
+		if (detail.article_id === "poison_art" && detail.quarantined) {
 			errorEventEmitted = true
 		}
 	})

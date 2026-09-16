@@ -477,7 +477,8 @@ test("Engine: cascade rollup broadcasts synthesized event when composite state i
 	engine.watchedTopics.add("LEAF_X")
 	engine.watchedTopics.add("COMP_EVENT_TEST")
 	let receivedEvent = null
-	engine.on("synthesized", function(payload) {
+	engine.addEventListener("synthesized", function(event) {
+		const payload = event.detail || event
 		if (payload && payload.topic_id === "COMP_EVENT_TEST") {
 			receivedEvent = payload
 		}

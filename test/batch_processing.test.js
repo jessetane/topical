@@ -153,7 +153,7 @@ test("Engine: processes articles in batch via enqueueTopicScoring and emits even
 	})
 
 	const analyzedEvents = []
-	engine.on("analyzed", function(evt) { analyzedEvents.push(evt.detail || evt) })
+	engine.addEventListener("analyzed", function(evt) { analyzedEvents.push(evt.detail || evt) })
 
 	const articles = [
 		{ id: "tsla_1", title: "Tesla Q1 Deliveries Beat", published_at: 1000 },

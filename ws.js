@@ -141,10 +141,12 @@ export function createWsServer (options = {}) {
 	}
 
 	function attachToEngine (engine) {
-		if (!engine) return
-		const subscribe = typeof engine.on === "function"
-			? function(event, handler) { engine.on(event, handler) }
-			: function(event, handler) { if (typeof engine.addEventListener === "function") engine.addEventListener(event, function(ev) { handler(ev.detail || ev) }) }
+		if (!engine || typeof engine.addEventListener !== "function") return
+		function subscribe (event, handler) {
+			engine.addEventListener(event, function(ev) {
+				handler(ev.detail || ev)
+			})
+		}
 
 		subscribe("routed", function(d) {
 			const topicRef = d.topic || (d.topic_id ? (d.owner_id ? `${d.owner_id}/${d.topic_id}` : d.topic_id) : null)

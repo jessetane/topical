@@ -65,8 +65,9 @@ function normalizeArticle(raw) {
 	}
 }
 
-export class Engine {
+export class Engine extends EventTarget {
 	constructor(options = {}) {
+		super()
 		this.store = options.store || new Store(options.dbPath || process.env.DB_PATH)
 		this.engineConfig = options.engineConfig || engineConfig
 		this.router = options.router || new Router(undefined, { engineConfig: this.engineConfig })
@@ -83,7 +84,6 @@ export class Engine {
 		this.scoringConcurrency = (this.scorer && this.scorer.provider && typeof this.scorer.provider.concurrency === "number")
 			? this.scorer.provider.concurrency
 			: (this.engineConfig.scorer?.concurrency || 3)
-		this.eventListeners = new Map()
 		this.staticTopics = new Set((options.topics || []).map(toQualifiedTopicId))
 		this.watchedTopics = new Set(this.staticTopics)
 		this.running = false
@@ -96,7 +96,6 @@ export class Engine {
 		this.failedEvaluations = new Map()
 		this.maxEvaluationRetries = options.maxEvaluationRetries !== undefined ? options.maxEvaluationRetries : 2
 		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 300000
-
 		this.loadActiveWatchlistTopics()
 	}
 
@@ -147,34 +146,8 @@ export class Engine {
 		}
 	}
 
-	on(eventType, listener) {
-		if (!this.eventListeners.has(eventType)) {
-			this.eventListeners.set(eventType, new Set())
-		}
-		this.eventListeners.get(eventType).add(listener)
-		return function() {
-			this.off(eventType, listener)
-		}.bind(this)
-	}
-
-	off(eventType, listener) {
-		const listeners = this.eventListeners.get(eventType)
-		if (listeners) {
-			listeners.delete(listener)
-		}
-	}
-
 	broadcastEvent(type, payload, mode = "live") {
-		const listeners = this.eventListeners.get(type)
-		if (listeners) {
-			for (const listener of listeners) {
-				try {
-					listener(payload, mode)
-				} catch (err) {
-					console.error(`[Engine] Event listener error for ${type}:`, err.message)
-				}
-			}
-		}
+		this.dispatchEvent(new CustomEvent(type, { detail: { ...payload, mode } }))
 	}
 
 	addWatchedTopic(topicRef) {

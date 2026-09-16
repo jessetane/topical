@@ -711,16 +711,14 @@ export function createNotifier (options = {}) {
 	}
 
 	function attachToEngine (engine) {
-		if (!engine) return
-		const subscribe = typeof engine.on === "function" ? engine.on.bind(engine) : (typeof engine.addEventListener === "function" ? engine.addEventListener.bind(engine) : null)
-		if (!subscribe) return
-		subscribe("routed", function(event) {
+		if (!engine || typeof engine.addEventListener !== "function") return
+		engine.addEventListener("routed", function(event) {
 			handleEvent("routed", event.detail || event)
 		})
-		subscribe("analyzed", function(event) {
+		engine.addEventListener("analyzed", function(event) {
 			handleEvent("analyzed", event.detail || event)
 		})
-		subscribe("synthesized", function(event) {
+		engine.addEventListener("synthesized", function(event) {
 			handleEvent("synthesized", event.detail || event)
 		})
 	}

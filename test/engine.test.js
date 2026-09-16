@@ -831,8 +831,8 @@ test("Engine progressive funnel: routing-only topic emits routed and writes eval
 		}
 	}
 	const routedEvents = []
-	engine.on("routed", function(detail) {
-		routedEvents.push(detail)
+	engine.addEventListener("routed", function(event) {
+		routedEvents.push(event.detail)
 	})
 	const testArt = {
 		id: "art_funnel_1",
