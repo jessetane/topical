@@ -158,11 +158,9 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 		let query = `
 			SELECT DISTINCT a.*
 			FROM articles a
-			LEFT JOIN routing_logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.matched = 1
-			LEFT JOIN evaluation_logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ?
-			WHERE (r.article_id IS NOT NULL OR e.article_id IS NOT NULL)
+			JOIN logs l ON a.id = l.article_id AND l.owner_id = ? AND l.topic_id = ? AND ((l.event = 'routing' AND l.matched = 1) OR l.event = 'analysis')
 		`
-		const params = [parsed.owner_id, parsed.id, parsed.owner_id, parsed.id]
+		const params = [parsed.owner_id, parsed.id]
 		if (since !== null) {
 			query += ` AND COALESCE(a.ingested_at, a.published_at, 0) >= ?`
 			params.push(since)

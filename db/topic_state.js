@@ -10,11 +10,11 @@ export function normalizeKey (id, ownerId) {
 
 export function init (db) {
 	db.exec(`
-		CREATE TABLE IF NOT EXISTS theses (
+		CREATE TABLE IF NOT EXISTS topic_state (
 			topic_id TEXT NOT NULL,
 			owner_id TEXT NOT NULL DEFAULT '',
-			score REAL NOT NULL,
-			confidence REAL NOT NULL,
+			score REAL NOT NULL DEFAULT 0.0,
+			confidence REAL NOT NULL DEFAULT 0.0,
 			score_at_last_synthesis REAL,
 			score_at_last_shift REAL,
 			thesis_summary TEXT,
@@ -35,35 +35,34 @@ export function hydrate (row) {
 	return out
 }
 
-export function createTheses (db) {
+export function createTopicState (db) {
 	init(db)
 	return {
 		normalizeKey: normalizeKey,
 		hydrate: hydrate,
-		upsert: function(thesis) { return upsert(db, thesis) },
+		upsert: function(state) { return upsert(db, state) },
 		updateScoreAtLastSynthesis: function(topicId, ownerId, score) { return updateScoreAtLastSynthesis(db, topicId, ownerId, score) },
 		updateScoreAtLastShift: function(topicId, ownerId, score) { return updateScoreAtLastShift(db, topicId, ownerId, score) },
 		get: function(topicId, ownerId) { return get(db, topicId, ownerId) },
 		list: function() { return list(db) },
-		deleteThesis: function(topicId, ownerId) { return deleteThesis(db, topicId, ownerId) }
+		deleteState: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
 	}
 }
 
-export function upsert (db, thesis) {
-	const rawKey = thesis.topic_id || thesis.id || thesis.symbol
-	const parsed = normalizeKey(rawKey, thesis.owner_id)
-	const topDriversStr = Array.isArray(thesis.top_drivers) ? JSON.stringify(thesis.top_drivers) : (thesis.top_drivers || "[]")
-	const factorAttrStr = typeof thesis.factor_attribution === "object" ? JSON.stringify(thesis.factor_attribution) : (thesis.factor_attribution || null)
-	const now = thesis.updated_at || Date.now()
-
+export function upsert (db, state) {
+	const rawKey = state.topic_id || state.id || state.symbol
+	const parsed = normalizeKey(rawKey, state.owner_id)
+	const topDriversStr = Array.isArray(state.top_drivers) ? JSON.stringify(state.top_drivers) : (state.top_drivers || "[]")
+	const factorAttrStr = typeof state.factor_attribution === "object" ? JSON.stringify(state.factor_attribution) : (state.factor_attribution || null)
+	const now = state.updated_at || Date.now()
 	db.prepare(`
-		INSERT INTO theses (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
+		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
 			score = excluded.score,
 			confidence = excluded.confidence,
-			score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, theses.score_at_last_synthesis),
-			score_at_last_shift = coalesce(excluded.score_at_last_shift, theses.score_at_last_shift),
+			score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis),
+			score_at_last_shift = coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift),
 			thesis_summary = excluded.thesis_summary,
 			top_drivers = excluded.top_drivers,
 			factor_attribution = excluded.factor_attribution,
@@ -72,40 +71,40 @@ export function upsert (db, thesis) {
 	`).run(
 		parsed.id,
 		parsed.owner_id,
-		thesis.score,
-		thesis.confidence,
-		thesis.score_at_last_synthesis !== undefined ? thesis.score_at_last_synthesis : null,
-		thesis.score_at_last_shift !== undefined ? thesis.score_at_last_shift : null,
-		thesis.thesis_summary || "",
+		state.score !== undefined ? Number(state.score) : 0.0,
+		state.confidence !== undefined ? Number(state.confidence) : 0.0,
+		state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : null,
+		state.score_at_last_shift !== undefined ? state.score_at_last_shift : null,
+		state.thesis_summary || "",
 		topDriversStr,
 		factorAttrStr,
-		thesis.last_article_id || null,
+		state.last_article_id || null,
 		now
 	)
 }
 
 export function updateScoreAtLastSynthesis (db, topicId, ownerId = DEFAULT_OWNER, score) {
 	const parsed = normalizeKey(topicId, ownerId)
-	db.prepare("UPDATE theses SET score_at_last_synthesis = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
+	db.prepare("UPDATE topic_state SET score_at_last_synthesis = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
 export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, score) {
 	const parsed = normalizeKey(topicId, ownerId)
-	db.prepare("UPDATE theses SET score_at_last_shift = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
+	db.prepare("UPDATE topic_state SET score_at_last_shift = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
 export function get (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
-	const row = db.prepare("SELECT * FROM theses WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
+	const row = db.prepare("SELECT * FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	return hydrate(row)
 }
 
 export function list (db) {
-	const rows = db.prepare("SELECT * FROM theses ORDER BY updated_at DESC").all()
+	const rows = db.prepare("SELECT * FROM topic_state ORDER BY updated_at DESC").all()
 	return rows.map(hydrate)
 }
 
-export function deleteThesis (db, topicId, ownerId = DEFAULT_OWNER) {
+export function deleteState (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = normalizeKey(topicId, ownerId)
-	return db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+	return db.prepare("DELETE FROM topic_state WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

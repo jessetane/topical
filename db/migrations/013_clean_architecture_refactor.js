@@ -96,7 +96,7 @@ export async function up ({ sqlite, db }) {
 	}
 
 	const evalCols = sqlite.prepare("PRAGMA table_info(evaluation_logs)").all().map(function(c) { return c.name })
-	if (evalCols.includes("metadata_json") || !evalCols.includes("entities")) {
+	if (evalCols.length > 0 && (evalCols.includes("metadata_json") || !evalCols.includes("entities"))) {
 		const existingEvals = sqlite.prepare("SELECT * FROM evaluation_logs").all()
 		let existingShifts = []
 		const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function(r) { return r.name })

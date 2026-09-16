@@ -29,7 +29,7 @@ export async function up ({ sqlite }) {
 	}
 
 	const thesisCols = sqlite.prepare("PRAGMA table_info(theses)").all().map(function(c) { return c.name })
-	if (!thesisCols.includes("score_at_last_shift")) {
+	if (thesisCols.length > 0 && !thesisCols.includes("score_at_last_shift")) {
 		sqlite.exec("ALTER TABLE theses ADD COLUMN score_at_last_shift REAL;")
 		sqlite.exec(`
 			UPDATE theses

@@ -5,11 +5,10 @@ import { dirname } from "node:path"
 import * as usersModule from "./users.js"
 import * as sessionsModule from "./sessions.js"
 import * as topicsModule from "./topics.js"
-import * as thesesModule from "./theses.js"
+import * as topicStateModule from "./topic_state.js"
 import * as articlesModule from "./articles.js"
-import * as evaluationsModule from "./evaluations.js"
+import * as logsModule from "./logs.js"
 import * as sourcesModule from "./sources.js"
-import * as routingModule from "./routing.js"
 import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
@@ -28,11 +27,10 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const users = usersModule.createUsers(sqlite)
 	const sessions = sessionsModule.createSessions(sqlite)
 	const topics = topicsModule.createTopics(sqlite)
-	const theses = thesesModule.createTheses(sqlite)
+	const topicState = topicStateModule.createTopicState(sqlite)
 	const articles = articlesModule.createArticles(sqlite)
-	const evaluations = evaluationsModule.createEvaluations(sqlite)
+	const logs = logsModule.createLogs(sqlite)
 	const sources = sourcesModule.createSources(sqlite)
-	const routing = routingModule.createRouting(sqlite)
 	const cache = cacheModule.createCache(sqlite)
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
@@ -49,11 +47,10 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		users,
 		sessions,
 		topics,
-		theses,
+		topicState,
 		articles,
-		evaluations,
+		logs,
 		sources,
-		routing,
 		cache,
 		kv,
 		watchlists,
@@ -70,11 +67,10 @@ export const sqlite = defaultBundle.sqlite
 export const users = defaultBundle.users
 export const sessions = defaultBundle.sessions
 export const topics = defaultBundle.topics
-export const theses = defaultBundle.theses
+export const topicState = defaultBundle.topicState
 export const articles = defaultBundle.articles
-export const evaluations = defaultBundle.evaluations
+export const logs = defaultBundle.logs
 export const sources = defaultBundle.sources
-export const routing = defaultBundle.routing
 export const cache = defaultBundle.cache
 export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists

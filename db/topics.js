@@ -215,7 +215,7 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 		}
 	}
 	db.prepare("DELETE FROM topics WHERE owner_id = ? AND id = ?").run(parsed.owner_id, parsed.id)
-	db.prepare("DELETE FROM theses WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+	db.prepare("DELETE FROM topic_state WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 	return true
 }
 

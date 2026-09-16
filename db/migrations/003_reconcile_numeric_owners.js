@@ -1,35 +1,67 @@
 export async function up ({ sqlite }) {
-	sqlite.exec(`
-		INSERT INTO theses (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
-		SELECT topic_id, '', score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at
-		FROM theses
-		WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*')
-		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
-			score = excluded.score,
-			confidence = excluded.confidence,
-			score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, theses.score_at_last_synthesis),
-			score_at_last_shift = coalesce(excluded.score_at_last_shift, theses.score_at_last_shift),
-			thesis_summary = coalesce(excluded.thesis_summary, theses.thesis_summary),
-			top_drivers = coalesce(excluded.top_drivers, theses.top_drivers),
-			factor_attribution = coalesce(excluded.factor_attribution, theses.factor_attribution),
-			last_article_id = coalesce(excluded.last_article_id, theses.last_article_id),
-			updated_at = max(theses.updated_at, excluded.updated_at);
+	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function(r) { return r.name })
+	if (tables.includes("theses")) {
+		sqlite.exec(`
+			INSERT INTO theses (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
+			SELECT topic_id, '', score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at
+			FROM theses
+			WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*')
+			ON CONFLICT(owner_id, topic_id) DO UPDATE SET
+				score = excluded.score,
+				confidence = excluded.confidence,
+				score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, theses.score_at_last_synthesis),
+				score_at_last_shift = coalesce(excluded.score_at_last_shift, theses.score_at_last_shift),
+				thesis_summary = coalesce(excluded.thesis_summary, theses.thesis_summary),
+				top_drivers = coalesce(excluded.top_drivers, theses.top_drivers),
+				factor_attribution = coalesce(excluded.factor_attribution, theses.factor_attribution),
+				last_article_id = coalesce(excluded.last_article_id, theses.last_article_id),
+				updated_at = max(theses.updated_at, excluded.updated_at);
 
-		DELETE FROM theses WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
+			DELETE FROM theses WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
+		`)
+	}
+	if (tables.includes("topic_state")) {
+		sqlite.exec(`
+			INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
+			SELECT topic_id, '', score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at
+			FROM topic_state
+			WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*')
+			ON CONFLICT(owner_id, topic_id) DO UPDATE SET
+				score = excluded.score,
+				confidence = excluded.confidence,
+				score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis),
+				score_at_last_shift = coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift),
+				thesis_summary = coalesce(excluded.thesis_summary, topic_state.thesis_summary),
+				top_drivers = coalesce(excluded.top_drivers, topic_state.top_drivers),
+				factor_attribution = coalesce(excluded.factor_attribution, topic_state.factor_attribution),
+				last_article_id = coalesce(excluded.last_article_id, topic_state.last_article_id),
+				updated_at = max(topic_state.updated_at, excluded.updated_at);
 
-		UPDATE shift_events SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
-		UPDATE evaluation_logs SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
-
-		DELETE FROM routing_logs 
-		WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*')
-		  AND EXISTS (
-			SELECT 1 FROM routing_logs r2 
-			WHERE r2.owner_id = '' 
-			  AND r2.topic_id = routing_logs.topic_id 
-			  AND r2.article_id = routing_logs.article_id
-		  );
-		UPDATE routing_logs SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
-	`)
+			DELETE FROM topic_state WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
+		`)
+	}
+	if (tables.includes("logs")) {
+		sqlite.exec("UPDATE logs SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');")
+	}
+	if (tables.includes("shift_events")) {
+		sqlite.exec("UPDATE shift_events SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');")
+	}
+	if (tables.includes("evaluation_logs")) {
+		sqlite.exec("UPDATE evaluation_logs SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');")
+	}
+	if (tables.includes("routing_logs")) {
+		sqlite.exec(`
+			DELETE FROM routing_logs 
+			WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*')
+			  AND EXISTS (
+				SELECT 1 FROM routing_logs r2 
+				WHERE r2.owner_id = '' 
+				  AND r2.topic_id = routing_logs.topic_id 
+				  AND r2.article_id = routing_logs.article_id
+			  );
+			UPDATE routing_logs SET owner_id = '' WHERE owner_id != '' AND NOT (owner_id GLOB '*[^0-9]*');
+		`)
+	}
 
 	try {
 		const watchlistsRows = sqlite.prepare("SELECT id, topics FROM watchlists").all()
