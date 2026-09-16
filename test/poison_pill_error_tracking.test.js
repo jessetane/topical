@@ -4,7 +4,7 @@ import { rmSync } from "node:fs"
 import { Engine } from "../index.js"
 import { createMcpHandler } from "../mcp.js"
 
-test("Poison Pill Quarantine: persistent evaluation errors log significance ERROR and prevent infinite loops", async function() {
+test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and prevent infinite loops", async function() {
 	const dbPath = "tmp/test_poison_pill.db"
 	rmSync(dbPath, { force: true })
 
@@ -21,7 +21,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 				topicId: "AAPL",
 				ownerId: "",
 				qualifiedId: "AAPL",
-				thesis: { topic_id: "AAPL", owner_id: "", score: 0.5, confidence: 0.8 },
+				state: { topic_id: "AAPL", owner_id: "", score: 0.5, confidence: 0.8 },
 				analyzed: { score: 0.5, reason: "Normal article" },
 				isShift: false,
 				score_delta: 0
@@ -51,7 +51,8 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	}
 
 	engine.store.insertArticle(poisonArt)
-	engine.store.insertRoutingLog({
+	engine.store.logs.insert({
+		event: "routing",
 		article_id: "poison_art",
 		topic_id: "AAPL",
 		owner_id: "",
@@ -62,7 +63,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
 	assert.equal(processAttempts, 1)
 	assert.equal(engine.failedEvaluations.get("AAPL:poison_art")?.attempts, 1)
-	let incomplete = engine.store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "evaluation")
+	let incomplete = engine.store.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis")
 	assert.equal(incomplete.length, 1, "Still incomplete before max retries")
 
 	// 2. Attempt 2
@@ -83,23 +84,23 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	assert.equal(errorEventEmitted, true)
 	assert.equal(engine.failedEvaluations.has("AAPL:poison_art"), false, "Cleared from transient failures")
 
-	// Verify error log was written with significance ERROR
-	const evalLogs = engine.store.evaluations.getLogs({ topicId: "AAPL", significance: "ERROR" })
+	// Verify error log was written with event error
+	const evalLogs = engine.store.logs.getLogs({ topicId: "AAPL", event: "error" })
 	assert.equal(evalLogs.length, 1)
-	assert.equal(evalLogs[0].significance, "ERROR")
+	assert.equal(evalLogs[0].event, "error")
 	assert.equal(evalLogs[0].article_id, "poison_art")
-	assert.match(evalLogs[0].reason, /Evaluation failed after 3 attempts/)
+	assert.match(evalLogs[0].reason, /Analysis failed after 3 attempts/)
 	assert.ok(evalLogs[0].metadata_json)
 	assert.equal(evalLogs[0].metadata_json.attempts, 3)
 
 	// 4. Subsequent backfills MUST ignore the quarantined poison pill (no further LLM calls!)
-	incomplete = engine.store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "evaluation")
+	incomplete = engine.store.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis")
 	assert.equal(incomplete.length, 0, "Quarantined article is no longer pending evaluation")
 
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
 	assert.equal(processAttempts, 3, "No extra LLM processArticle calls should occur")
 
-	// Test MCP Tools: get_execution_errors and retry_execution_errors
+	// Test MCP Tools: get_logs error query
 	const mcp = createMcpHandler({
 		db: engine.store,
 		engine: engine,
@@ -107,30 +108,15 @@ test("Poison Pill Quarantine: persistent evaluation errors log significance ERRO
 	})
 
 	// Query via MCP
-	const listRes = await mcp.executeTool("get_execution_errors", {
+	const listRes = await mcp.executeTool("get_logs", {
 		token: "admin-secret-key",
 		topic: "AAPL",
-		stage: "analysis"
+		event: "error"
 	})
 	assert.equal(listRes.isError, undefined)
 	const parsedLogs = JSON.parse(listRes.content[0].text)
 	assert.equal(parsedLogs.length, 1)
 	assert.equal(parsedLogs[0].article_id, "poison_art")
-
-	// Retry via MCP
-	const retryRes = await mcp.executeTool("retry_execution_errors", {
-		token: "admin-secret-key",
-		topic: "AAPL",
-		article_id: "poison_art"
-	})
-	assert.equal(retryRes.isError, undefined)
-	const retryBody = JSON.parse(retryRes.content[0].text)
-	assert.equal(retryBody.ok, true)
-	assert.equal(retryBody.retried, 1)
-
-	// After retry, error log is removed, article is once again eligible for backfill
-	incomplete = engine.store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "evaluation")
-	assert.equal(incomplete.length, 1, "Article is back in queue after retry")
 
 	engine.stop()
 })
@@ -145,14 +131,14 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 		shutdown: function() {},
 		processArticle: async function(store, topicRef, article) {
 			processedArticles.push({ topicRef, articleId: article.id })
-			store.insertEvaluationLog({
+			store.logs.insert({
+				event: "analysis",
 				article_id: article.id,
 				topic_id: "MSFT",
 				owner_id: "",
 				old_score: 0.5,
 				new_score: 0.7,
 				score_delta: 0.2,
-				significance: "MODERATE",
 				reason: "Good earnings",
 				created_at: Date.now()
 			})
@@ -160,7 +146,7 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 				topicId: "MSFT",
 				ownerId: "",
 				qualifiedId: "MSFT",
-				thesis: { topic_id: "MSFT", owner_id: "", score: 0.7, confidence: 0.9 },
+				state: { topic_id: "MSFT", owner_id: "", score: 0.7, confidence: 0.9 },
 				analyzed: { score: 0.7, reason: "Good earnings" },
 				isShift: true,
 				score_delta: 0.2
@@ -189,7 +175,8 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 		published_at: Date.now() - 5000
 	}
 	engine.store.insertArticle(unScoredArt)
-	engine.store.insertRoutingLog({
+	engine.store.logs.insert({
+		event: "routing",
 		article_id: "unscored_art_1",
 		topic_id: "MSFT",
 		owner_id: "",
@@ -207,7 +194,7 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 	assert.equal(processedArticles[0].articleId, "unscored_art_1")
 	assert.equal(processedArticles[0].topicRef, "MSFT")
 
-	const evalLogs = engine.store.evaluations.getLogs({ topicId: "MSFT" })
+	const evalLogs = engine.store.logs.getLogs({ topicId: "MSFT", event: "analysis" })
 	assert.equal(evalLogs.length, 1)
 	assert.equal(evalLogs[0].article_id, "unscored_art_1")
 

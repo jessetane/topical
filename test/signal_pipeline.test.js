@@ -8,16 +8,16 @@ import { Scorer } from "../scorer.js"
 import { Engine } from "../index.js"
 import { createWsServer } from "../ws.js"
 
-test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips theses/shifts, emits WebSocket event", async function() {
-	const dbPath = "tmp/test_processing_pipeline.db"
+test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when no score_delta/formula, emits WebSocket event", async function() {
+	const dbPath = "tmp/test_analysis_pipeline.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
-	const processingTopic = {
+	const analysisTopic = {
 		id: "nyc_commercial_leads",
 		owner_id: "alex",
 		name: "NYC Commercial Interiors Leads",
-		processing: {
-			rules: "Match articles reporting NYC new construction or conversions reaching topping out.",
+		analysis: {
+			match: "Match articles reporting NYC new construction or conversions reaching topping out.",
 			extract: {
 				project_name: "Name of building",
 				address: "Street address",
@@ -25,16 +25,21 @@ test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips the
 			}
 		}
 	}
-	store.upsertTopic(processingTopic)
+	store.upsertTopic(analysisTopic)
 	const mockExtraction = {
 		match: true,
 		confidence: 0.98,
 		reason: "Brownstoner announced topping out for Gowanus warehouse conversion.",
-		entities: ["The Mill Building", "450 Union St, Gowanus, Brooklyn", "Two Trees Management"]
+		score_delta: 0.0,
+		entities: {
+			project_name: "The Mill Building",
+			address: "450 Union St, Gowanus, Brooklyn",
+			developer: "Two Trees Management"
+		}
 	}
 	const mockProvider = {
-		name: "MockProcessingProvider",
-		evaluateProcessing: async function() {
+		name: "MockAnalysisProvider",
+		evaluateAnalysis: async function() {
 			return mockExtraction
 		}
 	}
@@ -50,29 +55,30 @@ test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips the
 
 	// 1. Process article directly through Scorer
 	const res = await scorer.processArticle(store, "alex/nyc_commercial_leads", article)
-	assert.ok(res.processed, "Expected positive processed result returned")
-	assert.equal(res.processed.match, true)
-	assert.deepEqual(res.processed.entities, mockExtraction.entities)
+	assert.ok(res.analyzed, "Expected positive analyzed result returned")
+	assert.equal(res.analyzed.match, true)
+	assert.deepEqual(res.analyzed.entities, mockExtraction.entities)
 	assert.equal(res.topicId, "nyc_commercial_leads")
 	assert.equal(res.ownerId, "alex")
 	assert.equal(res.qualifiedId, "alex/nyc_commercial_leads")
 
-	// Verify theses table was NOT updated for processing-only topic
-	const thesis = store.getThesis("nyc_commercial_leads", "alex")
-	assert.equal(thesis, null, "Processing-only topics should not create or update records in theses table")
+	// Verify topic_state reflects 0.0 score for extraction-only topic
+	const topicState = store.getTopicState("nyc_commercial_leads", "alex")
+	assert.ok(topicState)
+	assert.equal(topicState.score, 0.0, "Extraction-only topics should maintain 0.0 score")
+	assert.equal(topicState.confidence, 0.98)
 
-	// Verify shifts query has NO records
+	// Verify shifts query has NO records (since delta is 0)
 	const shifts = store.getShifts("nyc_commercial_leads", "alex")
-	assert.equal(shifts.length, 0, "Processing-only topics should not generate score shifts")
+	assert.equal(shifts.length, 0, "Extraction-only topics should not generate score shifts")
 
-	// Verify evaluation_logs contains the log with entities
-	const evalLogs = store.getEvaluationLogsForArticle("rss_7a1b3c")
-	assert.equal(evalLogs.length, 1)
-	const log = evalLogs[0]
+	// Verify logs contains the log with entities
+	const logs = store.getLogs({ articleId: "rss_7a1b3c", ownerId: "alex" })
+	assert.equal(logs.length, 1)
+	const log = logs[0]
 	assert.equal(log.topic_id, "nyc_commercial_leads")
 	assert.equal(log.owner_id, "alex")
 	assert.equal(log.score_delta, 0)
-	assert.equal(log.significance, "MODERATE")
 	assert.equal(log.reason, mockExtraction.reason)
 	assert.deepEqual(log.entities, mockExtraction.entities)
 
@@ -110,11 +116,11 @@ test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips the
 		})
 	})
 
-	// Listen for processed event
+	// Listen for analyzed event
 	const receivedSignalPromise = new Promise(function(resolve) {
 		clientWs.on("message", function(data) {
 			const parsed = JSON.parse(data.toString())
-			if (parsed.event === "processed") {
+			if (parsed.event === "analyzed") {
 				resolve(parsed)
 			}
 		})
@@ -148,10 +154,10 @@ test("Processing Pipeline: evaluates stage 2 topic, extracts entities, skips the
 	mockExtraction.match = false
 	mockExtraction.confidence = 0.99
 	mockExtraction.reason = "Unrelated news"
-	mockExtraction.entities = []
+	mockExtraction.entities = null
 	const modifiedLeaves = new Set()
 	await engine.enqueueTopicScoring("alex/nyc_commercial_leads", [nonMatchArticle], modifiedLeaves)
-	assert.equal(modifiedLeaves.size, 0, "Non-matching processing topics must NOT dirty modifiedLeaves")
+	assert.equal(modifiedLeaves.size, 0, "Non-matching analysis topics must NOT dirty modifiedLeaves")
 
 	clientWs.close()
 	httpServer.close()

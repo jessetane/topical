@@ -784,12 +784,15 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 	}
 	engine.store.upsertTopic(customTopic)
 	engine.store.upsertTopic(generalTopic)
+	const testUser = engine.store.users.create({ email: "user1@test.com" })
+	engine.store.watchlists.create({ user_id: testUser.id, name: "Watch", topics: ["NYC_RE_PROJECTS", "ENERGY"], is_active: 1 })
 	const googleNewsArticle = {
 		id: "art_korea_coal",
 		url: "https://news.google.com/articles/korea-coal",
 		title: "Korea’s coal-fired power generation jumps 15%",
 		content: "Power generation details in Asia",
 		source: "Google News RSS",
+		sources: ["https://news.google.com/rss/search?q=energy"],
 		published_at: Date.now()
 	}
 	engine.router = {
@@ -802,12 +805,12 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 			return res
 		}
 	}
-	await engine.processIngestedArticles([googleNewsArticle], [customTopic, generalTopic])
-	const energyLog = engine.store.getRoutingLog("art_korea_coal", "ENERGY", "")
-	assert.ok(energyLog, "Subscribing topic should have a routing log")
-	assert.equal(energyLog.matched, 1)
-	const customLog = engine.store.getRoutingLog("art_korea_coal", "NYC_RE_PROJECTS", "")
-	assert.equal(customLog, null, "Non-subscribing topic should NOT have a routing log")
+	await engine.routeArticles([googleNewsArticle])
+	const energyLogs = engine.store.getLogs({ articleId: "art_korea_coal", topicId: "ENERGY", event: "routing" })
+	assert.equal(energyLogs.length, 1, "Subscribing topic should have a routing log")
+	assert.equal(energyLogs[0].matched, true)
+	const customLogs = engine.store.getLogs({ articleId: "art_korea_coal", topicId: "NYC_RE_PROJECTS", event: "routing" })
+	assert.equal(customLogs.length, 0, "Non-subscribing topic should NOT have a routing log")
 	const unroutedForCustom = engine.store.getIncompleteArticlesForTopic(customTopic, "routing")
 	assert.equal(unroutedForCustom.length, 0, "Non-matching source article should not appear in unrouted queue for custom topic")
 	engine.stop()

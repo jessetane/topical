@@ -172,41 +172,41 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			name: "S&P 500 Index",
 			dependencies: { "NVDA": 0.6, "ACI": 0.4 }
 		})
-		db.theses.upsert({
+		db.topicState.upsert({
 			topic_id: "NVDA",
 			owner_id: "",
 			score: 0.55,
 			confidence: 0.90,
 			thesis_summary: "Major data center compute demand"
 		})
-		db.theses.upsert({
+		db.topicState.upsert({
 			topic_id: "ACI",
 			owner_id: "",
 			score: 0.08,
 			confidence: 0.80,
 			thesis_summary: "Strong grocery sales"
 		})
-		db.evaluations.insert({
+		db.logs.insert({
+			event: "analysis",
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.25,
 			new_score: 0.55,
 			score_delta: 0.30,
-			significance: "MAJOR",
 			reason: "Major data center blowout earnings",
 			created_at: Date.now() - 3600000
 		})
-		db.evaluations.insert({
+		db.logs.insert({
+			event: "analysis",
 			topic_id: "ACI",
 			owner_id: "",
 			old_score: 0.00,
 			new_score: 0.08,
 			score_delta: 0.08,
-			significance: "MODERATE",
 			reason: "Strong grocery sales",
 			created_at: Date.now() - 3600000
 		})
-		db.theses.upsert({
+		db.topicState.upsert({
 			topic_id: "SPX",
 			owner_id: "",
 			score: 0.362,
@@ -436,12 +436,11 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 
 		// 1. Positive Signal Match -> triggers notification with watchlist name in subject
-		notifier.handleProcessed({
+		notifier.handleAnalyzed({
 			topic: "alex/nyc_commercial_leads",
 			result: {
 				match: true,
 				confidence: 0.95,
-				significance: "HIGH",
 				reason: "Topping out reached for Gowanus development.",
 				entities: {
 					project_name: "The Mill Building",
@@ -456,7 +455,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 
 		// 2. Negative Signal Match (match = false) -> should NOT trigger notification
-		notifier.handleProcessed({
+		notifier.handleAnalyzed({
 			topic: "alex/nyc_commercial_leads",
 			result: {
 				match: false,
@@ -536,33 +535,31 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-		notifier.handleProcessed({
+		notifier.handleAnalyzed({
 			topic: "alex/nyc_commercial_leads",
 			result: { match: true, confidence: 0.80, entities: [] }
 		})
-		notifier.handleProcessed({
+		notifier.handleAnalyzed({
 			topic: "alex/nyc_commercial_leads",
 			result: { match: true, confidence: 0.90, entities: [] }
 		})
-		notifier.handleProcessed({
+		notifier.handleAnalyzed({
 			topic: "boston_leads",
 			result: { match: true, confidence: 0.90, entities: [] }
 		})
-		notifier.handleProcessed({
+		notifier.handleAnalyzed({
 			topic: "boston_leads",
 			result: { match: true, confidence: 0.96, entities: [] }
 		})
 		notifier.handleAnalyzed({
 			topic_id: "SPX",
 			owner_id: "",
-			score_delta: 0.10,
-			significance: "INFO"
+			score_delta: 0.10
 		})
 		notifier.handleAnalyzed({
 			topic_id: "SPX",
 			owner_id: "",
-			score_delta: 0.25,
-			significance: "MAJOR"
+			score_delta: 0.25
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 		assert.equal(dispatched.length, 3)

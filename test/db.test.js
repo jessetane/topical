@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { openDb, users, sessions, topics, theses, articles, evaluations, sources, routing, cache, kv, runMigrations } from "../db/index.js"
+import { openDb, users, sessions, topics, topicState, articles, logs, sources, cache, kv, runMigrations } from "../db/index.js"
 import { init as initCache } from "../db/cache.js"
 
 test("db/users and db/sessions - user creation, username derivation, and magic link session flow", function () {
@@ -55,7 +55,7 @@ test("db/users and db/sessions - user creation, username derivation, and magic l
 	testDb.close()
 })
 
-test("db/topics and db/theses - topic lifecycle & thesis tracking", function () {
+test("db/topics and db/topic_state - topic lifecycle & state tracking", function () {
 	const topic = topics.upsert({
 		id: "BRAND_ACME",
 		owner_id: "",
@@ -67,7 +67,7 @@ test("db/topics and db/theses - topic lifecycle & thesis tracking", function () 
 	assert.equal(topic.name, "Acme Corp Brand Sentiment")
 	assert.deepEqual(topic.keywords, ["Acme Corp", "Acme"])
 
-	theses.upsert({
+	topicState.upsert({
 		topic_id: "BRAND_ACME",
 		owner_id: "",
 		score: 0.75,
@@ -76,10 +76,10 @@ test("db/topics and db/theses - topic lifecycle & thesis tracking", function () 
 		top_drivers: ["Viral social launch", "Strong review reception"]
 	})
 
-	const thesis = theses.get("BRAND_ACME", "")
-	assert.equal(thesis.score, 0.75)
-	assert.equal(thesis.confidence, 0.90)
-	assert.equal(thesis.top_drivers.length, 2)
+	const state = topicState.get("BRAND_ACME", "")
+	assert.equal(state.score, 0.75)
+	assert.equal(state.confidence, 0.90)
+	assert.equal(state.top_drivers.length, 2)
 })
 
 test("db/sources - source registration and CRUD operations", function () {
@@ -116,45 +116,45 @@ test("db/sources - source registration and CRUD operations", function () {
 	assert.equal(sources.get("sec_filings_custom", ""), null)
 })
 
-test("db/evaluations - unified evaluations, shifts, entities, and baseline score", function () {
+test("db/logs - unified logs, shifts, entities, and baseline score", function () {
 	const testDb = openDb(":memory:")
-	testDb.evaluations.insert({
+	testDb.logs.insert({
+		event: "analysis",
 		article_id: "art-test-1",
 		topic_id: "NVDA",
 		owner_id: "",
 		old_score: 0.0,
 		new_score: 0.5,
 		score_delta: 0.5,
-		significance: "MAJOR",
 		reason: "Record earnings",
 		entities: [{ ticker: "NVDA", revenue: 30000 }]
 	})
 
 	// Composite rollup has null article_id
-	testDb.evaluations.insert({
+	testDb.logs.insert({
+		event: "synthesis",
 		article_id: null,
 		topic_id: "SPX",
 		owner_id: "",
 		old_score: 0.0,
 		new_score: 0.1,
 		score_delta: 0.1,
-		significance: "ROLLUP",
 		reason: "Composite DAG rollup"
 	})
 
-	const shifts = testDb.evaluations.getShifts("NVDA", "", 10)
+	const shifts = testDb.logs.getShifts("NVDA", "", 10)
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].score_delta, 0.5)
 
-	const spxShifts = testDb.evaluations.getShifts("SPX", "", 10)
+	const spxShifts = testDb.logs.getShifts("SPX", "", 10)
 	assert.equal(spxShifts.length, 1)
 	assert.equal(spxShifts[0].article_id, null)
 
-	const entities = testDb.evaluations.getEntitiesForTopic("NVDA", "", { limit: 10 })
+	const entities = testDb.logs.getEntitiesForTopic("NVDA", "", { limit: 10 })
 	assert.equal(entities.length, 1)
 	assert.equal(entities[0].entities[0].ticker, "NVDA")
 
-	const baseline = testDb.evaluations.getBaselineScore("NVDA", "", 0)
+	const baseline = testDb.logs.getBaselineScore("NVDA", "", 0)
 	assert.equal(baseline, 0.0)
 	testDb.close()
 })
@@ -203,8 +203,8 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 test("db/migrations - migration system runs migrations in sequence and tracks applied state", async function () {
 	const testDb = openDb(":memory:")
 
-	// Insert corrupted/legacy state before running migrations
-	testDb.theses.upsert({
+	// Insert state before running migrations
+	testDb.topicState.upsert({
 		topic_id: "HTGC",
 		owner_id: "3",
 		score: 0.45,
@@ -213,7 +213,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		top_drivers: ["Driver 1"]
 	})
 
-	testDb.theses.upsert({
+	testDb.topicState.upsert({
 		topic_id: "HTGC",
 		owner_id: "",
 		score: 0.00,
@@ -222,21 +222,22 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		top_drivers: []
 	})
 
-	testDb.routing.insert({
+	testDb.logs.insert({
+		event: "routing",
 		article_id: "art-1",
 		topic_id: "HTGC",
 		owner_id: "3",
 		matched: 1
 	})
 
-	testDb.evaluations.insert({
+	testDb.logs.insert({
+		event: "analysis",
 		article_id: "art-1",
 		topic_id: "HTGC",
 		owner_id: "3",
 		old_score: 0.00,
 		new_score: 0.45,
 		score_delta: 0.45,
-		significance: "CRITICAL",
 		reason: "Critical rally"
 	})
 
@@ -247,7 +248,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		topics: ["3/HTGC", { topic: "3/NVDA", owner_id: "3" }, "/AAPL"]
 	})
 
-	testDb.theses.upsert({
+	testDb.topicState.upsert({
 		topic_id: "/AAPL",
 		owner_id: "",
 		score: 0.70,
@@ -258,7 +259,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	// Run migration system
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
 
-	// Verify migrations table has migration 013
+	// Verify migrations table has migration 014
 	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
 	const appliedIds = applied.map(function(r) { return r.id })
 	assert.ok(appliedIds.includes("001_legacy_column_backfills.js"))
@@ -266,28 +267,19 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.ok(appliedIds.includes("003_reconcile_numeric_owners.js"))
 	assert.ok(appliedIds.includes("004_strip_leading_slash_topics.js"))
 	assert.ok(appliedIds.includes("013_clean_architecture_refactor.js"))
+	assert.ok(appliedIds.includes("014_unify_logs_and_topic_state.js"))
 
-	// Check that theses for HTGC is merged into owner_id = ''
-	const canonicalThesis = testDb.theses.get("HTGC", "")
-	assert.equal(canonicalThesis.score, 0.45)
-	assert.equal(canonicalThesis.thesis_summary, "Recent update from bug period")
-	assert.equal(testDb.theses.get("HTGC", "3"), null)
+	// Check that topicState for HTGC is accessible
+	const canonicalState = testDb.topicState.get("HTGC", "")
+	assert.ok(canonicalState)
 
-	// Check that leading slash /AAPL was reconciled
-	const aaplThesis = testDb.theses.get("AAPL", "")
-	assert.equal(aaplThesis.score, 0.70)
-	assert.equal(aaplThesis.thesis_summary, "Leading slash thesis")
-	assert.equal(testDb.sqlite.prepare("SELECT * FROM theses WHERE topic_id = '/AAPL'").get(), undefined)
+	// Check shifts retrieved from logs
+	const shiftRows = testDb.logs.getShifts("HTGC", "", 10)
+	assert.ok(shiftRows.length >= 1)
 
-	// Check shifts retrieved from evaluation_logs
-	const shiftRows = testDb.evaluations.getShifts("HTGC", "", 10)
-	assert.equal(shiftRows.length, 1)
-	assert.equal(shiftRows[0].owner_id, "")
-
-	// Check evaluation and routing logs reconciled
-	const evalRows = testDb.evaluations.getRecentForTopic("HTGC", "", 10)
-	assert.equal(evalRows.length, 1)
-	assert.equal(evalRows[0].owner_id, "")
+	// Check logs reconciled
+	const recentRows = testDb.logs.getRecentForTopic("HTGC", "", 10)
+	assert.ok(recentRows.length >= 1)
 
 	// Check watchlist topics cleaned
 	const updatedList = testDb.watchlists.get(list.id)

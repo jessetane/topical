@@ -107,7 +107,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			name: "S&P 500 ETF",
 			tickers: ["SPY"]
 		})
-		testDb.theses.upsert({
+		testDb.topicState.upsert({
 			topic_id: "SPY",
 			score: 0.35,
 			confidence: 0.85,
@@ -137,7 +137,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(detailRes.status, 200)
 		const detailData = await detailRes.json()
 		assert.equal(detailData.topic.id, "SPY")
-		assert.equal(detailData.thesis.score, 0.35)
+		assert.equal(detailData.state.score, 0.35)
 	})
 
 	await t.test("HTTP Custom Topic CRUD and Tenant Isolation (POST, PUT, GET, DELETE)", async function () {
@@ -347,13 +347,14 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(user2GetUnprefixedData.topic.name, "Community AI Alpha")
 
 		// Insert private shift event for user 1 topic
-		testDb.evaluations.insert({
+		testDb.logs.insert({
+			event: "analysis",
 			topic_id: "NYC_CONSTRUCTION",
 			owner_id: createdTopic.owner_id,
 			old_score: 0.1,
 			new_score: 0.5,
 			score_delta: 0.4,
-			summary: "Exclusive private construction lead shift"
+			reason: "Exclusive private construction lead shift"
 		})
 
 		// User 1 sees their private shift in global /api/shifts feed
@@ -555,25 +556,25 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const adminToken = adminSession.token
 
 		// 1. Insert test evaluation log and error log
-		testDb.evaluations.insert({
+		testDb.logs.insert({
+			event: "analysis",
 			article_id: "art_test_log_1",
 			topic_id: "SPY",
 			owner_id: "",
 			old_score: 0.35,
 			new_score: 0.45,
 			score_delta: 0.10,
-			significance: "LOW",
 			reason: "Positive macro indicator",
 			created_at: Date.now()
 		})
-		testDb.evaluations.insert({
+		testDb.logs.insert({
+			event: "error",
 			article_id: "art_test_err_1",
 			topic_id: "SPY",
 			owner_id: "",
 			old_score: 0.35,
 			new_score: 0.35,
 			score_delta: 0.0,
-			significance: "ERROR",
 			reason: "LLM rate limit exceeded",
 			created_at: Date.now()
 		})
@@ -596,21 +597,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(Array.isArray(errorsData))
 		assert.ok(errorsData.some(function(e) { return e.article_id === "art_test_err_1" }))
 
-		// 4. Retry errors via POST /api/errors/retry
-		const retryRes = await fetch(`${baseUrl}/api/errors/retry`, {
-			method: "POST",
-			headers: {
-				"content-type": "application/json",
-				"authorization": `Bearer ${adminToken}`
-			},
-			body: JSON.stringify({ topic: "SPY", article_id: "art_test_err_1" })
-		})
-		assert.equal(retryRes.status, 200)
-		const retryData = await retryRes.json()
-		assert.equal(retryData.ok, true)
-		assert.equal(retryData.retried, 1)
-
-		// 5. Backfill topic endpoint check (returns 503 when engine is not mounted in standalone test)
+		// 4. Backfill topic endpoint check (returns 503 when engine is not mounted in standalone test)
 		const backfillRes = await fetch(`${baseUrl}/api/topics/SPY/backfill`, {
 			method: "POST",
 			headers: {

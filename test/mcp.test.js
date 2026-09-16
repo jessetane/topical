@@ -21,19 +21,19 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		testDb.close()
 	})
 
-	// Populate test topic & thesis
+	// Populate test topic & state
 	testDb.topics.upsert({
 		id: "NVDA",
 		name: "NVIDIA Corporation",
 		extends: "EQUITY",
 		tickers: ["NVDA"]
 	})
-	testDb.theses.upsert({
+	testDb.topicState.upsert({
 		topic_id: "NVDA",
 		score: 0.65,
 		confidence: 0.92,
 		thesis_summary: "Strong enterprise datacenter AI demand.",
-		top_catalysts: ["Blackwell chip shipments", "Enterprise LLM adoption"]
+		top_drivers: ["Blackwell chip shipments", "Enterprise LLM adoption"]
 	})
 
 	// Streamable HTTP Transport (/mcp)
@@ -128,7 +128,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(toolNames.includes("poll_signin"))
 		assert.ok(toolNames.includes("auth_status"))
 		assert.ok(toolNames.includes("list_topics"))
-		assert.ok(toolNames.includes("get_topic_thesis"))
+		assert.ok(toolNames.includes("get_topic_state"))
 		assert.ok(toolNames.includes("list_watchlists"))
 		assert.ok(toolNames.includes("create_watchlist"))
 		assert.ok(toolNames.includes("update_watchlist"))
@@ -211,7 +211,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(authStatusPayload.user.email, "trader@market.io")
 	})
 
-	await t.test("MCP Domain Tools (topics, theses, watchlists)", async function () {
+	await t.test("MCP Domain Tools (topics, topic_state, watchlists)", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
 		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
 
@@ -228,17 +228,17 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(nvda)
 		assert.equal(nvda.score, 0.65)
 
-		// Get topic thesis with defaultToken
-		const thesisCall = await handler.handleRpcMessage({
+		// Get topic state with defaultToken
+		const stateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 8,
 			method: "tools/call",
-			params: { name: "get_topic_thesis", arguments: { topic: "NVDA" } }
+			params: { name: "get_topic_state", arguments: { topic: "NVDA" } }
 		}, authToken)
-		const thesisData = JSON.parse(thesisCall.result.content[0].text)
-		assert.equal(thesisData.topic.id, "NVDA")
-		assert.equal(thesisData.thesis.score, 0.65)
-		assert.equal(thesisData.thesis.thesis_summary, "Strong enterprise datacenter AI demand.")
+		const stateData = JSON.parse(stateCall.result.content[0].text)
+		assert.equal(stateData.topic.id, "NVDA")
+		assert.equal(stateData.state.score, 0.65)
+		assert.equal(stateData.state.thesis_summary, "Strong enterprise datacenter AI demand.")
 
 		// Unentitled user attempts to create watchlist -> returns isError
 		const unauthWl = await handler.handleRpcMessage({
@@ -484,7 +484,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			jsonrpc: "2.0",
 			id: 18,
 			method: "tools/call",
-			params: { name: "get_topic_thesis", arguments: { topic: "   " } }
+			params: { name: "get_topic_state", arguments: { topic: "   " } }
 		}, authToken)
 		assert.equal(emptyThesisCall.result.isError, true)
 
@@ -523,7 +523,8 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const privateTopicData = JSON.parse(createPrivateTopicCall.result.content[0].text)
 
 		// Insert shift for private topic
-		testDb.evaluations.insert({
+		testDb.logs.insert({
+			event: "analysis",
 			topic_id: "PRIVATE_VAULT",
 			owner_id: privateTopicData.owner_id,
 			old_score: 0.1,
@@ -538,23 +539,23 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		testDb.sessions.verify({ id: secondSession.id, userId: secondUser.id })
 		const otherToken = secondSession.token
 
-		// Other user can get thesis for public topic COMMUNITY_AI by simple id
+		// Other user can get state for public topic COMMUNITY_AI by simple id
 		const publicThesisCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 21,
 			method: "tools/call",
-			params: { name: "get_topic_thesis", arguments: { topic: "COMMUNITY_AI" } }
+			params: { name: "get_topic_state", arguments: { topic: "COMMUNITY_AI" } }
 		}, otherToken)
 		assert.equal(publicThesisCall.result.isError, undefined)
 		const publicData = JSON.parse(publicThesisCall.result.content[0].text)
 		assert.equal(publicData.topic.id, "COMMUNITY_AI")
 
-		// Other user cannot get thesis for private topic
+		// Other user cannot get state for private topic
 		const privateThesisCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 22,
 			method: "tools/call",
-			params: { name: "get_topic_thesis", arguments: { topic: `${privateTopicData.owner_id}/PRIVATE_VAULT` } }
+			params: { name: "get_topic_state", arguments: { topic: `${privateTopicData.owner_id}/PRIVATE_VAULT` } }
 		}, otherToken)
 		assert.equal(privateThesisCall.result.isError, true)
 
@@ -756,26 +757,26 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(ingestData.ok, true)
 
 		// 4. Insert evaluation log with extracted entities
-		testDb.evaluations.insert({
+		testDb.logs.insert({
+			event: "analysis",
 			article_id: ingestData.id,
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.65,
 			new_score: 0.75,
 			score_delta: 0.10,
-			significance: "MEDIUM",
 			reason: "Positive GPU announcement",
 			entities: [{ name: "Blackwell", type: "PRODUCT" }]
 		})
 
-		// 5. Get topic entities via MCP
+		// 5. Get topic logs via MCP
 		const entitiesRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 43,
 			method: "tools/call",
 			params: {
-				name: "get_topic_entities",
-				arguments: { topic: "NVDA" }
+				name: "get_logs",
+				arguments: { topic: "NVDA", event: "analysis" }
 			}
 		}, authToken)
 		assert.equal(entitiesRes.result.isError, undefined)
@@ -816,24 +817,25 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		})
 
 		// Stage 1: Routing log
-		testDb.routing.insert({
+		testDb.logs.insert({
+			event: "routing",
 			article_id: articleId,
 			topic_id: "NVDA",
 			owner_id: "",
 			matched: 1,
-			meta_json: { score: 0.92, reason: "Keyword AI and accelerator matched" },
+			metadata_json: { score: 0.92, reason: "Keyword AI and accelerator matched" },
 			created_at: now - 3000
 		})
 
-		// Stage 2 & 3: Evaluation log (processing entities + analysis delta)
-		testDb.evaluations.insert({
+		// Stage 2: Analysis log (processing entities + analysis delta)
+		testDb.logs.insert({
+			event: "analysis",
 			article_id: articleId,
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.5,
 			new_score: 0.8,
 			score_delta: 0.3,
-			significance: "HIGH",
 			reason: "Strong commercial impact for datacenter market",
 			entities: [{ name: "Quantum-1", type: "HARDWARE" }],
 			created_at: now - 1000
@@ -849,36 +851,38 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			content: "Smart electric kettle announcement.",
 			published_at: now
 		})
-		testDb.routing.insert({
+		testDb.logs.insert({
+			event: "routing",
 			article_id: gatedArtId,
 			topic_id: "NVDA",
 			owner_id: "",
 			matched: 1,
-			meta_json: { score: 0.5 },
+			metadata_json: { score: 0.5 },
 			created_at: now - 2500
 		})
-		testDb.evaluations.insert({
+		testDb.logs.insert({
+			event: "analysis",
 			article_id: gatedArtId,
 			topic_id: "NVDA",
 			owner_id: "",
+			matched: 0,
 			old_score: 0.5,
 			new_score: 0.5,
 			score_delta: 0,
-			significance: "LOW",
-			reason: "Processing: criteria not matched for datacenter topic",
+			reason: "Analysis: criteria not matched for datacenter topic",
 			entities: null,
 			created_at: now - 2000
 		})
 
-		// Stage 4: Synthesis log (composite rollup / thesis update)
-		testDb.evaluations.insert({
+		// Stage 3: Synthesis log (composite rollup / thesis update)
+		testDb.logs.insert({
+			event: "synthesis",
 			article_id: null,
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.5,
 			new_score: 0.8,
 			score_delta: 0.3,
-			significance: "HIGH",
 			reason: "Drift threshold exceeded (+0.30) triggering thesis synthesis",
 			entities: null,
 			created_at: now
@@ -897,7 +901,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.equal(traceRes.result.isError, undefined)
 		const traceLogs = JSON.parse(traceRes.result.content[0].text)
 		assert.ok(traceLogs.length >= 2)
-		assert.ok(traceLogs.some(function (l) { return l.stage === "routing" && l.matched === true }))
+		assert.ok(traceLogs.some(function (l) { return l.event === "routing" && l.matched === true }))
 		assert.ok(traceLogs.some(function (l) { return l.article_id === articleId && l.score_delta === 0.3 }))
 
 		// 2. Query routing logs specifically
@@ -907,13 +911,13 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			method: "tools/call",
 			params: {
 				name: "get_logs",
-				arguments: { topic: "NVDA", stage: "routing" }
+				arguments: { topic: "NVDA", event: "routing" }
 			}
 		}, authToken)
 		assert.equal(routingRes.result.isError, undefined)
 		const routingLogs = JSON.parse(routingRes.result.content[0].text)
 		assert.ok(routingLogs.length > 0)
-		assert.equal(routingLogs[0].stage, "routing")
+		assert.equal(routingLogs[0].event, "routing")
 		assert.equal(routingLogs[0].topic_id, "NVDA")
 
 		// 3. Query analysis logs with min_delta filter
@@ -923,7 +927,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			method: "tools/call",
 			params: {
 				name: "get_logs",
-				arguments: { topic: "NVDA", stage: "analysis", min_delta: 0.2 }
+				arguments: { topic: "NVDA", event: "analysis", min_delta: 0.2 }
 			}
 		}, authToken)
 		assert.equal(deltaRes.result.isError, undefined)
@@ -938,13 +942,13 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			method: "tools/call",
 			params: {
 				name: "get_logs",
-				arguments: { topic: "NVDA", stage: "synthesis" }
+				arguments: { topic: "NVDA", event: "synthesis" }
 			}
 		}, authToken)
 		assert.equal(synthRes.result.isError, undefined)
 		const synthLogs = JSON.parse(synthRes.result.content[0].text)
 		assert.ok(synthLogs.length > 0)
-		assert.equal(synthLogs[0].stage, "synthesis")
+		assert.equal(synthLogs[0].event, "synthesis")
 		assert.equal(synthLogs[0].article_id, null)
 
 		// 5. Pagination (limit and offset)
@@ -979,7 +983,8 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			published_at: 1700000005000,
 			source: "Bloomberg"
 		})
-		testDb.routing.insert({
+		testDb.logs.insert({
+			event: "routing",
 			article_id: "art_nvda_mcp_2",
 			topic_id: "NVDA",
 			owner_id: "",
@@ -1039,9 +1044,6 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					total_scored: 2,
 					thesis: { score: 0.8, confidence: 0.9, thesis_summary: "Backfill thesis" }
 				}
-			},
-			retryExecutionErrors: async function(topicQualified, articleId) {
-				return { ok: true, retried: 1 }
 			}
 		}
 		const handler = createMcpHandler({ db: testDb, engine: mockEngine, appName: "Sentinel Test", appUrl: baseUrl })
@@ -1098,21 +1100,6 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const adminBackfillData = JSON.parse(adminBackfillRes.result.content[0].text)
 		assert.equal(adminBackfillData.ok, true)
 		assert.equal(adminBackfillData.topic, "NVDA")
-
-		// retry_execution_errors actively retries error via engine
-		const retryRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 73,
-			method: "tools/call",
-			params: {
-				name: "retry_execution_errors",
-				arguments: { topic: "NVDA" }
-			}
-		}, authToken)
-		assert.equal(retryRes.result.isError, undefined)
-		const retryData = JSON.parse(retryRes.result.content[0].text)
-		assert.equal(retryData.ok, true)
-		assert.equal(retryData.retried, 1)
 	})
 })
 

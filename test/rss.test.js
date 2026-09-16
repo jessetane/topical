@@ -103,7 +103,7 @@ test("BaseScorer prompt cleanly omits trajectory to prevent model bias and echoi
 	const { BaseScorer } = await import("../scorers/base.js")
 	const scorer = new BaseScorer("TestScorer")
 
-	const { prompt } = scorer.buildScoringPrompt("AMZN", {
+	const { prompt } = scorer.buildAnalysisPrompt("AMZN", {
 		score: 0.1,
 		confidence: 0.8,
 		thesis_summary: "Amazon cloud growth steady",
@@ -114,43 +114,26 @@ test("BaseScorer prompt cleanly omits trajectory to prevent model bias and echoi
 		published_at: Date.now(),
 		content: "Amazon announced a new 500,000 sq ft logistics facility to expand Prime delivery operations."
 	}, {
-		topic: { id: "AMZN", name: "Amazon.com Inc.", type: "EQUITY" },
-		recentLogs: [
-			{
-				created_at: Date.now() - 3600000,
-				score_delta: 0.2,
-				article_source: "Bloomberg",
-				article_title: "Prior Bullish Report",
-				reason: "Polluting reason text explaining Hertz or irrelevant detail that should not be in prompt."
-			}
-		]
+		topic: { id: "AMZN", name: "Amazon.com Inc.", extends: "EQUITY" }
 	})
 
 	assert.ok(!prompt.includes("Recent Sentiment Trajectory"))
-	assert.ok(!prompt.includes("Polluting reason text explaining Hertz"))
 	assert.ok(prompt.includes("Amazon cloud growth steady"))
 })
 
-test("BaseScorer calculateSignificance and validateOutput derive significance deterministically", async function() {
-	const { BaseScorer, calculateSignificance } = await import("../scorers/base.js")
-	const { Significance } = await import("../types.js")
-
-	assert.equal(calculateSignificance(0.0), Significance.LOW)
-	assert.equal(calculateSignificance(0.02), Significance.LOW)
-	assert.equal(calculateSignificance(0.08), Significance.MODERATE)
-	assert.equal(calculateSignificance(-0.15), Significance.MAJOR)
-	assert.equal(calculateSignificance(0.30), Significance.CRITICAL)
-
+test("BaseScorer validateAnalysisOutput normalizes scores and delta bounds deterministically", async function() {
+	const { BaseScorer } = await import("../scorers/base.js")
 	const scorer = new BaseScorer("TestScorer")
 
-	// LLM output omitting significance is automatically populated
 	const llmOutput = {
+		match: true,
 		score_delta: 0.16,
 		confidence: 0.85,
 		reason: "Solid earnings beat"
 	}
-	assert.ok(scorer.validateOutput(llmOutput))
-	assert.equal(llmOutput.significance, Significance.MAJOR)
+	assert.ok(scorer.validateAnalysisOutput(llmOutput))
+	assert.equal(llmOutput.score_delta, 0.16)
+	assert.equal(llmOutput.confidence, 0.85)
 })
 
 test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately", async function() {

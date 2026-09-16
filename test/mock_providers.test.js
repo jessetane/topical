@@ -24,23 +24,18 @@ test("MockRouter: routes articles deterministically without hitting external LLM
 	assert.ok(results.get("art3").length > 0)
 })
 
-test("MockScorer: evaluates analysis and processing offline without token usage", async function() {
+test("MockScorer: evaluates analysis offline without token usage", async function() {
 	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
 	const currentThesis = { score: 0.2, confidence: 0.8, thesis_summary: "Initial thesis", top_drivers: ["Driver 1"] }
 	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
 	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { rules: "score earnings" }, {
 		topic: { id: "NVDA", name: "Nvidia" }
 	})
+	assert.equal(analysisRes.match, true)
 	assert.equal(analysisRes.score_delta, 0.08)
 	assert.equal(analysisRes.score, 0.28)
 	assert.equal(analysisRes.confidence, 0.95)
-	assert.equal(analysisRes.significance, "MODERATE")
-	const procRes = await scorer.evaluateProcessing("NVDA", article, { rules: "detect chips" }, {
-		topic: { id: "NVDA" }
-	})
-	assert.equal(procRes.match, true)
-	assert.equal(procRes.confidence, 0.95)
-	assert.deepEqual(procRes.entities, ["Nvidia AI"])
+	assert.deepEqual(analysisRes.entities, ["Nvidia AI"])
 })
 
 test("MockSynthesizer: produces valid synthesis payload in mock mode with 0 external tokens", async function() {

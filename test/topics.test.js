@@ -5,7 +5,6 @@ import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
-import { Significance } from "../types.js"
 import { resolveEffectiveTopic } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
@@ -343,15 +342,22 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	const store = new Store(dbPath)
 
 	// Seed duplicate evaluation logs to verify unique constraint and dedup logic
-	store.db.exec(`
-		INSERT INTO evaluation_logs (article_id, topic_id, owner_id, old_score, new_score, score_delta, significance, reason, created_at)
-		VALUES ('art_dup', 'NVDA', 'global', 0.0, 0.5, 0.5, 'LOW', 'test1', 1000);
-	`)
+	store.insertLog({
+		event: "analysis",
+		article_id: "art_dup",
+		topic_id: "NVDA",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.5,
+		score_delta: 0.5,
+		reason: "test1",
+		created_at: 1000
+	})
 
 	// Re-run init to verify idempotent migration
 	await store.runMigrations()
 
-	const dupCount = store.db.prepare("SELECT COUNT(*) as count FROM evaluation_logs WHERE article_id = 'art_dup'").get().count
+	const dupCount = store.db.prepare("SELECT COUNT(*) as count FROM logs WHERE article_id = 'art_dup'").get().count
 	assert.equal(dupCount, 1)
 
 	// Register topic and verify referential integrity on delete
@@ -463,8 +469,8 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 		dependencies: { "MACRO_REGIME": 0.6, "SPY_DIRECT": 0.4 }
 	})
 
-	// Seed leaf theses
-	engine.store.upsertThesis({
+	// Seed leaf states
+	engine.store.upsertTopicState({
 		topic_id: "FED_RATES",
 		owner_id: "",
 		score: 0.6,
@@ -472,7 +478,7 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 		thesis_summary: "Hawkish Fed policy stance"
 	})
 
-	engine.store.upsertThesis({
+	engine.store.upsertTopicState({
 		topic_id: "SPY_DIRECT",
 		owner_id: "",
 		score: 0.4,
@@ -502,14 +508,14 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 	assert.ok(spyIndex !== -1, "SPY_COMPOSITE must be synthesized")
 	assert.ok(macroIndex < spyIndex, "Rank 1 MACRO_REGIME must synthesize before Rank 2 SPY_COMPOSITE")
 
-	const macroThesis = engine.store.getThesis("MACRO_REGIME", "")
-	assert.equal(macroThesis.score, 0.6)
-	assert.equal(macroThesis.thesis_summary, "Synthesized narrative for MACRO_REGIME with score 0.6")
+	const macroState = engine.store.getTopicState("MACRO_REGIME", "")
+	assert.equal(macroState.score, 0.6)
+	assert.equal(macroState.thesis_summary, "Synthesized narrative for MACRO_REGIME with score 0.6")
 
-	const spyThesis = engine.store.getThesis("SPY_COMPOSITE", "")
+	const spyState = engine.store.getTopicState("SPY_COMPOSITE", "")
 	// 0.6*0.6 + 0.4*0.4 = 0.36 + 0.16 = 0.52
-	assert.equal(spyThesis.score, 0.52)
-	assert.equal(spyThesis.thesis_summary, "Synthesized narrative for SPY_COMPOSITE with score 0.52")
+	assert.equal(spyState.score, 0.52)
+	assert.equal(spyState.thesis_summary, "Synthesized narrative for SPY_COMPOSITE with score 0.52")
 
 	engine.stop()
 })
@@ -532,7 +538,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 		dependencies: { "LEAF_A": 1.0 }
 	})
 
-	engine.store.upsertThesis({
+	engine.store.upsertTopicState({
 		topic_id: "LEAF_A",
 		owner_id: "",
 		score: 0.7,
@@ -540,7 +546,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 		thesis_summary: "Leaf A state"
 	})
 
-	engine.store.upsertThesis({
+	engine.store.upsertTopicState({
 		topic_id: "COMP_FAIL",
 		owner_id: "",
 		score: 0.5,
@@ -568,10 +574,10 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 
 	await engine.executeCascadeRollupAndSynthesis(["LEAF_A"])
 
-	const thesisAfter = engine.store.getThesis("COMP_FAIL", "")
+	const stateAfter = engine.store.getTopicState("COMP_FAIL", "")
 	// Math score updated deterministically (0.7) while narrative remains intact
-	assert.equal(thesisAfter.score, 0.7)
-	assert.equal(thesisAfter.thesis_summary, "Previous valid narrative")
+	assert.equal(stateAfter.score, 0.7)
+	assert.equal(stateAfter.thesis_summary, "Previous valid narrative")
 
 	engine.stop()
 })
@@ -590,8 +596,8 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		keywords: ["Airbnb", "vacation rentals"]
 	})
 
-	// Initial thesis with drift baseline anchor at 0.0
-	engine.store.upsertThesis({
+	// Initial state with drift baseline anchor at 0.0
+	engine.store.upsertTopicState({
 		topic_id: "ABNB",
 		owner_id: "",
 		score: 0.0,
@@ -621,11 +627,11 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	let mockDelta = 0.05
 	engine.scorer.provider = {
 		name: "MockScorer",
-		evaluateThesis: async function() {
+		evaluateAnalysis: async function() {
 			return {
+				match: true,
 				score_delta: mockDelta,
 				confidence: 0.9,
-				significance: "MODERATE",
 				reason: "Domain reclamation strengthens brand equity."
 			}
 		}
@@ -645,9 +651,9 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	assert.equal(synthCount, 0, "Synthesis should not trigger when cumulative drift < 0.10")
 
 	// score_at_last_synthesis MUST be preserved at 0.0 despite intermediate scorer update
-	let thesisMid = engine.store.getThesis("ABNB", "")
-	assert.equal(thesisMid.score, 0.05)
-	assert.equal(thesisMid.score_at_last_synthesis, 0.0)
+	let stateMid = engine.store.getTopicState("ABNB", "")
+	assert.equal(stateMid.score, 0.05)
+	assert.equal(stateMid.score_at_last_synthesis, 0.0)
 
 	// 2. Second article processed via scorer (+0.06 additional delta -> cumulative score = 0.11)
 	mockDelta = 0.06
@@ -665,16 +671,16 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	assert.equal(synthCount, 1, "Synthesis should trigger once cumulative drift crosses >= 0.10")
 	assert.ok(synthContext.logs.length >= 1)
 
-	const thesisAfter = engine.store.getThesis("ABNB", "")
-	assert.equal(thesisAfter.score, 0.11)
-	assert.equal(thesisAfter.score_at_last_synthesis, 0.11)
-	assert.equal(thesisAfter.thesis_summary, "Airbnb strengthens brand equity and scales operational efficiency.")
-	assert.deepEqual(thesisAfter.top_drivers, ["Domain reclamation and brand security", "International booking growth"])
+	const stateAfter = engine.store.getTopicState("ABNB", "")
+	assert.equal(stateAfter.score, 0.11)
+	assert.equal(stateAfter.score_at_last_synthesis, 0.11)
+	assert.equal(stateAfter.thesis_summary, "Airbnb strengthens brand equity and scales operational efficiency.")
+	assert.deepEqual(stateAfter.top_drivers, ["Domain reclamation and brand security", "International booking growth"])
 
 	engine.stop()
 })
 
-test("Store: retrieves unified theses, factor attribution, and shift events", async function() {
+test("Store: retrieves unified topic_state, factor attribution, and shift events", async function() {
 	const dbPath = "tmp/test_sentinel_bridge.db"
 	rmSync(dbPath, { force: true })
 
@@ -686,7 +692,7 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 		dependencies: { "NVDA": 0.6, "FED_RATES": -0.4 }
 	})
 
-	store.upsertThesis({
+	store.upsertTopicState({
 		topic_id: "SPY",
 		owner_id: "",
 		score: 0.35,
@@ -699,51 +705,50 @@ test("Store: retrieves unified theses, factor attribution, and shift events", as
 		}
 	})
 
-	store.insertEvaluationLog({
+	store.insertLog({
+		event: "analysis",
 		article_id: null,
 		topic_id: "SPY",
 		owner_id: "",
 		old_score: 0.20,
 		new_score: 0.35,
 		score_delta: 0.15,
-		significance: Significance.MAJOR,
 		reason: "Bullish macro trend",
 		created_at: Date.now()
 	})
 
-	const spyThesis = store.getThesis("SPY", "")
-	assert.ok(spyThesis)
-	assert.equal(spyThesis.score, 0.35)
-	assert.equal(spyThesis.confidence, 0.88)
-	assert.equal(spyThesis.top_drivers[0], "NVDA earnings beat (+0.25 contribution)")
-	assert.equal(spyThesis.factor_attribution["NVDA"].norm_weight, 0.6)
+	const spyState = store.getTopicState("SPY", "")
+	assert.ok(spyState)
+	assert.equal(spyState.score, 0.35)
+	assert.equal(spyState.confidence, 0.88)
+	assert.equal(spyState.top_drivers[0], "NVDA earnings beat (+0.25 contribution)")
+	assert.equal(spyState.factor_attribution["NVDA"].norm_weight, 0.6)
 
 	const shifts = store.getShifts("SPY", "")
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].score_delta, 0.15)
-	assert.equal(shifts[0].significance, "MAJOR")
 
 	const art1 = store.insertArticle({ id: "art_changed", title: "Market Rallies", source: "RSS", published_at: Date.now() })
 	const art2 = store.insertArticle({ id: "art_unchanged", title: "Duplicate Story", source: "RSS", published_at: Date.now() })
-	store.insertEvaluationLog({
+	store.insertLog({
+		event: "analysis",
 		article_id: "art_changed",
 		topic_id: "SPY",
 		owner_id: "",
 		old_score: 0.20,
 		new_score: 0.35,
 		score_delta: 0.15,
-		significance: Significance.MAJOR,
 		reason: "Market rally",
 		created_at: Date.now()
 	})
-	store.insertEvaluationLog({
+	store.insertLog({
+		event: "analysis",
 		article_id: "art_unchanged",
 		topic_id: "SPY",
 		owner_id: "",
 		old_score: 0.35,
 		new_score: 0.35,
 		score_delta: 0,
-		significance: Significance.LOW,
 		reason: "Duplicate coverage",
 		created_at: Date.now()
 	})
@@ -809,29 +814,34 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.ok(equityTemplate.synthesis)
 })
 
-test("BaseScorer validates output against Significance enum levels and legacy aliases", function() {
+test("BaseScorer validates analysis output against boolean match, float confidence, and bounded score_delta", function() {
 	const scorer = new BaseScorer("TestScorer")
 	const baseValid = {
-		score: 0.2,
+		match: true,
 		confidence: 0.7,
-		thesis_summary: "Valid thesis",
-		top_drivers: ["Driver 1"],
+		summary: "Valid thesis",
 		score_delta: 0.1,
 		reason: "Valid reason"
 	}
-	for (const sig of ["LOW", "MODERATE", "MAJOR", "CRITICAL", "ROLLUP"]) {
-		const out = { ...baseValid, significance: sig }
-		assert.equal(scorer.validateOutput(out), true)
+	assert.equal(scorer.validateAnalysisOutput(baseValid), true)
+	assert.equal(baseValid.score_delta, 0.1)
+	assert.equal(baseValid.match, true)
+
+	const nonMatch = {
+		match: false,
+		reason: "Irrelevant news"
 	}
-	const legacyMed = { ...baseValid, significance: "MEDIUM" }
-	assert.equal(scorer.validateOutput(legacyMed), true)
-	assert.equal(legacyMed.significance, "MODERATE")
-	const legacyHigh = { ...baseValid, significance: "HIGH" }
-	assert.equal(scorer.validateOutput(legacyHigh), true)
-	assert.equal(legacyHigh.significance, "MAJOR")
+	assert.equal(scorer.validateAnalysisOutput(nonMatch), true)
+	assert.equal(nonMatch.match, false)
+	assert.equal(nonMatch.score_delta, 0.0)
+
 	assert.throws(function() {
-		scorer.validateOutput({ ...baseValid, significance: "INVALID" })
-	}, /significance must be one of/)
+		scorer.validateAnalysisOutput({ match: "invalid_bool", reason: "test" })
+	}, /'match' field must be a boolean/)
+
+	assert.throws(function() {
+		scorer.validateAnalysisOutput({ match: true, confidence: 1.5, reason: "test" })
+	}, /'confidence' must be a number between 0.0 and 1.0/)
 })
 
 test("DAGResolver getAncestorComposites scopes strictly to watched topic composite hierarchy", async function() {
@@ -944,12 +954,12 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	const mockScorerBackend = {
 		concurrency: 1,
 		provider: "native",
-		evaluateThesis: async function(topicRef, currentThesis, article) {
+		evaluateAnalysis: async function(topicRef, currentThesis, article) {
 			const delta = article && article.mockDelta !== undefined ? article.mockDelta : 0.01
 			return {
+				match: true,
 				score_delta: delta,
 				confidence: 0.9,
-				significance: Significance.MINOR,
 				reason: `Moved by ${delta}`
 			}
 		}
@@ -996,9 +1006,9 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 
 	const shifts1 = engine.store.getShifts("TECH_INDEX", "")
 	assert.equal(shifts1.length, 0, "Sub-threshold move should not emit composite shift event")
-	const thesis1 = engine.store.getThesis("TECH_INDEX", "")
-	assert.equal(thesis1.score, 0.01)
-	assert.equal(thesis1.score_at_last_shift, 0.0)
+	const state1 = engine.store.getTopicState("TECH_INDEX", "")
+	assert.equal(state1.score, 0.01)
+	assert.equal(state1.score_at_last_shift, 0.0)
 
 	// Step 2: Constituent moves another +0.01 (cumulative: +0.02 >= 0.02 threshold) -> Emits shift event
 	await engine.scorer.processArticle(engine.store, "NVDA", {
@@ -1015,9 +1025,9 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	assert.equal(shifts2[0].new_score, 0.02)
 	assert.equal(shifts2[0].score_delta, 0.02)
 
-	const thesis2 = engine.store.getThesis("TECH_INDEX", "")
-	assert.equal(thesis2.score, 0.02)
-	assert.equal(thesis2.score_at_last_shift, 0.02)
+	const state2 = engine.store.getTopicState("TECH_INDEX", "")
+	assert.equal(state2.score, 0.02)
+	assert.equal(state2.score_at_last_shift, 0.02)
 
 	// Step 3: Constituent moves +0.01 (cumulative from 0.02 baseline: +0.01 < 0.02 threshold) -> No shift
 	await engine.scorer.processArticle(engine.store, "NVDA", {
@@ -1030,9 +1040,9 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 
 	const shifts3 = engine.store.getShifts("TECH_INDEX", "")
 	assert.equal(shifts3.length, 1)
-	const thesis3 = engine.store.getThesis("TECH_INDEX", "")
-	assert.equal(thesis3.score, 0.03)
-	assert.equal(thesis3.score_at_last_shift, 0.02)
+	const state3 = engine.store.getTopicState("TECH_INDEX", "")
+	assert.equal(state3.score, 0.03)
+	assert.equal(state3.score_at_last_shift, 0.02)
 
 	// Step 4: Constituent moves +0.015 (cumulative from 0.02 baseline: +0.025 >= 0.02 threshold) -> Emits shift
 	await engine.scorer.processArticle(engine.store, "NVDA", {
@@ -1132,7 +1142,7 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 		scorer: new Scorer({
 			concurrency: 1,
 			provider: "native",
-			evaluateThesis: async function(topicRef, currentThesis, article) {
+			evaluateAnalysis: async function(topicRef, currentThesis, article) {
 				const deltas = {
 					"OIL_ENERGY": 0.60,
 					"GEOPOLITICS": 0.40,
@@ -1141,9 +1151,9 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 				}
 				const delta = deltas[topicRef] || 0.10
 				return {
+					match: true,
 					score_delta: delta,
 					confidence: 0.9,
-					significance: Significance.MAJOR,
 					reason: `Shift on ${topicRef} from ${article.title}`
 				}
 			}
@@ -1196,25 +1206,25 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 	await engine.scorer.processArticle(engine.store, "XOM", macroArticle)
 
 	// Verify all individual leaf node scores are preserved
-	assert.equal(engine.store.getThesis("OIL_ENERGY", "").score, 0.60)
-	assert.equal(engine.store.getThesis("GEOPOLITICS", "").score, 0.40)
-	assert.equal(engine.store.getThesis("CVX", "").score, 0.50)
-	assert.equal(engine.store.getThesis("XOM", "").score, 0.50)
+	assert.equal(engine.store.getTopicState("OIL_ENERGY", "").score, 0.60)
+	assert.equal(engine.store.getTopicState("GEOPOLITICS", "").score, 0.40)
+	assert.equal(engine.store.getTopicState("CVX", "").score, 0.50)
+	assert.equal(engine.store.getTopicState("XOM", "").score, 0.50)
 
 	// Execute rollup to composite
 	await engine.executeCascadeRollupAndSynthesis(["OIL_ENERGY", "GEOPOLITICS", "CVX", "XOM"])
 
-	const compThesis = engine.store.getThesis("ENERGY_BASKET", "")
-	assert.ok(compThesis)
+	const compState = engine.store.getTopicState("ENERGY_BASKET", "")
+	assert.ok(compState)
 
 	// Factor attribution has damping factor 0.25 on all 4 constituents
-	assert.equal(compThesis.factor_attribution["OIL_ENERGY"].damping_factor, 0.25)
-	assert.equal(compThesis.factor_attribution["OIL_ENERGY"].multi_constituent_count, 4)
-	assert.equal(compThesis.factor_attribution["OIL_ENERGY"].score, 0.60)
+	assert.equal(compState.factor_attribution["OIL_ENERGY"].damping_factor, 0.25)
+	assert.equal(compState.factor_attribution["OIL_ENERGY"].multi_constituent_count, 4)
+	assert.equal(compState.factor_attribution["OIL_ENERGY"].score, 0.60)
 
 	// Undamped sum: 0.25*0.6 + 0.25*0.4 + 0.25*0.5 + 0.25*0.5 = 0.50
 	// Damped score: 0.50 * 0.25 = 0.125
-	assert.equal(compThesis.score, 0.125)
+	assert.equal(compState.score, 0.125)
 
 	engine.stop()
 	try { rmSync(testDb, { force: true }) } catch (e) {}

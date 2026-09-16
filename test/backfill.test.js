@@ -91,11 +91,11 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	assert.equal(art1.title, "Albertsons Reports Q2 2026 Earnings")
 
 	// Ensure no routing logs or evaluation logs were generated (pure ingest)
-	const evalLogs = store.db.prepare("SELECT * FROM evaluation_logs WHERE topic_id = ?").all("ACI")
+	const evalLogs = store.db.prepare("SELECT * FROM logs WHERE topic_id = ?").all("ACI")
 	assert.equal(evalLogs.length, 0, "Backfill ingest should not evaluate articles directly")
 
-	const thesis = store.getThesis("ACI", "")
-	assert.equal(thesis, null, "Backfill ingest should not alter topic thesis")
+	const state = store.getTopicState("ACI", "")
+	assert.equal(state, null, "Backfill ingest should not alter topic state")
 
 	// Re-run backfill with same articles to verify duplicate suppression
 	const res2 = await backfillHistoricalArticles({
@@ -171,9 +171,9 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 	assert.equal(scored[0].topic, "ACI")
 	assert.equal(scored[0].articleId, "art_ancient_aci")
 
-	const routingLog = store.getRoutingLog("art_ancient_aci", "ACI", "")
-	assert.ok(routingLog)
-	assert.equal(routingLog.matched, 1)
+	const routingLogs = store.logs.getLogs({ articleId: "art_ancient_aci", topicId: "ACI", ownerId: "", event: "routing" })
+	assert.equal(routingLogs.length, 1)
+	assert.equal(routingLogs[0].matched, true)
 
 	engine.stop()
 	store.close()
@@ -236,14 +236,14 @@ test("SentinelEngine.backfillTopic processes articles in strictly ascending chro
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
 			scoringSequence.push(article.id)
-			s.insertEvaluationLog({
+			s.logs.insert({
+				event: "analysis",
 				article_id: article.id,
 				topic_id: "ACI",
 				owner_id: "",
 				old_score: 0,
 				new_score: 0.5,
 				score_delta: 0.5,
-				significance: "MODERATE",
 				reason: `Processed ${article.id}`,
 				created_at: Date.now()
 			})
@@ -251,7 +251,7 @@ test("SentinelEngine.backfillTopic processes articles in strictly ascending chro
 				topicId: "ACI",
 				ownerId: "",
 				qualifiedId: "ACI",
-				thesis: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis_summary: "Updated thesis" },
+				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis_summary: "Updated thesis" },
 				analyzed: { score: 0.5, reason: `Processed ${article.id}` },
 				isShift: false,
 				score_delta: 0.5
@@ -296,15 +296,15 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 		published_at: now - (30 * 86400000)
 	}
 	store.insertArticle(artAncient)
-	store.insertRoutingLog({ article_id: "art_ancient_30d", topic_id: "ACI", owner_id: "", matched: 1 })
-	store.insertEvaluationLog({
+	store.logs.insert({ event: "routing", article_id: "art_ancient_30d", topic_id: "ACI", owner_id: "", matched: 1 })
+	store.logs.insert({
+		event: "analysis",
 		article_id: "art_ancient_30d",
 		topic_id: "ACI",
 		owner_id: "",
 		old_score: 0,
 		new_score: 0.35,
 		score_delta: 0.35,
-		significance: "MODERATE",
 		reason: "Ancient baseline move",
 		created_at: now - (30 * 86400000)
 	})
@@ -317,21 +317,21 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 		published_at: now - 3600000
 	}
 	store.insertArticle(artRecent)
-	store.insertRoutingLog({ article_id: "art_recent_1h", topic_id: "ACI", owner_id: "", matched: 1 })
-	store.insertEvaluationLog({
+	store.logs.insert({ event: "routing", article_id: "art_recent_1h", topic_id: "ACI", owner_id: "", matched: 1 })
+	store.logs.insert({
+		event: "analysis",
 		article_id: "art_recent_1h",
 		topic_id: "ACI",
 		owner_id: "",
 		old_score: 0.35,
 		new_score: 0.8,
 		score_delta: 0.45,
-		significance: "HIGH",
 		reason: "Recent move",
 		created_at: now - 3600000
 	})
 
-	// Set thesis as of 1 hour ago
-	store.upsertThesis({
+	// Set state as of 1 hour ago
+	store.upsertTopicState({
 		topic_id: "ACI",
 		owner_id: "",
 		score: 0.8,
@@ -347,7 +347,7 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 		published_at: now - (2 * 86400000)
 	}
 	store.insertArticle(artDiscovered)
-	store.insertRoutingLog({ article_id: "art_discovered_2d", topic_id: "ACI", owner_id: "", matched: 1 })
+	store.logs.insert({ event: "routing", article_id: "art_discovered_2d", topic_id: "ACI", owner_id: "", matched: 1 })
 
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
@@ -358,28 +358,28 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
 			scoringSequence.push(article.id)
-			const currentThesis = s.getThesis("ACI", "")
-			const oldScore = currentThesis ? currentThesis.score : 0
+			const currentState = s.getTopicState("ACI", "")
+			const oldScore = currentState ? currentState.score : 0
 			const delta = article.id === "art_discovered_2d" ? 0.1 : 0.2
 			const newScore = oldScore + delta
 			currentSimulatedScore = newScore
-			s.insertEvaluationLog({
+			s.logs.insert({
+				event: "analysis",
 				article_id: article.id,
 				topic_id: "ACI",
 				owner_id: "",
 				old_score: oldScore,
 				new_score: newScore,
 				score_delta: delta,
-				significance: "MODERATE",
 				reason: `Replayed ${article.id}`,
 				created_at: Date.now()
 			})
-			s.upsertThesis({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" })
+			s.upsertTopicState({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" })
 			return {
 				topicId: "ACI",
 				ownerId: "",
 				qualifiedId: "ACI",
-				thesis: { topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" },
+				state: { topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" },
 				analyzed: { score: newScore, reason: `Replayed ${article.id}` },
 				isShift: false,
 				score_delta: delta
@@ -395,14 +395,14 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 	assert.deepEqual(scoringSequence, ["art_discovered_2d", "art_recent_1h"])
 
 	// The 30-day-old evaluation MUST be preserved in DB!
-	const ancientEvals = store.evaluations.getForArticle("art_ancient_30d")
+	const ancientEvals = store.logs.getLogs({ articleId: "art_ancient_30d", topicId: "ACI", ownerId: "", event: "analysis" })
 	assert.ok(Array.isArray(ancientEvals) && ancientEvals.length > 0, "Evaluation from 30 days ago should be preserved")
 	assert.equal(ancientEvals[0].new_score, 0.35)
 
 	// Final score started from baseline 0.35 + 0.1 (2d) + 0.2 (1h) = 0.65
-	const finalThesis = store.getThesis("ACI", "")
-	assert.ok(finalThesis)
-	assert.ok(Math.abs(finalThesis.score - 0.65) < 0.001, `Final score should be 0.65, got ${finalThesis.score}`)
+	const finalState = store.getTopicState("ACI", "")
+	assert.ok(finalState)
+	assert.ok(Math.abs(finalState.score - 0.65) < 0.001, `Final score should be 0.65, got ${finalState.score}`)
 
 	engine.stop()
 	store.close()

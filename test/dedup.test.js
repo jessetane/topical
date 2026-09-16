@@ -14,18 +14,17 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 		id: "MSFT",
 		owner_id: "",
 		name: "Microsoft Corporation",
-		type: "EQUITY"
+		analysis: { match: "Match MSFT news", score_delta: "Score acquisition news" }
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateThesis: async function(topicRef, currentThesis, article) {
+		evaluateAnalysis: async function(topicRef, currentThesis, article) {
 			llmCallCount++
 			return {
 				score: 0.50,
 				confidence: 0.85,
 				score_delta: 0.50,
-				significance: "MODERATE",
 				thesis_summary: "Initial thesis updated based on acquisition talk",
 				top_drivers: ["Enterprise M&A"],
 				reason: "Strategic acquisition rumors"
@@ -49,7 +48,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const res1 = await scorer.processArticle(store, "MSFT", art1)
 	assert.strictEqual(llmCallCount, 1, "LLM should be called for first novel article")
 	assert.strictEqual(res1.duplicate, undefined)
-	assert.strictEqual(res1.thesis.score, 0.50)
+	assert.strictEqual(res1.state.score, 0.50)
 
 	// 2. Syndicated duplicate from another source with slightly different phrasing
 	const art2 = {
@@ -64,10 +63,10 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const res2 = await scorer.processArticle(store, "MSFT", art2)
 	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
 	assert.strictEqual(res2.duplicate, true)
-	assert.strictEqual(res2.thesis.score, 0.50)
+	assert.strictEqual(res2.state.score, 0.50)
 
 	// Verify evaluation log exists for duplicate
-	const evalLogs = store.getEvaluationLogsForArticle("art_2")
+	const evalLogs = store.logs.getLogs({ articleId: "art_2", event: "analysis" })
 	assert.strictEqual(evalLogs.length, 1)
 	assert.strictEqual(evalLogs[0].score_delta, 0)
 	assert.ok(evalLogs[0].reason.includes("Duplicate coverage of"))
@@ -99,21 +98,20 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 		id: "STRICT_TOPIC",
 		owner_id: "",
 		name: "Strict Deduplication Topic",
-		extends: "EQUITY",
 		routing: {
 			dedup_threshold: 0.95
-		}
+		},
+		analysis: { match: "Match news", score_delta: "Score news" }
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateThesis: async function(topicRef, currentThesis, article) {
+		evaluateAnalysis: async function(topicRef, currentThesis, article) {
 			llmCallCount++
 			return {
 				score: 0.10,
 				confidence: 0.80,
 				score_delta: 0.10,
-				significance: "LOW",
 				thesis_summary: "Evaluated",
 				top_drivers: []
 			}
@@ -196,18 +194,17 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 		id: "GEOPOLITICS",
 		owner_id: "",
 		name: "Global Geopolitics",
-		type: "MACRO"
+		analysis: { match: "Match geopolitics news", score_delta: "Score tariffs" }
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateThesis: async function(topicRef, currentThesis, article) {
+		evaluateAnalysis: async function(topicRef, currentThesis, article) {
 			llmCallCount++
 			return {
 				score: 0.85,
 				confidence: 0.90,
 				score_delta: 0.85,
-				significance: "HIGH",
 				thesis_summary: "Tariff pause announced",
 				top_drivers: ["Trade Policy"]
 			}
@@ -249,7 +246,7 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 	}
 
 	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
-	const evalLogs = store.getRecentEvaluationLogsForTopic("GEOPOLITICS", "", 10)
+	const evalLogs = store.logs.getRecentForTopic("GEOPOLITICS", "", 10)
 	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
 
 	store.close()
@@ -265,18 +262,17 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 		id: "GE",
 		owner_id: "",
 		name: "General Electric",
-		type: "EQUITY"
+		analysis: { match: "Match GE news", score_delta: "Score defense contracts" }
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateThesis: async function(topicRef, currentThesis, article) {
+		evaluateAnalysis: async function(topicRef, currentThesis, article) {
 			llmCallCount++
 			return {
 				score: 0.10,
 				confidence: 0.85,
 				score_delta: 0.10,
-				significance: "LOW",
 				thesis_summary: "Defense contracts awarded",
 				top_drivers: ["Defense Aerospace"]
 			}
@@ -349,18 +345,17 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA Corp",
-		type: "EQUITY"
+		analysis: { match: "Match NVDA news", score_delta: "Score news" }
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateThesis: async function(topicRef, currentThesis, article) {
+		evaluateAnalysis: async function(topicRef, currentThesis, article) {
 			llmCallCount++
 			return {
 				score: 0.70,
 				confidence: 0.90,
 				score_delta: 0.05,
-				significance: "LOW",
 				thesis_summary: "High volume news",
 				top_drivers: ["Semiconductors"]
 			}
