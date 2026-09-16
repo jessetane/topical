@@ -774,9 +774,6 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const synthPrompt = loadPromptTemplate("synthesizer")
 	assert.ok(synthPrompt.includes("top-tier quantitative intelligence strategist"))
 
-	const processingPrompt = loadPromptTemplate("processing")
-	assert.ok(processingPrompt.includes("expert intelligence detector"))
-
 	const rssCfg = loadSourceConfig("rss")
 	assert.ok(rssCfg.ticker_feed_template.includes("news.google.com"))
 

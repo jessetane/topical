@@ -46,7 +46,7 @@ export class BaseScorer {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
 		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const analysisConfig = context.analysisConfig || topic.analysis || topic.processing || {}
+		const analysisConfig = context.analysisConfig || topic.analysis || {}
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
 		const matchCriteria = analysisConfig.match || analysisConfig.rules || topic.description || `Articles directly relevant to ${topicLabel}.`
@@ -142,7 +142,7 @@ ${formattedArticle}`
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
 		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const analysisConfig = context.analysisConfig || topic.analysis || topic.processing || {}
+		const analysisConfig = context.analysisConfig || topic.analysis || {}
 		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
 		const matchCriteria = analysisConfig.match || analysisConfig.rules || topic.description || `Articles directly relevant to ${topicLabel}.`

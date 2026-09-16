@@ -347,7 +347,6 @@ if (flags.showTypes) {
 			console.log(`\n[Template: ${t.id}] - ${t.name || ""}`)
 			if (t.description) console.log(`  Description:  ${t.description}`)
 			if (t.routing?.rules) console.log(`  Routing:      ${t.routing.rules}`)
-			if (t.processing?.rules) console.log(`  Processing:   ${t.processing.rules}`)
 			if (t.analysis?.rules) console.log(`  Analysis:     ${t.analysis.rules}`)
 			if (t.synthesis?.rules) console.log(`  Synthesis:    ${t.synthesis.rules}`)
 		}
@@ -995,14 +994,12 @@ if (flags.serve && !flags.noEngine) {
 					console.log(`    Rules:     ${effectiveTopic.routing.rules || "None"}`)
 					if (effectiveTopic.routing.threshold !== undefined) console.log(`    Threshold: ${effectiveTopic.routing.threshold}`)
 				}
-				if (effectiveTopic.processing) {
-					console.log(`  Processing:`)
-					if (effectiveTopic.processing.rules) console.log(`    Rules:     ${effectiveTopic.processing.rules}`)
-					if (effectiveTopic.processing.extract) console.log(`    Extract:   ${JSON.stringify(effectiveTopic.processing.extract)}`)
-				}
 				if (effectiveTopic.analysis) {
 					console.log(`  Analysis:`)
-					console.log(`    Rules:     ${effectiveTopic.analysis.rules || "None"}`)
+					if (effectiveTopic.analysis.rules) console.log(`    Rules:     ${effectiveTopic.analysis.rules}`)
+					if (effectiveTopic.analysis.extract) console.log(`    Extract:   ${JSON.stringify(effectiveTopic.analysis.extract)}`)
+					if (effectiveTopic.analysis.scoring) console.log(`    Scoring:   ${JSON.stringify(effectiveTopic.analysis.scoring)}`)
+					if (effectiveTopic.analysis.score_formula) console.log(`    Formula:   ${effectiveTopic.analysis.score_formula}`)
 				}
 				if (effectiveTopic.synthesis) {
 					console.log(`  Synthesis:`)

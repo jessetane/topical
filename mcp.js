@@ -158,7 +158,6 @@ export function createMcpHandler (options = {}) {
 						tickers: { type: "array", items: { type: "string" } },
 						sources: { type: ["array", "null"], items: { type: "string" } },
 						routing: { type: ["object", "null"] },
-						processing: { type: ["object", "null"] },
 						analysis: { type: ["object", "null"] },
 						synthesis: { type: ["object", "null"] },
 						dependencies: { type: "object" },
@@ -194,7 +193,6 @@ export function createMcpHandler (options = {}) {
 						is_template: { type: "boolean" },
 						sources: { type: "array", items: { type: "string" } },
 						routing: { type: "object" },
-						processing: { type: "object" },
 						analysis: { type: "object" },
 						synthesis: { type: "object" }
 					},
@@ -233,7 +231,6 @@ export function createMcpHandler (options = {}) {
 						is_template: { type: "boolean" },
 						sources: { type: "array", items: { type: "string" } },
 						routing: { type: "object" },
-						processing: { type: "object" },
 						analysis: { type: "object" },
 						synthesis: { type: "object" }
 					},
@@ -276,17 +273,13 @@ export function createMcpHandler (options = {}) {
 						type: "object",
 						description: "Stage 1 routing configuration and rules."
 					},
-					processing: {
-						type: "object",
-						description: "Stage 2 processing configuration, entity extraction schema, and rules."
-					},
 					analysis: {
 						type: "object",
-						description: "Stage 3 analysis configuration, factor rubrics, and rules."
+						description: "Stage 2 analysis configuration, factor rubrics, entity extraction schema, and rules."
 					},
 					synthesis: {
 						type: "object",
-						description: "Stage 4 synthesis configuration and thesis rules."
+						description: "Stage 3 synthesis configuration and thesis rules."
 					},
 					dependencies: {
 						type: "object",
@@ -327,7 +320,6 @@ export function createMcpHandler (options = {}) {
 					tickers: { type: "array", items: { type: "string" } },
 					sources: { type: ["array", "null"], items: { type: "string" } },
 					routing: { type: ["object", "null"] },
-					processing: { type: ["object", "null"] },
 					analysis: { type: ["object", "null"] },
 					synthesis: { type: ["object", "null"] },
 					dependencies: { type: "object" },
@@ -370,17 +362,13 @@ export function createMcpHandler (options = {}) {
 						type: "object",
 						description: "Optional updated Stage 1 routing config."
 					},
-					processing: {
-						type: "object",
-						description: "Optional updated Stage 2 processing config."
-					},
 					analysis: {
 						type: "object",
-						description: "Optional updated Stage 3 analysis config."
+						description: "Optional updated Stage 2 analysis config."
 					},
 					synthesis: {
 						type: "object",
-						description: "Optional updated Stage 4 synthesis config."
+						description: "Optional updated Stage 3 synthesis config."
 					},
 					dependencies: {
 						type: "object",
@@ -421,7 +409,6 @@ export function createMcpHandler (options = {}) {
 					tickers: { type: "array", items: { type: "string" } },
 					sources: { type: ["array", "null"], items: { type: "string" } },
 					routing: { type: ["object", "null"] },
-					processing: { type: ["object", "null"] },
 					analysis: { type: ["object", "null"] },
 					synthesis: { type: ["object", "null"] },
 					dependencies: { type: "object" },
@@ -1366,17 +1353,8 @@ export function createMcpHandler (options = {}) {
 			const config = (typeof args.config === "object" && args.config !== null) ? args.config : {}
 			const isPublic = args.is_public ? 1 : 0
 			let routing = (typeof args.routing === "object" && args.routing !== null) ? args.routing : null
-			let processing = (typeof args.processing === "object" && args.processing !== null) ? args.processing : null
 			let analysis = (typeof args.analysis === "object" && args.analysis !== null) ? args.analysis : null
 			let synthesis = (typeof args.synthesis === "object" && args.synthesis !== null) ? args.synthesis : null
-			if (args.prompts && typeof args.prompts === "object") {
-				if (args.prompts.routing_rules && !routing) routing = { rules: args.prompts.routing_rules }
-				if (args.prompts.evaluation_rules && !analysis) analysis = { rules: args.prompts.evaluation_rules }
-				if (args.prompts.extract && !processing) processing = { extract: args.prompts.extract }
-			}
-			if (args.eval_mode === "signal" && !processing) {
-				processing = { rules: args.description || "" }
-			}
 			const topicDef = {
 				id: topicId,
 				owner_id: targetOwner,
@@ -1389,7 +1367,6 @@ export function createMcpHandler (options = {}) {
 				tickers: Array.isArray(args.tickers) ? args.tickers : [],
 				sources: sources,
 				routing: routing,
-				processing: processing,
 				analysis: analysis,
 				synthesis: synthesis,
 				dependencies: dependencies,
@@ -1456,7 +1433,6 @@ export function createMcpHandler (options = {}) {
 				tickers: args.tickers !== undefined ? (Array.isArray(args.tickers) ? args.tickers : []) : existing.tickers,
 				sources: args.sources !== undefined ? (Array.isArray(args.sources) ? args.sources : null) : existing.sources,
 				routing: args.routing !== undefined ? args.routing : existing.routing,
-				processing: args.processing !== undefined ? args.processing : existing.processing,
 				analysis: args.analysis !== undefined ? args.analysis : existing.analysis,
 				synthesis: args.synthesis !== undefined ? args.synthesis : existing.synthesis,
 				dependencies: args.dependencies !== undefined ? args.dependencies : existing.dependencies,

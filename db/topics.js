@@ -47,7 +47,6 @@ export function init (db) {
 			tickers TEXT,
 			dependencies TEXT,
 			routing TEXT,
-			processing TEXT,
 			analysis TEXT,
 			synthesis TEXT,
 			created_at INTEGER NOT NULL,
@@ -71,7 +70,6 @@ export function hydrate (row) {
 	try { out.tickers = row.tickers ? JSON.parse(row.tickers) : [] } catch (e) { out.tickers = [] }
 	try { out.dependencies = row.dependencies ? JSON.parse(row.dependencies) : {} } catch (e) { out.dependencies = {} }
 	try { out.routing = row.routing ? JSON.parse(row.routing) : null } catch (e) { out.routing = null }
-	try { out.processing = row.processing ? JSON.parse(row.processing) : null } catch (e) { out.processing = null }
 	try { out.analysis = row.analysis ? JSON.parse(row.analysis) : null } catch (e) { out.analysis = null }
 	try { out.synthesis = row.synthesis ? JSON.parse(row.synthesis) : null } catch (e) { out.synthesis = null }
 	out.is_template = out.is_template === 1
@@ -103,7 +101,6 @@ export function upsert (db, topic) {
 	const tickersStr = JSON.stringify(topic.tickers || [])
 	const depsStr = JSON.stringify(topic.dependencies || {})
 	const routingStr = topic.routing !== undefined && topic.routing !== null ? (typeof topic.routing === "string" ? topic.routing : JSON.stringify(topic.routing)) : null
-	const processingStr = topic.processing !== undefined && topic.processing !== null ? (typeof topic.processing === "string" ? topic.processing : JSON.stringify(topic.processing)) : null
 	const analysisStr = topic.analysis !== undefined && topic.analysis !== null ? (typeof topic.analysis === "string" ? topic.analysis : JSON.stringify(topic.analysis)) : null
 	const synthesisStr = topic.synthesis !== undefined && topic.synthesis !== null ? (typeof topic.synthesis === "string" ? topic.synthesis : JSON.stringify(topic.synthesis)) : null
 	const now = Date.now()
@@ -111,8 +108,8 @@ export function upsert (db, topic) {
 	const updatedAt = topic.updated_at || now
 
 	db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, keywords, tickers, dependencies, routing, processing, analysis, synthesis, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, keywords, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -124,7 +121,6 @@ export function upsert (db, topic) {
 			tickers = excluded.tickers,
 			dependencies = excluded.dependencies,
 			routing = excluded.routing,
-			processing = excluded.processing,
 			analysis = excluded.analysis,
 			synthesis = excluded.synthesis,
 			updated_at = excluded.updated_at
@@ -141,7 +137,6 @@ export function upsert (db, topic) {
 		tickersStr,
 		depsStr,
 		routingStr,
-		processingStr,
 		analysisStr,
 		synthesisStr,
 		createdAt,

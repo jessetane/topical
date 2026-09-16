@@ -268,6 +268,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.ok(appliedIds.includes("004_strip_leading_slash_topics.js"))
 	assert.ok(appliedIds.includes("013_clean_architecture_refactor.js"))
 	assert.ok(appliedIds.includes("014_unify_logs_and_topic_state.js"))
+	assert.ok(appliedIds.includes("015_migrate_topics_to_3_stage.js"))
 
 	// Check that topicState for HTGC is accessible
 	const canonicalState = testDb.topicState.get("HTGC", "")

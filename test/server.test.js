@@ -176,7 +176,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				],
 				keywords: ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
 				description: "Tracks NYC residential developments for interior design art curation leads.",
-				processing: { rules: "Extract interior design art curation leads" }
+				analysis: { rules: "Extract interior design art curation leads" }
 			})
 		})
 		assert.equal(createRes.status, 201)
@@ -185,7 +185,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(createdTopic.is_public, false)
 		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 		assert.ok(createdTopic.keywords.includes("Topping Out"))
-		assert.equal(createdTopic.processing.rules, "Extract interior design art curation leads")
+		assert.equal(createdTopic.analysis.rules, "Extract interior design art curation leads")
 
 		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)
 		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {

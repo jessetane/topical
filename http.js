@@ -1015,17 +1015,8 @@ export function createHttpHandler (options = {}) {
 				const config = (typeof body.config === "object" && body.config !== null) ? body.config : {}
 				const isPublic = body.is_public ? 1 : 0
 				let routing = body.routing !== undefined ? body.routing : null
-				let processing = body.processing !== undefined ? body.processing : null
 				let analysis = body.analysis !== undefined ? body.analysis : null
 				let synthesis = body.synthesis !== undefined ? body.synthesis : null
-				if (body.prompts && typeof body.prompts === "object") {
-					if (body.prompts.routing_rules && !routing) routing = { rules: body.prompts.routing_rules }
-					if (body.prompts.evaluation_rules && !analysis) analysis = { rules: body.prompts.evaluation_rules }
-					if (body.prompts.extract && !processing) processing = { extract: body.prompts.extract }
-				}
-				if (body.eval_mode === "signal" && !processing) {
-					processing = { rules: body.description || "" }
-				}
 				const topicDef = {
 					id: topicId,
 					owner_id: targetOwner,
@@ -1038,7 +1029,6 @@ export function createHttpHandler (options = {}) {
 					tickers: Array.isArray(body.tickers) ? body.tickers : [],
 					sources: sources,
 					routing: routing,
-					processing: processing,
 					analysis: analysis,
 					synthesis: synthesis,
 					dependencies: dependencies,
@@ -1172,7 +1162,6 @@ export function createHttpHandler (options = {}) {
 					tickers: body.tickers !== undefined ? (Array.isArray(body.tickers) ? body.tickers : []) : existing.tickers,
 					sources: body.sources !== undefined ? (Array.isArray(body.sources) ? body.sources : null) : existing.sources,
 					routing: body.routing !== undefined ? body.routing : existing.routing,
-					processing: body.processing !== undefined ? body.processing : existing.processing,
 					analysis: body.analysis !== undefined ? body.analysis : existing.analysis,
 					synthesis: body.synthesis !== undefined ? body.synthesis : existing.synthesis,
 					dependencies: body.dependencies !== undefined ? body.dependencies : existing.dependencies,

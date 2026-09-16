@@ -112,7 +112,7 @@ export class Scorer {
 
 		if (candidateArticles.length === 0) return results
 
-		const analysisConfig = topic?.analysis || topic?.processing || {}
+		const analysisConfig = topic?.analysis || {}
 		let analysisResults = []
 
 		if (typeof this.provider.evaluateAnalysisBatch === "function") {

@@ -172,7 +172,7 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	}
 	if (!parent) return topic
 	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
-	const stages = ["routing", "processing", "analysis", "synthesis"]
+	const stages = ["routing", "analysis", "synthesis"]
 	const mergedStages = {}
 	for (const stage of stages) {
 		const parentStage = resolvedParent[stage] || null
