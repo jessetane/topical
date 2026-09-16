@@ -138,7 +138,35 @@ export function validateTopicDefinition(topic) {
 			validateTopicSource(src)
 		}
 	}
-	const stages = ["routing", "processing", "analysis", "synthesis"]
+	if (topic.analysis !== undefined && topic.analysis !== null) {
+		const an = typeof topic.analysis === "string" ? (function() { try { return JSON.parse(topic.analysis) } catch (e) { return null } })() : topic.analysis
+		if (typeof an !== "object" || an === null) {
+			throw new Error("Topic 'analysis' stage must be an object")
+		}
+		if (an.score_formula && typeof an.score_formula === "string" && an.extract) {
+			const formulaVars = (an.score_formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []).filter(function(t) {
+				return !new Set(["min", "max", "abs", "round", "floor", "ceil", "log", "sqrt", "pow", "exp", "sin", "cos", "tan", "true", "false", "null"]).has(t.toLowerCase())
+			})
+			const extractedFields = new Set()
+			if (Array.isArray(an.extract)) {
+				for (const item of an.extract) {
+					if (typeof item === "string") extractedFields.add(item)
+					else if (item && typeof item === "object" && item.name) extractedFields.add(item.name)
+				}
+			} else if (typeof an.extract === "object") {
+				const props = an.extract.properties || an.extract
+				for (const key of Object.keys(props)) {
+					extractedFields.add(key)
+				}
+			}
+			for (const v of formulaVars) {
+				if (extractedFields.size > 0 && !extractedFields.has(v)) {
+					throw new Error(`Topic analysis.score_formula references variable "${v}" which is not defined in analysis.extract`)
+				}
+			}
+		}
+	}
+	const stages = ["routing", "analysis", "synthesis"]
 	for (const stage of stages) {
 		if (topic[stage] !== undefined && topic[stage] !== null) {
 			const st = typeof topic[stage] === "string" ? (function() { try { return JSON.parse(topic[stage]) } catch (e) { return null } })() : topic[stage]

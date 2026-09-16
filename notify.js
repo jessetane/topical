@@ -10,7 +10,7 @@ export function getConstituentMovers (db, topicId, ownerId) {
 		const ref = (ownerId && !String(topicId).includes("/")) ? `${ownerId}/${topicId}` : topicId
 		const parsed = parseTopicId(ref)
 		const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
-		const thesis = (db.theses && typeof db.theses.get === "function") ? db.theses.get(parsed.id, parsed.owner_id) : null
+		const thesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(parsed.id, parsed.owner_id) : null
 		let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
 		let rawDeps = topic ? topic.dependencies : null
 		if (typeof rawDeps === "string") {
@@ -27,7 +27,7 @@ export function getConstituentMovers (db, topicId, ownerId) {
 			const constituentThesesMap = new Map()
 			for (const depRef of Object.keys(rawDeps)) {
 				const depParsed = parseTopicId(depRef)
-				const depThesis = (db.theses && typeof db.theses.get === "function") ? db.theses.get(depParsed.id, depParsed.owner_id) : null
+				const depThesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(depParsed.id, depParsed.owner_id) : null
 				constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
 			}
 			const rollup = calculateTier1Rollup(topic, constituentThesesMap)
@@ -41,8 +41,8 @@ export function getConstituentMovers (db, topicId, ownerId) {
 		for (const depRef of Object.keys(attribution)) {
 			const depParsed = parseTopicId(depRef)
 			let baseScore = null
-			if (db.evaluations && typeof db.evaluations.getBaselineScore === "function") {
-				baseScore = db.evaluations.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
+			if (db.logs && typeof db.logs.getBaselineScore === "function") {
+				baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
 			}
 			if (baseScore !== null) {
 				baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
@@ -53,14 +53,14 @@ export function getConstituentMovers (db, topicId, ownerId) {
 			const depParsed = parseTopicId(mover.constituent)
 			const attr = attribution[mover.constituent] || {}
 			let summary = attr.thesis_summary || null
-			if (!summary && db.theses && typeof db.theses.get === "function") {
-				const depThesis = db.theses.get(depParsed.id, depParsed.owner_id)
+			if (!summary && db.topicState && typeof db.topicState.get === "function") {
+				const depThesis = db.topicState.get(depParsed.id, depParsed.owner_id)
 				if (depThesis && depThesis.thesis_summary) {
 					summary = depThesis.thesis_summary
 				}
 			}
-			if (!summary && db.evaluations && typeof db.evaluations.getShifts === "function") {
-				const recentShifts = db.evaluations.getShifts(depParsed.id, depParsed.owner_id, 1)
+			if (!summary && db.logs && typeof db.logs.getShifts === "function") {
+				const recentShifts = db.logs.getShifts(depParsed.id, depParsed.owner_id, 1)
 				if (recentShifts.length > 0 && (recentShifts[0].reason || recentShifts[0].summary)) {
 					summary = recentShifts[0].reason || recentShifts[0].summary
 				}
@@ -206,93 +206,6 @@ ${articleSection}
 			return payload
 		}
 	},
-	processed: {
-		extractTopic: function(event) {
-			const rawTopic = event.topic || event.topic_id || event.symbol
-			const owner = event.owner_id
-			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
-			const parsed = parseTopicId(topicRef)
-			return {
-				qualified: toQualifiedTopicId(parsed),
-				bare: parsed.id,
-				owner: parsed.owner_id
-			}
-		},
-		shouldNotify: function(event, targetConfig, defaults) {
-			const result = event.result || event
-			if (result.match === false) return false
-			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
-			if (minConfidence !== null && minConfidence !== undefined) {
-				if ((result.confidence || 0) < minConfidence) return false
-			}
-			return true
-		},
-		formatEmail: function(event, ctx) {
-			const parsed = parseTopicId(ctx.topicRef)
-			const bareTopic = parsed.id
-			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const result = event.result || event
-			const article = event.article || (result && result.article) || null
-			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-			const confidenceStr = result.confidence !== undefined ? `${Math.round(result.confidence * 100)}%` : null
-			const confTag = confidenceStr ? ` (${confidenceStr} Conf)` : ""
-			const subject = `[${tagHeader}] ${bareTopic} - Signal Detected${confTag}`
-			let entitiesSection = ""
-			if (result.entities && typeof result.entities === "object" && Object.keys(result.entities).length > 0) {
-				const lines = []
-				const entries = Array.isArray(result.entities) ? result.entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(result.entities)
-				for (const [k, v] of entries) {
-					lines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
-				}
-				entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
-			}
-			let articleSection = formatArticleSnippet(article)
-			if (!articleSection && article?.id) {
-				const dbArticle = resolveTriggerArticle(ctx.db, [article.id])
-				articleSection = formatArticleSnippet(dbArticle)
-			}
-			const body = `
-${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
-
-Topic:        ${qualifiedTopic}
-Event:        Signal Detected
-Confidence:   ${confidenceStr || "N/A"}
-Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}
-
-Summary / Reason:
-${result.reason || "Processing criteria matched."}${entitiesSection}${articleSection}
-`.trim()
-			return { subject, text: body }
-		},
-		formatWebhook: function(event, ctx) {
-			const topicLabel = toQualifiedTopicId(ctx.topicRef)
-			const result = event.result || event
-			const article = event.article || (result && result.article) || null
-			const payload = {
-				event: "processed",
-				topic: topicLabel,
-				match: result.match !== false,
-				confidence: result.confidence,
-				significance: result.significance || "MODERATE",
-				reason: result.reason,
-				entities: result.entities || null,
-				timestamp: event.timestamp || Date.now()
-			}
-			if (article) {
-				payload.article = {
-					id: event.article.id,
-					title: event.article.title,
-					url: event.article.url,
-					source: event.article.source,
-					published_at: event.article.published_at
-				}
-			}
-			if (ctx.watchlist) {
-				payload.watchlist = { id: ctx.watchlist.id, name: ctx.watchlist.name }
-			}
-			return payload
-		}
-	},
 	analyzed: {
 		extractTopic: function(event) {
 			const rawTopic = event.topic || event.topic_id || event.symbol
@@ -306,14 +219,16 @@ ${result.reason || "Processing criteria matched."}${entitiesSection}${articleSec
 			}
 		},
 		shouldNotify: function(event, targetConfig, defaults) {
+			const res = event.result || event
+			if (res.match === false) return false
 			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : (targetConfig.minDelta !== undefined && targetConfig.minDelta !== null ? targetConfig.minDelta : defaults?.minDelta)
-			if (minDelta !== null && minDelta !== undefined) {
-				const delta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta)
+			if (minDelta !== null && minDelta !== undefined && minDelta > 0) {
+				const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
 				if (delta !== undefined && Math.abs(delta) < minDelta) return false
 			}
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
 			if (minConfidence !== null && minConfidence !== undefined) {
-				const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence)
+				const conf = event.confidence !== undefined ? event.confidence : res.confidence
 				if (conf !== undefined && conf < minConfidence) return false
 			}
 			return true
@@ -322,10 +237,13 @@ ${result.reason || "Processing criteria matched."}${entitiesSection}${articleSec
 			const parsed = parseTopicId(ctx.topicRef)
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const delta = event.score_delta !== undefined ? event.score_delta : (event.result ? event.result.score_delta : 0)
+			const delta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : 0)
 			const deltaFormatted = (delta > 0 ? "+" : "") + Number(delta).toFixed(2)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-			const subject = `[${tagHeader}] ${bareTopic} - Analysis Update (${deltaFormatted})`
+			const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
+			const subject = (delta === 0 && conf !== null)
+				? `[${tagHeader}] ${bareTopic} - Signal Detected (${Math.round(conf * 100)}% Conf)`
+				: `[${tagHeader}] ${bareTopic} - Analysis Update (${deltaFormatted})`
 			let triggerIds = []
 			if (Array.isArray(event.trigger_article_ids)) {
 				triggerIds = event.trigger_article_ids
@@ -338,17 +256,28 @@ ${result.reason || "Processing criteria matched."}${entitiesSection}${articleSec
 			}
 			const article = event.article || (event.result && event.result.article) || resolveTriggerArticle(ctx.db, triggerIds)
 			const articleSection = formatArticleSnippet(article)
+			let entitiesSection = ""
+			const entities = event.entities || (event.result && event.result.entities)
+			if (entities && typeof entities === "object" && Object.keys(entities).length > 0) {
+				const lines = []
+				const entries = Array.isArray(entities) ? entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(entities)
+				for (const [k, v] of entries) {
+					lines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
+				}
+				entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
+			}
 			const reason = event.reason || (event.result && event.result.reason) || ""
+			const isSignalOnly = delta === 0 && conf !== null
 			const body = `
 ${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
-Event:        Analysis Evaluated
-Delta:        ${deltaFormatted}
+Event:        ${isSignalOnly ? "Signal Detected" : "Analysis Evaluated"}
+${isSignalOnly ? `Confidence:   ${Math.round(conf * 100)}%` : `Delta:        ${deltaFormatted}`}
 Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}
 
 Reason:
-${reason || "Analysis completed."}${articleSection}
+${reason || "Analysis completed."}${entitiesSection}${articleSection}
 `.trim()
 			return { subject, text: body }
 		},
@@ -359,10 +288,10 @@ ${reason || "Analysis completed."}${articleSection}
 				event: "analyzed",
 				topic: topicLabel,
 				score_delta: event.score_delta !== undefined ? event.score_delta : res.score_delta,
-				score: event.thesis ? event.thesis.score : (res.score !== undefined ? res.score : null),
-				confidence: res.confidence !== undefined ? res.confidence : (event.thesis ? event.thesis.confidence : null),
-				significance: res.significance || null,
+				score: event.state ? event.state.score : (event.thesis ? event.thesis.score : (res.score !== undefined ? res.score : null)),
+				confidence: res.confidence !== undefined ? res.confidence : (event.state ? event.state.confidence : (event.thesis ? event.thesis.confidence : null)),
 				reason: res.reason || "",
+				entities: res.entities || event.entities || null,
 				timestamp: event.timestamp || Date.now()
 			}
 			if (event.article) {
@@ -393,6 +322,11 @@ ${reason || "Analysis completed."}${articleSection}
 			}
 		},
 		shouldNotify: function(event, targetConfig, defaults) {
+			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
+			if (minConfidence !== null && minConfidence !== undefined) {
+				const st = event.state || event.thesis || {}
+				if (st.confidence !== undefined && st.confidence < minConfidence) return false
+			}
 			return true
 		},
 		formatEmail: function(event, ctx) {
@@ -400,7 +334,7 @@ ${reason || "Analysis completed."}${articleSection}
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-			const th = event.thesis || {}
+			const th = event.state || event.thesis || {}
 			const subject = `[${tagHeader}] ${bareTopic} - Narrative Synthesized`
 			let constituentSection = ""
 			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
@@ -423,7 +357,7 @@ ${th.thesis_summary || "No synthesis narrative available."}${constituentSection}
 		},
 		formatWebhook: function(event, ctx) {
 			const topicLabel = toQualifiedTopicId(ctx.topicRef)
-			const th = event.thesis || {}
+			const th = event.state || event.thesis || {}
 			const payload = {
 				event: "synthesized",
 				topic: topicLabel,
@@ -431,6 +365,7 @@ ${th.thesis_summary || "No synthesis narrative available."}${constituentSection}
 				confidence: th.confidence !== undefined ? th.confidence : null,
 				thesis_summary: th.thesis_summary || "",
 				top_drivers: th.top_drivers || [],
+				factor_attribution: th.factor_attribution || null,
 				timestamp: th.updated_at || Date.now()
 			}
 			if (ctx.watchlist) {
@@ -456,7 +391,6 @@ export function formatCoalescedEmail (events, ctx) {
 
 	const analyzedEvents = events.filter(function(e) { return e.eventType === "analyzed" })
 	const synthesizedEvents = events.filter(function(e) { return e.eventType === "synthesized" })
-	const processedEvents = events.filter(function(e) { return e.eventType === "processed" })
 	const routedEvents = events.filter(function(e) { return e.eventType === "routed" })
 
 	let totalDelta = 0
@@ -477,8 +411,6 @@ export function formatCoalescedEmail (events, ctx) {
 		subjectAction = `Analysis Update (${deltaFormatted})${analyzedEvents.length > 1 ? ` [${analyzedEvents.length} updates]` : ""}`
 	} else if (synthesizedEvents.length > 0) {
 		subjectAction = "Narrative Synthesized"
-	} else if (processedEvents.length > 0) {
-		subjectAction = `Signals Detected [${processedEvents.length}]`
 	} else if (routedEvents.length > 0) {
 		subjectAction = `Articles Routed [${routedEvents.length}]`
 	}
@@ -486,22 +418,22 @@ export function formatCoalescedEmail (events, ctx) {
 
 	const sections = []
 
-	let latestThesis = null
+	let latestState = null
 	if (synthesizedEvents.length > 0) {
-		latestThesis = synthesizedEvents[synthesizedEvents.length - 1].eventData.thesis
+		latestState = synthesizedEvents[synthesizedEvents.length - 1].eventData.state || synthesizedEvents[synthesizedEvents.length - 1].eventData.thesis
 	} else if (analyzedEvents.length > 0) {
-		latestThesis = analyzedEvents[analyzedEvents.length - 1].eventData.thesis
+		latestState = analyzedEvents[analyzedEvents.length - 1].eventData.state || analyzedEvents[analyzedEvents.length - 1].eventData.thesis
 	}
 
 	let headerText = `${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert\n\nTopic:        ${qualifiedTopic}`
 	if (hasDelta) {
 		headerText += `\nNet Delta:    ${deltaFormatted}`
 	}
-	if (latestThesis && latestThesis.score !== undefined) {
-		headerText += `\nCurrent Score:${Number(latestThesis.score).toFixed(2)}`
+	if (latestState && latestState.score !== undefined) {
+		headerText += `\nCurrent Score:${Number(latestState.score).toFixed(2)}`
 	}
-	if (latestThesis && latestThesis.confidence !== undefined) {
-		headerText += `\nConfidence:   ${Math.round(latestThesis.confidence * 100)}%`
+	if (latestState && latestState.confidence !== undefined) {
+		headerText += `\nConfidence:   ${Math.round(latestState.confidence * 100)}%`
 	}
 	headerText += `\nTimestamp:    ${new Date().toISOString()}`
 	sections.push(headerText)
@@ -518,13 +450,19 @@ export function formatCoalescedEmail (events, ctx) {
 			if (art) {
 				artSnippet = art.url ? `\n    Article: ${art.title ? `${art.title} - ` : ""}${art.url}` : (art.title ? `\n    Article: ${art.title}` : "")
 			}
-			evalLines.push(`  • Delta: ${deltaStr} | Reason: ${reason}${artSnippet}`)
+			let entSnippet = ""
+			const ent = ev.entities || (ev.result && ev.result.entities)
+			if (ent && typeof ent === "object" && Object.keys(ent).length > 0) {
+				const entries = Array.isArray(ent) ? ent.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(ent)
+				entSnippet = " | Entities: " + entries.map(function([k, v]) { return `${k}=${typeof v === "object" ? JSON.stringify(v) : v}` }).join(", ")
+			}
+			evalLines.push(`  • Delta: ${deltaStr} | Reason: ${reason}${entSnippet}${artSnippet}`)
 		}
 		sections.push(evalLines.join("\n"))
 	}
 
-	if (synthesizedEvents.length > 0 || (latestThesis && latestThesis.thesis_summary)) {
-		const th = latestThesis || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.thesis) || {}
+	if (synthesizedEvents.length > 0 || (latestState && latestState.thesis_summary)) {
+		const th = latestState || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.state) || {}
 		let synthText = `\nThesis Summary:\n${th.thesis_summary || "No synthesis narrative available."}`
 		let constituentSection = ""
 		const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
@@ -532,21 +470,6 @@ export function formatCoalescedEmail (events, ctx) {
 			constituentSection = formatConstituentDriversSection(movers)
 		}
 		sections.push(`${synthText}${constituentSection}`)
-	}
-
-	if (processedEvents.length > 0) {
-		const procLines = ["\nProcessed Signals:"]
-		for (const p of processedEvents) {
-			const res = p.eventData.result || p.eventData
-			procLines.push(`  • ${res.reason || "Signal matched."}`)
-			if (res.entities && typeof res.entities === "object" && Object.keys(res.entities).length > 0) {
-				const entries = Array.isArray(res.entities) ? res.entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(res.entities)
-				for (const [k, v] of entries) {
-					procLines.push(`    - ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
-				}
-			}
-		}
-		sections.push(procLines.join("\n"))
 	}
 
 	return {
@@ -789,16 +712,15 @@ export function createNotifier (options = {}) {
 
 	function attachToEngine (engine) {
 		if (!engine) return
-		engine.addEventListener("routed", function(event) {
+		const subscribe = typeof engine.on === "function" ? engine.on.bind(engine) : (typeof engine.addEventListener === "function" ? engine.addEventListener.bind(engine) : null)
+		if (!subscribe) return
+		subscribe("routed", function(event) {
 			handleEvent("routed", event.detail || event)
 		})
-		engine.addEventListener("processed", function(event) {
-			handleEvent("processed", event.detail || event)
-		})
-		engine.addEventListener("analyzed", function(event) {
+		subscribe("analyzed", function(event) {
 			handleEvent("analyzed", event.detail || event)
 		})
-		engine.addEventListener("synthesized", function(event) {
+		subscribe("synthesized", function(event) {
 			handleEvent("synthesized", event.detail || event)
 		})
 	}
@@ -806,7 +728,6 @@ export function createNotifier (options = {}) {
 	return {
 		handleEvent,
 		handleRouted: function(e) { handleEvent("routed", e) },
-		handleProcessed: function(e) { handleEvent("processed", e) },
 		handleAnalyzed: function(e) { handleEvent("analyzed", e) },
 		handleSynthesized: function(e) { handleEvent("synthesized", e) },
 		attachToEngine,

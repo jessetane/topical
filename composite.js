@@ -1,5 +1,4 @@
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
-import { Significance } from "./types.js"
 
 export function parseDependencies(topic) {
 	if (!topic || !topic.dependencies) return {}
@@ -45,7 +44,7 @@ export function isDampingEnabled(options = {}) {
 	return false
 }
 
-export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), options = {}) {
+export function calculateTier1Rollup(topic, constituentStateMap = new Map(), options = {}) {
 	const rawDeps = parseDependencies(topic)
 	const depEntries = Object.entries(rawDeps)
 	let totalAbsWeight = 0.0
@@ -65,9 +64,9 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), op
 	const articleCounts = new Map()
 	const dampingActive = isDampingEnabled(options)
 	if (dampingActive) {
-		for (const thesis of constituentThesesMap.values()) {
-			if (thesis && thesis.last_article_id) {
-				const artId = String(thesis.last_article_id).trim()
+		for (const state of constituentStateMap.values()) {
+			if (state && state.last_article_id) {
+				const artId = String(state.last_article_id).trim()
 				articleCounts.set(artId, (articleCounts.get(artId) || 0) + 1)
 			}
 		}
@@ -91,18 +90,18 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), op
 		const qualified = toQualifiedTopicId(depRef)
 		const weightNum = Number(rawWeight) || 0
 		const normWeight = weightNum / totalAbsWeight
-		const thesis = constituentThesesMap.get(qualified)
-		const evaluated = thesis !== undefined && thesis !== null
-		const constituentScore = evaluated ? Math.max(-1.0, Math.min(1.0, Number(thesis.score) || 0.0)) : 0.0
-		const constituentConfidence = evaluated ? Math.max(0.0, Math.min(1.0, Number(thesis.confidence) || 0.0)) : 0.0
+		const state = constituentStateMap.get(qualified)
+		const evaluated = state !== undefined && state !== null
+		const constituentScore = evaluated ? Math.max(-1.0, Math.min(1.0, Number(state.score) || 0.0)) : 0.0
+		const constituentConfidence = evaluated ? Math.max(0.0, Math.min(1.0, Number(state.confidence) || 0.0)) : 0.0
 		if (evaluated) {
 			evaluatedAbsWeight += Math.abs(weightNum)
 		}
-		const articleId = (evaluated && thesis && thesis.last_article_id) ? String(thesis.last_article_id).trim() : null
+		const articleId = (evaluated && state && state.last_article_id) ? String(state.last_article_id).trim() : null
 		const touchCount = articleId ? getArticleTouchCount(articleId) : 1
 		const dampingFactor = (dampingActive && touchCount > 1) ? Number((1 / touchCount).toFixed(4)) : 1.0
-		const baseScore = (evaluated && thesis && typeof thesis.base_score === "number" && !isNaN(thesis.base_score))
-			? Math.max(-1.0, Math.min(1.0, thesis.base_score))
+		const baseScore = (evaluated && state && typeof state.base_score === "number" && !isNaN(state.base_score))
+			? Math.max(-1.0, Math.min(1.0, state.base_score))
 			: 0.0
 		const deltaScore = constituentScore - baseScore
 		const effectiveScore = dampingActive
@@ -123,7 +122,7 @@ export function calculateTier1Rollup(topic, constituentThesesMap = new Map(), op
 			last_article_id: articleId,
 			contribution: Number(contribution.toFixed(4)),
 			evaluated: evaluated,
-			thesis_summary: thesis ? thesis.thesis_summary : null
+			thesis_summary: state ? state.thesis_summary : null
 		}
 	}
 	const coverageRatio = totalAbsWeight > 0 ? evaluatedAbsWeight / totalAbsWeight : 0.0
@@ -263,7 +262,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		const prevScore = prevComp ? prevComp.score : 0.0
 		const lastShiftScore = (prevComp && prevComp.last_shift_score !== undefined && prevComp.last_shift_score !== null) ? prevComp.last_shift_score : 0.0
 
-		const constituentThesesMap = new Map()
+		const constituentStateMap = new Map()
 		let anyConstituentTouched = false
 
 		for (const depRef of Object.keys(rawDeps)) {
@@ -272,7 +271,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 			const depState = stateMap.get(depQualified)
 
 			if (depState && depState.evaluated !== false) {
-				constituentThesesMap.set(depQualified, {
+				constituentStateMap.set(depQualified, {
 					score: depState.score,
 					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
@@ -286,7 +285,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		}
 
 		if (anyConstituentTouched) {
-			const rollup = calculateTier1Rollup(compTopic, constituentThesesMap, options)
+			const rollup = calculateTier1Rollup(compTopic, constituentStateMap, options)
 			const didRollupMove = Math.abs(rollup.score - prevScore) >= 0.0001
 			const compLastArtId = didRollupMove ? article.id : (prevComp ? prevComp.last_article_id : null)
 
@@ -301,8 +300,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 					old_score: lastShiftScore,
 					new_score: rollup.score,
 					score_delta: stepDelta,
-					significance: Math.abs(stepDelta) >= 0.3 ? Significance.MAJOR : Significance.ROLLUP,
-					summary: `Composite score moved to ${rollup.score > 0 ? "+" : ""}${rollup.score.toFixed(2)} on "${article.title || article.id}"`,
+					reason: `Composite score moved to ${rollup.score > 0 ? "+" : ""}${rollup.score.toFixed(2)} on "${article.title || article.id}"`,
 					trigger_article_ids: [article.id],
 					created_at: article.published_at || article.ingested_at || article.created_at || Date.now()
 				}
@@ -393,7 +391,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	const queryParams = []
 	for (const [ownerId, topicIds] of byOwner.entries()) {
 		const placeholders = topicIds.map(function() { return "?" }).join(", ")
-		constituentClauses.push(`(e.owner_id = ? AND e.topic_id IN (${placeholders}))`)
+		constituentClauses.push(`(l.owner_id = ? AND l.topic_id IN (${placeholders}))`)
 		queryParams.push(ownerId, ...topicIds)
 	}
 
@@ -404,16 +402,16 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		const articlesQuery = `
 			SELECT DISTINCT a.id, a.title, a.published_at, a.ingested_at
 			FROM articles a
-			JOIN evaluation_logs e ON a.id = e.article_id
+			JOIN logs l ON a.id = l.article_id AND l.event = 'analysis'
 			WHERE ${whereClause}
 			ORDER BY COALESCE(a.published_at, a.ingested_at, 0) ASC, a.id ASC
 		`
 		articles = store.db.prepare(articlesQuery).all(...queryParams)
 		const evalsQuery = `
-			SELECT e.topic_id, e.owner_id, e.old_score, e.new_score, e.score_delta, e.significance, e.reason, e.created_at
-			FROM evaluation_logs e
-			WHERE e.article_id = ?
-			ORDER BY e.created_at ASC, e.id ASC
+			SELECT l.topic_id, l.owner_id, l.old_score, l.new_score, l.score_delta, l.reason, l.created_at
+			FROM logs l
+			WHERE l.article_id = ? AND l.event = 'analysis'
+			ORDER BY l.created_at ASC, l.id ASC
 		`
 		evalsStmt = store.db.prepare(evalsQuery)
 	}
@@ -421,14 +419,14 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	const playbackState = new Map()
 	for (const leaf of allLeaves) {
 		const leafQk = toQualifiedTopicId(leaf)
-		const existingThesis = store.getThesis(leaf.id, leaf.owner_id)
+		const existingState = store.getTopicState(leaf.id, leaf.owner_id)
 		playbackState.set(leafQk, {
 			topic_id: leaf.id,
 			owner_id: leaf.owner_id,
 			score: 0.0,
-			confidence: existingThesis?.confidence !== undefined && existingThesis?.confidence !== null ? existingThesis.confidence : 0.8,
+			confidence: existingState?.confidence !== undefined && existingState?.confidence !== null ? existingState.confidence : 0.8,
 			last_article_id: null,
-			thesis_summary: existingThesis?.thesis_summary || null,
+			thesis_summary: existingState?.thesis_summary || null,
 			evaluated: false
 		})
 	}
@@ -459,15 +457,15 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			articleTimelines: articleTimelines
 		})
 		for (const s of shifts) {
-			store.insertEvaluationLog({
+			store.insertLog({
+				event: "analysis",
 				article_id: null,
 				topic_id: s.topic_id,
 				owner_id: s.owner_id,
 				old_score: s.old_score,
 				new_score: s.new_score,
 				score_delta: s.score_delta,
-				significance: s.significance,
-				reason: s.summary || s.reason || "Composite DAG rollup",
+				reason: s.reason || s.summary || "Composite DAG rollup",
 				entities: null,
 				created_at: s.created_at || Date.now()
 			})
@@ -480,13 +478,13 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic
 		const cDeps = parseDependencies(compTopic)
-		const cThesesMap = new Map()
+		const cStateMap = new Map()
 		for (const depRef of Object.keys(cDeps)) {
 			const depParsed = parseTopicId(depRef)
 			const depQk = toQualifiedTopicId(depParsed)
 			const depState = playbackState.get(depQk)
 			if (depState && depState.evaluated !== false) {
-				cThesesMap.set(depQk, {
+				cStateMap.set(depQk, {
 					score: depState.score,
 					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
@@ -495,11 +493,11 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 				})
 			}
 		}
-		const finalRollup = calculateTier1Rollup(compTopic, cThesesMap, options)
+		const finalRollup = calculateTier1Rollup(compTopic, cStateMap, options)
 		const compState = playbackState.get(compInfo.id)
 		const lastShiftScore = compState ? compState.last_shift_score : 0.0
 
-		const finalThesis = {
+		const finalState = {
 			topic_id: compTopic.id,
 			owner_id: compTopic.owner_id,
 			score: finalRollup.score,
@@ -512,7 +510,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			last_article_id: null,
 			updated_at: Date.now()
 		}
-		store.upsertThesis(finalThesis)
+		store.upsertTopicState(finalState)
 		playbackState.set(compInfo.id, {
 			...(compState || {}),
 			score: finalRollup.score,
@@ -534,8 +532,8 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			const compTopic = compInfo.topic
 			const cParsed = parseTopicId(compTopic)
 			const cQualified = toQualifiedTopicId(cParsed)
-			const compFinalThesis = store.getThesis(cParsed.id, cParsed.owner_id)
-			if (!compFinalThesis) continue
+			const compFinalState = store.getTopicState(cParsed.id, cParsed.owner_id)
+			if (!compFinalState) continue
 
 			try {
 				const cDeps = parseDependencies(compTopic)
@@ -547,12 +545,29 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 						baselineScoresMap.set(toQualifiedTopicId(depParsed, compTopic.owner_id), baseScore)
 					}
 				}
-				const synthRes = await synthFn.call(options.synthesizer, compTopic, compFinalThesis, baselineScoresMap)
+				const synthRes = await synthFn.call(options.synthesizer, compTopic, compFinalState, baselineScoresMap)
 				if (synthRes && !synthRes.failed) {
-					compFinalThesis.thesis_summary = synthRes.thesis_summary
-					compFinalThesis.top_drivers = synthRes.top_drivers
-					compFinalThesis.score_at_last_synthesis = compFinalThesis.score
-					store.upsertThesis(compFinalThesis)
+					compFinalState.thesis_summary = synthRes.thesis_summary
+					compFinalState.top_drivers = synthRes.top_drivers
+					compFinalState.score_at_last_synthesis = compFinalState.score
+					compFinalState.updated_at = Date.now()
+					store.upsertTopicState(compFinalState)
+					store.insertLog({
+						event: "synthesis",
+						topic_id: compTopic.id,
+						owner_id: compTopic.owner_id,
+						old_score: compFinalState.score,
+						new_score: compFinalState.score,
+						score_delta: 0,
+						confidence: compFinalState.confidence,
+						reason: "Composite wave narrative synthesis",
+						metadata_json: {
+							thesis_summary: synthRes.thesis_summary,
+							top_drivers: synthRes.top_drivers,
+							factor_attribution: compFinalState.factor_attribution
+						},
+						created_at: compFinalState.updated_at
+					})
 				}
 			} catch (err) {
 				console.error(`[Recompose] Wave synthesis error for ${cQualified}:`, err.message)
@@ -569,7 +584,8 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		final_confidence: rootState.confidence,
 		coverage_ratio: rootState.coverage_ratio,
 		factor_attribution: rootState.factor_attribution,
-		thesis: store.getThesis(parsed.id, parsed.owner_id),
+		state: store.getTopicState(parsed.id, parsed.owner_id),
+		thesis: store.getTopicState(parsed.id, parsed.owner_id),
 		shifts: shiftsEmitted,
 		timeline: Object.fromEntries(timelineMap)
 	}

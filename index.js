@@ -9,7 +9,6 @@ import { RssSource } from "./sources/rss.js"
 import { resolveTopic, resolveEffectiveTopic, isArticleSourceAllowedForTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
-import { Significance } from "./types.js"
 import { parseDurationMs, backfillHistoricalArticles } from "./backfill.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
@@ -51,222 +50,162 @@ function normalizeArticle(raw) {
 			metadata: raw.metadata || null
 		}
 	}
-	const pub = typeof raw.published_at === "number" ? raw.published_at : (raw.published_at ? Date.parse(raw.published_at) : (raw.datetime ? raw.datetime * 1000 : Date.now()))
+	const publishedTime = raw.published_at ? (typeof raw.published_at === "number" ? raw.published_at : Date.parse(raw.published_at)) : Date.now()
 	return {
-		id: raw.id,
-		url: raw.url || raw.link || null,
-		title: raw.title || raw.headline || "",
-		content: raw.content || raw.summary || raw.body || raw.text || "",
+		id: raw.id ? String(raw.id) : undefined,
+		url: raw.url || null,
+		title: raw.title || "",
+		content: raw.content || raw.summary || raw.text || raw.body || "",
 		source: raw.source || "unknown",
 		sources: raw.sources,
-		published_at: isNaN(pub) ? Date.now() : pub,
+		published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
 		author: raw.author || null,
 		metadata: raw.metadata || null,
-		raw: raw.raw
+		target_topic_ids: Array.isArray(raw.target_topic_ids) ? raw.target_topic_ids : (raw.target_symbols || raw.symbols || null)
 	}
 }
 
-export class Engine extends EventTarget {
+export class Engine {
 	constructor(options = {}) {
-		super()
-		this.dbPath = options.dbPath || process.env.DB_PATH || "var/data.db"
+		this.store = options.store || new Store(options.dbPath || process.env.DB_PATH)
 		this.engineConfig = options.engineConfig || engineConfig
-		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 60000
-
-		this.store = new Store(this.dbPath)
-		this.router = options.router || new Router()
-		this.scorer = options.scorer || new Scorer()
-		this.synthesizer = options.synthesizer || createDefaultSynthesizer(options.engineConfig)
-		this.dagResolver = new DAGResolver()
-
-		const envConcurrency = process.env.SCORER_CONCURRENCY
-		this.scoringConcurrency = Math.max(1, parseInt(options.scoringConcurrency || options.scorerConcurrency || envConcurrency || this.engineConfig.scorer?.concurrency || this.scorer?.provider?.concurrency || 1, 10))
-		this.scoringQueue = new Queue({
-			concurrency: this.scoringConcurrency,
-			autostart: true
-		})
-		this.pendingScoringCount = 0
-
-		this.appName = options.appName || process.env.APP_NAME || ""
-		this.explicitTopics = new Set()
-		this.watchedTopics = new Set()
-		const initialTopics = options.topics || []
-		for (const t of initialTopics) {
-			try {
-				this.explicitTopics.add(toQualifiedTopicId(t))
-			} catch (e) {}
-		}
-		this.loadActiveWatchlistTopics()
-
-		this.sources = [
-			new FinnhubSource(),
-			new StockTwitsSource(),
-			new RssSource()
+		this.router = options.router || new Router(undefined, { engineConfig: this.engineConfig })
+		this.scorer = options.scorer || new Scorer(undefined, undefined)
+		this.synthesizer = options.synthesizer || createDefaultSynthesizer(this.engineConfig)
+		this.dagResolver = options.dagResolver || new DAGResolver()
+		this.sources = options.sources || [
+			new FinnhubSource(undefined, { engineConfig: this.engineConfig }),
+			new StockTwitsSource(undefined, { engineConfig: this.engineConfig }),
+			new RssSource(undefined, { engineConfig: this.engineConfig })
 		]
-
+		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 10000
+		this.pollConcurrency = options.pollConcurrency || this.engineConfig.poll_concurrency || 2
+		this.scoringConcurrency = (this.scorer && this.scorer.provider && typeof this.scorer.provider.concurrency === "number")
+			? this.scorer.provider.concurrency
+			: (this.engineConfig.scorer?.concurrency || 3)
+		this.eventListeners = new Map()
+		this.staticTopics = new Set((options.topics || []).map(toQualifiedTopicId))
+		this.watchedTopics = new Set(this.staticTopics)
+		this.running = false
 		this.timer = null
 		this.debounceTimer = null
-		this.isPolling = false
-		this.running = false
-		this.cycleCounter = 0
+		this.debounceDelayMs = 2000
+		this.pendingDebouncedArticles = []
+		this.scoringQueue = new Queue({ concurrency: this.scoringConcurrency, autostart: true })
+		this.pendingScoringCount = 0
 		this.failedEvaluations = new Map()
-		this.maxEvaluationRetries = options.maxEvaluationRetries || 3
-		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 30000
+		this.maxEvaluationRetries = options.maxEvaluationRetries !== undefined ? options.maxEvaluationRetries : 2
+		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 300000
+
+		this.loadActiveWatchlistTopics()
 	}
 
 	loadActiveWatchlistTopics() {
-		const next = new Set(this.explicitTopics)
 		try {
-			if (this.store && this.store.watchlists && typeof this.store.watchlists.listActive === "function") {
-				const activeLists = this.store.watchlists.listActive()
-				for (const list of activeLists) {
-					if (Array.isArray(list.topics)) {
-						for (const item of list.topics) {
-							try {
-								const ref = (typeof item === "object" && item !== null && item.topic) ? item.topic : item
-								if (ref) next.add(toQualifiedTopicId(ref))
-							} catch (e) {}
-						}
+			if (!this.store || !this.store.watchlists || typeof this.store.watchlists.listActive !== "function") {
+				this.watchedTopics = new Set(this.staticTopics || [])
+				return
+			}
+			const activeLists = this.store.watchlists.listActive()
+			const topics = new Set(this.staticTopics || [])
+			for (const list of activeLists) {
+				if (!Array.isArray(list.topics)) continue
+				for (const item of list.topics) {
+					const tRef = typeof item === "object" && item !== null ? item.topic : item
+					if (tRef && typeof tRef === "string") {
+						topics.add(toQualifiedTopicId(tRef))
 					}
 				}
 			}
-		} catch (e) {}
-		this.watchedTopics = next
-		return this.watchedTopics
-	}
-
-	on(type, listener) {
-		const wrapper = function(e) {
-			listener(e.detail !== undefined ? e.detail : e, e)
-		}
-		this.addEventListener(type, wrapper)
-		return wrapper
-	}
-
-	off(type, wrapper) {
-		this.removeEventListener(type, wrapper)
-	}
-
-	emit(type, detail) {
-		this.dispatchEvent(new CustomEvent(type, { detail: detail }))
-	}
-
-	broadcastEvent(type, payload, mode = "live") {
-		const envelope = {
-			type: type,
-			mode: mode,
-			timestamp: Date.now(),
-			payload: payload
-		}
-		this.dispatchEvent(new CustomEvent(type, { detail: payload }))
-		this.dispatchEvent(new CustomEvent("event", { detail: envelope }))
-	}
-
-	async resolveTopicDefinition(topicRef) {
-		const parsed = parseTopicId(topicRef)
-		return this.dagResolver.resolveTopic(topicRef, function(id, owner) {
-			return this.store.getTopic(id, owner)
-		}.bind(this))
-	}
-
-	async registerTopic(topicData) {
-		await this.dagResolver.validateRegistration(topicData, function(id, owner) {
-			return this.store.getTopic(id, owner)
-		}.bind(this), topicData.owner_id !== undefined && topicData.owner_id !== null ? topicData.owner_id : DEFAULT_OWNER)
-
-		const stored = this.store.upsertTopic(topicData)
-		const qualified = toQualifiedTopicId(stored)
-
-		if (isCompositeTopic(stored)) {
-			await this.hydrateCompositeMath(stored)
-		}
-
-		return { topic: stored, qualified: qualified }
-	}
-
-	async deleteTopic(topicRef, options = {}) {
-		const parsed = parseTopicId(topicRef)
-		const qualified = toQualifiedTopicId(parsed)
-		this.store.deleteTopic(parsed.id, parsed.owner_id, options)
-		this.explicitTopics.delete(qualified)
-		this.watchedTopics.delete(qualified)
-		this.dagResolver.clearCache()
-		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
-		return { success: true, deleted: qualified }
-	}
-
-	async resetTopic(topicRef) {
-		const parsed = parseTopicId(topicRef)
-		const qualified = toQualifiedTopicId(parsed)
-		const result = this.store.resetTopicEvaluations(parsed.id, parsed.owner_id)
-		if (this.watchedTopics.has(qualified)) {
-			this.scheduleDebouncedHarvest(100)
-		}
-		return { success: true, topic: qualified, ...result }
-	}
-
-	async watchTopics(topics = []) {
-		for (const ref of topics) {
-			const qualified = toQualifiedTopicId(ref)
-			this.explicitTopics.add(qualified)
-			if (!this.watchedTopics.has(qualified)) {
-				this.watchedTopics.add(qualified)
-				const topic = await resolveTopic(qualified, this.store)
-				if (topic && isCompositeTopic(topic)) {
-					await this.hydrateCompositeMath(topic)
-				}
-			}
-		}
-		const current = Array.from(this.watchedTopics)
-		this.broadcastEvent("watched_topics_updated", { watched: current })
-		return { watched: current }
-	}
-
-	async unwatchTopics(topics = []) {
-		for (const ref of topics) {
-			const qualified = toQualifiedTopicId(ref)
-			this.explicitTopics.delete(qualified)
-		}
-		this.loadActiveWatchlistTopics()
-		const current = Array.from(this.watchedTopics)
-		this.broadcastEvent("watched_topics_updated", { watched: current })
-		return { watched: current }
-	}
-
-	clearExecutionErrors(topicQualified, articleId = null) {
-		if (topicQualified && articleId) {
-			this.failedEvaluations.delete(`${toQualifiedTopicId(topicQualified)}:${articleId}`)
-		} else if (topicQualified) {
-			const prefix = `${toQualifiedTopicId(topicQualified)}:`
-			for (const key of this.failedEvaluations.keys()) {
-				if (key.startsWith(prefix)) this.failedEvaluations.delete(key)
-			}
-		} else {
-			this.failedEvaluations.clear()
+			this.watchedTopics = topics
+		} catch (err) {
+			console.error("[Engine] Error loading active watchlist topics:", err.message)
 		}
 	}
 
 	async reloadWatchlists() {
-		const prev = new Set(this.watchedTopics)
+		const prev = Array.from(this.watchedTopics).sort().join(",")
 		this.loadActiveWatchlistTopics()
-		for (const topicId of this.watchedTopics) {
-			if (!prev.has(topicId)) {
-				const topic = await resolveTopic(topicId, this.store)
-				if (topic && isCompositeTopic(topic)) {
-					await this.hydrateCompositeMath(topic)
+		const curr = Array.from(this.watchedTopics).sort().join(",")
+		if (prev !== curr) {
+			console.log(`[Engine] Watched topics updated from active watchlists: ${Array.from(this.watchedTopics).join(", ") || "(none)"}`)
+			this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
+		}
+	}
+
+	clearExecutionErrors(topicRef, articleId = null) {
+		const qualified = toQualifiedTopicId(topicRef)
+		if (articleId) {
+			const key = `${qualified}:${articleId}`
+			this.failedEvaluations.delete(key)
+		} else {
+			for (const key of Array.from(this.failedEvaluations.keys())) {
+				if (key.startsWith(`${qualified}:`)) {
+					this.failedEvaluations.delete(key)
 				}
 			}
 		}
-		const current = Array.from(this.watchedTopics)
-		this.broadcastEvent("watched_topics_updated", { watched: current })
-		return { watched: current }
 	}
 
-	scheduleDebouncedHarvest(delayMs = 500) {
+	on(eventType, listener) {
+		if (!this.eventListeners.has(eventType)) {
+			this.eventListeners.set(eventType, new Set())
+		}
+		this.eventListeners.get(eventType).add(listener)
+		return function() {
+			this.off(eventType, listener)
+		}.bind(this)
+	}
+
+	off(eventType, listener) {
+		const listeners = this.eventListeners.get(eventType)
+		if (listeners) {
+			listeners.delete(listener)
+		}
+	}
+
+	broadcastEvent(type, payload, mode = "live") {
+		const listeners = this.eventListeners.get(type)
+		if (listeners) {
+			for (const listener of listeners) {
+				try {
+					listener(payload, mode)
+				} catch (err) {
+					console.error(`[Engine] Event listener error for ${type}:`, err.message)
+				}
+			}
+		}
+	}
+
+	addWatchedTopic(topicRef) {
+		const parsed = parseTopicId(topicRef)
+		const qualified = toQualifiedTopicId(parsed)
+		this.staticTopics.add(qualified)
+		this.watchedTopics.add(qualified)
+		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
+	}
+
+	removeWatchedTopic(topicRef) {
+		const parsed = parseTopicId(topicRef)
+		const qualified = toQualifiedTopicId(parsed)
+		this.staticTopics.delete(qualified)
+		this.watchedTopics.delete(qualified)
+		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
+	}
+
+	setWatchedTopics(topics) {
+		this.staticTopics = new Set((topics || []).map(toQualifiedTopicId))
+		this.watchedTopics = new Set(this.staticTopics)
+		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
+	}
+
+	debounceArticleIngest(rawArticle, delayMs = 1500) {
+		this.pendingDebouncedArticles.push(rawArticle)
 		if (this.debounceTimer) clearTimeout(this.debounceTimer)
 		this.debounceTimer = setTimeout(function() {
-			this.runPollCycle().catch(function(err) {
-				console.error(`[Engine] Debounced harvest error:`, err.message)
+			const batch = this.pendingDebouncedArticles.splice(0)
+			this.ingestArticles(batch).catch(function(err) {
+				console.error("[Engine] Debounced ingest error:", err.message)
 			})
 		}.bind(this), delayMs)
 	}
@@ -284,33 +223,33 @@ export class Engine extends EventTarget {
 	async hydrateCompositeMath(compositeTopic) {
 		const parsed = parseTopicId(compositeTopic)
 		const rawDeps = typeof compositeTopic.dependencies === "string" ? JSON.parse(compositeTopic.dependencies || "{}") : (compositeTopic.dependencies || {})
-		const constituentThesesMap = new Map()
+		const constituentStateMap = new Map()
 
 		for (const depRef of Object.keys(rawDeps)) {
 			const depParsed = parseTopicId(depRef)
-			const depThesis = this.store.getThesis(depParsed.id, depParsed.owner_id)
-			constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
+			const depState = this.store.getTopicState(depParsed.id, depParsed.owner_id)
+			constituentStateMap.set(toQualifiedTopicId(depParsed), depState)
 		}
 
-		const rollup = calculateTier1Rollup(compositeTopic, constituentThesesMap)
-		const existingThesis = this.store.getThesis(parsed.id, parsed.owner_id)
+		const rollup = calculateTier1Rollup(compositeTopic, constituentStateMap)
+		const existingState = this.store.getTopicState(parsed.id, parsed.owner_id)
 
-		const updatedThesis = {
+		const updatedState = {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
 			score: rollup.score,
 			confidence: rollup.confidence,
-			score_at_last_synthesis: existingThesis ? existingThesis.score_at_last_synthesis : null,
-			score_at_last_shift: existingThesis ? existingThesis.score_at_last_shift : null,
-			thesis_summary: existingThesis ? existingThesis.thesis_summary : `Composite rolled up score: ${rollup.score}`,
-			top_drivers: existingThesis ? existingThesis.top_drivers : [],
+			score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
+			score_at_last_shift: existingState ? existingState.score_at_last_shift : null,
+			thesis_summary: existingState ? existingState.thesis_summary : `Composite rolled up score: ${rollup.score}`,
+			top_drivers: existingState ? existingState.top_drivers : [],
 			factor_attribution: rollup.factor_attribution,
 			last_article_id: null,
 			updated_at: Date.now()
 		}
 
-		this.store.upsertThesis(updatedThesis)
-		return updatedThesis
+		this.store.upsertTopicState(updatedState)
+		return updatedState
 	}
 
 	async getActiveLeafTopics() {
@@ -340,109 +279,80 @@ export class Engine extends EventTarget {
 			if (!art || (!art.title && !art.url && !art.id)) continue
 			const insertedRes = this.store.insertArticle(art)
 			if (insertedRes.inserted) {
-				art.id = insertedRes.id
-				if (!ingestedById.has(art.id)) {
-					ingestedById.set(art.id, art)
-					newlyIngested.push(art)
-				}
+				const insertedArticle = this.store.getArticle(insertedRes.id) || { ...art, id: insertedRes.id }
+				newlyIngested.push(insertedArticle)
+				ingestedById.set(insertedRes.id, insertedArticle)
 				this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
-			} else if (insertedRes.id && Array.isArray(art.sources) && art.sources.length > 0) {
-				let existingSources = []
-				if (ingestedById.has(insertedRes.id)) {
-					const existing = ingestedById.get(insertedRes.id)
-					existing.sources = Array.from(new Set([...(existing.sources || []), ...art.sources]))
-					existingSources = existing.sources
-				} else if (this.store && typeof this.store.getArticle === "function") {
+			} else if (insertedRes.id) {
+				if (Array.isArray(art.sources) && art.sources.length > 0 && typeof this.store.updateArticleSources === "function") {
 					const existingDb = this.store.getArticle(insertedRes.id)
 					if (existingDb) {
-						existingSources = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+						const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+						this.store.updateArticleSources(insertedRes.id, combined)
 					}
 				}
-				if (existingSources.length > 0 && this.store && typeof this.store.updateArticleSources === "function") {
-					this.store.updateArticleSources(insertedRes.id, existingSources)
+				const existing = this.store.getArticle(insertedRes.id)
+				if (existing && !ingestedById.has(insertedRes.id)) {
+					ingestedById.set(insertedRes.id, existing)
 				}
 			}
 		}
+
 		if (newlyIngested.length > 0) {
-			const activeLeafTopics = await this.getActiveLeafTopics()
-			if (activeLeafTopics.length > 0) {
-				await this.processIngestedArticles(newlyIngested, activeLeafTopics)
-			}
+			await this.routeArticles(newlyIngested)
 		}
 		return { ingested: newlyIngested.length, articles: newlyIngested }
 	}
 
 	async runPollCycle() {
-		if (this.isPolling) {
-			console.log("[Engine] Previous poll cycle still running. Skipping concurrent run.")
+		if (!this.running) return
+		const startTime = Date.now()
+		const activeLeafTopics = await this.getActiveLeafTopics()
+		if (activeLeafTopics.length === 0) {
+			this.scheduleNextPoll()
 			return
 		}
-		this.isPolling = true
-		const startMs = Date.now()
-		try {
-			const activeLeafTopics = await this.getActiveLeafTopics()
-			console.log(`[Engine] Poll cycle ${this.cycleCounter + 1} started (${this.watchedTopics.size} watched topics, ${activeLeafTopics.length} active leaf topics)...`)
-			if (activeLeafTopics.length === 0) {
-				console.log("[Engine] No active leaf topics. Polling deferred.")
-				return
-			}
-			const allArticles = []
-			const results = await Promise.allSettled(this.sources.map(async function(source) {
+
+		const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: true })
+		for (const source of this.sources) {
+			pollQueue.push(async function() {
 				try {
-					return await source.fetchArticles({
+					const articles = await source.fetchArticles({
 						store: this.store,
-						leafTopics: activeLeafTopics
+						leafTopics: activeLeafTopics,
+						lookbackMs: this.pollIntervalMs * 2
 					})
-				} catch (err) {
-					console.error(`[Engine] Error running feed source "${source.name}":`, err.stack || err.message)
-					return []
-				}
-			}.bind(this)))
-			for (const res of results) {
-				if (res.status === "fulfilled" && Array.isArray(res.value)) {
-					for (const art of res.value) {
-						allArticles.push(art)
+					if (articles && articles.length > 0) {
+						await this.ingestArticles(articles)
 					}
+				} catch (err) {
+					console.error(`[Engine] Error polling source ${source.name}:`, err.message)
 				}
-			}
-			const ingestResult = await this.ingestArticles(allArticles)
-			this.cycleCounter++
-			const elapsedMs = Date.now() - startMs
-			console.log(`[Engine] Poll cycle ${this.cycleCounter} completed in ${elapsedMs}ms (${ingestResult.ingested} new article(s) ingested).`)
-		} finally {
-			this.isPolling = false
-			if (this.running) {
-				this.scheduleNextPoll()
-			}
+			}.bind(this))
 		}
+
+		await new Promise(function(resolve) {
+			pollQueue.on("end", resolve)
+		})
+
+		const elapsed = Date.now() - startTime
+		this.scheduleNextPoll()
 	}
 
-	async processIngestedArticles(articles, activeLeafTopics) {
-		articles.sort(function(a, b) {
-			return ((a && a.published_at) || 0) - ((b && b.published_at) || 0)
-		})
-		let articlesToRoute = articles
-		if (this.scorer?.deduplicator?.deduplicateIngestedBatch) {
-			const batchDedup = await this.scorer.deduplicator.deduplicateIngestedBatch(articles, this.store)
-			articlesToRoute = batchDedup.uniqueArticles
-			if (batchDedup.duplicates && batchDedup.duplicates.length > 0) {
-				console.log(`[Engine] Suppressed ${batchDedup.duplicates.length} raw ingest near-duplicates [0 LLM tokens]`)
-				if (this.store && typeof this.store.updateArticleSources === "function") {
-					for (const d of batchDedup.duplicates) {
-						if (d.matchedArticle && d.matchedArticle.id && Array.isArray(d.matchedArticle.sources)) {
-							this.store.updateArticleSources(d.matchedArticle.id, d.matchedArticle.sources)
-						}
-					}
-				}
-			}
-		}
-		console.log(`[Engine] Ingested ${articles.length} new article(s) (${articlesToRoute.length} unique). Running Router...`)
-		const routingResults = await this.router.routeArticles(articlesToRoute, activeLeafTopics, this.store)
+	async routeArticles(articles) {
+		if (!articles || articles.length === 0) return
+		const activeLeafTopics = await this.getActiveLeafTopics()
+		if (activeLeafTopics.length === 0) return
+
+		const articlesToRoute = articles.filter(function(a) { return a && a.id })
+		if (articlesToRoute.length === 0) return
+
 		const providerName = this.router?.provider?.name || "Router"
+		const routingResults = await this.router.routeArticles(articlesToRoute, activeLeafTopics, this.store)
 		const routingLogsToInsert = []
+
 		for (const art of articlesToRoute) {
 			const artId = art.id
-			if (!artId) continue
 			const matchedTopics = new Set((routingResults.get(artId) || []).map(toQualifiedTopicId))
 			let candidateTopics = activeLeafTopics
 			if (Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0) {
@@ -458,16 +368,17 @@ export class Engine extends EventTarget {
 				const isMatch = matchedTopics.has(qTopic)
 				const parsed = parseTopicId(qTopic)
 				routingLogsToInsert.push({
+					event: "routing",
 					article_id: artId,
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					matched: isMatch ? 1 : 0,
-					meta_json: { provider: providerName }
+					metadata_json: { provider: providerName }
 				})
 			}
 		}
 		if (routingLogsToInsert.length > 0) {
-			this.store.insertRoutingLogsBatch(routingLogsToInsert)
+			this.store.insertLogsBatch(routingLogsToInsert)
 		}
 		const effectiveCache = new Map()
 		const topicToArticles = new Map()
@@ -484,21 +395,8 @@ export class Engine extends EventTarget {
 					effectiveCache.set(qualified, effective)
 				}
 				if (!effective || effective.is_template) continue
-				const hasProcessing = Boolean(effective.processing)
-				const hasAnalysis = Boolean(effective.analysis)
-				if (!hasProcessing && !hasAnalysis) {
-					const parsed = parseTopicId(qualified)
-					this.store.insertEvaluationLog({
-						article_id: artId,
-						topic_id: parsed.id,
-						owner_id: parsed.owner_id,
-						old_score: 0,
-						new_score: 0,
-						score_delta: 0,
-						significance: "MODERATE",
-						reason: "Routing match",
-						created_at: Date.now()
-					})
+				const hasAnalysis = Boolean(effective.analysis || effective.processing)
+				if (!hasAnalysis) {
 					this.broadcastEvent("routed", {
 						topic: qualified,
 						article: art
@@ -538,20 +436,20 @@ export class Engine extends EventTarget {
 			lastAttemptAt: Date.now()
 		})
 		if (currentAttempts >= this.maxEvaluationRetries) {
-			console.warn(`[Engine] Poison pill quarantined for ${topicQualified}: article "${article?.title || article?.id}" failed ${currentAttempts} times. Recording ERROR evaluation log.`)
+			console.warn(`[Engine] Poison pill quarantined for ${topicQualified}: article "${article?.title || article?.id}" failed ${currentAttempts} times. Recording ERROR log.`)
 			const parsed = parseTopicId(topicQualified)
-			const currentThesis = this.store.getThesis(parsed.id, parsed.owner_id)
-			const oldScore = currentThesis ? currentThesis.score : 0.0
+			const currentState = this.store.getTopicState(parsed.id, parsed.owner_id)
+			const oldScore = currentState ? currentState.score : 0.0
 			if (article?.id) {
-				this.store.insertEvaluationLog({
+				this.store.insertLog({
+					event: "error",
 					article_id: article.id,
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					old_score: oldScore,
 					new_score: oldScore,
 					score_delta: 0,
-					significance: "ERROR",
-					reason: `Evaluation failed after ${currentAttempts} attempts: ${err.message}`,
+					reason: `Analysis failed after ${currentAttempts} attempts: ${err.message}`,
 					metadata_json: {
 						error: err.message,
 						stack: err.stack,
@@ -630,27 +528,22 @@ export class Engine extends EventTarget {
 						if (self.failedEvaluations.has(failKey)) {
 							self.failedEvaluations.delete(failKey)
 						}
-						if (res && !res.alreadyEvaluated && !res.duplicate) {
-							if (res.processed && article) {
-								self.broadcastEvent("processed", {
-									topic: topicQualified,
-									result: res.processed,
-									article: article
-								})
-							}
+						if (res && !res.alreadyEvaluated && !res.duplicate && res.match !== false) {
 							if (res.analyzed && article) {
 								self.broadcastEvent("analyzed", {
 									topic: topicQualified,
 									result: res.analyzed,
-									thesis: res.thesis,
+									state: res.state,
+									thesis: res.state,
 									score_delta: res.score_delta,
 									article: article
 								})
 							}
 							const isShift = res.isShift !== undefined ? res.isShift : (res.score_delta !== undefined ? res.score_delta !== 0 : true)
-							if (res.thesis) {
+							if (res.state || res.thesis) {
+								const st = res.state || res.thesis
 								if (isShift && modifiedLeavesSet) modifiedLeavesSet.add(topicQualified)
-								console.log(`[Engine] Updated score for ${topicQualified}: Score ${res.thesis.score} (Conf: ${res.thesis.confidence})`)
+								console.log(`[Engine] Updated score for ${topicQualified}: Score ${st.score} (Conf: ${st.confidence})`)
 							}
 						}
 					}
@@ -674,25 +567,42 @@ export class Engine extends EventTarget {
 		for (const leafRef of (modifiedLeafRefs || [])) {
 			const leafParsed = parseTopicId(leafRef)
 			const leafTopic = this.store.getTopic(leafParsed.id, leafParsed.owner_id)
-			const leafThesis = this.store.getThesis(leafParsed.id, leafParsed.owner_id)
+			const leafState = this.store.getTopicState(leafParsed.id, leafParsed.owner_id)
 			const effectiveLeaf = leafTopic ? await resolveEffectiveTopic(leafTopic, this.store) : null
-			if (effectiveLeaf && leafThesis && effectiveLeaf.synthesis) {
-				const isFirst = leafThesis.score_at_last_synthesis === null || leafThesis.score_at_last_synthesis === undefined
-				const drift = Math.abs(leafThesis.score - (leafThesis.score_at_last_synthesis !== null ? leafThesis.score_at_last_synthesis : leafThesis.score))
+			if (effectiveLeaf && leafState && effectiveLeaf.synthesis) {
+				const isFirst = leafState.score_at_last_synthesis === null || leafState.score_at_last_synthesis === undefined
+				const drift = Math.abs(leafState.score - (leafState.score_at_last_synthesis !== null ? leafState.score_at_last_synthesis : leafState.score))
 				const ttlMs = effectiveLeaf.synthesis?.ttl_ms || effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
 				const driftThresh = effectiveLeaf.synthesis?.drift_threshold ?? effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
-				const isStale = (Date.now() - (leafThesis.updated_at || 0)) > ttlMs
+				const isStale = (Date.now() - (leafState.updated_at || 0)) > ttlMs
 				const needsSynth = isFirst || drift >= driftThresh || isStale
 				if (needsSynth && typeof this.synthesizer?.synthesizeLeafTopic === "function") {
-					const materialLogs = this.store.getMaterialEvaluationLogsForTopic(leafParsed.id, leafParsed.owner_id, 14 * 86400000, 15)
-					const synthRes = await this.synthesizer.synthesizeLeafTopic(effectiveLeaf, leafThesis, materialLogs)
+					const materialLogs = this.store.getMaterialLogsForTopic(leafParsed.id, leafParsed.owner_id, 14 * 86400000, 15)
+					const synthRes = await this.synthesizer.synthesizeLeafTopic(effectiveLeaf, leafState, materialLogs)
 					if (synthRes && !synthRes.failed) {
-						leafThesis.thesis_summary = synthRes.thesis_summary
-						leafThesis.top_drivers = synthRes.top_drivers
-						leafThesis.score_at_last_synthesis = leafThesis.score
-						this.store.upsertThesis(leafThesis)
+						leafState.thesis_summary = synthRes.thesis_summary
+						leafState.top_drivers = synthRes.top_drivers
+						leafState.score_at_last_synthesis = leafState.score
+						leafState.updated_at = Date.now()
+						this.store.upsertTopicState(leafState)
+						this.store.insertLog({
+							event: "synthesis",
+							topic_id: leafParsed.id,
+							owner_id: leafParsed.owner_id,
+							old_score: leafState.score,
+							new_score: leafState.score,
+							score_delta: 0,
+							confidence: leafState.confidence,
+							reason: "Leaf narrative synthesis",
+							metadata_json: {
+								thesis_summary: synthRes.thesis_summary,
+								top_drivers: synthRes.top_drivers,
+								factor_attribution: leafState.factor_attribution
+							},
+							created_at: leafState.updated_at
+						})
 						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
-						this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, thesis: leafThesis })
+						this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, state: leafState, thesis: leafState })
 					}
 				}
 			}
@@ -735,22 +645,22 @@ export class Engine extends EventTarget {
 		const batchArticleIds = new Set(sortedArticles.map(function(a) { return a.id }))
 		for (const compInfo of rankedComposites) {
 			const parsed = parseTopicId(compInfo.id)
-			const compThesis = this.store.getThesis(parsed.id, parsed.owner_id)
+			const compState = this.store.getTopicState(parsed.id, parsed.owner_id)
 			stateMap.set(compInfo.id, {
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
-				score: compThesis ? compThesis.score : 0.0,
-				confidence: compThesis ? compThesis.confidence : 0.0,
-				last_article_id: compThesis ? compThesis.last_article_id : null,
-				last_shift_score: (compThesis && compThesis.score_at_last_shift !== null && compThesis.score_at_last_shift !== undefined)
-					? compThesis.score_at_last_shift
-					: (compThesis ? compThesis.score : 0.0),
-				score_at_last_synthesis: compThesis ? compThesis.score_at_last_synthesis : null,
-				thesis_summary: compThesis ? compThesis.thesis_summary : null,
-				factor_attribution: compThesis ? compThesis.factor_attribution : null,
-				top_drivers: compThesis ? compThesis.top_drivers : [],
-				evaluated: compThesis !== null && compThesis !== undefined,
-				updated_at: compThesis ? compThesis.updated_at : 0
+				score: compState ? compState.score : 0.0,
+				confidence: compState ? compState.confidence : 0.0,
+				last_article_id: compState ? compState.last_article_id : null,
+				last_shift_score: (compState && compState.score_at_last_shift !== null && compState.score_at_last_shift !== undefined)
+					? compState.score_at_last_shift
+					: (compState ? compState.score : 0.0),
+				score_at_last_synthesis: compState ? compState.score_at_last_synthesis : null,
+				thesis_summary: compState ? compState.thesis_summary : null,
+				factor_attribution: compState ? compState.factor_attribution : null,
+				top_drivers: compState ? compState.top_drivers : [],
+				evaluated: compState !== null && compState !== undefined,
+				updated_at: compState ? compState.updated_at : 0
 			})
 			let rawDeps = compInfo.topic.dependencies || {}
 			if (typeof rawDeps === "string") {
@@ -760,37 +670,37 @@ export class Engine extends EventTarget {
 				const depParsed = parseTopicId(depRef)
 				const depQualified = toQualifiedTopicId(depParsed)
 				if (!stateMap.has(depQualified)) {
-					const depThesis = this.store.getThesis(depParsed.id, depParsed.owner_id)
+					const depState = this.store.getTopicState(depParsed.id, depParsed.owner_id)
 					stateMap.set(depQualified, {
 						topic_id: depParsed.id,
 						owner_id: depParsed.owner_id,
-						score: depThesis ? depThesis.score : 0.0,
-						confidence: depThesis ? depThesis.confidence : 0.8,
-						last_article_id: depThesis ? depThesis.last_article_id : null,
-						thesis_summary: depThesis ? depThesis.thesis_summary : null,
-						evaluated: depThesis !== null && depThesis !== undefined
+						score: depState ? depState.score : 0.0,
+						confidence: depState ? depState.confidence : 0.8,
+						last_article_id: depState ? depState.last_article_id : null,
+						thesis_summary: depState ? depState.thesis_summary : null,
+						evaluated: depState !== null && depState !== undefined
 					})
 				}
 			}
 		}
 		if (sortedArticles.length > 0) {
 			for (const article of sortedArticles) {
-				const evals = this.store.getEvaluationLogsForArticle(article.id)
+				const evals = this.store.logs ? this.store.logs.getLogs({ articleId: article.id, event: "analysis" }) : []
 				for (const ev of evals) {
 					const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
 					if (!modifiedSet.has(qk)) continue
 					const curr = stateMap.get(qk)
 					if (!curr || !curr._preBatchInitialized) {
-						const depThesis = this.store.getThesis(ev.topic_id, ev.owner_id)
-						const hasBatchArt = depThesis && depThesis.last_article_id && batchArticleIds.has(depThesis.last_article_id)
+						const depState = this.store.getTopicState(ev.topic_id, ev.owner_id)
+						const hasBatchArt = depState && depState.last_article_id && batchArticleIds.has(depState.last_article_id)
 						stateMap.set(qk, {
 							...(curr || {}),
 							topic_id: ev.topic_id,
 							owner_id: ev.owner_id,
-							score: ev.old_score !== undefined && ev.old_score !== null ? ev.old_score : (depThesis ? depThesis.score : 0.0),
-							confidence: depThesis ? depThesis.confidence : 0.8,
-							last_article_id: hasBatchArt ? null : (depThesis ? depThesis.last_article_id : null),
-							thesis_summary: depThesis ? depThesis.thesis_summary : null,
+							score: ev.old_score !== undefined && ev.old_score !== null ? ev.old_score : (depState ? depState.score : 0.0),
+							confidence: depState ? depState.confidence : 0.8,
+							last_article_id: hasBatchArt ? null : (depState ? depState.last_article_id : null),
+							thesis_summary: depState ? depState.thesis_summary : null,
 							evaluated: true,
 							_preBatchInitialized: true
 						})
@@ -800,7 +710,7 @@ export class Engine extends EventTarget {
 		}
 		const emittedShiftsCompSet = new Set()
 		for (const article of sortedArticles) {
-			const evals = this.store.getEvaluationLogsForArticle(article.id)
+			const evals = this.store.logs ? this.store.logs.getLogs({ articleId: article.id, event: "analysis" }) : []
 			const shifts = applyArticleToHierarchy(stateMap, article, evals, rankedComposites, {
 				shiftThreshold: compShiftThreshold,
 				modifiedSet: modifiedSet,
@@ -808,18 +718,26 @@ export class Engine extends EventTarget {
 				damping_enabled: effectiveConfig.damping_enabled
 			})
 			for (const shift of shifts) {
-				this.store.insertEvaluationLog({
+				this.store.insertLog({
+					event: "analysis",
 					article_id: null,
 					topic_id: shift.topic_id,
 					owner_id: shift.owner_id,
 					old_score: shift.old_score,
 					new_score: shift.new_score,
 					score_delta: shift.score_delta,
-					significance: shift.significance,
 					reason: shift.summary || "Composite score shift",
 					created_at: shift.created_at || Date.now()
 				})
-				emittedShiftsCompSet.add(toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id }))
+				const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
+				emittedShiftsCompSet.add(shiftQk)
+				this.broadcastEvent("analyzed", {
+					topic: shiftQk,
+					topic_id: shift.topic_id,
+					owner_id: shift.owner_id,
+					score_delta: shift.score_delta,
+					score: shift.new_score
+				})
 			}
 		}
 		for (const compInfo of rankedComposites) {
@@ -831,13 +749,13 @@ export class Engine extends EventTarget {
 			if (typeof rawDeps === "string") {
 				try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
 			}
-			const constituentThesesMap = new Map()
+			const constituentStateMap = new Map()
 			for (const depRef of Object.keys(rawDeps)) {
 				const depParsed = parseTopicId(depRef)
 				const depQualified = toQualifiedTopicId(depParsed)
 				const depState = stateMap.get(depQualified)
 				if (depState && depState.evaluated !== false) {
-					constituentThesesMap.set(depQualified, {
+					constituentStateMap.set(depQualified, {
 						score: depState.score,
 						base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 						confidence: depState.confidence,
@@ -846,47 +764,53 @@ export class Engine extends EventTarget {
 					})
 				}
 			}
-			const finalRollup = calculateTier1Rollup(compTopic, constituentThesesMap, effectiveConfig)
+			const finalRollup = calculateTier1Rollup(compTopic, constituentStateMap, effectiveConfig)
 			const lastShiftScore = compState.last_shift_score !== undefined ? compState.last_shift_score : 0.0
 			const cumulativeDelta = Math.round((finalRollup.score - lastShiftScore) * 10000) / 10000
 			if (!emittedShiftsCompSet.has(compQualified) && Math.abs(cumulativeDelta) >= compShiftThreshold) {
-				const significance = Math.abs(cumulativeDelta) >= 0.3 ? Significance.MAJOR : Significance.ROLLUP
 				const summary = `Composite score moved to ${finalRollup.score > 0 ? "+" : ""}${finalRollup.score.toFixed(2)}`
-				this.store.insertEvaluationLog({
+				this.store.insertLog({
+					event: "analysis",
 					article_id: null,
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					old_score: lastShiftScore,
 					new_score: finalRollup.score,
 					score_delta: cumulativeDelta,
-					significance: significance,
 					reason: summary,
 					created_at: Date.now()
 				})
 				compState.last_shift_score = finalRollup.score
+				this.broadcastEvent("analyzed", {
+					topic: compQualified,
+					topic_id: parsed.id,
+					owner_id: parsed.owner_id,
+					score_delta: cumulativeDelta,
+					score: finalRollup.score,
+					confidence: finalRollup.confidence
+				})
 			}
-			const previousThesis = this.store.getThesis(parsed.id, parsed.owner_id)
-			const isFirstSynthesis = previousThesis === null || previousThesis.score_at_last_synthesis === null || previousThesis.score_at_last_synthesis === undefined
-			const drift = Math.abs(finalRollup.score - ((previousThesis && previousThesis.score_at_last_synthesis !== null && previousThesis.score_at_last_synthesis !== undefined) ? previousThesis.score_at_last_synthesis : finalRollup.score))
+			const previousState = this.store.getTopicState(parsed.id, parsed.owner_id)
+			const isFirstSynthesis = previousState === null || previousState.score_at_last_synthesis === null || previousState.score_at_last_synthesis === undefined
+			const drift = Math.abs(finalRollup.score - ((previousState && previousState.score_at_last_synthesis !== null && previousState.score_at_last_synthesis !== undefined) ? previousState.score_at_last_synthesis : finalRollup.score))
 			const compTtlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
 			const compDriftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
-			const isStale = previousThesis && (Date.now() - (previousThesis.updated_at || 0)) > compTtlMs
+			const isStale = previousState && (Date.now() - (previousState.updated_at || 0)) > compTtlMs
 			let needsSynthesis = isFirstSynthesis || drift >= compDriftThresh || isStale
-			const updatedThesis = {
+			const updatedState = {
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
 				score: finalRollup.score,
 				confidence: finalRollup.confidence,
-				score_at_last_synthesis: previousThesis ? previousThesis.score_at_last_synthesis : null,
+				score_at_last_synthesis: previousState ? previousState.score_at_last_synthesis : null,
 				score_at_last_shift: compState.last_shift_score,
-				thesis_summary: previousThesis ? previousThesis.thesis_summary : `Composite score: ${finalRollup.score}`,
-				top_drivers: previousThesis ? previousThesis.top_drivers : [],
+				thesis_summary: previousState ? previousState.thesis_summary : `Composite score: ${finalRollup.score}`,
+				top_drivers: previousState ? previousState.top_drivers : [],
 				factor_attribution: finalRollup.factor_attribution,
 				last_article_id: null,
 				updated_at: Date.now()
 			}
-			this.store.upsertThesis(updatedThesis)
-			this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, thesis: updatedThesis })
+			this.store.upsertTopicState(updatedState)
 			if (compState) {
 				compState.score = finalRollup.score
 				compState.base_score = finalRollup.score
@@ -903,7 +827,7 @@ export class Engine extends EventTarget {
 				evaluated: true
 			})
 			if (needsSynthesis) {
-				dirtyComposites.push({ topic: compTopic, thesis: updatedThesis, rank: compInfo.rank })
+				dirtyComposites.push({ topic: compTopic, state: updatedState, thesis: updatedState, rank: compInfo.rank })
 			}
 		}
 
@@ -929,7 +853,7 @@ export class Engine extends EventTarget {
 				for (const item of waveItems) {
 					waveQueue.push(async function() {
 						const compTopic = item.topic
-						const compThesis = item.thesis
+						const compState = item.state || item.thesis
 						const compQualified = toQualifiedTopicId(compTopic)
 						const pendingCount = waveQueue.length
 						console.log(`[Engine] Synthesizing composite ${compQualified} (Rank ${rank})... [Queue: ${pendingCount} pending | Concurrency: ${synthConcurrency}]`)
@@ -950,14 +874,30 @@ export class Engine extends EventTarget {
 								baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
 							}
 						}
-						const synthResult = await this.synthesizer.synthesizeComposite(compTopic, compThesis, baselineScoresMap)
+						const synthResult = await this.synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
 						if (synthResult && !synthResult.failed) {
-							compThesis.thesis_summary = synthResult.thesis_summary
-							compThesis.top_drivers = synthResult.top_drivers
-							compThesis.score_at_last_synthesis = compThesis.score
-							compThesis.updated_at = Date.now()
-							this.store.upsertThesis(compThesis)
-							this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, thesis: compThesis })
+							compState.thesis_summary = synthResult.thesis_summary
+							compState.top_drivers = synthResult.top_drivers
+							compState.score_at_last_synthesis = compState.score
+							compState.updated_at = Date.now()
+							this.store.upsertTopicState(compState)
+							this.store.insertLog({
+								event: "synthesis",
+								topic_id: compTopic.id,
+								owner_id: compTopic.owner_id,
+								old_score: compState.score,
+								new_score: compState.score,
+								score_delta: 0,
+								confidence: compState.confidence,
+								reason: "Composite wave narrative synthesis",
+								metadata_json: {
+									thesis_summary: synthResult.thesis_summary,
+									top_drivers: synthResult.top_drivers,
+									factor_attribution: compState.factor_attribution
+								},
+								created_at: compState.updated_at
+							})
+							this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, state: compState, thesis: compState })
 						}
 						const remaining = Math.max(0, waveQueue.length - 1)
 						console.log(`[Engine] Finished synthesis for composite ${compQualified} (Rank ${rank}). [Queue: ${remaining} remaining]`)
@@ -1056,17 +996,18 @@ export class Engine extends EventTarget {
 						const matched = new Set((routingResults.get(art.id) || []).map(toQualifiedTopicId))
 						const isMatch = matched.has(qTopic)
 						routingLogsToInsert.push({
+							event: "routing",
 							article_id: art.id,
 							topic_id: lParsed.id,
 							owner_id: lParsed.owner_id,
 							matched: isMatch ? 1 : 0,
-							meta_json: { provider: this.router?.provider?.name || "Router" }
+							metadata_json: { provider: this.router?.provider?.name || "Router" }
 						})
 						totalRouted++
 					}
 				}
 				if (routingLogsToInsert.length > 0) {
-					this.store.insertRoutingLogsBatch(routingLogsToInsert)
+					this.store.insertLogsBatch(routingLogsToInsert)
 				}
 			}
 		}
@@ -1077,22 +1018,16 @@ export class Engine extends EventTarget {
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
-			let candidateArticles = this.store.routing && typeof this.store.routing.getMatchedArticlesForTopic === "function"
-				? this.store.routing.getMatchedArticlesForTopic(topic, { maxArticles, lookbackCutoff })
-				: this.store.getIncompleteArticlesForTopic(topic, "evaluation", { maxArticles, lookbackCutoff })
+			let candidateArticles = this.store.getMatchedArticlesForTopic(topic, { maxArticles, lookbackCutoff })
 			if (!candidateArticles || candidateArticles.length === 0) continue
 			const oldestPublishedAt = candidateArticles[0].published_at || lookbackCutoff
-			const baselineScore = this.store.evaluations && typeof this.store.evaluations.getScoreAt === "function"
-				? this.store.evaluations.getScoreAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-				: null
-			if (this.store.evaluations && typeof this.store.evaluations.deleteSince === "function") {
-				this.store.evaluations.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-			}
-			const existingThesis = this.store.getThesis(lParsed.id, lParsed.owner_id)
-			if (existingThesis) {
-				existingThesis.score = baselineScore !== null ? baselineScore : 0
-				existingThesis.score_at_last_shift = existingThesis.score
-				this.store.upsertThesis(existingThesis)
+			const baselineScore = this.store.getScoreAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+			this.store.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+			const existingState = this.store.getTopicState(lParsed.id, lParsed.owner_id)
+			if (existingState) {
+				existingState.score = baselineScore !== null ? baselineScore : 0
+				existingState.score_at_last_shift = existingState.score
+				this.store.upsertTopicState(existingState)
 			}
 			this.clearExecutionErrors(qTopic)
 			const now = Date.now()
@@ -1119,7 +1054,7 @@ export class Engine extends EventTarget {
 			await this.hydrateCompositeMath(targetTopic)
 		}
 
-		const thesis = this.store.getThesis(parsed.id, parsed.owner_id)
+		const state = this.store.getTopicState(parsed.id, parsed.owner_id)
 		return {
 			ok: true,
 			topic: qualified,
@@ -1131,65 +1066,11 @@ export class Engine extends EventTarget {
 			total_inserted: totalInserted,
 			total_routed: totalRouted,
 			total_scored: totalScored,
-			thesis: thesis
+			state: state,
+			thesis: state
 		}
 	}
 
-	async retryExecutionErrors(topicRef, articleId = null) {
-		const parsed = parseTopicId(topicRef)
-		const qualified = toQualifiedTopicId(parsed)
-		this.clearExecutionErrors(qualified, articleId)
-
-		let retriedCount = 0
-		if (articleId) {
-			const res = this.store.evaluations.deleteForArticleTopic(articleId, parsed.id, parsed.owner_id)
-			retriedCount = res ? res.changes : 0
-		} else {
-			const res = this.store.evaluations.deleteFailedForTopic(parsed.id, parsed.owner_id)
-			retriedCount = res ? res.changes : 0
-		}
-
-		const self = this
-		const leafRefs = await this.dagResolver.getActiveLeaves([qualified], function(id, owner) {
-			return self.store.getTopic(id, owner)
-		})
-		const leafTopics = []
-		for (const ref of leafRefs) {
-			const lParsed = parseTopicId(ref)
-			const resolved = this.store.getTopic(lParsed.id, lParsed.owner_id) || await resolveTopic(ref, this.store)
-			if (resolved && !isCompositeTopic(resolved) && !resolved.is_template) {
-				leafTopics.push(resolved)
-			}
-		}
-		if (leafTopics.length === 0) {
-			const topTopic = this.store.getTopic(parsed.id, parsed.owner_id) || await resolveTopic(qualified, this.store)
-			if (topTopic && !isCompositeTopic(topTopic) && !topTopic.is_template) {
-				leafTopics.push(topTopic)
-			}
-		}
-
-		const modifiedLeaves = new Set()
-		const scoredArticles = []
-		for (const lTopic of leafTopics) {
-			const qLeaf = toQualifiedTopicId(lTopic)
-			let articlesToScore = []
-			if (articleId) {
-				const art = this.store.getArticle(articleId)
-				if (art) articlesToScore.push(art)
-			} else {
-				articlesToScore = this.store.getIncompleteArticlesForTopic(lTopic, "evaluation", { maxArticles: 100, lookbackCutoff: 0 })
-			}
-			if (articlesToScore.length > 0) {
-				scoredArticles.push(...articlesToScore)
-				await this.enqueueTopicScoring(qLeaf, articlesToScore, modifiedLeaves, "Retrying failed article")
-			}
-		}
-		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), scoredArticles)
-		}
-
-		return { ok: true, retried: retriedCount }
-	}
 
 	async backfillNetworkArticles(newLeaves, options = {}) {
 		if (!newLeaves || newLeaves.length === 0) return
@@ -1289,17 +1170,18 @@ export class Engine extends EventTarget {
 						const matched = new Set((routingResults.get(art.id) || []).map(toQualifiedTopicId))
 						const isMatch = matched.has(qTopic)
 						routingLogsToInsert.push({
+							event: "routing",
 							article_id: art.id,
 							topic_id: parsed.id,
 							owner_id: parsed.owner_id,
 							matched: isMatch ? 1 : 0,
-							meta_json: { provider: providerName }
+							metadata_json: { provider: providerName }
 						})
 					}
 				}
 
 				if (routingLogsToInsert.length > 0) {
-					this.store.insertRoutingLogsBatch(routingLogsToInsert)
+					this.store.insertLogsBatch(routingLogsToInsert)
 				}
 			}
 		}
@@ -1310,7 +1192,7 @@ export class Engine extends EventTarget {
 
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
-			let verifiedArticles = this.store.getIncompleteArticlesForTopic(topic, "evaluation", { maxArticles, lookbackCutoff })
+			let verifiedArticles = this.store.getIncompleteArticlesForTopic(topic, "analysis", { maxArticles, lookbackCutoff })
 			if (verifiedArticles.length === 0) continue
 			const now = Date.now()
 			verifiedArticles = verifiedArticles.filter(function(art) {
