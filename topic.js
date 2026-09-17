@@ -65,29 +65,36 @@ export function formatTopic(t) {
 		}
 		return fallback
 	}
-	const meta = (t.meta && typeof t.meta === "object") ? t.meta : parseField(t.meta, {})
-	const tickers = Array.isArray(t.tickers) ? t.tickers : parseField(t.tickers, (Array.isArray(meta.tickers) ? meta.tickers : []))
-	return {
+	const meta = (t.meta && typeof t.meta === "object") ? t.meta : parseField(t.meta, null)
+	const tickers = Array.isArray(t.tickers) ? t.tickers : parseField(t.tickers, (meta && Array.isArray(meta.tickers) ? meta.tickers : null))
+	const keywords = Array.isArray(t.keywords) ? t.keywords : parseField(t.keywords, null)
+	const sources = Array.isArray(t.sources) ? t.sources : parseField(t.sources, null)
+	const dependencies = t.dependencies ? parseField(t.dependencies, null) : null
+	const routing = t.routing ? parseField(t.routing, null) : null
+	const analysis = t.analysis ? parseField(t.analysis, null) : null
+	const synthesis = t.synthesis ? parseField(t.synthesis, null) : null
+	const out = {
 		id: t.id,
 		owner_id: t.owner_id || "",
 		name: t.name || t.id,
 		description: t.description || "",
-		is_template: Boolean(t.is_template),
-		extends: t.extends || null,
-		is_public: Boolean(t.is_public),
-		keywords: Array.isArray(t.keywords) ? t.keywords : parseField(t.keywords, []),
-		meta: meta,
-		tickers: tickers,
-		sources: Array.isArray(t.sources) ? t.sources : parseField(t.sources, null),
-		dependencies: t.dependencies ? parseField(t.dependencies, {}) : {},
-		routing: t.routing ? parseField(t.routing, null) : null,
-		analysis: t.analysis ? parseField(t.analysis, null) : null,
-		synthesis: t.synthesis ? parseField(t.synthesis, null) : null,
-		created_at: t.created_at || t.updated_at || Date.now(),
-		updated_at: t.updated_at || Date.now(),
-		...(t.score !== undefined ? { score: t.score } : {}),
-		...(t.confidence !== undefined ? { confidence: t.confidence } : {})
+		is_template: Boolean(t.is_template)
 	}
+	if (t.extends !== undefined && t.extends !== null && t.extends !== "") out.extends = t.extends
+	if (t.is_public !== undefined && t.is_public !== null) out.is_public = Boolean(t.is_public)
+	if (keywords && keywords.length > 0) out.keywords = keywords
+	if (meta && typeof meta === "object" && Object.keys(meta).length > 0) out.meta = meta
+	if (tickers && tickers.length > 0) out.tickers = tickers
+	if (sources && sources.length > 0) out.sources = sources
+	if (dependencies && typeof dependencies === "object" && Object.keys(dependencies).length > 0) out.dependencies = dependencies
+	if (routing && typeof routing === "object" && Object.keys(routing).length > 0) out.routing = routing
+	if (analysis && typeof analysis === "object" && Object.keys(analysis).length > 0) out.analysis = analysis
+	if (synthesis && typeof synthesis === "object" && Object.keys(synthesis).length > 0) out.synthesis = synthesis
+	out.created_at = t.created_at || t.updated_at || Date.now()
+	out.updated_at = t.updated_at || Date.now()
+	if (t.score !== undefined) out.score = t.score
+	if (t.confidence !== undefined) out.confidence = t.confidence
+	return out
 }
 
 export function validateTopicSource(src) {
@@ -189,6 +196,16 @@ export function validateTopicDefinition(topic) {
 			if (stage === "synthesis") {
 				if (st.prompt !== undefined && typeof st.prompt !== "string") {
 					throw new Error("Topic 'synthesis.prompt' must be a string")
+				}
+				const isComposite = Boolean(topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0)
+				const isTemplate = Boolean(topic.is_template)
+				const analysis = topic.analysis && typeof topic.analysis === "object" ? topic.analysis : (typeof topic.analysis === "string" ? (function() { try { return JSON.parse(topic.analysis) } catch (e) { return null } })() : null)
+				const hasScoreDelta = Boolean(analysis && typeof analysis.score_delta === "string" && analysis.score_delta.trim())
+				const hasScoreFormula = Boolean(analysis && typeof analysis.score_formula === "string" && analysis.score_formula.trim())
+				const hasExtends = Boolean(typeof topic.extends === "string" && topic.extends.trim())
+				const isScored = isComposite || isTemplate || hasScoreDelta || hasScoreFormula || (hasExtends && (!analysis || analysis.score_delta !== null))
+				if (!isScored) {
+					throw new Error("Cannot configure synthesis on an unscored topic (synthesis requires score_delta, score_formula, dependencies, or a scored template archetype)")
 				}
 			}
 		}

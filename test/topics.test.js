@@ -90,10 +90,17 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "BAD_SYNTH_PROMPT",
-			synthesis: { prompt: 12345 }
+			id: "BAD_SYNTH_UNSCORED",
+			analysis: { extract: { name: "string" } },
+			synthesis: { prompt: "Synthesize findings" }
 		})
-	}, /synthesis.prompt' must be a string/)
+	}, /Cannot configure synthesis on an unscored topic/)
+
+	assert.ok(validateTopicDefinition({
+		id: "VALID_SYNTH_SCORED",
+		analysis: { score_delta: "Score price pressure" },
+		synthesis: { prompt: "Synthesize findings" }
+	}))
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_TOPIC-1.0",
