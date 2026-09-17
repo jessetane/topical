@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
-import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
 import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
 import { createMcpHandler } from "./mcp.js"
 import { createOAuthHandler } from "./oauth.js"
@@ -757,11 +757,20 @@ export function createHttpHandler (options = {}) {
 				for (const st of allStates) {
 					stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 				}
-
+				const allTopics = db.topics ? db.topics.list() : []
+				const topicMap = new Map()
+				for (const t of allTopics) {
+					topicMap.set(toQualifiedTopicId(t), t)
+					topicMap.set(t.id, t)
+				}
 				const enriched = lists.map(function(list) {
 					const enrichedTopics = list.topics.map(function(item) {
 						const normalized = db.watchlists.normalizeTopicItem(item, list.triggers)
 						if (!normalized) return item
+						const top = topicMap.get(normalized.topic)
+						if (top && !isScoredTopic(top)) {
+							return normalized
+						}
 						const state = stateMap.get(normalized.topic)
 						return {
 							...normalized,
@@ -1220,7 +1229,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
 					return
 				}
-				sendJson(res, 200, { topic: formatTopic(topic), state: state })
+				const finalState = (state && topic && !isScoredTopic(topic)) ? null : state
+				sendJson(res, 200, { topic: formatTopic(topic), ...(finalState ? { state: finalState } : {}) })
 				return
 			}
 

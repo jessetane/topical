@@ -56,6 +56,20 @@ export function formatTopicDisplay(topicRef) {
 	return (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) ? parsed.id : `${parsed.owner_id}/${parsed.id}`
 }
 
+export function isScoredTopic(t) {
+	if (!t || typeof t !== "object") return false
+	if (t.is_template) return false
+	if (t.dependencies && typeof t.dependencies === "object" && Object.keys(t.dependencies).length > 0) return true
+	const tickers = Array.isArray(t.tickers) ? t.tickers : (t.meta && Array.isArray(t.meta.tickers) ? t.meta.tickers : null)
+	if (tickers && tickers.length > 0) return true
+	const analysis = t.analysis && typeof t.analysis === "object" ? t.analysis : (typeof t.analysis === "string" ? (function() { try { return JSON.parse(t.analysis) } catch (e) { return null } })() : null)
+	if (analysis && typeof analysis.score_delta === "string" && analysis.score_delta.trim()) return true
+	if (analysis && typeof analysis.score_formula === "string" && analysis.score_formula.trim()) return true
+	if (t.extends && (!analysis || analysis.score_delta !== null)) return true
+	if (!analysis || (!analysis.extract && !analysis.match)) return true
+	return false
+}
+
 export function formatTopic(t) {
 	if (!t) return null
 	const parseField = function(val, fallback) {
@@ -92,8 +106,10 @@ export function formatTopic(t) {
 	if (synthesis && typeof synthesis === "object" && Object.keys(synthesis).length > 0) out.synthesis = synthesis
 	out.created_at = t.created_at || t.updated_at || Date.now()
 	out.updated_at = t.updated_at || Date.now()
-	if (t.score !== undefined) out.score = t.score
-	if (t.confidence !== undefined) out.confidence = t.confidence
+	if (isScoredTopic(t)) {
+		if (t.score !== undefined && t.score !== null) out.score = t.score
+		if (t.confidence !== undefined && t.confidence !== null) out.confidence = t.confidence
+	}
 	return out
 }
 
@@ -197,14 +213,7 @@ export function validateTopicDefinition(topic) {
 				if (st.prompt !== undefined && typeof st.prompt !== "string") {
 					throw new Error("Topic 'synthesis.prompt' must be a string")
 				}
-				const isComposite = Boolean(topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0)
-				const isTemplate = Boolean(topic.is_template)
-				const analysis = topic.analysis && typeof topic.analysis === "object" ? topic.analysis : (typeof topic.analysis === "string" ? (function() { try { return JSON.parse(topic.analysis) } catch (e) { return null } })() : null)
-				const hasScoreDelta = Boolean(analysis && typeof analysis.score_delta === "string" && analysis.score_delta.trim())
-				const hasScoreFormula = Boolean(analysis && typeof analysis.score_formula === "string" && analysis.score_formula.trim())
-				const hasExtends = Boolean(typeof topic.extends === "string" && topic.extends.trim())
-				const isScored = isComposite || isTemplate || hasScoreDelta || hasScoreFormula || (hasExtends && (!analysis || analysis.score_delta !== null))
-				if (!isScored) {
+				if (!topic.is_template && !isScoredTopic(topic)) {
 					throw new Error("Cannot configure synthesis on an unscored topic (synthesis requires score_delta, score_formula, dependencies, or a scored template archetype)")
 				}
 			}

@@ -1,5 +1,5 @@
 import RpcEngine from "rpc-engine"
-import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
 
@@ -1648,7 +1648,8 @@ export function createMcpHandler (options = {}) {
 			if (!isAllowed) {
 				return { isError: true, content: [{ type: "text", text: `Forbidden: Access to private topic denied: ${topicRef}` }] }
 			}
-			return { content: [{ type: "text", text: JSON.stringify({ topic: formatTopic(topic), state }, null, "\t") }] }
+			const finalState = (state && topic && !isScoredTopic(topic)) ? null : state
+			return { content: [{ type: "text", text: JSON.stringify({ topic: formatTopic(topic), ...(finalState ? { state: finalState } : {}) }, null, "\t") }] }
 		}
 
 		if (name === "get_logs") {
@@ -1850,10 +1851,20 @@ export function createMcpHandler (options = {}) {
 			for (const st of allStates) {
 				stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 			}
+			const allTopics = db.topics ? db.topics.list() : []
+			const topicMap = new Map()
+			for (const t of allTopics) {
+				topicMap.set(toQualifiedTopicId(t), t)
+				topicMap.set(t.id, t)
+			}
 			const enriched = lists.map(function(list) {
 				const enrichedTopics = (list.topics || []).map(function(item) {
 					const normalized = db.watchlists.normalizeTopicItem(item, list.triggers)
 					if (!normalized) return item
+					const top = topicMap.get(normalized.topic)
+					if (top && !isScoredTopic(top)) {
+						return normalized
+					}
 					const st = stateMap.get(normalized.topic)
 					return {
 						...normalized,

@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { NativeScorer } from "./scorers/native.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic } from "./topic.js"
 import { SemanticDeduplicator } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 import { resolveEffectiveTopic } from "./resolver.js"
@@ -132,11 +132,12 @@ export class Scorer {
 			}
 		}
 
+		const hasScoring = isScoredTopic(topic)
 		for (let i = 0; i < candidateArticles.length; i++) {
 			const article = candidateArticles[i]
 			const analysisResult = (analysisResults && analysisResults.length > i) ? analysisResults[i] : null
 			const currentState = store.getTopicState(parsed.id, parsed.owner_id)
-			const oldScore = currentState ? currentState.score : 0.0
+			const oldScore = hasScoring && currentState ? currentState.score : 0.0
 
 			if (analysisResult && analysisResult.match === false) {
 				if (article.id) {
@@ -171,9 +172,9 @@ export class Scorer {
 				continue
 			}
 
-			const delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			const newScore = Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000))
-			const effectiveDelta = Math.round((newScore - oldScore) * 10000) / 10000
+			const delta = (hasScoring && analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
+			const newScore = hasScoring ? Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000)) : 0.0
+			const effectiveDelta = hasScoring ? Math.round((newScore - oldScore) * 10000) / 10000 : 0.0
 
 			const finalThesisSummary = (currentState && currentState.thesis_summary) ? currentState.thesis_summary : (analysisResult?.thesis_summary ? analysisResult.thesis_summary.trim() : "")
 			const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : (Array.isArray(analysisResult?.top_drivers) ? analysisResult.top_drivers : [])
