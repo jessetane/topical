@@ -372,6 +372,7 @@ export class Engine extends EventTarget {
 				if (!hasAnalysis) {
 					this.broadcastEvent("routed", {
 						topic: qualified,
+						topics: matchedTopics,
 						article: art
 					})
 					continue
@@ -503,12 +504,19 @@ export class Engine extends EventTarget {
 						}
 						if (res && !res.alreadyEvaluated && !res.duplicate && res.match !== false) {
 							if (res.analyzed && article) {
+								const oldScoreVal = res.analyzed.old_score !== undefined ? res.analyzed.old_score : (res.state ? res.state.score - (res.score_delta || 0) : undefined)
+								const newScoreVal = res.analyzed.new_score !== undefined ? res.analyzed.new_score : (res.state ? res.state.score : undefined)
 								self.broadcastEvent("analyzed", {
 									topic: topicQualified,
 									result: res.analyzed,
 									state: res.state,
 									thesis: res.state,
 									score_delta: res.score_delta,
+									old_score: oldScoreVal,
+									new_score: newScoreVal,
+									reason: res.analyzed.reason,
+									entities: res.analyzed.entities,
+									confidence: res.analyzed.confidence,
 									article: article
 								})
 							}
@@ -699,7 +707,7 @@ export class Engine extends EventTarget {
 					old_score: shift.old_score,
 					new_score: shift.new_score,
 					score_delta: shift.score_delta,
-					reason: shift.summary || "Composite score shift",
+					reason: "Rollup",
 					created_at: shift.created_at || Date.now()
 				})
 				const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
@@ -709,7 +717,12 @@ export class Engine extends EventTarget {
 					topic_id: shift.topic_id,
 					owner_id: shift.owner_id,
 					score_delta: shift.score_delta,
-					score: shift.new_score
+					old_score: shift.old_score,
+					new_score: shift.new_score,
+					score: shift.new_score,
+					reason: "Rollup",
+					article: article,
+					trigger_article_ids: shift.trigger_article_ids || (article?.id ? [article.id] : [])
 				})
 			}
 		}
@@ -750,7 +763,7 @@ export class Engine extends EventTarget {
 					old_score: lastShiftScore,
 					new_score: finalRollup.score,
 					score_delta: cumulativeDelta,
-					reason: summary,
+					reason: "Rollup",
 					created_at: Date.now()
 				})
 				compState.last_shift_score = finalRollup.score
@@ -759,8 +772,11 @@ export class Engine extends EventTarget {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					score_delta: cumulativeDelta,
+					old_score: lastShiftScore,
+					new_score: finalRollup.score,
 					score: finalRollup.score,
-					confidence: finalRollup.confidence
+					confidence: finalRollup.confidence,
+					reason: "Rollup"
 				})
 			}
 			const previousState = this.store.getTopicState(parsed.id, parsed.owner_id)
