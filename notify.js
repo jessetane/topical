@@ -581,6 +581,160 @@ export function formatCoalescedWebhook (events, ctx) {
 	return payload
 }
 
+export function formatWatchlistWelcomeEmail (watchlist, options = {}) {
+	if (!watchlist) return { subject: "", text: "" }
+	const db = options.db || dbModule
+	const appName = options.appName || process.env.APP_NAME || ""
+	const tagHeader = watchlist.name || appName || "Alert"
+	const rawTopics = options.topics !== undefined ? options.topics : (watchlist.topics || [])
+	const topics = Array.isArray(rawTopics) ? rawTopics : []
+	if (topics.length === 0) {
+		const subject = `[${tagHeader}] Notification Channel Configured`
+		const body = `
+${appName ? `${appName} ` : ""}Intelligence Alert
+
+Watchlist:    ${watchlist.name}
+Status:       Notifications Active
+Timestamp:    ${new Date().toISOString()}
+
+Your notification channel has been configured for this watchlist. Real-time intelligence alerts and narrative updates will be delivered here as topics are added and evaluated.
+`.trim()
+		return { subject, text: body }
+	}
+	const subject = `[${tagHeader}] Welcome & Initial State Digest`
+	const topicSummaries = []
+	for (const item of topics) {
+		const rawTopic = typeof item === "object" && item !== null ? item.topic : item
+		if (!rawTopic) continue
+		const parsed = parseTopicId(rawTopic)
+		const qualified = toQualifiedTopicId(parsed)
+		const bareTopic = parsed.id
+		const topic = (db && db.topics && typeof db.topics.get === "function") ? db.topics.get(bareTopic, parsed.owner_id) : null
+		const topicName = topic?.name && topic.name !== bareTopic ? topic.name : ""
+		const state = (db && db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(bareTopic, parsed.owner_id) : null
+		const nameSuffix = topicName ? ` (${topicName})` : ""
+		let scoreLine = ""
+		let confLine = ""
+		let thesisSection = ""
+		let driversSection = ""
+		let constituentSection = ""
+		if (state && state.score !== undefined && state.score !== null) {
+			const scoreFormatted = (state.score > 0 ? "+" : "") + Number(state.score).toFixed(2)
+			scoreLine = `\nScore:        ${scoreFormatted}`
+			if (state.confidence !== undefined && state.confidence !== null) {
+				confLine = `\nConfidence:   ${Math.round(state.confidence * 100)}%`
+			}
+			if (state.thesis) {
+				thesisSection = `\n\nThesis:\n${state.thesis}`
+			}
+			if (Array.isArray(state.top_drivers) && state.top_drivers.length > 0) {
+				driversSection = `\n\nTop Drivers:\n${state.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`
+			}
+			const movers = getConstituentMovers(db, bareTopic, parsed.owner_id, { all: true })
+			if (movers.length > 0) {
+				constituentSection = formatConstituentDriversSection(movers, { title: "Constituents", all: true })
+			}
+		} else {
+			scoreLine = "\nScore:        Pending initial evaluation"
+		}
+		const block = `Topic:        ${qualified}${nameSuffix}${scoreLine}${confLine}${thesisSection}${driversSection}${constituentSection}`.trim()
+		topicSummaries.push(block)
+	}
+	const divider = "\n\n----------------------------------------\n\n"
+	const body = `
+${appName ? `${appName} ` : ""}Intelligence Alert
+
+Watchlist:    ${watchlist.name}
+Status:       Notifications Active
+Timestamp:    ${new Date().toISOString()}
+
+Welcome! Your notification channel has been configured for "${watchlist.name}". Here is the current intelligence digest for your monitored topics:
+
+----------------------------------------
+
+${topicSummaries.join(divider)}
+`.trim()
+	return { subject, text: body }
+}
+
+export async function dispatchWatchlistWelcomeEmail (watchlist, options = {}) {
+	if (!watchlist) return []
+	const db = options.db || dbModule
+	const appName = options.appName || process.env.APP_NAME || ""
+	const sendMailFn = options.sendMail || sendMail
+	const destEmails = options.targetEmails || (
+		watchlist.destinations?.emails && watchlist.destinations.emails.length > 0
+			? watchlist.destinations.emails
+			: (Array.isArray(watchlist.emails) ? watchlist.emails : [])
+	)
+	if (!destEmails || destEmails.length === 0) return []
+	const emailContent = formatWatchlistWelcomeEmail(watchlist, {
+		db,
+		appName,
+		topics: options.topics !== undefined ? options.topics : watchlist.topics
+	})
+	if (!emailContent.subject) return []
+	const results = []
+	for (const email of destEmails) {
+		try {
+			await sendMailFn({
+				to: email,
+				subject: emailContent.subject,
+				text: emailContent.text
+			})
+			console.log(`[Notifier] Dispatched watchlist welcome/digest email for "${watchlist.name}" to ${email}`)
+			results.push({ email, success: true })
+		} catch (err) {
+			console.error(`[Notifier] Failed to send watchlist welcome email to ${email}:`, err.message)
+			results.push({ email, success: false, error: err.message })
+		}
+	}
+	return results
+}
+
+export async function handleWatchlistCreate (watchlist, options = {}) {
+	return dispatchWatchlistWelcomeEmail(watchlist, options)
+}
+
+export async function handleWatchlistUpdate (existing, updated, options = {}) {
+	if (!existing || !updated) return []
+	const existingEmails = new Set(
+		existing.destinations?.emails && existing.destinations.emails.length > 0
+			? existing.destinations.emails
+			: (Array.isArray(existing.emails) ? existing.emails : [])
+	)
+	const updatedEmails = (
+		updated.destinations?.emails && updated.destinations.emails.length > 0
+			? updated.destinations.emails
+			: (Array.isArray(updated.emails) ? updated.emails : [])
+	)
+	const addedEmails = updatedEmails.filter(function(e) { return !existingEmails.has(e) })
+	const existingTopicRefs = new Set((existing.topics || []).map(function(t) {
+		const raw = typeof t === "object" && t !== null ? t.topic : t
+		return toQualifiedTopicId(parseTopicId(raw))
+	}))
+	const addedTopicItems = (updated.topics || []).filter(function(t) {
+		const raw = typeof t === "object" && t !== null ? t.topic : t
+		return !existingTopicRefs.has(toQualifiedTopicId(parseTopicId(raw)))
+	})
+	const results = []
+	if (addedEmails.length > 0) {
+		const res = await dispatchWatchlistWelcomeEmail(updated, Object.assign({}, options, {
+			targetEmails: addedEmails
+		}))
+		results.push(...res)
+	}
+	const retainedEmails = updatedEmails.filter(function(e) { return existingEmails.has(e) })
+	if (addedTopicItems.length > 0 && retainedEmails.length > 0) {
+		const res = await dispatchWatchlistWelcomeEmail(updated, Object.assign({}, options, {
+			targetEmails: retainedEmails,
+			topics: addedTopicItems
+		}))
+		results.push(...res)
+	}
+	return results
+}
+
 export function createNotifier (options = {}) {
 	const db = options.db || dbModule
 	const defaultMinDelta = options.minDelta !== undefined ? options.minDelta : 0.05
@@ -803,6 +957,10 @@ export function createNotifier (options = {}) {
 		handleRouted: function(e) { handleEvent("routed", e) },
 		handleAnalyzed: function(e) { handleEvent("analyzed", e) },
 		handleSynthesized: function(e) { handleEvent("synthesized", e) },
+		formatWatchlistWelcomeEmail: function(wl, opts) { return formatWatchlistWelcomeEmail(wl, Object.assign({ db, appName }, opts)) },
+		dispatchWatchlistWelcomeEmail: function(wl, opts) { return dispatchWatchlistWelcomeEmail(wl, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },
+		handleWatchlistCreate: function(wl, opts) { return handleWatchlistCreate(wl, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },
+		handleWatchlistUpdate: function(existing, updated, opts) { return handleWatchlistUpdate(existing, updated, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },
 		attachToEngine,
 		registerEventHandler,
 		eventHandlers,

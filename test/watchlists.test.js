@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import crypto from "node:crypto"
 import { createDb } from "../db/index.js"
-import { createNotifier } from "../notify.js"
+import { createNotifier, formatWatchlistWelcomeEmail, dispatchWatchlistWelcomeEmail, handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 import { createHttpHandler } from "../http.js"
 import { validateAndQualifyWatchlistTopics } from "../resolver.js"
 
@@ -700,6 +700,168 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("https://example.com/news/abnb-policy"))
 		assert.ok(dispatched[0].text.includes("Thesis:"))
 		assert.ok(dispatched[0].text.includes("Airbnb faces mild margin compression headwinds"))
+		testDb.close()
+	})
+
+	await t.test("Watchlist creation with no topics sends notification channel confirmation email", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("empty@example.com")
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			appName: "Sentinel",
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Pending Setup",
+			topics: [],
+			destinations: {
+				emails: ["empty@example.com"]
+			}
+		})
+		await notifier.handleWatchlistCreate(list)
+		assert.equal(dispatched.length, 1)
+		assert.equal(dispatched[0].to, "empty@example.com")
+		assert.equal(dispatched[0].subject, "[Pending Setup] Notification Channel Configured")
+		assert.ok(dispatched[0].text.includes("Sentinel Intelligence Alert"))
+		assert.ok(dispatched[0].text.includes("Watchlist:    Pending Setup"))
+		assert.ok(dispatched[0].text.includes("Status:       Notifications Active"))
+		assert.ok(dispatched[0].text.includes("Your notification channel has been configured for this watchlist."))
+		testDb.close()
+	})
+
+	await t.test("Watchlist creation with active topics sends welcome and initial state digest", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("digest@example.com")
+		testDb.topics.upsert({
+			id: "NVDA",
+			owner_id: "",
+			name: "NVIDIA Corp"
+		})
+		testDb.topicState.upsert({
+			topic_id: "NVDA",
+			owner_id: "",
+			score: 0.45,
+			confidence: 0.92,
+			thesis: "Surging datacenter demand and next-gen GPU architecture cycle.",
+			top_drivers: ["Data Center revenue acceleration", "Cloud hyperscaler CAPEX growth"]
+		})
+		testDb.topics.upsert({
+			id: "AMD",
+			owner_id: "",
+			name: "Advanced Micro Devices"
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			appName: "Sentinel",
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Semiconductors",
+			topics: ["NVDA", "AMD"],
+			destinations: {
+				emails: ["digest@example.com"]
+			}
+		})
+		await notifier.handleWatchlistCreate(list)
+		assert.equal(dispatched.length, 1)
+		assert.equal(dispatched[0].to, "digest@example.com")
+		assert.equal(dispatched[0].subject, "[Semiconductors] Welcome & Initial State Digest")
+		assert.ok(dispatched[0].text.includes("Watchlist:    Semiconductors"))
+		assert.ok(dispatched[0].text.includes("Welcome! Your notification channel has been configured"))
+		assert.ok(dispatched[0].text.includes("Topic:        NVDA (NVIDIA Corp)"))
+		assert.ok(dispatched[0].text.includes("Score:        +0.45"))
+		assert.ok(dispatched[0].text.includes("Confidence:   92%"))
+		assert.ok(dispatched[0].text.includes("Surging datacenter demand"))
+		assert.ok(dispatched[0].text.includes("Data Center revenue acceleration"))
+		assert.ok(dispatched[0].text.includes("Topic:        AMD (Advanced Micro Devices)"))
+		assert.ok(dispatched[0].text.includes("Score:        Pending initial evaluation"))
+		testDb.close()
+	})
+
+	await t.test("Watchlist destination email updates trigger onboarding digest for added email addresses", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("primary@example.com")
+		testDb.topicState.upsert({
+			topic_id: "NVDA",
+			owner_id: "",
+			score: 0.60,
+			confidence: 0.90,
+			thesis: "Strong AI momentum."
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			appName: "Sentinel",
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Core Tech",
+			topics: ["NVDA"],
+			destinations: {
+				emails: ["primary@example.com"]
+			}
+		})
+		const updated = testDb.watchlists.update(list.id, {
+			destinations: {
+				emails: ["primary@example.com", "secondary@example.com"]
+			}
+		})
+		await notifier.handleWatchlistUpdate(list, updated)
+		assert.equal(dispatched.length, 1)
+		assert.equal(dispatched[0].to, "secondary@example.com")
+		assert.equal(dispatched[0].subject, "[Core Tech] Welcome & Initial State Digest")
+		assert.ok(dispatched[0].text.includes("Topic:        NVDA"))
+		assert.ok(dispatched[0].text.includes("Score:        +0.60"))
+		testDb.close()
+	})
+
+	await t.test("Watchlist topic additions trigger state digest to existing destination emails", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("team@example.com")
+		testDb.topicState.upsert({
+			topic_id: "AAPL",
+			owner_id: "",
+			score: 0.20,
+			confidence: 0.85,
+			thesis: "New hardware cycle launch."
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			appName: "Sentinel",
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Portfolio",
+			topics: ["NVDA"],
+			destinations: {
+				emails: ["team@example.com"]
+			}
+		})
+		const updated = testDb.watchlists.update(list.id, {
+			topics: ["NVDA", "AAPL"]
+		})
+		await notifier.handleWatchlistUpdate(list, updated)
+		assert.equal(dispatched.length, 1)
+		assert.equal(dispatched[0].to, "team@example.com")
+		assert.equal(dispatched[0].subject, "[Portfolio] Welcome & Initial State Digest")
+		assert.ok(dispatched[0].text.includes("Topic:        AAPL"))
+		assert.ok(dispatched[0].text.includes("Score:        +0.20"))
+		assert.ok(dispatched[0].text.includes("New hardware cycle launch."))
 		testDb.close()
 	})
 })

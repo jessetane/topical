@@ -9,6 +9,7 @@ import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition,
 import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
 import { createMcpHandler } from "./mcp.js"
 import { createOAuthHandler } from "./oauth.js"
+import { handleWatchlistCreate, handleWatchlistUpdate } from "./notify.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, "public")
@@ -16,6 +17,7 @@ const publicDir = join(__dirname, "public")
 export function createHttpHandler (options = {}) {
 	const db = options.db || dbModule
 	const engine = options.engine || null
+	const notifier = options.notifier || null
 	const appName = options.appName || process.env.APP_NAME || ""
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
@@ -837,6 +839,15 @@ export function createHttpHandler (options = {}) {
 						engine.loadActiveWatchlistTopics()
 					}
 				}
+				if (notifier && typeof notifier.handleWatchlistCreate === "function") {
+					notifier.handleWatchlistCreate(created).catch(function(err) {
+						console.error("[HTTP] Watchlist welcome email error:", err.message)
+					})
+				} else {
+					handleWatchlistCreate(created, { db, appName }).catch(function(err) {
+						console.error("[HTTP] Watchlist welcome email error:", err.message)
+					})
+				}
 				sendJson(res, 201, created)
 				return
 			}
@@ -897,6 +908,15 @@ export function createHttpHandler (options = {}) {
 					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
 						engine.loadActiveWatchlistTopics()
 					}
+				}
+				if (notifier && typeof notifier.handleWatchlistUpdate === "function") {
+					notifier.handleWatchlistUpdate(existing, updated).catch(function(err) {
+						console.error("[HTTP] Watchlist welcome update email error:", err.message)
+					})
+				} else {
+					handleWatchlistUpdate(existing, updated, { db, appName }).catch(function(err) {
+						console.error("[HTTP] Watchlist welcome update email error:", err.message)
+					})
 				}
 				sendJson(res, 200, updated)
 				return

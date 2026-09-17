@@ -2,6 +2,7 @@ import RpcEngine from "rpc-engine"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
 import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
+import { handleWatchlistCreate, handleWatchlistUpdate } from "./notify.js"
 
 export function createMcpHandler (options = {}) {
 	const db = options.db
@@ -1895,6 +1896,9 @@ export function createMcpHandler (options = {}) {
 					console.error("[MCP] Engine reloadWatchlists error:", err.message)
 				})
 			}
+			handleWatchlistCreate(created, { db, appName }).catch(function(err) {
+				console.error("[MCP] Watchlist welcome email error:", err.message)
+			})
 			return { content: [{ type: "text", text: JSON.stringify(created, null, "\t") }] }
 		}
 
@@ -1945,6 +1949,9 @@ export function createMcpHandler (options = {}) {
 					console.error("[MCP] Engine reloadWatchlists error:", err.message)
 				})
 			}
+			handleWatchlistUpdate(existing, updated, { db, appName }).catch(function(err) {
+				console.error("[MCP] Watchlist welcome update email error:", err.message)
+			})
 			return { content: [{ type: "text", text: JSON.stringify(updated, null, "\t") }] }
 		}
 

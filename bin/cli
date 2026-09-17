@@ -11,6 +11,7 @@ import { loadEngineConfig } from "../config.js"
 import { resolveTopic, resolveEffectiveTopic } from "../resolver.js"
 import { backfillHistoricalArticles } from "../backfill.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
+import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
 function printHelp() {
 	const appName = process.env.APP_NAME || ""
@@ -470,10 +471,24 @@ if (flags.setWatchlistJson || flags.addWatchlist) {
 	}
 
 	let res
+	let isNew = true
+	let existingBefore = null
 	if (payload.id && store.watchlists.get(payload.id)) {
+		isNew = false
+		existingBefore = store.watchlists.get(payload.id)
 		res = store.watchlists.update(payload.id, payload)
 	} else {
 		res = store.watchlists.create(payload)
+	}
+
+	try {
+		if (isNew) {
+			await handleWatchlistCreate(res, { db: store })
+		} else {
+			await handleWatchlistUpdate(existingBefore, res, { db: store })
+		}
+	} catch (notifyErr) {
+		console.error(`[CLI] Notification channel confirmation error: ${notifyErr.message}`)
 	}
 
 	const ownerUser = store.users.get(res.user_id)
@@ -542,6 +557,12 @@ if (flags.updateWatchlist) {
 		console.error(`[CLI Error] ${err.message}`)
 		store.close()
 		process.exit(1)
+	}
+
+	try {
+		await handleWatchlistUpdate(existing, updated, { db: store })
+	} catch (notifyErr) {
+		console.error(`[CLI] Notification channel confirmation error: ${notifyErr.message}`)
 	}
 
 	store.close()
