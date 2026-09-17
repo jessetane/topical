@@ -4,7 +4,7 @@ import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { calculateTier1Rollup, calculateNetImpact } from "./composite.js"
 import * as dbModule from "./db/index.js"
 
-export function getConstituentMovers (db, topicId, ownerId) {
+export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!db) return []
 	try {
 		const ref = (ownerId && !String(topicId).includes("/")) ? `${ownerId}/${topicId}` : topicId
@@ -67,18 +67,23 @@ export function getConstituentMovers (db, topicId, ownerId) {
 			}
 			mover.summary = summary
 		}
+		if (options.all) {
+			movers.sort(function(a, b) {
+				return (b.norm_weight || 0) - (a.norm_weight || 0)
+			})
+		}
 		return movers
 	} catch (err) {
 		return []
 	}
 }
 
-export function formatConstituentDriversSection (movers) {
+export function formatConstituentDriversSection (movers, options = {}) {
 	if (!Array.isArray(movers) || movers.length === 0) return ""
 	const changed = movers.filter(function(m) {
 		return Math.abs(m.delta_score || 0) >= 0.0001 || Math.abs(m.net_impact || 0) >= 0.0001
 	})
-	const targetList = changed.length > 0 ? changed : movers.slice(0, 8)
+	const targetList = options.all ? movers : (changed.length > 0 ? changed : movers.slice(0, 8))
 	if (targetList.length === 0) return ""
 	const lines = []
 	for (const m of targetList) {
@@ -96,13 +101,14 @@ export function formatConstituentDriversSection (movers) {
 			headerLine = `  • ${m.constituent} (Score: ${scoreStr}) [Weight: ${weightPct}%]${tagStr}`
 		}
 		lines.push(headerLine)
-		if (m.summary) {
+		if (m.summary && !options.all) {
 			const trimmed = m.summary.trim()
 			const summarySnippet = trimmed.length > 120 ? `${trimmed.slice(0, 117)}...` : trimmed
 			lines.push(`    "${summarySnippet}"`)
 		}
 	}
-	return `\n\nConstituent Drivers:\n${lines.join("\n")}`
+	const title = options.title || "Constituent Drivers"
+	return `\n\n${title}:\n${lines.join("\n")}`
 }
 
 function resolveTriggerArticle (db, triggerIds) {
@@ -169,15 +175,18 @@ export const defaultEventHandlers = {
 			const subject = `[${tagHeader}] ${bareTopic} - Article Routed`
 			const article = event.article || null
 			const articleSection = formatArticleSnippet(article)
+			const routedTopics = Array.isArray(event.topics) ? event.topics : (Array.isArray(event.matched_topics) ? event.matched_topics : (event.topic ? [event.topic] : []))
+			let routedSection = ""
+			if (routedTopics.length > 0) {
+				routedSection = `\n\nRouted To:\n${routedTopics.join(", ")}`
+			}
+			const confLine = (event.confidence !== undefined && event.confidence !== null) ? `\nConfidence:   ${Math.round(event.confidence * 100)}%` : ""
 			const body = `
 ${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
-Event:        Article Routed
-Rule:         ${event.rule || "N/A"}
-Confidence:   ${event.confidence !== undefined ? `${Math.round(event.confidence * 100)}%` : "N/A"}
-Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}
-${articleSection}
+Event:        routed${confLine}
+Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}${routedSection}${articleSection}
 `.trim()
 			return { subject, text: body }
 		},
@@ -241,7 +250,8 @@ ${articleSection}
 			const deltaFormatted = (delta > 0 ? "+" : "") + Number(delta).toFixed(2)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
 			const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
-			const subject = (delta === 0 && conf !== null)
+			const isSignalOnly = delta === 0 && conf !== null
+			const subject = isSignalOnly
 				? `[${tagHeader}] ${bareTopic} - Signal Detected (${Math.round(conf * 100)}% Conf)`
 				: `[${tagHeader}] ${bareTopic} - Analysis Update (${deltaFormatted})`
 			let triggerIds = []
@@ -256,6 +266,32 @@ ${articleSection}
 			}
 			const article = event.article || (event.result && event.result.article) || resolveTriggerArticle(ctx.db, triggerIds)
 			const articleSection = formatArticleSnippet(article)
+
+			let scoreShiftLine = ""
+			const oldScore = event.old_score !== undefined ? event.old_score : (event.result && event.result.old_score !== undefined ? event.result.old_score : null)
+			const newScore = event.new_score !== undefined ? event.new_score : (event.result && event.result.new_score !== undefined ? event.result.new_score : (event.state ? event.state.score : null))
+			if (delta !== 0 || (oldScore !== null && newScore !== null)) {
+				if (oldScore !== null && newScore !== null) {
+					const oldStr = (oldScore > 0 ? "+" : "") + Number(oldScore).toFixed(2)
+					const newStr = (newScore > 0 ? "+" : "") + Number(newScore).toFixed(2)
+					scoreShiftLine = `\nScore Shift:  ${deltaFormatted} (${oldStr} → ${newStr})`
+				} else {
+					scoreShiftLine = `\nScore Shift:  ${deltaFormatted}`
+				}
+			}
+
+			let confLine = ""
+			if (conf !== null && conf !== undefined) {
+				confLine = `\nConfidence:   ${Math.round(conf * 100)}%`
+			}
+
+			let rawReason = event.reason || (event.result && event.result.reason) || ""
+			if (rawReason === "Analysis completed.") rawReason = ""
+			let summarySection = ""
+			if (rawReason) {
+				summarySection = `\n\nSummary:\n${rawReason}`
+			}
+
 			let entitiesSection = ""
 			const entities = event.entities || (event.result && event.result.entities)
 			if (entities && typeof entities === "object" && Object.keys(entities).length > 0) {
@@ -266,18 +302,19 @@ ${articleSection}
 				}
 				entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
 			}
-			const reason = event.reason || (event.result && event.result.reason) || ""
-			const isSignalOnly = delta === 0 && conf !== null
+
+			let constituentSection = ""
+			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
+			if (movers.length > 0) {
+				constituentSection = formatConstituentDriversSection(movers)
+			}
+
 			const body = `
 ${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
-Event:        ${isSignalOnly ? "Signal Detected" : "Analysis Evaluated"}
-${isSignalOnly ? `Confidence:   ${Math.round(conf * 100)}%` : `Delta:        ${deltaFormatted}`}
-Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}
-
-Reason:
-${reason || "Analysis completed."}${entitiesSection}${articleSection}
+Event:        analyzed${scoreShiftLine}${confLine}
+Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}${summarySection}${entitiesSection}${articleSection}${constituentSection}
 `.trim()
 			return { subject, text: body }
 		},
@@ -337,21 +374,26 @@ ${reason || "Analysis completed."}${entitiesSection}${articleSection}
 			const th = event.state || event.thesis || {}
 			const subject = `[${tagHeader}] ${bareTopic} - Narrative Synthesized`
 			let constituentSection = ""
-			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
+			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, { all: true })
 			if (movers.length > 0) {
-				constituentSection = formatConstituentDriversSection(movers)
+				constituentSection = formatConstituentDriversSection(movers, { title: "Constituents", all: true })
 			}
+			let topDriversSection = ""
+			if (Array.isArray(th.top_drivers) && th.top_drivers.length > 0) {
+				topDriversSection = `\n\nTop Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`
+			}
+			const scoreStr = (th.score !== undefined && th.score !== null) ? (th.score > 0 ? "+" : "") + Number(th.score).toFixed(2) : "N/A"
+			const confLine = (th.confidence !== undefined && th.confidence !== null) ? `\nConfidence:   ${Math.round(th.confidence * 100)}%` : ""
 			const body = `
 ${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
 Topic:        ${qualifiedTopic}
-Event:        Narrative Synthesized
-Score:        ${th.score !== undefined ? Number(th.score).toFixed(2) : "N/A"}
-Confidence:   ${th.confidence !== undefined ? `${Math.round(th.confidence * 100)}%` : "N/A"}
+Event:        synthesized
+Score:        ${scoreStr}${confLine}
 Timestamp:    ${new Date(th.updated_at || Date.now()).toISOString()}
 
-Thesis Summary:
-${th.thesis_summary || "No synthesis narrative available."}${constituentSection}
+Thesis:
+${th.thesis_summary || "No synthesis narrative available."}${topDriversSection}${constituentSection}
 `.trim()
 			return { subject, text: body }
 		},
@@ -405,18 +447,21 @@ export function formatCoalescedEmail (events, ctx) {
 	const deltaFormatted = (totalDelta > 0 ? "+" : "") + totalDelta.toFixed(2)
 
 	let subjectAction = "Activity Update"
+	let eventLabel = "analyzed"
 	if (analyzedEvents.length > 0 && synthesizedEvents.length > 0) {
 		subjectAction = `Analysis & Narrative Update (${deltaFormatted})`
+		eventLabel = "analyzed & synthesized"
 	} else if (analyzedEvents.length > 0) {
 		subjectAction = `Analysis Update (${deltaFormatted})${analyzedEvents.length > 1 ? ` [${analyzedEvents.length} updates]` : ""}`
+		eventLabel = "analyzed"
 	} else if (synthesizedEvents.length > 0) {
 		subjectAction = "Narrative Synthesized"
+		eventLabel = "synthesized"
 	} else if (routedEvents.length > 0) {
 		subjectAction = `Articles Routed [${routedEvents.length}]`
+		eventLabel = "routed"
 	}
 	const subject = `[${tagHeader}] ${bareTopic} - ${subjectAction}`
-
-	const sections = []
 
 	let latestState = null
 	if (synthesizedEvents.length > 0) {
@@ -425,56 +470,86 @@ export function formatCoalescedEmail (events, ctx) {
 		latestState = analyzedEvents[analyzedEvents.length - 1].eventData.state || analyzedEvents[analyzedEvents.length - 1].eventData.thesis
 	}
 
-	let headerText = `${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert\n\nTopic:        ${qualifiedTopic}`
-	if (hasDelta) {
-		headerText += `\nNet Delta:    ${deltaFormatted}`
-	}
-	if (latestState && latestState.score !== undefined) {
-		headerText += `\nCurrent Score:${Number(latestState.score).toFixed(2)}`
-	}
-	if (latestState && latestState.confidence !== undefined) {
-		headerText += `\nConfidence:   ${Math.round(latestState.confidence * 100)}%`
-	}
-	headerText += `\nTimestamp:    ${new Date().toISOString()}`
-	sections.push(headerText)
-
+	let oldScore = null
+	let newScore = null
 	if (analyzedEvents.length > 0) {
-		const evalLines = ["\nAnalysis & Evaluation Catalysts:"]
-		for (const a of analyzedEvents) {
-			const ev = a.eventData
-			const delta = ev.score_delta !== undefined ? ev.score_delta : (ev.result ? ev.result.score_delta : 0)
-			const deltaStr = (delta > 0 ? "+" : "") + Number(delta).toFixed(2)
-			const reason = ev.reason || (ev.result && ev.result.reason) || "Analysis completed."
-			let artSnippet = ""
-			const art = ev.article || (ev.result && ev.result.article) || null
-			if (art) {
-				artSnippet = art.url ? `\n    Article: ${art.title ? `${art.title} - ` : ""}${art.url}` : (art.title ? `\n    Article: ${art.title}` : "")
-			}
-			let entSnippet = ""
-			const ent = ev.entities || (ev.result && ev.result.entities)
-			if (ent && typeof ent === "object" && Object.keys(ent).length > 0) {
-				const entries = Array.isArray(ent) ? ent.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(ent)
-				entSnippet = " | Entities: " + entries.map(function([k, v]) { return `${k}=${typeof v === "object" ? JSON.stringify(v) : v}` }).join(", ")
-			}
-			evalLines.push(`  • Delta: ${deltaStr} | Reason: ${reason}${entSnippet}${artSnippet}`)
+		const firstA = analyzedEvents[0].eventData
+		const lastA = analyzedEvents[analyzedEvents.length - 1].eventData
+		if (firstA.old_score !== undefined && firstA.old_score !== null) oldScore = firstA.old_score
+		if (lastA.new_score !== undefined && lastA.new_score !== null) newScore = lastA.new_score
+		else if (latestState && latestState.score !== undefined) newScore = latestState.score
+	}
+
+	let scoreShiftLine = ""
+	if (hasDelta) {
+		if (oldScore !== null && newScore !== null) {
+			const oldStr = (oldScore > 0 ? "+" : "") + Number(oldScore).toFixed(2)
+			const newStr = (newScore > 0 ? "+" : "") + Number(newScore).toFixed(2)
+			scoreShiftLine = `\nScore Shift:  ${deltaFormatted} (${oldStr} → ${newStr})`
+		} else {
+			scoreShiftLine = `\nScore Shift:  ${deltaFormatted}`
 		}
-		sections.push(evalLines.join("\n"))
+	} else if (latestState && latestState.score !== undefined) {
+		const scoreStr = (latestState.score > 0 ? "+" : "") + Number(latestState.score).toFixed(2)
+		scoreShiftLine = `\nScore:        ${scoreStr}`
+	}
+
+	let confLine = ""
+	if (latestState && latestState.confidence !== undefined) {
+		confLine = `\nConfidence:   ${Math.round(latestState.confidence * 100)}%`
+	}
+
+	let headerText = `${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert\n\nTopic:        ${qualifiedTopic}\nEvent:        ${eventLabel}${scoreShiftLine}${confLine}\nTimestamp:    ${new Date().toISOString()}`
+
+	const sections = [headerText]
+
+	let catalystSummary = ""
+	for (const a of analyzedEvents) {
+		const r = a.eventData.reason || (a.eventData.result && a.eventData.result.reason) || ""
+		if (r && r !== "Rollup" && r !== "Analysis completed.") {
+			catalystSummary = r
+			break
+		}
+	}
+	if (catalystSummary) {
+		sections.push(`Summary:\n${catalystSummary}`)
+	}
+
+	const articlesSeen = new Set()
+	const articleSnippets = []
+	for (const a of analyzedEvents) {
+		const art = a.eventData.article || (a.eventData.result && a.eventData.result.article) || null
+		if (art && (art.id || art.url || art.title)) {
+			const artKey = art.id || art.url || art.title
+			if (!articlesSeen.has(artKey)) {
+				articlesSeen.add(artKey)
+				const snip = formatArticleSnippet(art)
+				if (snip) articleSnippets.push(snip.trim())
+			}
+		}
+	}
+	if (articleSnippets.length > 0) {
+		sections.push(articleSnippets.join("\n\n"))
 	}
 
 	if (synthesizedEvents.length > 0 || (latestState && latestState.thesis_summary)) {
 		const th = latestState || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.state) || {}
-		let synthText = `\nThesis Summary:\n${th.thesis_summary || "No synthesis narrative available."}`
-		let constituentSection = ""
-		const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
-		if (movers.length > 0) {
-			constituentSection = formatConstituentDriversSection(movers)
+		if (th.thesis_summary) {
+			sections.push(`Thesis:\n${th.thesis_summary}`)
 		}
-		sections.push(`${synthText}${constituentSection}`)
+		if (Array.isArray(th.top_drivers) && th.top_drivers.length > 0) {
+			sections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
+		}
+	}
+
+	const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, { all: true })
+	if (movers.length > 0) {
+		sections.push(formatConstituentDriversSection(movers, { title: "Constituents", all: true }).trim())
 	}
 
 	return {
 		subject: subject,
-		text: sections.join("\n").trim()
+		text: sections.join("\n\n").trim()
 	}
 }
 
