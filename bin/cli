@@ -1000,7 +1000,6 @@ if (flags.serve && !flags.noEngine) {
 					if (effectiveTopic.analysis.match) console.log(`    Match:     ${effectiveTopic.analysis.match}`)
 					if (effectiveTopic.analysis.score_delta) console.log(`    Rubric:    ${effectiveTopic.analysis.score_delta}`)
 					if (effectiveTopic.analysis.extract) console.log(`    Extract:   ${JSON.stringify(effectiveTopic.analysis.extract)}`)
-					if (effectiveTopic.analysis.scoring !== undefined) console.log(`    Scoring:   ${JSON.stringify(effectiveTopic.analysis.scoring)}`)
 					if (effectiveTopic.analysis.score_formula) console.log(`    Formula:   ${effectiveTopic.analysis.score_formula}`)
 				}
 				if (effectiveTopic.synthesis) {

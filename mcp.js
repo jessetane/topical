@@ -308,10 +308,6 @@ export function createMcpHandler (options = {}) {
 								type: "object",
 								description: "Structured schema describing key/value entity fields to extract from matching articles (e.g. { 'project_name': 'string', 'address': 'string' })."
 							},
-							scoring: {
-								type: "boolean",
-								description: "Set to false if this topic only performs entity extraction without updating numerical sentiment scores."
-							},
 							max_words: {
 								type: "number",
 								description: "Maximum word limit for article content evaluated by LLM."
@@ -429,13 +425,12 @@ export function createMcpHandler (options = {}) {
 					},
 					analysis: {
 						type: "object",
-						description: "Optional updated Stage 2 analysis config ({ match, score_delta, score_formula, extract, scoring, max_words }). Note: Use 'match' for relevancy criteria, 'score_delta' for qualitative scoring rubric (not SIGNAL = YES/NO), 'scoring: false' for pure entity extraction.",
+						description: "Optional updated Stage 2 analysis config ({ match, score_delta, score_formula, extract, max_words }). Note: Use 'match' for relevancy criteria, 'score_delta' for qualitative scoring rubric (set to null or omit for pure entity extraction).",
 						properties: {
 							match: { type: "string", description: "Relevancy matching criteria." },
 							score_delta: { type: "string", description: "Sentiment scoring rubric guidelines." },
 							score_formula: { type: "string", description: "Deterministic calculation formula." },
 							extract: { type: "object", description: "Entity extraction JSON schema." },
-							scoring: { type: "boolean", description: "Whether to compute score updates (set false for pure extraction)." },
 							max_words: { type: "number", description: "Max word boundary." }
 						}
 					},
