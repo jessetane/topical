@@ -4,9 +4,11 @@
 	"description": "Bank holding company and regional community bank operating retail and commercial banking branches across Pennsylvania, New York, Ohio, and Indiana, providing commercial lending, residential mortgages, consumer deposits, wealth management, and treasury services.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"NWBI"
-	],
+	"meta": {
+		"tickers": [
+			"NWBI"
+		]
+	},
 	"keywords": [
 		"Northwest Bancshares",
 		"Northwest Bank",

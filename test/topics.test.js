@@ -4,8 +4,8 @@ import { rmSync } from "node:fs"
 import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
-import { resolveEffectiveTopic } from "../resolver.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
+import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Router } from "../router.js"
@@ -1241,6 +1241,67 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 
 	engine.stop()
 	try { rmSync(testDb, { force: true }) } catch (e) {}
+})
+
+test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.tickers with top-level precedence", function() {
+	const topicWithMeta = {
+		id: "AAPL",
+		name: "Apple Inc.",
+		meta: {
+			tickers: ["AAPL"],
+			cik: "0000320193",
+			sector: "Technology"
+		}
+	}
+	assert.deepEqual(extractTopicTickers(topicWithMeta), ["AAPL"])
+	const ctx = getTopicTemplateContext(topicWithMeta)
+	assert.equal(ctx.cik, "0000320193")
+	assert.equal(ctx.sector, "Technology")
+	assert.deepEqual(ctx.tickers, ["AAPL"])
+
+	const urls = interpolateTopicTemplate("https://news.google.com/rss/search?q={tickers}+{sector}", topicWithMeta)
+	assert.deepEqual(urls, ["https://news.google.com/rss/search?q=AAPL+Technology"])
+
+	// Top level tickers override meta tickers if explicitly set
+	const topicWithOverride = {
+		id: "GOOGL",
+		tickers: ["GOOG"],
+		meta: {
+			tickers: ["GOOGL"]
+		}
+	}
+	assert.deepEqual(extractTopicTickers(topicWithOverride), ["GOOG"])
+	const overrideCtx = getTopicTemplateContext(topicWithOverride)
+	assert.deepEqual(overrideCtx.tickers, ["GOOG"])
+})
+
+test("Topic validation: rejects composite topics declaring meta.tickers", function() {
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "COMPOSITE_WITH_META_TICKERS",
+			dependencies: { "AAPL": 1.0 },
+			meta: {
+				tickers: ["AAPL"]
+			}
+		})
+	}, /Composite topics cannot declare direct keywords or tickers/)
+})
+
+test("DB topics: saves and hydrates meta and tickers properly", function() {
+	const store = new Store(":memory:")
+	store.upsertTopic({
+		id: "NVDA",
+		name: "NVIDIA Corp.",
+		meta: {
+			tickers: ["NVDA"],
+			sector: "Semiconductors"
+		}
+	})
+	const retrieved = store.getTopic("NVDA", "")
+	assert.ok(retrieved)
+	assert.deepEqual(retrieved.meta, { tickers: ["NVDA"], sector: "Semiconductors" })
+	assert.deepEqual(retrieved.tickers, ["NVDA"])
+	store.close()
 })
 
 

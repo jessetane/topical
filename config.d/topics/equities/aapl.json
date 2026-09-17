@@ -4,9 +4,11 @@
 	"description": "Consumer electronics, iPhone smartphone ecosystem, Mac personal computers, iPad tablets, Apple Watch wearables, iOS App Store services, Apple Silicon processors, and Apple Intelligence software platforms.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"AAPL"
-	],
+	"meta": {
+		"tickers": [
+			"AAPL"
+		]
+	},
 	"keywords": [
 		"Apple",
 		"Tim Cook",

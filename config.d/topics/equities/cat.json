@@ -4,9 +4,11 @@
 	"description": "Heavy industrial manufacturing of construction machinery, mining equipment, off-highway diesel and natural gas engines, industrial gas turbines, and diesel-electric locomotives.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"CAT"
-	],
+	"meta": {
+		"tickers": [
+			"CAT"
+		]
+	},
 	"keywords": [
 		"Caterpillar",
 		"Jim Umpleby",

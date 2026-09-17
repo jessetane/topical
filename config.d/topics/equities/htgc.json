@@ -4,9 +4,11 @@
 	"description": "Business development company (BDC) and specialty venture debt finance firm providing senior secured venture loans, growth capital, and equity financing to venture-backed technology and life sciences companies.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"HTGC"
-	],
+	"meta": {
+		"tickers": [
+			"HTGC"
+		]
+	},
 	"keywords": [
 		"Hercules Capital",
 		"Scott Bluestein",

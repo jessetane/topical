@@ -4,9 +4,11 @@
 	"description": "Commercial aviation propulsion and defense aerospace contractor, designing and servicing commercial jet engines (LEAP, GE9X, CFM56), military aircraft engines, avionics, and high-margin aftermarket maintenance services.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"GE"
-	],
+	"meta": {
+		"tickers": [
+			"GE"
+		]
+	},
 	"keywords": [
 		"GE Aerospace",
 		"Larry Culp",

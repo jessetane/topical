@@ -4,9 +4,11 @@
 	"description": "Pharmaceutical manufacturer discovering and commercializing therapeutics in endocrinology/metabolism (Mounjaro, Zepbound GLP-1/GIP agonists), oncology, immunology, and neuroscience (Alzheimer disease therapies).",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"LLY"
-	],
+	"meta": {
+		"tickers": [
+			"LLY"
+		]
+	},
 	"keywords": [
 		"Eli Lilly",
 		"Mounjaro",

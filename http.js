@@ -1017,6 +1017,8 @@ export function createHttpHandler (options = {}) {
 				let routing = body.routing !== undefined ? body.routing : null
 				let analysis = body.analysis !== undefined ? body.analysis : null
 				let synthesis = body.synthesis !== undefined ? body.synthesis : null
+				const meta = (body.meta && typeof body.meta === "object") ? body.meta : (Array.isArray(body.tickers) && body.tickers.length > 0 ? { tickers: body.tickers } : {})
+				const tickers = Array.isArray(body.tickers) ? body.tickers : (Array.isArray(meta.tickers) ? meta.tickers : [])
 				const topicDef = {
 					id: topicId,
 					owner_id: targetOwner,
@@ -1026,7 +1028,8 @@ export function createHttpHandler (options = {}) {
 					is_template: body.is_template ? 1 : 0,
 					is_public: isPublic,
 					keywords: Array.isArray(body.keywords) ? body.keywords : [],
-					tickers: Array.isArray(body.tickers) ? body.tickers : [],
+					meta: meta,
+					tickers: tickers,
 					sources: sources,
 					routing: routing,
 					analysis: analysis,
@@ -1150,6 +1153,8 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: `Invalid template reference: ${extendsRef}` })
 					return
 				}
+				const meta = body.meta !== undefined ? (typeof body.meta === "object" ? body.meta : {}) : (body.tickers !== undefined ? (Array.isArray(body.tickers) ? { tickers: body.tickers } : {}) : (existing.meta || (existing.tickers ? { tickers: existing.tickers } : {})))
+				const tickers = body.tickers !== undefined ? (Array.isArray(body.tickers) ? body.tickers : []) : (meta.tickers || existing.tickers || [])
 				const topicDef = {
 					id: parsed.id,
 					owner_id: parsed.owner_id,
@@ -1159,7 +1164,8 @@ export function createHttpHandler (options = {}) {
 					is_template: body.is_template !== undefined ? (body.is_template ? 1 : 0) : (existing.is_template ? 1 : 0),
 					is_public: body.is_public !== undefined ? (body.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
 					keywords: body.keywords !== undefined ? (Array.isArray(body.keywords) ? body.keywords : []) : existing.keywords,
-					tickers: body.tickers !== undefined ? (Array.isArray(body.tickers) ? body.tickers : []) : existing.tickers,
+					meta: meta,
+					tickers: tickers,
 					sources: body.sources !== undefined ? (Array.isArray(body.sources) ? body.sources : null) : existing.sources,
 					routing: body.routing !== undefined ? body.routing : existing.routing,
 					analysis: body.analysis !== undefined ? body.analysis : existing.analysis,

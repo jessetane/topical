@@ -2,6 +2,7 @@ import { BaseRouter } from "./base.js"
 import { VectorRouter, buildArticleSemanticText, buildTopicSemanticProfile, dotProduct } from "./vector.js"
 import { NativeRouter } from "./native.js"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
+import { extractTopicTickers } from "../resolver.js"
 import { loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
@@ -56,7 +57,8 @@ export class NativeHybridRouter extends BaseRouter {
 			const topic = (store && typeof store.getTopic === "function") ? store.getTopic(parsed.id, parsed.owner_id) : (store instanceof Map ? store.get(qRef) : null)
 			const fallbackTopic = topic || { id: parsed.id, owner_id: parsed.owner_id }
 			const vector = await this.vectorRouter.getTopicVector(fallbackTopic)
-			const tickers = (fallbackTopic.tickers && Array.isArray(fallbackTopic.tickers)) ? fallbackTopic.tickers : [fallbackTopic.id]
+			const rawTickers = extractTopicTickers(fallbackTopic)
+			const tickers = rawTickers.length > 0 ? rawTickers : [fallbackTopic.id]
 			topicEntries.push({
 				ref: qRef,
 				id: parsed.id,

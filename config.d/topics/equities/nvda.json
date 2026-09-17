@@ -4,9 +4,11 @@
 	"description": "Semiconductor computing pioneer designing data center graphics processing units (GPUs), Hopper and Blackwell AI accelerator platforms, CUDA parallel computing software, high-speed InfiniBand networking systems, and gaming GPUs.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"NVDA"
-	],
+	"meta": {
+		"tickers": [
+			"NVDA"
+		]
+	},
 	"keywords": [
 		"NVIDIA",
 		"Jensen Huang",

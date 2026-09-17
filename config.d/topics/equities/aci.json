@@ -4,9 +4,11 @@
 	"description": "Food and drug grocery retailer operating supermarkets across multiple regional banners (Safeway, Albertsons, Vons, Jewel-Osco, Shaw's, Acme), retail grocery supply chains, in-store pharmacy operations, and private-label consumer packaged goods.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"ACI"
-	],
+	"meta": {
+		"tickers": [
+			"ACI"
+		]
+	},
 	"keywords": [
 		"Albertsons Companies",
 		"Safeway",

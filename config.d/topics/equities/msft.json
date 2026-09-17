@@ -4,9 +4,11 @@
 	"description": "Enterprise cloud computing infrastructure (Azure), productivity software (Office 365, Teams), Windows operating system, developer tools (GitHub), cybersecurity services, and OpenAI-partnered Copilot enterprise generative AI platforms.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"MSFT"
-	],
+	"meta": {
+		"tickers": [
+			"MSFT"
+		]
+	},
 	"keywords": [
 		"Microsoft",
 		"Satya Nadella",

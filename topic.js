@@ -65,6 +65,8 @@ export function formatTopic(t) {
 		}
 		return fallback
 	}
+	const meta = (t.meta && typeof t.meta === "object") ? t.meta : parseField(t.meta, {})
+	const tickers = Array.isArray(t.tickers) ? t.tickers : parseField(t.tickers, (Array.isArray(meta.tickers) ? meta.tickers : []))
 	return {
 		id: t.id,
 		owner_id: t.owner_id || "",
@@ -74,7 +76,8 @@ export function formatTopic(t) {
 		extends: t.extends || null,
 		is_public: Boolean(t.is_public),
 		keywords: Array.isArray(t.keywords) ? t.keywords : parseField(t.keywords, []),
-		tickers: Array.isArray(t.tickers) ? t.tickers : parseField(t.tickers, []),
+		meta: meta,
+		tickers: tickers,
 		sources: Array.isArray(t.sources) ? t.sources : parseField(t.sources, null),
 		dependencies: t.dependencies ? parseField(t.dependencies, {}) : {},
 		routing: t.routing ? parseField(t.routing, null) : null,
@@ -118,7 +121,7 @@ export function validateTopicDefinition(topic) {
 	}
 	if (topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0) {
 		const hasKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0
-		const hasTickers = Array.isArray(topic.tickers) && topic.tickers.length > 0
+		const hasTickers = (Array.isArray(topic.tickers) && topic.tickers.length > 0) || (topic.meta && Array.isArray(topic.meta.tickers) && topic.meta.tickers.length > 0)
 		if (hasKeywords || hasTickers) {
 			throw new Error("Composite topics cannot declare direct keywords or tickers; they aggregate constituents.")
 		}
@@ -214,7 +217,7 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 	for (const filePath of filePaths) {
 		try {
 			const raw = JSON.parse(readFileSync(filePath, "utf-8"))
-			if (!raw.id) continue
+			const meta = raw.meta || (raw.tickers ? { tickers: raw.tickers } : ((raw.queries && raw.queries.tickers) ? { tickers: raw.queries.tickers } : {}))
 			const topic = {
 				id: raw.id,
 				owner_id: raw.owner_id !== undefined && raw.owner_id !== null ? raw.owner_id : DEFAULT_OWNER,
@@ -225,7 +228,8 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 				is_public: raw.is_public !== undefined ? (raw.is_public ? 1 : 0) : 1,
 				sources: raw.sources || null,
 				keywords: raw.keywords || (raw.queries && raw.queries.keywords) || [],
-				tickers: raw.tickers || (raw.queries && raw.queries.tickers) || [],
+				meta: meta,
+				tickers: raw.tickers || (meta && meta.tickers) || (raw.queries && raw.queries.tickers) || [],
 				dependencies: raw.dependencies || {},
 				routing: raw.routing || null,
 				analysis: raw.analysis || null,

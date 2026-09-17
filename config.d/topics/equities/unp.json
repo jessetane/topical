@@ -4,9 +4,11 @@
 	"description": "Class I freight railroad transportation company operating western United States rail freight networks, transporting intermodal shipping containers, agricultural goods, industrial chemicals, energy commodities, and automotive shipments.",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"UNP"
-	],
+	"meta": {
+		"tickers": [
+			"UNP"
+		]
+	},
 	"keywords": [
 		"Union Pacific",
 		"Jim Vena",

@@ -44,6 +44,7 @@ export function init (db) {
 			is_public INTEGER NOT NULL DEFAULT 0,
 			sources TEXT,
 			keywords TEXT,
+			meta TEXT,
 			tickers TEXT,
 			dependencies TEXT,
 			routing TEXT,
@@ -56,6 +57,9 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_topics_owner ON topics(owner_id, is_public);
 	`)
 	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	if (!topicCols.includes("meta")) {
+		db.exec("ALTER TABLE topics ADD COLUMN meta TEXT;")
+	}
 	if (topicCols.includes("is_template")) {
 		db.exec("CREATE INDEX IF NOT EXISTS idx_topics_template ON topics(is_template);")
 	}
@@ -68,6 +72,10 @@ export function hydrate (row) {
 	try { out.sources = row.sources ? JSON.parse(row.sources) : null } catch (e) { out.sources = null }
 	try { out.keywords = row.keywords ? JSON.parse(row.keywords) : [] } catch (e) { out.keywords = [] }
 	try { out.tickers = row.tickers ? JSON.parse(row.tickers) : [] } catch (e) { out.tickers = [] }
+	try { out.meta = row.meta ? JSON.parse(row.meta) : (out.tickers.length > 0 ? { tickers: out.tickers } : {}) } catch (e) { out.meta = {} }
+	if (!out.tickers || out.tickers.length === 0) {
+		if (out.meta && Array.isArray(out.meta.tickers)) out.tickers = out.meta.tickers
+	}
 	try { out.dependencies = row.dependencies ? JSON.parse(row.dependencies) : {} } catch (e) { out.dependencies = {} }
 	try { out.routing = row.routing ? JSON.parse(row.routing) : null } catch (e) { out.routing = null }
 	try { out.analysis = row.analysis ? JSON.parse(row.analysis) : null } catch (e) { out.analysis = null }
@@ -98,7 +106,10 @@ export function upsert (db, topic) {
 	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : (parsed.owner_id === DEFAULT_OWNER ? 1 : 0)
 	const sourcesStr = topic.sources !== undefined && topic.sources !== null ? JSON.stringify(topic.sources) : null
 	const keywordsStr = JSON.stringify(topic.keywords || [])
-	const tickersStr = JSON.stringify(topic.tickers || [])
+	const metaObj = topic.meta || (topic.tickers && topic.tickers.length > 0 ? { tickers: topic.tickers } : {})
+	const metaStr = JSON.stringify(metaObj)
+	const tickersArr = Array.isArray(topic.tickers) && topic.tickers.length > 0 ? topic.tickers : (metaObj.tickers || [])
+	const tickersStr = JSON.stringify(tickersArr)
 	const depsStr = JSON.stringify(topic.dependencies || {})
 	const routingStr = topic.routing !== undefined && topic.routing !== null ? (typeof topic.routing === "string" ? topic.routing : JSON.stringify(topic.routing)) : null
 	const analysisStr = topic.analysis !== undefined && topic.analysis !== null ? (typeof topic.analysis === "string" ? topic.analysis : JSON.stringify(topic.analysis)) : null
@@ -108,8 +119,8 @@ export function upsert (db, topic) {
 	const updatedAt = topic.updated_at || now
 
 	db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, keywords, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, keywords, meta, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -118,6 +129,7 @@ export function upsert (db, topic) {
 			is_public = excluded.is_public,
 			sources = excluded.sources,
 			keywords = excluded.keywords,
+			meta = excluded.meta,
 			tickers = excluded.tickers,
 			dependencies = excluded.dependencies,
 			routing = excluded.routing,
@@ -134,6 +146,7 @@ export function upsert (db, topic) {
 		isPublic,
 		sourcesStr,
 		keywordsStr,
+		metaStr,
 		tickersStr,
 		depsStr,
 		routingStr,

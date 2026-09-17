@@ -101,7 +101,7 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
   * `(owner_id, id)` Primary Key
   * `extends`: Inherited template ID (e.g. `'EQUITY'`, `'MACRO'`)
   * `is_template`: Blueprint flag (`1` for templates, `0` for leaf/composite topics)
-  * `tickers`: Array of ticker symbols
+  * `meta`: Domain-specific metadata dictionary (e.g. `tickers`, `cik`, `sector`)
   * `keywords`: Array of search keywords
   * `dependencies`: Weighted map for composite topics (`{"NVDA": 0.4, "FED_RATES": -0.2}`)
   * `routing`: Stage 1 routing matching criteria (`match`), threshold, and max words

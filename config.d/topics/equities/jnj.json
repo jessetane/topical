@@ -4,9 +4,11 @@
 	"description": "Healthcare conglomerate focused on innovative pharmaceuticals (oncology, immunology, neuroscience) and medical technology devices (orthopedics, cardiovascular, general surgery).",
 	"is_public": true,
 	"extends": "EQUITY",
-	"tickers": [
-		"JNJ"
-	],
+	"meta": {
+		"tickers": [
+			"JNJ"
+		]
+	},
 	"keywords": [
 		"Johnson & Johnson",
 		"Joaquin Duato",
