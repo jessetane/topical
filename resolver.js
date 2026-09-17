@@ -158,7 +158,7 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		try {
 			const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parentRef.id, parentRef.owner_id || "")
 			if (row) {
-				parent = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, keywords: row.keywords ? JSON.parse(row.keywords) : [], meta: row.meta ? JSON.parse(row.meta) : (row.tickers ? { tickers: JSON.parse(row.tickers) } : {}), tickers: row.tickers ? JSON.parse(row.tickers) : [] }
+				parent = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, keywords: row.keywords ? JSON.parse(row.keywords) : [], meta: row.meta ? JSON.parse(row.meta) : {} }
 			}
 		} catch (e) {}
 	}
@@ -188,8 +188,6 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	const childKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0 ? topic.keywords : null
 	const effectiveKeywords = childKeywords || resolvedParent.keywords || []
 	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(topic.meta || {}) }
-	const rawTickers = extractTopicTickers(topic)
-	const effectiveTickers = (Array.isArray(topic.tickers) && topic.tickers.length > 0) ? topic.tickers : (effectiveMeta.tickers || (Array.isArray(resolvedParent.tickers) && resolvedParent.tickers.length > 0 ? resolvedParent.tickers : rawTickers))
 
 	return {
 		...resolvedParent,
@@ -198,7 +196,6 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		meta: effectiveMeta,
 		sources: effectiveSources,
 		keywords: effectiveKeywords,
-		tickers: effectiveTickers,
 		is_template: Boolean(topic.is_template)
 	}
 }
@@ -309,9 +306,7 @@ export function resolveTopicSources(topic, db = null) {
 
 export function extractTopicTickers(topic) {
 	if (!topic) return []
-	if (Array.isArray(topic.tickers) && topic.tickers.length > 0) return topic.tickers
 	if (topic.meta && Array.isArray(topic.meta.tickers)) return topic.meta.tickers
-	if (Array.isArray(topic.tickers)) return topic.tickers
 	return []
 }
 
@@ -344,14 +339,15 @@ export function getTopicTemplateContext(topic) {
 	if (!topic) return {}
 	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const rawTickers = extractTopicTickers(topic)
+	const tickers = rawTickers.length > 0 ? rawTickers : (topic.id ? [topic.id] : [])
 	return {
 		...meta,
 		...topic,
 		id: topic.id || "",
 		name: topic.name || topic.id || "",
 		owner_id: topic.owner_id || "",
-		keywords: topic.keywords || [],
-		tickers: (Array.isArray(topic.tickers) && topic.tickers.length > 0) ? topic.tickers : (meta.tickers || rawTickers)
+		keywords: topic.keywords || (topic.name ? [topic.name] : []),
+		tickers: tickers
 	}
 }
 
@@ -518,7 +514,7 @@ export function isArticleRelevantToSymbol(article, symbol, store = null) {
 		topic = {
 			id: symbol,
 			owner_id: DEFAULT_OWNER,
-			tickers: [symbol],
+			meta: { tickers: [symbol] },
 			keywords: []
 		}
 	}

@@ -141,7 +141,7 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 		id: "NVDA",
 		owner_id: "",
 		extends: "EQUITY_BASE",
-		tickers: ["NVDA"],
+		meta: { tickers: ["NVDA"] },
 		keywords: ["Nvidia", "GPU"],
 		routing: { threshold: 0.40 }
 	}
@@ -149,7 +149,7 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 	const effective = resolveEffectiveTopic(childTopic, mockDb)
 	assert.equal(effective.id, "NVDA")
 	assert.deepEqual(effective.sources, ["sec", "finnhub"])
-	assert.deepEqual(effective.tickers, ["NVDA"])
+	assert.deepEqual(effective.meta.tickers, ["NVDA"])
 	assert.deepEqual(effective.keywords, ["Nvidia", "GPU"])
 	assert.equal(effective.routing.threshold, 0.40)
 	assert.equal(effective.routing.match, "Match company news")
@@ -387,7 +387,7 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	store.upsertTopic({
 		id: "LEAF_X",
 		owner_id: "",
-		tickers: ["LEAF_X"]
+		meta: { tickers: ["LEAF_X"] }
 	})
 
 	store.upsertTopic({
@@ -405,7 +405,7 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	store.upsertTopic({
 		id: "WATCHED_LEAF",
 		owner_id: "",
-		tickers: ["WATCHED_LEAF"]
+		meta: { tickers: ["WATCHED_LEAF"] }
 	})
 	const testUser = store.users.findOrCreateByEmail("watcher@example.com")
 	const wl = store.watchlists.create({
@@ -441,8 +441,8 @@ test("Router: routes articles through provider across active leaf topics", async
 
 	const router = new Router(mockProvider)
 	const activeLeafTopics = [
-		{ id: "NVDA", owner_id: "", tickers: ["NVDA"], keywords: ["Nvidia"] },
-		{ id: "AMD", owner_id: "", tickers: ["AMD"], keywords: ["Advanced Micro Devices", "AMD"] }
+		{ id: "NVDA", owner_id: "", meta: { tickers: ["NVDA"] }, keywords: ["Nvidia"] },
+		{ id: "AMD", owner_id: "", meta: { tickers: ["AMD"] }, keywords: ["Advanced Micro Devices", "AMD"] }
 	]
 
 	const art = {
@@ -615,7 +615,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		owner_id: "",
 		name: "Airbnb",
 		extends: "EQUITY",
-		tickers: ["ABNB"],
+		meta: { tickers: ["ABNB"] },
 		keywords: ["Airbnb", "vacation rentals"]
 	})
 
@@ -818,7 +818,7 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const nvda = topics.find(function(t) { return t.id === "NVDA" })
 	assert.ok(nvda)
 	assert.equal(nvda.extends, "EQUITY")
-	assert.ok(nvda.tickers.includes("NVDA"))
+	assert.ok(nvda.meta.tickers.includes("NVDA"))
 	assert.ok(nvda.keywords.includes("Jensen Huang"))
 
 	const fed = topics.find(function(t) { return t.id === "FED_RATES" })
@@ -1250,7 +1250,7 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 })
 
-test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.tickers with top-level precedence", function() {
+test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.tickers", function() {
 	const topicWithMeta = {
 		id: "AAPL",
 		name: "Apple Inc.",
@@ -1268,18 +1268,6 @@ test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.t
 
 	const urls = interpolateTopicTemplate("https://news.google.com/rss/search?q={tickers}+{sector}", topicWithMeta)
 	assert.deepEqual(urls, ["https://news.google.com/rss/search?q=AAPL+Technology"])
-
-	// Top level tickers override meta tickers if explicitly set
-	const topicWithOverride = {
-		id: "GOOGL",
-		tickers: ["GOOG"],
-		meta: {
-			tickers: ["GOOGL"]
-		}
-	}
-	assert.deepEqual(extractTopicTickers(topicWithOverride), ["GOOG"])
-	const overrideCtx = getTopicTemplateContext(topicWithOverride)
-	assert.deepEqual(overrideCtx.tickers, ["GOOG"])
 })
 
 test("Topic validation: rejects composite topics declaring meta.tickers", function() {
@@ -1294,7 +1282,7 @@ test("Topic validation: rejects composite topics declaring meta.tickers", functi
 	}, /Composite topics cannot declare direct keywords or tickers/)
 })
 
-test("DB topics: saves and hydrates meta and tickers properly", function() {
+test("DB topics: saves and hydrates meta.tickers properly", function() {
 	const store = new Store(":memory:")
 	store.upsertTopic({
 		id: "NVDA",
@@ -1307,7 +1295,6 @@ test("DB topics: saves and hydrates meta and tickers properly", function() {
 	const retrieved = store.getTopic("NVDA", "")
 	assert.ok(retrieved)
 	assert.deepEqual(retrieved.meta, { tickers: ["NVDA"], sector: "Semiconductors" })
-	assert.deepEqual(retrieved.tickers, ["NVDA"])
 	store.close()
 })
 

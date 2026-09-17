@@ -142,7 +142,7 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 	const equityTopic = {
 		id: "NVDA",
 		extends: "EQUITY",
-		tickers: ["NVDA"],
+		meta: { tickers: ["NVDA"] },
 		keywords: ["NVIDIA", "Blackwell"]
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
@@ -166,7 +166,7 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 	const multiTickerTopic = {
 		id: "GOOGL",
 		extends: "EQUITY",
-		tickers: ["GOOGL", "GOOG"],
+		meta: { tickers: ["GOOGL", "GOOG"] },
 		keywords: ["Google"]
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
@@ -223,7 +223,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 	try {
 		// Google News RSS feed
 		const gnewsArticles = await source.fetchArticles({
-			leafTopics: [{ id: "ABNB", extends: "EQUITY", tickers: ["ABNB"] }]
+			leafTopics: [{ id: "ABNB", extends: "EQUITY", meta: { tickers: ["ABNB"] } }]
 		})
 		assert.equal(gnewsArticles.length, 1)
 		assert.equal(gnewsArticles[0].source, "Google News RSS (Pluang)")
@@ -293,7 +293,7 @@ test("RssSource resolves registered pull source sec from database and pulls comp
 	try {
 		const articles = await source.fetchArticles({
 			store: { db },
-			leafTopics: [{ id: "AAPL", extends: "EQUITY", sources: ["sec"], tickers: ["AAPL"] }]
+			leafTopics: [{ id: "AAPL", extends: "EQUITY", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
 		})
 
 		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=AAPL") }))
@@ -339,8 +339,8 @@ test("RssSource resolves sec source from store and fetches filings for ACI and A
 		const articles = await source.fetchArticles({
 			store: { db: bundle.sqlite, bundle, sources: bundle.sources },
 			leafTopics: [
-				{ id: "ACI", extends: "EQUITY", tickers: ["ACI"] },
-				{ id: "ABNB", extends: "EQUITY", tickers: ["ABNB"] }
+				{ id: "ACI", extends: "EQUITY", meta: { tickers: ["ACI"] } },
+				{ id: "ABNB", extends: "EQUITY", meta: { tickers: ["ABNB"] } }
 			]
 		})
 

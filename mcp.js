@@ -156,7 +156,6 @@ export function createMcpHandler (options = {}) {
 						is_public: { type: "boolean" },
 						keywords: { type: "array", items: { type: "string" } },
 						meta: { type: "object" },
-						tickers: { type: "array", items: { type: "string" } },
 						sources: { type: ["array", "null"], items: { type: "string" } },
 						routing: { type: ["object", "null"] },
 						analysis: { type: ["object", "null"] },
@@ -349,11 +348,6 @@ export function createMcpHandler (options = {}) {
 						type: "object",
 						description: "Optional metadata object containing domain-specific attributes (e.g. tickers, cik, sector)."
 					},
-					tickers: {
-						type: "array",
-						items: { type: "string" },
-						description: "Optional ticker symbols array if topic tracks equities."
-					},
 					config: {
 						type: "object",
 						description: "Optional advanced tuning settings."
@@ -373,7 +367,6 @@ export function createMcpHandler (options = {}) {
 					is_public: { type: "boolean" },
 					keywords: { type: "array", items: { type: "string" } },
 					meta: { type: "object" },
-					tickers: { type: "array", items: { type: "string" } },
 					sources: { type: ["array", "null"], items: { type: "string" } },
 					routing: { type: ["object", "null"] },
 					analysis: { type: ["object", "null"] },
@@ -460,11 +453,6 @@ export function createMcpHandler (options = {}) {
 						type: "object",
 						description: "Optional updated metadata object (e.g. tickers, cik, sector)."
 					},
-					tickers: {
-						type: "array",
-						items: { type: "string" },
-						description: "Optional updated ticker symbols."
-					},
 					config: {
 						type: "object",
 						description: "Optional updated extra config settings."
@@ -484,7 +472,6 @@ export function createMcpHandler (options = {}) {
 					is_public: { type: "boolean" },
 					keywords: { type: "array", items: { type: "string" } },
 					meta: { type: "object" },
-					tickers: { type: "array", items: { type: "string" } },
 					sources: { type: ["array", "null"], items: { type: "string" } },
 					routing: { type: ["object", "null"] },
 					analysis: { type: ["object", "null"] },
@@ -1433,8 +1420,7 @@ export function createMcpHandler (options = {}) {
 			let routing = (typeof args.routing === "object" && args.routing !== null) ? args.routing : null
 			let analysis = (typeof args.analysis === "object" && args.analysis !== null) ? args.analysis : null
 			let synthesis = (typeof args.synthesis === "object" && args.synthesis !== null) ? args.synthesis : null
-			const meta = (args.meta && typeof args.meta === "object") ? args.meta : (Array.isArray(args.tickers) && args.tickers.length > 0 ? { tickers: args.tickers } : {})
-			const tickers = Array.isArray(args.tickers) ? args.tickers : (Array.isArray(meta.tickers) ? meta.tickers : [])
+			const meta = (args.meta && typeof args.meta === "object") ? args.meta : {}
 			const topicDef = {
 				id: topicId,
 				owner_id: targetOwner,
@@ -1445,7 +1431,6 @@ export function createMcpHandler (options = {}) {
 				is_public: isPublic,
 				keywords: Array.isArray(args.keywords) ? args.keywords : [],
 				meta: meta,
-				tickers: tickers,
 				sources: sources,
 				routing: routing,
 				analysis: analysis,
@@ -1502,8 +1487,7 @@ export function createMcpHandler (options = {}) {
 			if (extendsRef && !getTemplate(extendsRef, db)) {
 				return { isError: true, content: [{ type: "text", text: `Invalid template reference: ${extendsRef}` }] }
 			}
-			const meta = args.meta !== undefined ? (typeof args.meta === "object" ? args.meta : {}) : (args.tickers !== undefined ? (Array.isArray(args.tickers) ? { tickers: args.tickers } : {}) : (existing.meta || (existing.tickers ? { tickers: existing.tickers } : {})))
-			const tickers = args.tickers !== undefined ? (Array.isArray(args.tickers) ? args.tickers : []) : (meta.tickers || existing.tickers || [])
+			const meta = args.meta !== undefined ? (typeof args.meta === "object" ? args.meta : {}) : (existing.meta || {})
 			const topicDef = {
 				id: parsed.id,
 				owner_id: parsed.owner_id,
@@ -1514,7 +1498,6 @@ export function createMcpHandler (options = {}) {
 				is_public: args.is_public !== undefined ? (args.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
 				keywords: args.keywords !== undefined ? (Array.isArray(args.keywords) ? args.keywords : []) : existing.keywords,
 				meta: meta,
-				tickers: tickers,
 				sources: args.sources !== undefined ? (Array.isArray(args.sources) ? args.sources : null) : existing.sources,
 				routing: args.routing !== undefined ? args.routing : existing.routing,
 				analysis: args.analysis !== undefined ? args.analysis : existing.analysis,

@@ -26,7 +26,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		id: "NVDA",
 		name: "NVIDIA Corporation",
 		extends: "EQUITY",
-		tickers: ["NVDA"]
+		meta: { tickers: ["NVDA"] }
 	})
 	testDb.topicState.upsert({
 		topic_id: "NVDA",

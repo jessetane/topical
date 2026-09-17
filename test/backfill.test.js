@@ -62,7 +62,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "EQUITY",
-		tickers: ["ACI"],
+		meta: { tickers: ["ACI"] },
 		keywords: ["Albertsons Companies", "Safeway"]
 	})
 
@@ -122,7 +122,7 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "EQUITY",
-		tickers: ["ACI"],
+		meta: { tickers: ["ACI"] },
 		keywords: ["Albertsons", "Safeway"]
 	})
 
@@ -190,7 +190,7 @@ test("SentinelEngine.backfillTopic processes articles in strictly ascending chro
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "EQUITY",
-		tickers: ["ACI"]
+		meta: { tickers: ["ACI"] }
 	})
 
 	const now = Date.now()
@@ -283,7 +283,7 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "EQUITY",
-		tickers: ["ACI"]
+		meta: { tickers: ["ACI"] }
 	})
 
 	const now = Date.now()

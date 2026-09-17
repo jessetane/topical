@@ -965,8 +965,9 @@ if (flags.serve && !flags.noEngine) {
 				console.log(`${"=".repeat(80)}`)
 				if (effectiveTopic.extends) console.log(`Extends:               ${effectiveTopic.extends}`)
 				console.log(`Public:                ${effectiveTopic.is_public ? "yes" : "no"}`)
-				if (effectiveTopic.tickers && effectiveTopic.tickers.length > 0) {
-					console.log(`Tickers:               ${effectiveTopic.tickers.join(", ")}`)
+				const topicTickers = extractTopicTickers(effectiveTopic)
+				if (topicTickers.length > 0) {
+					console.log(`Tickers:               ${topicTickers.join(", ")}`)
 				}
 				if (effectiveTopic.keywords && effectiveTopic.keywords.length > 0) {
 					console.log(`Keywords:              ${effectiveTopic.keywords.join(", ")}`)

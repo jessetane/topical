@@ -60,7 +60,7 @@ export function isScoredTopic(t) {
 	if (!t || typeof t !== "object") return false
 	if (t.is_template) return false
 	if (t.dependencies && typeof t.dependencies === "object" && Object.keys(t.dependencies).length > 0) return true
-	const tickers = Array.isArray(t.tickers) ? t.tickers : (t.meta && Array.isArray(t.meta.tickers) ? t.meta.tickers : null)
+	const tickers = t.meta && Array.isArray(t.meta.tickers) ? t.meta.tickers : null
 	if (tickers && tickers.length > 0) return true
 	const analysis = t.analysis && typeof t.analysis === "object" ? t.analysis : (typeof t.analysis === "string" ? (function() { try { return JSON.parse(t.analysis) } catch (e) { return null } })() : null)
 	if (analysis && typeof analysis.score_delta === "string" && analysis.score_delta.trim()) return true
@@ -80,7 +80,6 @@ export function formatTopic(t) {
 		return fallback
 	}
 	const meta = (t.meta && typeof t.meta === "object") ? t.meta : parseField(t.meta, null)
-	const tickers = Array.isArray(t.tickers) ? t.tickers : parseField(t.tickers, (meta && Array.isArray(meta.tickers) ? meta.tickers : null))
 	const keywords = Array.isArray(t.keywords) ? t.keywords : parseField(t.keywords, null)
 	const sources = Array.isArray(t.sources) ? t.sources : parseField(t.sources, null)
 	const dependencies = t.dependencies ? parseField(t.dependencies, null) : null
@@ -98,7 +97,6 @@ export function formatTopic(t) {
 	if (t.is_public !== undefined && t.is_public !== null) out.is_public = Boolean(t.is_public)
 	if (keywords && keywords.length > 0) out.keywords = keywords
 	if (meta && typeof meta === "object" && Object.keys(meta).length > 0) out.meta = meta
-	if (tickers && tickers.length > 0) out.tickers = tickers
 	if (sources && sources.length > 0) out.sources = sources
 	if (dependencies && typeof dependencies === "object" && Object.keys(dependencies).length > 0) out.dependencies = dependencies
 	if (routing && typeof routing === "object" && Object.keys(routing).length > 0) out.routing = routing
@@ -144,7 +142,7 @@ export function validateTopicDefinition(topic) {
 	}
 	if (topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0) {
 		const hasKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0
-		const hasTickers = (Array.isArray(topic.tickers) && topic.tickers.length > 0) || (topic.meta && Array.isArray(topic.meta.tickers) && topic.meta.tickers.length > 0)
+		const hasTickers = topic.meta && Array.isArray(topic.meta.tickers) && topic.meta.tickers.length > 0
 		if (hasKeywords || hasTickers) {
 			throw new Error("Composite topics cannot declare direct keywords or tickers; they aggregate constituents.")
 		}
@@ -243,7 +241,7 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 	for (const filePath of filePaths) {
 		try {
 			const raw = JSON.parse(readFileSync(filePath, "utf-8"))
-			const meta = raw.meta || (raw.tickers ? { tickers: raw.tickers } : ((raw.queries && raw.queries.tickers) ? { tickers: raw.queries.tickers } : {}))
+			const meta = (raw.meta && typeof raw.meta === "object") ? raw.meta : {}
 			const topic = {
 				id: raw.id,
 				owner_id: raw.owner_id !== undefined && raw.owner_id !== null ? raw.owner_id : DEFAULT_OWNER,
@@ -255,7 +253,6 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 				sources: raw.sources || null,
 				keywords: raw.keywords || (raw.queries && raw.queries.keywords) || [],
 				meta: meta,
-				tickers: raw.tickers || (meta && meta.tickers) || (raw.queries && raw.queries.tickers) || [],
 				dependencies: raw.dependencies || {},
 				routing: raw.routing || null,
 				analysis: raw.analysis || null,

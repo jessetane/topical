@@ -71,11 +71,7 @@ export function hydrate (row) {
 	const out = { ...row }
 	try { out.sources = row.sources ? JSON.parse(row.sources) : null } catch (e) { out.sources = null }
 	try { out.keywords = row.keywords ? JSON.parse(row.keywords) : [] } catch (e) { out.keywords = [] }
-	try { out.tickers = row.tickers ? JSON.parse(row.tickers) : [] } catch (e) { out.tickers = [] }
-	try { out.meta = row.meta ? JSON.parse(row.meta) : (out.tickers.length > 0 ? { tickers: out.tickers } : {}) } catch (e) { out.meta = {} }
-	if (!out.tickers || out.tickers.length === 0) {
-		if (out.meta && Array.isArray(out.meta.tickers)) out.tickers = out.meta.tickers
-	}
+	try { out.meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { out.meta = {} }
 	try { out.dependencies = row.dependencies ? JSON.parse(row.dependencies) : {} } catch (e) { out.dependencies = {} }
 	try { out.routing = row.routing ? JSON.parse(row.routing) : null } catch (e) { out.routing = null }
 	try { out.analysis = row.analysis ? JSON.parse(row.analysis) : null } catch (e) { out.analysis = null }
@@ -106,9 +102,9 @@ export function upsert (db, topic) {
 	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : (parsed.owner_id === DEFAULT_OWNER ? 1 : 0)
 	const sourcesStr = topic.sources !== undefined && topic.sources !== null ? JSON.stringify(topic.sources) : null
 	const keywordsStr = JSON.stringify(topic.keywords || [])
-	const metaObj = topic.meta || (topic.tickers && topic.tickers.length > 0 ? { tickers: topic.tickers } : {})
+	const metaObj = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const metaStr = JSON.stringify(metaObj)
-	const tickersArr = Array.isArray(topic.tickers) && topic.tickers.length > 0 ? topic.tickers : (metaObj.tickers || [])
+	const tickersArr = (metaObj && Array.isArray(metaObj.tickers)) ? metaObj.tickers : []
 	const tickersStr = JSON.stringify(tickersArr)
 	const depsStr = JSON.stringify(topic.dependencies || {})
 	const routingStr = topic.routing !== undefined && topic.routing !== null ? (typeof topic.routing === "string" ? topic.routing : JSON.stringify(topic.routing)) : null

@@ -33,7 +33,7 @@ test("FinnhubSource: gracefully handles 503 Service Unavailable without throwing
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", extends: "EQUITY", tickers: ["AAPL"] }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }] })
 		assert.ok(Array.isArray(articles))
 		assert.equal(articles.length, 0)
 	} finally {
@@ -88,7 +88,7 @@ test("FinnhubSource: parses general and company news correctly", async function(
 
 	try {
 		const articles = await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "EQUITY", tickers: ["AAPL"] }],
+			leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }],
 			lookbackMs: 86400000
 		})
 		assert.equal(articles.length, 2)
@@ -123,7 +123,7 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 		}
 	}
 
-	const leafTopics = [{ id: "TSLA", extends: "EQUITY", tickers: ["TSLA"] }]
+	const leafTopics = [{ id: "TSLA", extends: "EQUITY", meta: { tickers: ["TSLA"] } }]
 	try {
 		const errArticles = await source.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
@@ -174,7 +174,7 @@ test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", asyn
 		}
 	}
 
-	const leafTopics = [{ id: "AAPL", extends: "EQUITY", sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"], tickers: ["AAPL"] }]
+	const leafTopics = [{ id: "AAPL", extends: "EQUITY", sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"], meta: { tickers: ["AAPL"] } }]
 	try {
 		const errArticles = await source.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
@@ -424,7 +424,7 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 		id: "yahoo_1",
 		source: "RSS News",
 		title: "Nvidia GPU pricing cuts heat up competition with AMD",
-		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA", "feeds.finance.yahoo.com", "yahoo.com"]
+		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US", "feeds.finance.yahoo.com", "yahoo.com"]
 	}
 	const yimbyArt = {
 		id: "yimby_1",
@@ -527,10 +527,10 @@ test("Store.getArticle returns hydrated article with sources", function() {
 })
 
 test("extractTopicTickers extracts explicitly declared tickers and returns empty for untracked topics", function() {
-	const equityTopic = { id: "NVDA", extends: "EQUITY", tickers: ["NVDA"] }
+	const equityTopic = { id: "NVDA", extends: "EQUITY", meta: { tickers: ["NVDA"] } }
 	assert.deepEqual(extractTopicTickers(equityTopic), ["NVDA"])
 
-	const multiTickerTopic = { id: "ENERGY", extends: "MACRO", tickers: ["USO", "XLE"] }
+	const multiTickerTopic = { id: "ENERGY", extends: "MACRO", meta: { tickers: ["USO", "XLE"] } }
 	assert.deepEqual(extractTopicTickers(multiTickerTopic), ["USO", "XLE"])
 
 	const macroUntracked = { id: "INFLATION", extends: "MACRO", keywords: ["CPI", "PPI"] }
@@ -621,9 +621,9 @@ test("FinnhubSource: uses single general firehose request during steady state an
 	}
 
 	const leafTopics = [
-		{ id: "NVDA", extends: "EQUITY", sources: ["finnhub"], tickers: ["NVDA"] },
-		{ id: "AAPL", extends: "EQUITY", sources: ["finnhub"], tickers: ["AAPL"] },
-		{ id: "MSFT", extends: "EQUITY", sources: ["finnhub"], tickers: ["MSFT"] }
+		{ id: "NVDA", extends: "EQUITY", sources: ["finnhub"], meta: { tickers: ["NVDA"] } },
+		{ id: "AAPL", extends: "EQUITY", sources: ["finnhub"], meta: { tickers: ["AAPL"] } },
+		{ id: "MSFT", extends: "EQUITY", sources: ["finnhub"], meta: { tickers: ["MSFT"] } }
 	]
 
 	try {
@@ -651,7 +651,7 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 		id: "NYC_REST_WEEK",
 		name: "NYC Restaurant Week",
 		borough: "brooklyn",
-		tickers: ["FOOD", "DINE"],
+		meta: { tickers: ["FOOD", "DINE"] },
 		keywords: ["restaurant week", "michelin"]
 	}
 	assert.deepEqual(interpolateTopicTemplate("https://eater.com/{borough}/feed", customTopic), ["https://eater.com/brooklyn/feed"])
@@ -682,8 +682,8 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {
-	const nvdaTopic = { id: "NVDA", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], tickers: ["NVDA"] }
-	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], tickers: ["AMD"] }
+	const nvdaTopic = { id: "NVDA", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["NVDA"] } }
+	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["AMD"] } }
 	const restTopic = { id: "REST_WEEK", sources: ["https://foodnyc.com/feed"] }
 
 	// Post fetched on behalf of NVDA via template carries both its un-expanded template descriptor and concrete origin
@@ -816,5 +816,94 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })
+
+test("isArticleSourceAllowedForTopic: isolates custom search query feeds while allowing shared templates and explicit CIK overrides", function() {
+	const artTopic = {
+		id: "NYC_REPRESENTATIONAL_ART",
+		sources: [
+			"https://hyperallergic.com/feed/",
+			"https://news.google.com/rss/search?q=%22painting%22+AND+(%22representational%22+OR+%22figurative%22)+when:7d"
+		]
+	}
+	const equityAapl = {
+		id: "AAPL",
+		meta: { tickers: ["AAPL"] },
+		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q={tickers}+{name}"]
+	}
+	const equityMsft = {
+		id: "MSFT",
+		meta: { tickers: ["MSFT"] },
+		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q={tickers}+{name}"]
+	}
+	const sndkTopic = {
+		id: "SNDK",
+		meta: { tickers: ["SNDK"] },
+		sources: [
+			"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
+			"finnhub",
+			"stocktwits",
+			"https://news.google.com/rss/search?q={tickers}+{name}"
+		]
+	}
+
+	const spxGoogleNewsArt = {
+		id: "rss_spx_1",
+		source: "Google News RSS (24/7 Wall St.)",
+		title: "S&P 500 Opens Higher, Reclaims 7,600",
+		url: "https://news.google.com/rss/articles/CBMi_spx",
+		sources: [
+			"https://news.google.com/rss/search?q=s%26p+500",
+			"https://news.google.com/rss/search?q={keywords}",
+			"news.google.com",
+			"google.com"
+		]
+	}
+	const aaplGoogleNewsArt = {
+		id: "rss_aapl_1",
+		source: "Google News RSS",
+		title: "Apple introduces new Mac lineup",
+		url: "https://news.google.com/rss/articles/CBMi_aapl",
+		sources: [
+			"https://news.google.com/rss/search?q=aapl+apple+inc.",
+			"https://news.google.com/rss/search?q={tickers}+{name}",
+			"news.google.com",
+			"google.com"
+		]
+	}
+	const hyperallergicArt = {
+		id: "rss_art_1",
+		source: "RSS News",
+		title: "New figurative painting exhibition opens in Chelsea",
+		url: "https://hyperallergic.com/800123/new-figurative-painting-chelsea/",
+		sources: ["https://hyperallergic.com/feed/", "hyperallergic.com"]
+	}
+	const sndkSecArt = {
+		id: "rss_sndk_sec",
+		source: "SEC EDGAR",
+		title: "8-K Filing",
+		url: "https://www.sec.gov/Archives/edgar/data/0002023554/0001/sndk.htm",
+		sources: [
+			"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&cik=0002023554&type=8-k&output=atom",
+			"sec.gov"
+		]
+	}
+
+	// S&P 500 Google News article should NOT match NYC_REPRESENTATIONAL_ART despite both using news.google.com
+	assert.equal(isArticleSourceAllowedForTopic(artTopic, spxGoogleNewsArt), false)
+	// Apple Google News article should NOT match NYC_REPRESENTATIONAL_ART
+	assert.equal(isArticleSourceAllowedForTopic(artTopic, aaplGoogleNewsArt), false)
+	// Apple Google News article SHOULD match AAPL and crossbleed to MSFT via shared {tickers}+{name} template
+	assert.equal(isArticleSourceAllowedForTopic(equityAapl, aaplGoogleNewsArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(equityMsft, aaplGoogleNewsArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(sndkTopic, aaplGoogleNewsArt), true)
+	// Direct publication feed matches art topic
+	assert.equal(isArticleSourceAllowedForTopic(artTopic, hyperallergicArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(equityAapl, hyperallergicArt), false)
+	// SNDK matches its explicit CIK SEC source, and art topic / standard equities reject it
+	assert.equal(isArticleSourceAllowedForTopic(sndkTopic, sndkSecArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(artTopic, sndkSecArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(equityAapl, sndkSecArt), false)
+})
+
 
 

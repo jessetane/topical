@@ -105,7 +105,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		testDb.topics.upsert({
 			id: "SPY",
 			name: "S&P 500 ETF",
-			tickers: ["SPY"]
+			meta: { tickers: ["SPY"] }
 		})
 		testDb.topicState.upsert({
 			topic_id: "SPY",

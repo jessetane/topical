@@ -40,7 +40,7 @@ test("isArticleRelevantToSymbol filters false positive names and matches real co
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
-		tickers: ["WU"],
+		meta: { tickers: ["WU"] },
 		keywords: ["Western Union", "$WU"]
 	})
 
@@ -80,7 +80,7 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
-		tickers: ["WU"],
+		meta: { tickers: ["WU"] },
 		keywords: ["Western Union", "$WU"]
 	})
 
@@ -127,7 +127,7 @@ test("Engine backfill skips non-relevant articles without scoring", async functi
 		owner_id: "",
 		name: "Western Union",
 		extends: "EQUITY",
-		tickers: ["WU"],
+		meta: { tickers: ["WU"] },
 		keywords: ["Western Union", "$WU"]
 	})
 
@@ -186,7 +186,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		owner_id: "",
 		name: "Apple Inc.",
 		extends: "EQUITY",
-		tickers: ["AAPL"],
+		meta: { tickers: ["AAPL"] },
 		keywords: ["Apple Inc", "$AAPL"]
 	})
 	store.upsertTopicState({
@@ -266,7 +266,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		owner_id: "",
 		name: "Airbnb",
 		extends: "EQUITY",
-		tickers: ["ABNB"],
+		meta: { tickers: ["ABNB"] },
 		keywords: ["Airbnb"]
 	})
 	store.upsertTopicState({
@@ -373,8 +373,8 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 
 	try {
 		const leafTopics = [
-			{ id: "SPY", extends: "EQUITY", tickers: ["SPY"] },
-			{ id: "QQQ", extends: "EQUITY", tickers: ["QQQ"] }
+			{ id: "SPY", extends: "EQUITY", meta: { tickers: ["SPY"] } },
+			{ id: "QQQ", extends: "EQUITY", meta: { tickers: ["QQQ"] } }
 		]
 		const articles = await source.fetchArticles({
 			leafTopics: leafTopics,
@@ -667,7 +667,7 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 		owner_id: "",
 		name: "Tesla Inc",
 		extends: "EQUITY",
-		tickers: ["TSLA"],
+		meta: { tickers: ["TSLA"] },
 		keywords: ["Tesla"]
 	})
 
