@@ -376,6 +376,9 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 						const term = `%${d}%`
 						params.push(term, term, term)
 					}
+					sourceConditions.push("(LOWER(a.sources) LIKE ? OR LOWER(a.url) LIKE ?)")
+					const term = `%${s}%`
+					params.push(term, term)
 				} else {
 					sourceConditions.push("(LOWER(a.source) LIKE ? OR LOWER(a.sources) LIKE ?)")
 					const term = `%${s}%`

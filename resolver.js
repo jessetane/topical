@@ -260,7 +260,7 @@ export function resolveTopicSources(topic, db = null) {
 		const topicsRepo = getTopicsRepo(db)
 		if (topicsRepo && typeof topicsRepo.get === "function") {
 			const fetched = topicsRepo.get(parsed.id, parsed.owner_id)
-			if (fetched) effective = fetched
+			if (fetched) effective = { ...fetched, ...topic }
 		}
 	}
 	if (effective?.extends && (!effective.sources || effective.sources.length === 0)) {
@@ -408,14 +408,26 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 			return true
 		}
 		if (s.startsWith("http://") || s.startsWith("https://")) {
-			try {
-				const srcHost = new URL(s).hostname.toLowerCase().replace(/^www\./, "")
-				if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
-					return true
-				}
-				for (const item of artSourcesList) {
-					if (item === srcHost || item.endsWith("." + srcHost) || srcHost.endsWith("." + item)) {
+			if (s.includes("{")) {
+				const expandedList = interpolateTopicTemplate(s, topic)
+				for (const exp of expandedList) {
+					const expLower = exp.toLowerCase()
+					if (artSourcesList.includes(expLower) || (artUrl && artUrl.startsWith(expLower))) {
 						return true
+					}
+				}
+			}
+			try {
+				const srcParsed = new URL(s)
+				if (!srcParsed.search) {
+					const srcHost = srcParsed.hostname.toLowerCase().replace(/^www\./, "")
+					if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
+						return true
+					}
+					for (const item of artSourcesList) {
+						if (item === srcHost || item.endsWith("." + srcHost) || srcHost.endsWith("." + item)) {
+							return true
+						}
 					}
 				}
 			} catch (e) {}

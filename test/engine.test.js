@@ -80,25 +80,29 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
+		extends: "EQUITY",
 		meta: { tickers: ["WU"] },
 		keywords: ["Western Union", "$WU"]
 	})
 
 	const source = new RssSource()
+	const nowUtc = new Date().toUTCString()
 	const xml = `
 		<rss version="2.0">
 			<channel>
 				<item>
 					<title>Jasper Wu Seeks Rezoning For Astoria Project</title>
 					<link>https://example.com/jasper-wu</link>
-					<pubDate>Wed, 12 Aug 2026 12:00:00 GMT</pubDate>
+					<pubDate>${nowUtc}</pubDate>
 					<description>Jasper Wu filed rezoning application.</description>
+					<source>The Real Deal</source>
 				</item>
 				<item>
-					<title>Western Union Announces Quarterly Dividend</title>
-					<link>https://example.com/wu-dividend</link>
-					<pubDate>Wed, 12 Aug 2026 12:05:00 GMT</pubDate>
-					<description>Western Union announced a dividend payment.</description>
+					<title>Western Union Reports Strong Q2 2026 Earnings</title>
+					<link>https://example.com/western-union-earnings</link>
+					<pubDate>${nowUtc}</pubDate>
+					<description>Western Union published record digital transactions.</description>
+					<source>BusinessWire</source>
 				</item>
 			</channel>
 		</rss>
@@ -116,7 +120,7 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 	store.close()
 })
 
-test("Engine backfill skips non-relevant articles without scoring", async function() {
+test("Backfill ignores non-matching false positive articles for topic", async function() {
 	const dbPath = "tmp/test_engine_backfill.db"
 	rmSync(dbPath, { force: true })
 	const engine = new Engine({ dbPath: dbPath, topics: ["WU"] })
