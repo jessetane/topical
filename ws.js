@@ -204,7 +204,7 @@ export function createWsServer (options = {}) {
 				topic: toQualifiedTopicId(topicRef),
 				score: st.score !== undefined ? st.score : null,
 				confidence: st.confidence !== undefined ? st.confidence : null,
-				thesis_summary: st.thesis_summary || "",
+				thesis: st.thesis || "",
 				top_drivers: st.top_drivers || [],
 				factor_attribution: st.factor_attribution || null,
 				updated_at: st.updated_at || Date.now()

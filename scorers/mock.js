@@ -33,7 +33,7 @@ export class MockScorer extends BaseScorer {
 			summary: this.defaultSummary,
 			reason: this.defaultReason,
 			entities: this.defaultEntities,
-			thesis_summary: currentThesis?.thesis_summary || `Grounded narrative for ${symName}`,
+			thesis: currentThesis?.thesis || `Grounded narrative for ${symName}`,
 			top_drivers: currentThesis?.top_drivers || ["Offline mock catalyst"]
 		}
 		this.validateAnalysisOutput(res, { scoreFormula: analysisConfig.score_formula })

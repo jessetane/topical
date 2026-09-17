@@ -27,7 +27,7 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 	store.insertLog({ event: "analysis", article_id: "art1", topic_id: "HTGC", owner_id: "", old_score: 0, new_score: 0.2, score_delta: 0.2, reason: "Good deal" })
 	store.insertLog({ event: "analysis", article_id: "art2", topic_id: "NVDA", owner_id: "", old_score: 0, new_score: 0.5, score_delta: 0.5, reason: "Earnings" })
 
-	store.upsertTopicState({ topic_id: "HTGC", owner_id: "", score: 0.2, confidence: 0.8, thesis_summary: "HTGC Thesis summary" })
+	store.upsertTopicState({ topic_id: "HTGC", owner_id: "", score: 0.2, confidence: 0.8, thesis: "HTGC Thesis summary" })
 
 	await t.test("Store.resetTopic removes logs and topic state while retaining raw articles", function() {
 		assert.equal(store.hasLog("art1", "HTGC", "", "analysis"), true)

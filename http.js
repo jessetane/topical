@@ -776,7 +776,7 @@ export function createHttpHandler (options = {}) {
 							...normalized,
 							score: state ? state.score : 0.0,
 							confidence: state ? state.confidence : 0.0,
-							thesis_summary: state ? state.thesis_summary : null
+							thesis: state ? state.thesis : null
 						}
 					})
 					return {

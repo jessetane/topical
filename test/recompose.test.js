@@ -62,7 +62,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 	// Article 4 touches TSLA only
 	store.insertLog({ event: "analysis", article_id: "art_tsla_deliveries", topic_id: "TSLA", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: t0 + 4000 })
 	// Initial state and shift on composite to test reset
-	store.upsertTopicState({ topic_id: "ENERGY_PLUS", owner_id: "", score: 0.99, confidence: 0.99, thesis_summary: "Old thesis" })
+	store.upsertTopicState({ topic_id: "ENERGY_PLUS", owner_id: "", score: 0.99, confidence: 0.99, thesis: "Old thesis" })
 	store.insertLog({ event: "analysis", topic_id: "ENERGY_PLUS", owner_id: "", old_score: 0.0, new_score: 0.99, score_delta: 0.99, reason: "Old shift" })
 	await t.test("recomposeTopic rejects non-composite topics", async function() {
 		await assert.rejects(function() {
@@ -105,7 +105,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 				synthesizedTopics.push(topic.id)
 				receivedBaselineMap = baselineScoresMap
 				return {
-					thesis_summary: `Synthesized narrative for ${topic.id}`,
+					thesis: `Synthesized narrative for ${topic.id}`,
 					top_drivers: []
 				}
 			}
@@ -121,10 +121,10 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.ok(receivedBaselineMap instanceof Map)
 		const energyState = store.getTopicState("ENERGY_PLUS", "")
 		assert.ok(energyState)
-		assert.equal(energyState.thesis_summary, "Synthesized narrative for ENERGY_PLUS")
+		assert.equal(energyState.thesis, "Synthesized narrative for ENERGY_PLUS")
 		const megaState = store.getTopicState("MEGA_COMP", "")
 		assert.ok(megaState)
-		assert.equal(megaState.thesis_summary, "Synthesized narrative for MEGA_COMP")
+		assert.equal(megaState.thesis, "Synthesized narrative for MEGA_COMP")
 		assert.ok(megaState.factor_attribution["ENERGY_PLUS"])
 		assert.ok(megaState.factor_attribution["TSLA"])
 	})
@@ -467,7 +467,7 @@ test("Engine: cascade rollup broadcasts synthesized event when composite state i
 			concurrency: 1,
 			synthesizeComposite: async function(topic, thesis) {
 				return {
-					thesis_summary: `Synthesized summary for ${topic.id}`,
+					thesis: `Synthesized summary for ${topic.id}`,
 					top_drivers: ["Constituent"]
 				}
 			}

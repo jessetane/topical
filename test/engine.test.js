@@ -194,7 +194,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		owner_id: "",
 		score: 0.3,
 		confidence: 0.8,
-		thesis_summary: "Initial bullish setup",
+		thesis: "Initial bullish setup",
 		top_drivers: ["Strong iPhone demand"],
 		last_article_id: "art_1",
 		updated_at: Date.now() - 3600000
@@ -231,7 +231,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 			return {
 				score_delta: 0.2,
 				confidence: 0.85,
-				thesis_summary: "Upgraded thesis with supply chain data",
+				thesis: "Upgraded thesis with supply chain data",
 				top_drivers: ["Strong iPhone demand", "Supply chain ramp"],
 				reason: "Supplier ramp confirms product momentum"
 			}
@@ -257,7 +257,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 	store.close()
 })
 
-test("Scorer preserves thesis_summary, top_drivers, and last_article_id on zero-delta noise", async function() {
+test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta noise", async function() {
 	const dbPath = "tmp/test_sentinel_thesis_protect.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
@@ -274,7 +274,7 @@ test("Scorer preserves thesis_summary, top_drivers, and last_article_id on zero-
 		owner_id: "",
 		score: 0.15,
 		confidence: 0.85,
-		thesis_summary: "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.",
+		thesis: "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.",
 		top_drivers: ["International booking growth", "EU compliance framework"],
 		last_article_id: "art_genuine_1",
 		updated_at: Date.now() - 3600000
@@ -305,7 +305,7 @@ test("Scorer preserves thesis_summary, top_drivers, and last_article_id on zero-
 	})
 
 	const stateAfter = store.getTopicState("ABNB", "")
-	assert.equal(stateAfter.thesis_summary, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
+	assert.equal(stateAfter.thesis, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
 	assert.deepEqual(stateAfter.top_drivers, ["International booking growth", "EU compliance framework"])
 	assert.equal(stateAfter.last_article_id, "art_genuine_1")
 
@@ -471,7 +471,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 			return {
 				score_delta: 0.1,
 				confidence: 0.8,
-				thesis_summary: "Test thesis",
+				thesis: "Test thesis",
 				top_drivers: ["Driver 1"],
 				reason: "Routine update"
 			}
@@ -621,7 +621,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 		owner_id: "",
 		score: -1.0,
 		confidence: 0.9,
-		thesis_summary: "Maximum bearish outlook.",
+		thesis: "Maximum bearish outlook.",
 		top_drivers: ["Refining margin collapse"],
 		last_article_id: "art_prev",
 		updated_at: Date.now()

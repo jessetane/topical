@@ -253,8 +253,8 @@ test("Composite Math: deterministic rollup, normalization, and coverage discount
 	}
 
 	const thesesMap = new Map([
-		["NVDA", { score: 0.8, confidence: 0.9, thesis_summary: "AI surge" }],
-		["AMD", { score: 0.4, confidence: 0.8, thesis_summary: "Data center growth" }]
+		["NVDA", { score: 0.8, confidence: 0.9, thesis: "AI surge" }],
+		["AMD", { score: 0.4, confidence: 0.8, thesis: "Data center growth" }]
 		// INTC is unevaluated (missing)
 	])
 
@@ -312,10 +312,10 @@ test("Composite Math: multi-topic article dampening scales composite multipliers
 	// 3 constituents touch the same broad macro article ("art_hormuz_strike")
 	// 1 constituent touches an idiosyncratic company-specific article ("art_aapl_vision")
 	const thesesMap = new Map([
-		["OIL_ENERGY", { score: 0.60, confidence: 0.9, last_article_id: "art_hormuz_strike", thesis_summary: "Oil surge" }],
-		["GEOPOLITICS", { score: 0.40, confidence: 0.8, last_article_id: "art_hormuz_strike", thesis_summary: "Middle East escalation" }],
-		["XOM", { score: 0.50, confidence: 0.85, last_article_id: "art_hormuz_strike", thesis_summary: "Energy earnings rally" }],
-		["AAPL", { score: 0.80, confidence: 0.95, last_article_id: "art_aapl_vision", thesis_summary: "Record product sales" }]
+		["OIL_ENERGY", { score: 0.60, confidence: 0.9, last_article_id: "art_hormuz_strike", thesis: "Oil surge" }],
+		["GEOPOLITICS", { score: 0.40, confidence: 0.8, last_article_id: "art_hormuz_strike", thesis: "Middle East escalation" }],
+		["XOM", { score: 0.50, confidence: 0.85, last_article_id: "art_hormuz_strike", thesis: "Energy earnings rally" }],
+		["AAPL", { score: 0.80, confidence: 0.95, last_article_id: "art_aapl_vision", thesis: "Record product sales" }]
 	])
 
 	const rollup = calculateTier1Rollup(compositeDef, thesesMap, { damping: true })
@@ -498,7 +498,7 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 		owner_id: "",
 		score: 0.6,
 		confidence: 0.9,
-		thesis_summary: "Hawkish Fed policy stance"
+		thesis: "Hawkish Fed policy stance"
 	})
 
 	engine.store.upsertTopicState({
@@ -506,7 +506,7 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 		owner_id: "",
 		score: 0.4,
 		confidence: 0.8,
-		thesis_summary: "Strong market momentum"
+		thesis: "Strong market momentum"
 	})
 
 	const synthesisOrder = []
@@ -514,7 +514,7 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 		synthesizeComposite: async function(compositeTopic, compositeThesis) {
 			synthesisOrder.push(compositeTopic.id)
 			return {
-				thesis_summary: `Synthesized narrative for ${compositeTopic.id} with score ${compositeThesis.score}`,
+				thesis: `Synthesized narrative for ${compositeTopic.id} with score ${compositeThesis.score}`,
 				top_drivers: [`Driver for ${compositeTopic.id}`],
 				failed: false
 			}
@@ -533,12 +533,12 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 
 	const macroState = engine.store.getTopicState("MACRO_REGIME", "")
 	assert.equal(macroState.score, 0.6)
-	assert.equal(macroState.thesis_summary, "Synthesized narrative for MACRO_REGIME with score 0.6")
+	assert.equal(macroState.thesis, "Synthesized narrative for MACRO_REGIME with score 0.6")
 
 	const spyState = engine.store.getTopicState("SPY_COMPOSITE", "")
 	// 0.6*0.6 + 0.4*0.4 = 0.36 + 0.16 = 0.52
 	assert.equal(spyState.score, 0.52)
-	assert.equal(spyState.thesis_summary, "Synthesized narrative for SPY_COMPOSITE with score 0.52")
+	assert.equal(spyState.thesis, "Synthesized narrative for SPY_COMPOSITE with score 0.52")
 
 	engine.stop()
 })
@@ -566,7 +566,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 		owner_id: "",
 		score: 0.7,
 		confidence: 0.85,
-		thesis_summary: "Leaf A state"
+		thesis: "Leaf A state"
 	})
 
 	engine.store.upsertTopicState({
@@ -574,21 +574,21 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 		owner_id: "",
 		score: 0.5,
 		confidence: 0.8,
-		thesis_summary: "Previous valid narrative"
+		thesis: "Previous valid narrative"
 	})
 
 	engine.synthesizer = {
 		synthesizeComposite: async function() {
 			// Mock API failure
 			return {
-				thesis_summary: "Previous valid narrative",
+				thesis: "Previous valid narrative",
 				top_drivers: [],
 				failed: true
 			}
 		},
 		synthesizeLeafTopic: async function() {
 			return {
-				thesis_summary: "Leaf A state",
+				thesis: "Leaf A state",
 				top_drivers: [],
 				failed: true
 			}
@@ -600,7 +600,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 	const stateAfter = engine.store.getTopicState("COMP_FAIL", "")
 	// Math score updated deterministically (0.7) while narrative remains intact
 	assert.equal(stateAfter.score, 0.7)
-	assert.equal(stateAfter.thesis_summary, "Previous valid narrative")
+	assert.equal(stateAfter.thesis, "Previous valid narrative")
 
 	engine.stop()
 })
@@ -626,7 +626,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		score: 0.0,
 		confidence: 0.85,
 		score_at_last_synthesis: 0.0,
-		thesis_summary: "Old baseline thesis summary",
+		thesis: "Old baseline thesis summary",
 		top_drivers: ["Old driver"],
 		updated_at: Date.now() - 3600000
 	})
@@ -638,7 +638,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 			synthCount++
 			synthContext = { topic: topic, thesis: thesis, logs: materialLogs }
 			return {
-				thesis_summary: "Airbnb strengthens brand equity and scales operational efficiency.",
+				thesis: "Airbnb strengthens brand equity and scales operational efficiency.",
 				top_drivers: ["Domain reclamation and brand security", "International booking growth"],
 				failed: false
 			}
@@ -697,7 +697,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	const stateAfter = engine.store.getTopicState("ABNB", "")
 	assert.equal(stateAfter.score, 0.11)
 	assert.equal(stateAfter.score_at_last_synthesis, 0.11)
-	assert.equal(stateAfter.thesis_summary, "Airbnb strengthens brand equity and scales operational efficiency.")
+	assert.equal(stateAfter.thesis, "Airbnb strengthens brand equity and scales operational efficiency.")
 	assert.deepEqual(stateAfter.top_drivers, ["Domain reclamation and brand security", "International booking growth"])
 
 	engine.stop()
@@ -720,7 +720,7 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 		owner_id: "",
 		score: 0.35,
 		confidence: 0.88,
-		thesis_summary: "Bullish macro trend",
+		thesis: "Bullish macro trend",
 		top_drivers: ["NVDA earnings beat (+0.25 contribution)"],
 		factor_attribution: {
 			"NVDA": { norm_weight: 0.6, score: 0.8, contribution: 0.48 },
@@ -990,7 +990,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 		scorer: new Scorer(mockScorerBackend),
 		synthesizer: new Synthesizer({
 			synthesizeComposite: async function() {
-				return { thesis_summary: "Composite synth", top_drivers: [] }
+				return { thesis: "Composite synth", top_drivers: [] }
 			}
 		}),
 		engineConfig: {
@@ -1180,7 +1180,7 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 		}),
 		synthesizer: new Synthesizer({
 			synthesizeComposite: async function() {
-				return { thesis_summary: "Macro event composite synthesis", top_drivers: [] }
+				return { thesis: "Macro event composite synthesis", top_drivers: [] }
 			}
 		}),
 		engineConfig: {

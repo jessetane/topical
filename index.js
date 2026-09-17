@@ -214,7 +214,7 @@ export class Engine extends EventTarget {
 			confidence: rollup.confidence,
 			score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
 			score_at_last_shift: existingState ? existingState.score_at_last_shift : null,
-			thesis_summary: existingState ? existingState.thesis_summary : `Composite rolled up score: ${rollup.score}`,
+			thesis: existingState ? existingState.thesis : `Composite rolled up score: ${rollup.score}`,
 			top_drivers: existingState ? existingState.top_drivers : [],
 			factor_attribution: rollup.factor_attribution,
 			last_article_id: null,
@@ -561,7 +561,7 @@ export class Engine extends EventTarget {
 					const materialLogs = this.store.getMaterialLogsForTopic(leafParsed.id, leafParsed.owner_id, 14 * 86400000, 15)
 					const synthRes = await this.synthesizer.synthesizeLeafTopic(effectiveLeaf, leafState, materialLogs)
 					if (synthRes && !synthRes.failed) {
-						leafState.thesis_summary = synthRes.thesis_summary
+						leafState.thesis = synthRes.thesis
 						leafState.top_drivers = synthRes.top_drivers
 						leafState.score_at_last_synthesis = leafState.score
 						leafState.updated_at = Date.now()
@@ -576,7 +576,7 @@ export class Engine extends EventTarget {
 							confidence: leafState.confidence,
 							reason: "Leaf narrative synthesis",
 							metadata_json: {
-								thesis_summary: synthRes.thesis_summary,
+								thesis: synthRes.thesis,
 								top_drivers: synthRes.top_drivers,
 								factor_attribution: leafState.factor_attribution
 							},
@@ -637,7 +637,7 @@ export class Engine extends EventTarget {
 					? compState.score_at_last_shift
 					: (compState ? compState.score : 0.0),
 				score_at_last_synthesis: compState ? compState.score_at_last_synthesis : null,
-				thesis_summary: compState ? compState.thesis_summary : null,
+				thesis: compState ? compState.thesis : null,
 				factor_attribution: compState ? compState.factor_attribution : null,
 				top_drivers: compState ? compState.top_drivers : [],
 				evaluated: compState !== null && compState !== undefined,
@@ -658,7 +658,7 @@ export class Engine extends EventTarget {
 						score: depState ? depState.score : 0.0,
 						confidence: depState ? depState.confidence : 0.8,
 						last_article_id: depState ? depState.last_article_id : null,
-						thesis_summary: depState ? depState.thesis_summary : null,
+						thesis: depState ? depState.thesis : null,
 						evaluated: depState !== null && depState !== undefined
 					})
 				}
@@ -681,7 +681,7 @@ export class Engine extends EventTarget {
 							score: ev.old_score !== undefined && ev.old_score !== null ? ev.old_score : (depState ? depState.score : 0.0),
 							confidence: depState ? depState.confidence : 0.8,
 							last_article_id: hasBatchArt ? null : (depState ? depState.last_article_id : null),
-							thesis_summary: depState ? depState.thesis_summary : null,
+							thesis: depState ? depState.thesis : null,
 							evaluated: true,
 							_preBatchInitialized: true
 						})
@@ -746,7 +746,7 @@ export class Engine extends EventTarget {
 						base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 						confidence: depState.confidence,
 						last_article_id: depState.last_article_id,
-						thesis_summary: depState.thesis_summary
+						thesis: depState.thesis
 					})
 				}
 			}
@@ -793,7 +793,7 @@ export class Engine extends EventTarget {
 				confidence: finalRollup.confidence,
 				score_at_last_synthesis: previousState ? previousState.score_at_last_synthesis : null,
 				score_at_last_shift: compState.last_shift_score,
-				thesis_summary: previousState ? previousState.thesis_summary : `Composite score: ${finalRollup.score}`,
+				thesis: previousState ? previousState.thesis : `Composite score: ${finalRollup.score}`,
 				top_drivers: previousState ? previousState.top_drivers : [],
 				factor_attribution: finalRollup.factor_attribution,
 				last_article_id: null,
@@ -865,7 +865,7 @@ export class Engine extends EventTarget {
 						}
 						const synthResult = await this.synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
 						if (synthResult && !synthResult.failed) {
-							compState.thesis_summary = synthResult.thesis_summary
+							compState.thesis = synthResult.thesis
 							compState.top_drivers = synthResult.top_drivers
 							compState.score_at_last_synthesis = compState.score
 							compState.updated_at = Date.now()
@@ -880,7 +880,7 @@ export class Engine extends EventTarget {
 								confidence: compState.confidence,
 								reason: "Composite wave narrative synthesis",
 								metadata_json: {
-									thesis_summary: synthResult.thesis_summary,
+									thesis: synthResult.thesis,
 									top_drivers: synthResult.top_drivers,
 									factor_attribution: compState.factor_attribution
 								},

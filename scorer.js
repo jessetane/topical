@@ -176,7 +176,7 @@ export class Scorer {
 			const newScore = hasScoring ? Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000)) : 0.0
 			const effectiveDelta = hasScoring ? Math.round((newScore - oldScore) * 10000) / 10000 : 0.0
 
-			const finalThesisSummary = (currentState && currentState.thesis_summary) ? currentState.thesis_summary : (analysisResult?.thesis_summary ? analysisResult.thesis_summary.trim() : "")
+			const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : (analysisResult?.thesis ? analysisResult.thesis.trim() : "")
 			const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : (Array.isArray(analysisResult?.top_drivers) ? analysisResult.top_drivers : [])
 
 			const updatedState = {
@@ -186,7 +186,7 @@ export class Scorer {
 				confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0),
 				score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
 				score_at_last_shift: effectiveDelta !== 0 ? newScore : (currentState?.score_at_last_shift !== undefined ? currentState.score_at_last_shift : (currentState?.score ?? 0.0)),
-				thesis_summary: finalThesisSummary,
+				thesis: finalThesis,
 				top_drivers: finalTopDrivers,
 				factor_attribution: currentState?.factor_attribution || null,
 				last_article_id: effectiveDelta !== 0 ? article.id : (currentState ? currentState.last_article_id : article.id),

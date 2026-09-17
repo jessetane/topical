@@ -32,7 +32,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		topic_id: "NVDA",
 		score: 0.65,
 		confidence: 0.92,
-		thesis_summary: "Strong enterprise datacenter AI demand.",
+		thesis: "Strong enterprise datacenter AI demand.",
 		top_drivers: ["Blackwell chip shipments", "Enterprise LLM adoption"]
 	})
 
@@ -238,7 +238,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const stateData = JSON.parse(stateCall.result.content[0].text)
 		assert.equal(stateData.topic.id, "NVDA")
 		assert.equal(stateData.state.score, 0.65)
-		assert.equal(stateData.state.thesis_summary, "Strong enterprise datacenter AI demand.")
+		assert.equal(stateData.state.thesis, "Strong enterprise datacenter AI demand.")
 
 		// Unentitled user attempts to create watchlist -> returns isError
 		const unauthWl = await handler.handleRpcMessage({
@@ -1042,7 +1042,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					total_inserted: 2,
 					total_routed: 2,
 					total_scored: 2,
-					thesis: { score: 0.8, confidence: 0.9, thesis_summary: "Backfill thesis" }
+					thesis: { score: 0.8, confidence: 0.9, thesis: "Backfill thesis" }
 				}
 			}
 		}

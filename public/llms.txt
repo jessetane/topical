@@ -102,7 +102,7 @@ Information moves through three sequential stages:
     "state": {
       "score": -0.26,
       "confidence": 0.89,
-      "thesis_summary": "Bearish tilt driven by yield pressures and volatility.",
+      "thesis": "Bearish tilt driven by yield pressures and volatility.",
       "top_drivers": ["Bond yield volatility", "Tech earnings concentration"],
       "factor_attribution": { "rates": -0.15, "earnings": +0.08 }
     }

@@ -18,10 +18,12 @@ export async function up ({ sqlite, db }) {
 	`)
 	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function(t) { return t.name })
 	if (tables.includes("theses")) {
+		const cols = sqlite.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })
+		const targetCol = cols.includes("thesis") ? "thesis" : "thesis_summary"
 		sqlite.exec(`
 			INSERT OR REPLACE INTO topic_state (
 				topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift,
-				thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at
+				${targetCol}, top_drivers, factor_attribution, last_article_id, updated_at
 			)
 			SELECT topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift,
 			       thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at

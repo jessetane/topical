@@ -170,7 +170,7 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 test("BaseScorer: determines scoring purely based on presence of score_delta or score_formula", function() {
 	const scorer = new BaseScorer()
 	const article = { title: "Test Article", content: "Content details here." }
-	const thesis = { score: 0.2, confidence: 0.8, thesis_summary: "Test summary", top_drivers: [] }
+	const thesis = { score: 0.2, confidence: 0.8, thesis: "Test summary", top_drivers: [] }
 	const p1 = scorer.buildAnalysisPrompt("TOPIC_A", thesis, article, {
 		analysisConfig: {
 			match: "Relevant news",

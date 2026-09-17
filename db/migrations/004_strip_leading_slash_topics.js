@@ -34,9 +34,11 @@ export async function up ({ sqlite }) {
 		`)
 	}
 	if (tables.includes("topic_state")) {
+		const cols = sqlite.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })
+		const thesisCol = cols.includes("thesis") ? "thesis" : "thesis_summary"
 		sqlite.exec(`
-			INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
-			SELECT substr(topic_id, 2), owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at
+			INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, ${thesisCol}, top_drivers, factor_attribution, last_article_id, updated_at)
+			SELECT substr(topic_id, 2), owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, ${thesisCol}, top_drivers, factor_attribution, last_article_id, updated_at
 			FROM topic_state
 			WHERE topic_id GLOB '/*'
 			ON CONFLICT(owner_id, topic_id) DO UPDATE SET
@@ -44,7 +46,7 @@ export async function up ({ sqlite }) {
 				confidence = excluded.confidence,
 				score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis),
 				score_at_last_shift = coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift),
-				thesis_summary = coalesce(excluded.thesis_summary, topic_state.thesis_summary),
+				${thesisCol} = coalesce(excluded.${thesisCol}, topic_state.${thesisCol}),
 				top_drivers = coalesce(excluded.top_drivers, topic_state.top_drivers),
 				factor_attribution = coalesce(excluded.factor_attribution, topic_state.factor_attribution),
 				last_article_id = coalesce(excluded.last_article_id, topic_state.last_article_id),

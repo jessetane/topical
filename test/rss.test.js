@@ -106,7 +106,7 @@ test("BaseScorer prompt cleanly omits trajectory to prevent model bias and echoi
 	const { prompt } = scorer.buildAnalysisPrompt("AMZN", {
 		score: 0.1,
 		confidence: 0.8,
-		thesis_summary: "Amazon cloud growth steady",
+		thesis: "Amazon cloud growth steady",
 		top_drivers: ["AWS expansion"]
 	}, {
 		source: "Reuters",

@@ -177,14 +177,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			owner_id: "",
 			score: 0.55,
 			confidence: 0.90,
-			thesis_summary: "Major data center compute demand"
+			thesis: "Major data center compute demand"
 		})
 		db.topicState.upsert({
 			topic_id: "ACI",
 			owner_id: "",
 			score: 0.08,
 			confidence: 0.80,
-			thesis_summary: "Strong grocery sales"
+			thesis: "Strong grocery sales"
 		})
 		db.logs.insert({
 			event: "analysis",
@@ -211,10 +211,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			owner_id: "",
 			score: 0.362,
 			confidence: 0.86,
-			thesis_summary: "Composite index boosted by tech strength",
+			thesis: "Composite index boosted by tech strength",
 			factor_attribution: {
-				"NVDA": { norm_weight: 0.6, score: 0.55, confidence: 0.9, contribution: 0.33, thesis_summary: "Major data center compute demand" },
-				"ACI": { norm_weight: 0.4, score: 0.08, confidence: 0.8, contribution: 0.032, thesis_summary: "Strong grocery sales" }
+				"NVDA": { norm_weight: 0.6, score: 0.55, confidence: 0.9, contribution: 0.33, thesis: "Major data center compute demand" },
+				"ACI": { norm_weight: 0.4, score: 0.08, confidence: 0.8, contribution: 0.032, thesis: "Strong grocery sales" }
 			}
 		})
 		const dispatched = []
@@ -231,7 +231,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			thesis: {
 				score: 0.362,
 				confidence: 0.86,
-				thesis_summary: "Composite index boosted by tech strength"
+				thesis: "Composite index boosted by tech strength"
 			}
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
@@ -683,7 +683,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			thesis: {
 				score: -0.10,
 				confidence: 0.85,
-				thesis_summary: "Airbnb faces mild margin compression headwinds following policy adjustments, though core demand remains stable."
+				thesis: "Airbnb faces mild margin compression headwinds following policy adjustments, though core demand remains stable."
 			}
 		})
 

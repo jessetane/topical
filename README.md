@@ -113,7 +113,7 @@ Operates on `var/data.db` (or custom `$DB_PATH`) in SQLite WAL mode:
   * `confidence`: Coverage-discounted $[0.0 \dots 1.0]$
   * `score_at_last_synthesis`: Baseline score at previous LLM narrative synthesis
   * `score_at_last_shift`: Baseline score at previous alert shift
-  * `thesis_summary`: High-level qualitative narrative summary
+  * `thesis`: High-level qualitative narrative summary
   * `top_drivers`: Active catalysts and key movers
   * `factor_attribution`: JSON breakdown of constituent weights, scores, and contributions
 * **`logs`**: Unified system-wide ledger of events:
@@ -236,7 +236,7 @@ ws.on("message", function (data) {
 	const message = JSON.parse(data.toString())
 	if (message.event === "analyzed" || message.event === "synthesized") {
 		console.log(`[ALERT] ${message.topic}: Delta ${message.score_delta > 0 ? "+" : ""}${message.score_delta} (Score: ${message.score})`)
-		console.log(`Reason: ${message.reason || message.thesis_summary}`)
+		console.log(`Reason: ${message.reason || message.thesis}`)
 	}
 })
 ```

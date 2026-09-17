@@ -96,7 +96,7 @@ export class BaseScorer {
 				? `- Active Catalysts:\n${topDrivers.map(function(d) { return `  * ${d}` }).join("\n")}`
 				: `- Active Catalysts: None registered`
 
-			stateSection = `Current Topic State:\n- Current Score: ${currentThesis ? currentThesis.score : 0.0} (Confidence: ${currentThesis ? currentThesis.confidence : 0.0})\n- Last Updated: ${ageStr}\n- Current Thesis: "${currentThesis ? currentThesis.thesis_summary : "No prior thesis state."}"\n${driversBlock}\n\n`
+			stateSection = `Current Topic State:\n- Current Score: ${currentThesis ? currentThesis.score : 0.0} (Confidence: ${currentThesis ? currentThesis.confidence : 0.0})\n- Last Updated: ${ageStr}\n- Current Thesis: "${currentThesis ? currentThesis.thesis : "No prior thesis state."}"\n${driversBlock}\n\n`
 			if (scoreDeltaRules) {
 				scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n- Noise & Echo Filter: If the news is immaterial PR, speculative fluff, or already reflected in the current thesis/catalysts, return score_delta 0.0.\n\n`
 			}

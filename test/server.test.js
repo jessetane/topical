@@ -111,7 +111,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			topic_id: "SPY",
 			score: 0.35,
 			confidence: 0.85,
-			thesis_summary: "Bullish trend supported by earnings."
+			thesis: "Bullish trend supported by earnings."
 		})
 
 		// Unauthenticated requests MUST return 401

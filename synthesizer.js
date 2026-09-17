@@ -37,7 +37,7 @@ export class Synthesizer {
 			const usageStr = this.formatUsageSummary({ promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 }, "mock")
 			console.log(`[Synthesizer] Narrative synthesis complete for ${qualifiedKey} (${usageStr})`)
 			return {
-				thesis_summary: `Synthesized narrative for ${qualifiedKey} (mock mode).`,
+				thesis: `Synthesized narrative for ${qualifiedKey} (mock mode).`,
 				top_drivers: [`Primary driver for ${qualifiedKey}`, "Macro trend catalyst"]
 			}
 		}
@@ -113,8 +113,8 @@ export class Synthesizer {
 		const topEntries = entries.slice(0, 12)
 		for (const [constituentId, attr] of topEntries) {
 			let sumStr = ""
-			if (attr.thesis_summary) {
-				const shortSummary = attr.thesis_summary.length > 100 ? attr.thesis_summary.slice(0, 97) + "..." : attr.thesis_summary
+			if (attr.thesis) {
+				const shortSummary = attr.thesis.length > 100 ? attr.thesis.slice(0, 97) + "..." : attr.thesis
 				sumStr = ` -> "${shortSummary}"`
 			}
 			constituentDetailLines.push(`  - ${constituentId} (Weight: ${(attr.norm_weight * 100).toFixed(1)}%, Score: ${attr.score > 0 ? "+" : ""}${attr.score.toFixed(2)}, Contrib: ${attr.contribution > 0 ? "+" : ""}${attr.contribution.toFixed(3)}):${sumStr}`)
@@ -142,14 +142,14 @@ export class Synthesizer {
 		try {
 			const result = await this._executeInference(prompt, qualifiedKey)
 			return {
-				thesis_summary: result.thesis_summary || "",
+				thesis: result.thesis || "",
 				top_drivers: Array.isArray(result.top_drivers) ? result.top_drivers : [],
 				failed: false
 			}
 		} catch (err) {
 			console.error(`[Synthesizer] Synthesis failed for ${qualifiedKey}:`, err.message)
 			return {
-				thesis_summary: compositeThesis ? compositeThesis.thesis_summary : `Composite score: ${score}`,
+				thesis: compositeThesis ? compositeThesis.thesis : `Composite score: ${score}`,
 				top_drivers: compositeThesis ? compositeThesis.top_drivers : [],
 				failed: true
 			}
@@ -203,14 +203,14 @@ export class Synthesizer {
 		try {
 			const result = await this._executeInference(prompt, qualifiedKey)
 			return {
-				thesis_summary: result.thesis_summary || "",
+				thesis: result.thesis || "",
 				top_drivers: Array.isArray(result.top_drivers) ? result.top_drivers : [],
 				failed: false
 			}
 		} catch (err) {
 			console.error(`[Synthesizer] Leaf synthesis failed for ${qualifiedKey}:`, err.message)
 			return {
-				thesis_summary: leafThesis ? leafThesis.thesis_summary : `Sentiment score: ${score}`,
+				thesis: leafThesis ? leafThesis.thesis : `Sentiment score: ${score}`,
 				top_drivers: leafThesis ? leafThesis.top_drivers : [],
 				failed: true
 			}

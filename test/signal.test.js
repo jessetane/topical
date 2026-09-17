@@ -134,7 +134,7 @@ test("Engine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesis
 	const mockSynthesizer = {
 		async synthesizeLeafTopic() {
 			synthesized = true
-			return { thesis_summary: "summary", top_drivers: [] }
+			return { thesis: "summary", top_drivers: [] }
 		}
 	}
 	const mockDagResolver = {

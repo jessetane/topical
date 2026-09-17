@@ -72,7 +72,7 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 		owner_id: "",
 		score: 0.75,
 		confidence: 0.90,
-		thesis_summary: "Strong brand momentum following product launch.",
+		thesis: "Strong brand momentum following product launch.",
 		top_drivers: ["Viral social launch", "Strong review reception"]
 	})
 
@@ -209,7 +209,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		owner_id: "3",
 		score: 0.45,
 		confidence: 0.85,
-		thesis_summary: "Recent update from bug period",
+		thesis: "Recent update from bug period",
 		top_drivers: ["Driver 1"]
 	})
 
@@ -218,7 +218,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		owner_id: "",
 		score: 0.00,
 		confidence: 0.50,
-		thesis_summary: "Older baseline",
+		thesis: "Older baseline",
 		top_drivers: []
 	})
 
@@ -253,7 +253,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		owner_id: "",
 		score: 0.70,
 		confidence: 0.90,
-		thesis_summary: "Leading slash thesis"
+		thesis: "Leading slash thesis"
 	})
 
 	// Run migration system

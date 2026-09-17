@@ -17,7 +17,7 @@ export function init (db) {
 			confidence REAL NOT NULL DEFAULT 0.0,
 			score_at_last_synthesis REAL,
 			score_at_last_shift REAL,
-			thesis_summary TEXT,
+			thesis TEXT,
 			top_drivers TEXT,
 			factor_attribution TEXT,
 			last_article_id TEXT,
@@ -56,14 +56,14 @@ export function upsert (db, state) {
 	const factorAttrStr = typeof state.factor_attribution === "object" ? JSON.stringify(state.factor_attribution) : (state.factor_attribution || null)
 	const now = state.updated_at || Date.now()
 	db.prepare(`
-		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis_summary, top_drivers, factor_attribution, last_article_id, updated_at)
+		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis, top_drivers, factor_attribution, last_article_id, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
 			score = excluded.score,
 			confidence = excluded.confidence,
 			score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis),
 			score_at_last_shift = coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift),
-			thesis_summary = excluded.thesis_summary,
+			thesis = excluded.thesis,
 			top_drivers = excluded.top_drivers,
 			factor_attribution = excluded.factor_attribution,
 			last_article_id = excluded.last_article_id,
@@ -75,7 +75,7 @@ export function upsert (db, state) {
 		state.confidence !== undefined ? Number(state.confidence) : 0.0,
 		state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : null,
 		state.score_at_last_shift !== undefined ? state.score_at_last_shift : null,
-		state.thesis_summary || "",
+		state.thesis || "",
 		topDriversStr,
 		factorAttrStr,
 		state.last_article_id || null,

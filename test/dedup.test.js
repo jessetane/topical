@@ -25,7 +25,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 				score: 0.50,
 				confidence: 0.85,
 				score_delta: 0.50,
-				thesis_summary: "Initial thesis updated based on acquisition talk",
+				thesis: "Initial thesis updated based on acquisition talk",
 				top_drivers: ["Enterprise M&A"],
 				reason: "Strategic acquisition rumors"
 			}
@@ -112,7 +112,7 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 				score: 0.10,
 				confidence: 0.80,
 				score_delta: 0.10,
-				thesis_summary: "Evaluated",
+				thesis: "Evaluated",
 				top_drivers: []
 			}
 		}
@@ -205,7 +205,7 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 				score: 0.85,
 				confidence: 0.90,
 				score_delta: 0.85,
-				thesis_summary: "Tariff pause announced",
+				thesis: "Tariff pause announced",
 				top_drivers: ["Trade Policy"]
 			}
 		}
@@ -273,7 +273,7 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 				score: 0.10,
 				confidence: 0.85,
 				score_delta: 0.10,
-				thesis_summary: "Defense contracts awarded",
+				thesis: "Defense contracts awarded",
 				top_drivers: ["Defense Aerospace"]
 			}
 		}
@@ -356,7 +356,7 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 				score: 0.70,
 				confidence: 0.90,
 				score_delta: 0.05,
-				thesis_summary: "High volume news",
+				thesis: "High volume news",
 				top_drivers: ["Semiconductors"]
 			}
 		}

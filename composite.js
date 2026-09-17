@@ -122,7 +122,7 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map(), opt
 			last_article_id: articleId,
 			contribution: Number(contribution.toFixed(4)),
 			evaluated: evaluated,
-			thesis_summary: state ? state.thesis_summary : null
+			thesis: state ? state.thesis : null
 		}
 	}
 	const coverageRatio = totalAbsWeight > 0 ? evaluatedAbsWeight / totalAbsWeight : 0.0
@@ -245,7 +245,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 			base_score: baseScore,
 			confidence: ev.confidence !== undefined && ev.confidence !== null ? ev.confidence : (prev?.confidence ?? 0.8),
 			last_article_id: lastArtId,
-			thesis_summary: prev?.thesis_summary || ev.reason || null,
+			thesis: prev?.thesis || ev.reason || null,
 			evaluated: true,
 			did_move: hasMoved,
 			touched_article_id: article.id
@@ -276,7 +276,7 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
 					last_article_id: depState.last_article_id,
-					thesis_summary: depState.thesis_summary
+					thesis: depState.thesis
 				})
 				if (depState.touched_article_id === article.id && depState.did_move) {
 					anyConstituentTouched = true
@@ -426,7 +426,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			score: 0.0,
 			confidence: existingState?.confidence !== undefined && existingState?.confidence !== null ? existingState.confidence : 0.8,
 			last_article_id: null,
-			thesis_summary: existingState?.thesis_summary || null,
+			thesis: existingState?.thesis || null,
 			evaluated: false
 		})
 	}
@@ -489,7 +489,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
 					last_article_id: depState.last_article_id,
-					thesis_summary: depState.thesis_summary
+					thesis: depState.thesis
 				})
 			}
 		}
@@ -504,7 +504,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			confidence: finalRollup.confidence,
 			score_at_last_synthesis: null,
 			score_at_last_shift: lastShiftScore,
-			thesis_summary: `Composite rolled up score: ${finalRollup.score}`,
+			thesis: `Composite rolled up score: ${finalRollup.score}`,
 			top_drivers: [],
 			factor_attribution: finalRollup.factor_attribution,
 			last_article_id: null,
@@ -547,7 +547,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 				}
 				const synthRes = await synthFn.call(options.synthesizer, compTopic, compFinalState, baselineScoresMap)
 				if (synthRes && !synthRes.failed) {
-					compFinalState.thesis_summary = synthRes.thesis_summary
+					compFinalState.thesis = synthRes.thesis
 					compFinalState.top_drivers = synthRes.top_drivers
 					compFinalState.score_at_last_synthesis = compFinalState.score
 					compFinalState.updated_at = Date.now()
@@ -562,7 +562,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 						confidence: compFinalState.confidence,
 						reason: "Composite wave narrative synthesis",
 						metadata_json: {
-							thesis_summary: synthRes.thesis_summary,
+							thesis: synthRes.thesis,
 							top_drivers: synthRes.top_drivers,
 							factor_attribution: compFinalState.factor_attribution
 						},

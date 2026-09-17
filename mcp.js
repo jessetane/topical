@@ -595,7 +595,7 @@ export function createMcpHandler (options = {}) {
 							confidence: { type: "number" },
 							score_at_last_synthesis: { type: ["number", "null"] },
 							score_at_last_shift: { type: ["number", "null"] },
-							thesis_summary: { type: "string" },
+							thesis: { type: "string" },
 							top_drivers: { type: "array", items: { type: "string" } },
 							factor_attribution: { type: "object" },
 							last_article_id: { type: ["string", "null"] },
@@ -1870,7 +1870,7 @@ export function createMcpHandler (options = {}) {
 						...normalized,
 						score: st ? st.score : 0.0,
 						confidence: st ? st.confidence : 0.0,
-						thesis_summary: st ? st.thesis_summary : null
+						thesis: st ? st.thesis : null
 					}
 				})
 				return { ...list, topics: enrichedTopics }

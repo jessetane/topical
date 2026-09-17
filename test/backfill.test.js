@@ -251,7 +251,7 @@ test("SentinelEngine.backfillTopic processes articles in strictly ascending chro
 				topicId: "ACI",
 				ownerId: "",
 				qualifiedId: "ACI",
-				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis_summary: "Updated thesis" },
+				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis: "Updated thesis" },
 				analyzed: { score: 0.5, reason: `Processed ${article.id}` },
 				isShift: false,
 				score_delta: 0.5
@@ -336,7 +336,7 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 		owner_id: "",
 		score: 0.8,
 		confidence: 0.9,
-		thesis_summary: "Recent thesis before backfill"
+		thesis: "Recent thesis before backfill"
 	})
 
 	// 3. New historical article discovered from 2 days ago
@@ -374,12 +374,12 @@ test("SentinelEngine.backfillTopic preserves historical evaluations older than w
 				reason: `Replayed ${article.id}`,
 				created_at: Date.now()
 			})
-			s.upsertTopicState({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" })
+			s.upsertTopicState({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis: "Replayed thesis" })
 			return {
 				topicId: "ACI",
 				ownerId: "",
 				qualifiedId: "ACI",
-				state: { topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis_summary: "Replayed thesis" },
+				state: { topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis: "Replayed thesis" },
 				analyzed: { score: newScore, reason: `Replayed ${article.id}` },
 				isShift: false,
 				score_delta: delta

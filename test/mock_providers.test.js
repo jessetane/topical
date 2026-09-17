@@ -26,7 +26,7 @@ test("MockRouter: routes articles deterministically without hitting external LLM
 
 test("MockScorer: evaluates analysis offline without token usage", async function() {
 	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
-	const currentThesis = { score: 0.2, confidence: 0.8, thesis_summary: "Initial thesis", top_drivers: ["Driver 1"] }
+	const currentThesis = { score: 0.2, confidence: 0.8, thesis: "Initial thesis", top_drivers: ["Driver 1"] }
 	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
 	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { score_delta: "score earnings" }, {
 		topic: { id: "NVDA", name: "Nvidia" }
@@ -42,7 +42,7 @@ test("MockSynthesizer: produces valid synthesis payload in mock mode with 0 exte
 	const synth = new Synthesizer({ provider: "mock" })
 	assert.equal(synth.provider, "mock")
 	const result = await synth._executeInference("dummy prompt", "SPX")
-	assert.ok(result.thesis_summary)
+	assert.ok(result.thesis)
 	assert.ok(Array.isArray(result.top_drivers))
 	assert.ok(result.top_drivers.length > 0)
 })

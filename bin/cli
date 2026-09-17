@@ -869,8 +869,8 @@ if (flags.serve && !flags.noEngine) {
 			console.log(`  Final Score:          ${res.final_score > 0 ? "+" : ""}${res.final_score.toFixed(4)}`)
 			console.log(`  Confidence:           ${(res.final_confidence * 100).toFixed(1)}%`)
 			console.log(`  Coverage Ratio:       ${(res.coverage_ratio * 100).toFixed(1)}%`)
-			if (res.thesis && res.thesis.thesis_summary) {
-				console.log(`  Thesis Summary:       ${res.thesis.thesis_summary}`)
+			if (res.thesis && res.thesis.thesis) {
+				console.log(`  Thesis:               ${res.thesis.thesis}`)
 			}
 		}
 	} catch (err) {
@@ -1039,8 +1039,8 @@ if (flags.serve && !flags.noEngine) {
 		console.log(`TOPIC: ${qualified} (${type}) | Score: ${scoreStr} (Confidence: ${confStr})`)
 		console.log(`${"=".repeat(80)}`)
 
-		console.log(`Thesis Summary:`)
-		console.log(`  ${thesis && thesis.thesis_summary ? thesis.thesis_summary : "No thesis summary available."}`)
+		console.log(`Thesis:`)
+		console.log(`  ${thesis && thesis.thesis ? thesis.thesis : "No thesis available."}`)
 
 		const topDrivers = thesis && Array.isArray(thesis.top_drivers) ? thesis.top_drivers : []
 		console.log(`\nTop Narrative Catalysts:`)

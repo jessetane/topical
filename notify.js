@@ -52,11 +52,11 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 		for (const mover of movers) {
 			const depParsed = parseTopicId(mover.constituent)
 			const attr = attribution[mover.constituent] || {}
-			let summary = attr.thesis_summary || null
+			let summary = attr.thesis || null
 			if (!summary && db.topicState && typeof db.topicState.get === "function") {
 				const depThesis = db.topicState.get(depParsed.id, depParsed.owner_id)
-				if (depThesis && depThesis.thesis_summary) {
-					summary = depThesis.thesis_summary
+				if (depThesis && depThesis.thesis) {
+					summary = depThesis.thesis
 				}
 			}
 			if (!summary && db.logs && typeof db.logs.getShifts === "function") {
@@ -393,7 +393,7 @@ Score:        ${scoreStr}${confLine}
 Timestamp:    ${new Date(th.updated_at || Date.now()).toISOString()}
 
 Thesis:
-${th.thesis_summary || "No synthesis narrative available."}${topDriversSection}${constituentSection}
+${th.thesis || "No synthesis narrative available."}${topDriversSection}${constituentSection}
 `.trim()
 			return { subject, text: body }
 		},
@@ -405,7 +405,7 @@ ${th.thesis_summary || "No synthesis narrative available."}${topDriversSection}$
 				topic: topicLabel,
 				score: th.score !== undefined ? th.score : null,
 				confidence: th.confidence !== undefined ? th.confidence : null,
-				thesis_summary: th.thesis_summary || "",
+				thesis: th.thesis || "",
 				top_drivers: th.top_drivers || [],
 				factor_attribution: th.factor_attribution || null,
 				timestamp: th.updated_at || Date.now()
@@ -532,10 +532,10 @@ export function formatCoalescedEmail (events, ctx) {
 		sections.push(articleSnippets.join("\n\n"))
 	}
 
-	if (synthesizedEvents.length > 0 || (latestState && latestState.thesis_summary)) {
+	if (synthesizedEvents.length > 0 || (latestState && latestState.thesis)) {
 		const th = latestState || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.state) || {}
-		if (th.thesis_summary) {
-			sections.push(`Thesis:\n${th.thesis_summary}`)
+		if (th.thesis) {
+			sections.push(`Thesis:\n${th.thesis}`)
 		}
 		if (Array.isArray(th.top_drivers) && th.top_drivers.length > 0) {
 			sections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
