@@ -1,4 +1,5 @@
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
+import { resolveEffectiveTopic } from "../resolver.js"
 import { loadEngineConfig, getScorerMaxWords } from "../config.js"
 
 const engineConfig = loadEngineConfig()
@@ -45,15 +46,16 @@ export class BaseScorer {
 	buildAnalysisPrompt(topicRef, currentThesis, article, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const analysisConfig = context.analysisConfig || topic.analysis || {}
-		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
+		const rawTopic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
+		const topic = (rawTopic && rawTopic.extends) ? resolveEffectiveTopic(rawTopic, context.db || null) : rawTopic
+		const analysisConfig = context.analysisConfig || (topic && topic.analysis) || {}
+		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
 		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
-		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.scoring !== false) ? analysisConfig.score_delta : null
-		const scoreFormula = analysisConfig.score_formula || null
+		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.score_delta.trim()) ? analysisConfig.score_delta : null
+		const scoreFormula = (typeof analysisConfig.score_formula === "string" && analysisConfig.score_formula.trim()) ? analysisConfig.score_formula : null
 		const extractSchema = analysisConfig.extract || null
-		const hasScoring = Boolean(scoreDeltaRules || scoreFormula || topic.extends === "EQUITY" || topic.extends === "MACRO") && analysisConfig.scoring !== false
+		const hasScoring = Boolean(scoreDeltaRules || scoreFormula)
 
 		const maxWords = getScorerMaxWords(article, config)
 		const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
@@ -141,15 +143,16 @@ ${formattedArticle}`
 	buildAnalysisBatchPrompt(topicRef, currentThesis, articles, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const topic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
-		const analysisConfig = context.analysisConfig || topic.analysis || {}
-		const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
+		const rawTopic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
+		const topic = (rawTopic && rawTopic.extends) ? resolveEffectiveTopic(rawTopic, context.db || null) : rawTopic
+		const analysisConfig = context.analysisConfig || (topic && topic.analysis) || {}
+		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 
 		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
-		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.scoring !== false) ? analysisConfig.score_delta : null
-		const scoreFormula = analysisConfig.score_formula || null
+		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.score_delta.trim()) ? analysisConfig.score_delta : null
+		const scoreFormula = (typeof analysisConfig.score_formula === "string" && analysisConfig.score_formula.trim()) ? analysisConfig.score_formula : null
 		const extractSchema = analysisConfig.extract || null
-		const hasScoring = Boolean(scoreDeltaRules || scoreFormula || topic.extends === "EQUITY" || topic.extends === "MACRO") && analysisConfig.scoring !== false
+		const hasScoring = Boolean(scoreDeltaRules || scoreFormula)
 
 		let extractionInstructions = ""
 		let extractionSchemaJson = ""
