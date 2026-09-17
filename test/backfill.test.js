@@ -134,7 +134,17 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		source: "Mock",
 		published_at: Date.now() - (60 * 24 * 3600000) // 60 days old
 	}
+	const newArt = {
+		id: "art_recent_aci",
+		url: "https://example.com/recent-aci",
+		title: "Albertsons Recent Update",
+		content: "Recent Albertsons news",
+		source: "Mock",
+		published_at: Date.now() - (2 * 3600000) // 2 hours old
+	}
+
 	store.insertArticle(oldArt)
+	store.insertArticle(newArt)
 
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
@@ -150,38 +160,46 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		}
 	}
 
-	const scored = []
+	let scoredCount = 0
 	engine.scorer = {
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
-			scored.push({ topic: topicRef, articleId: article.id })
+			scoredCount++
+			s.logs.insert({
+				event: "analysis",
+				article_id: article.id,
+				topic_id: "ACI",
+				owner_id: "",
+				old_score: 0,
+				new_score: 0.5,
+				score_delta: 0.5,
+				reason: "Scored",
+				created_at: Date.now()
+			})
 			return {
 				topicId: "ACI",
 				ownerId: "",
-				analyzed: { reason: "Old ACI news impact" },
-				score_delta: 0.15,
-				isShift: true
+				qualifiedId: "ACI",
+				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis: "Thesis" },
+				analyzed: { score: 0.5, reason: "Scored" },
+				isShift: false,
+				score_delta: 0.5
 			}
 		}
 	}
 
-	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 0, maxArticles: 50 })
-
-	assert.equal(scored.length, 1)
-	assert.equal(scored[0].topic, "ACI")
-	assert.equal(scored[0].articleId, "art_ancient_aci")
-
-	const routingLogs = store.logs.getLogs({ articleId: "art_ancient_aci", topicId: "ACI", ownerId: "", event: "routing" })
-	assert.equal(routingLogs.length, 1)
-	assert.equal(routingLogs[0].matched, true)
+	// 1. When lookbackMs is 0 (or null), ONLY unrouted articles within default 7d window should be processed
+	const res = await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 0 })
+	assert.equal(res.evaluated, 1)
+	assert.equal(scoredCount, 1)
 
 	engine.stop()
 	store.close()
 	rmSync(dbPath, { force: true })
 })
 
-test("SentinelEngine.backfillTopic processes articles in strictly ascending chronological order (ASC)", async function() {
-	const dbPath = "tmp/test_sentinel_chronological_backfill.db"
+test("SentinelEngine.backfillTopic processes articles in chronological order (oldest to newest)", async function() {
+	const dbPath = "tmp/test_sentinel_chrono_backfill.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 

@@ -1109,9 +1109,9 @@ export class Engine extends EventTarget {
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
-		if (rawTopics.length === 0) return
+		if (rawTopics.length === 0) return { evaluated: 0 }
 		const maxArticles = options.maxArticles || 100
-		const lookbackCutoff = options.lookbackMs !== undefined && options.lookbackMs !== null ? (options.lookbackMs > 0 ? Date.now() - options.lookbackMs : 0) : Date.now() - (3 * 24 * 3600000)
+		const lookbackCutoff = (options.lookbackMs !== undefined && options.lookbackMs !== null && options.lookbackMs > 0) ? (Date.now() - options.lookbackMs) : (Date.now() - (7 * 24 * 3600000))
 
 		const topicsToCheck = []
 		for (const t of rawTopics) {
@@ -1125,7 +1125,7 @@ export class Engine extends EventTarget {
 		}
 
 		const leafTopics = topicsToCheck.filter(function(t) { return !isCompositeTopic(t) && !t.is_template })
-		if (leafTopics.length === 0) return
+		if (leafTopics.length === 0) return { evaluated: 0 }
 
 		const providerName = this.router?.provider?.name || "Router"
 
@@ -1202,6 +1202,7 @@ export class Engine extends EventTarget {
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), allBackfillArticles)
 		}
+		return { evaluated: allBackfillArticles.length }
 	}
 
 	async start() {
