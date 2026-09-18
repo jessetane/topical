@@ -53,13 +53,37 @@ function list ({ db, actor } = {}) {
 	return results.map(function (t) { return formatTopic(t) })
 }
 
-function get ({ db, actor, topic, topicRef } = {}) {
-	return getState({ db, actor, topic, topicRef })
+function get ({ db, actor, topic, topicRef, include } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
+	}
+	const targetRef = topic || topicRef
+	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+		throw createError("Topic reference is required.", 400)
+	}
+	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	if (!parsed || !parsed.id) {
+		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+	}
+	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
+	if (!foundTopic) {
+		throw createError(`Topic not found: ${targetRef}`, 404)
+	}
+	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+	if (!isAllowed) {
+		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
+	}
+	if (include === "state") {
+		const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
+		const finalState = (state && !isScoredTopic(foundTopic)) ? null : state
+		return { topic: formatTopic(foundTopic), ...(finalState ? { state: finalState } : {}) }
+	}
+	return formatTopic(foundTopic)
 }
 
 function getState ({ db, actor, topic, topicRef } = {}) {
 	if (!actor) {
-		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
 	const targetRef = topic || topicRef
 	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
@@ -78,8 +102,37 @@ function getState ({ db, actor, topic, topicRef } = {}) {
 	if (!isAllowed) {
 		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
 	}
-	const finalState = (state && foundTopic && !isScoredTopic(foundTopic)) ? null : state
-	return { topic: formatTopic(foundTopic), ...(finalState ? { state: finalState } : {}) }
+	if (foundTopic && !isScoredTopic(foundTopic)) {
+		return {
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			score: 0.0,
+			confidence: 0.0,
+			score_at_last_synthesis: null,
+			score_at_last_shift: null,
+			thesis: "",
+			top_drivers: [],
+			factor_attribution: null,
+			last_article_id: null,
+			updated_at: foundTopic.updated_at || Date.now()
+		}
+	}
+	if (!state) {
+		return {
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			score: 0.0,
+			confidence: 0.0,
+			score_at_last_synthesis: null,
+			score_at_last_shift: null,
+			thesis: "",
+			top_drivers: [],
+			factor_attribution: null,
+			last_article_id: null,
+			updated_at: foundTopic?.updated_at || Date.now()
+		}
+	}
+	return state
 }
 
 async function create ({ db, engine, actor, data = {} } = {}) {
@@ -717,8 +770,50 @@ const toolDefinitions = [
 		}
 	},
 	{
+		name: "get_topic",
+		description: "Get the definition and configuration of a tracked topic (e.g. blueprint template, routing criteria, scoring rubrics, entity extraction schemas, dependencies). Optionally include runtime state by setting include to 'state'.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', 'alice/TECH_BASKET')."
+				},
+				include: {
+					type: "string",
+					description: "Optional fields to include. Set to 'state' to include runtime state alongside the definition."
+				}
+			},
+			required: ["topic"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				owner_id: { type: "string" },
+				name: { type: "string" },
+				description: { type: "string" },
+				is_template: { type: "boolean" },
+				extends: { type: ["string", "null"] },
+				is_public: { type: "boolean" },
+				keywords: { type: "array", items: { type: "string" } },
+				meta: { type: "object" },
+				sources: { type: ["array", "null"], items: { type: "string" } },
+				routing: { type: ["object", "null"] },
+				analysis: { type: ["object", "null"] },
+				synthesis: { type: ["object", "null"] },
+				dependencies: { type: "object" },
+				config: { type: "object" },
+				score: { type: "number" },
+				confidence: { type: "number" },
+				updated_at: { type: "number" }
+			},
+			required: ["id"]
+		}
+	},
+	{
 		name: "get_topic_state",
-		description: "Get current topic state including active score, confidence, narrative thesis summary, top catalysts, and factor attribution for a topic (e.g. SPX, NVDA, AAPL).",
+		description: "Get current topic runtime state including active sentiment score, confidence, narrative thesis summary, top catalysts, and factor attribution for a topic (e.g. SPX, NVDA, AAPL).",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -732,29 +827,19 @@ const toolDefinitions = [
 		outputSchema: {
 			type: "object",
 			properties: {
-				topic: {
-					type: "object",
-					properties: {
-						id: { type: "string" },
-						owner_id: { type: "string" },
-						name: { type: "string" }
-					}
-				},
-				state: {
-					type: "object",
-					properties: {
-						score: { type: "number" },
-						confidence: { type: "number" },
-						score_at_last_synthesis: { type: ["number", "null"] },
-						score_at_last_shift: { type: ["number", "null"] },
-						thesis: { type: "string" },
-						top_drivers: { type: "array", items: { type: "string" } },
-						factor_attribution: { type: "object" },
-						last_article_id: { type: ["string", "null"] },
-						updated_at: { type: "number" }
-					}
-				}
-			}
+				topic_id: { type: "string" },
+				owner_id: { type: "string" },
+				score: { type: "number" },
+				confidence: { type: "number" },
+				score_at_last_synthesis: { type: ["number", "null"] },
+				score_at_last_shift: { type: ["number", "null"] },
+				thesis: { type: "string" },
+				top_drivers: { type: "array", items: { type: "string" } },
+				factor_attribution: { type: ["object", "null"] },
+				last_article_id: { type: ["string", "null"] },
+				updated_at: { type: "number" }
+			},
+			required: ["topic_id", "score", "confidence"]
 		}
 	}
 ]

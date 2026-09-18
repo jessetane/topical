@@ -756,6 +756,22 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
+			if (pathname.startsWith("/api/topics/") && pathname.endsWith("/state") && method === "GET") {
+				const user = await getAuth(req)
+				const topicRef = pathname.slice(12, -6).trim()
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic ID or reference is required" })
+					return
+				}
+				try {
+					const result = api.topics.getState({ db, actor: user, topicRef })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
+				}
+				return
+			}
+
 			if (pathname.startsWith("/api/topics/") && method === "GET") {
 				const user = await getAuth(req)
 				const topicRef = pathname.slice(12).trim()
@@ -763,8 +779,9 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: "Topic ID or reference is required" })
 					return
 				}
+				const include = parsedUrl.searchParams.get("include")
 				try {
-					const result = api.topics.getState({ db, actor: user, topicRef })
+					const result = api.topics.get({ db, actor: user, topicRef, include })
 					sendJson(res, 200, result)
 				} catch (err) {
 					handleApiError(res, err)

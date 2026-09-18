@@ -136,8 +136,22 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(detailRes.status, 200)
 		const detailData = await detailRes.json()
-		assert.equal(detailData.topic.id, "SPY")
-		assert.equal(detailData.state.score, 0.35)
+		assert.equal(detailData.id, "SPY")
+
+		const stateRes = await fetch(`${baseUrl}/api/topics/SPY/state`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(stateRes.status, 200)
+		const stateData = await stateRes.json()
+		assert.equal(stateData.score, 0.35)
+
+		const fullRes = await fetch(`${baseUrl}/api/topics/SPY?include=state`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(fullRes.status, 200)
+		const fullData = await fullRes.json()
+		assert.equal(fullData.topic.id, "SPY")
+		assert.equal(fullData.state.score, 0.35)
 	})
 
 	await t.test("HTTP Custom Topic CRUD and Tenant Isolation (POST, PUT, GET, DELETE)", async function () {
@@ -193,8 +207,8 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(getRes.status, 200)
 		const getData = await getRes.json()
-		assert.equal(getData.topic.id, "NYC_CONSTRUCTION")
-		assert.equal(getData.topic.name, "NYC Construction Leads")
+		assert.equal(getData.id, "NYC_CONSTRUCTION")
+		assert.equal(getData.name, "NYC Construction Leads")
 
 		// 3. Update topic (using unprefixed path)
 		const updateRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
@@ -337,14 +351,14 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(user2GetPublicRes.status, 200)
 		const user2GetData = await user2GetPublicRes.json()
-		assert.equal(user2GetData.topic.name, "Community AI Alpha")
+		assert.equal(user2GetData.name, "Community AI Alpha")
 
 		const user2GetUnprefixedPublicRes = await fetch(`${baseUrl}/api/topics/COMMUNITY_AI`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
 		})
 		assert.equal(user2GetUnprefixedPublicRes.status, 200)
 		const user2GetUnprefixedData = await user2GetUnprefixedPublicRes.json()
-		assert.equal(user2GetUnprefixedData.topic.name, "Community AI Alpha")
+		assert.equal(user2GetUnprefixedData.name, "Community AI Alpha")
 
 		// Insert private shift event for user 1 topic
 		testDb.logs.insert({
@@ -405,7 +419,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(tildeGetRes.status, 200)
 		const tildeGetData = await tildeGetRes.json()
-		assert.equal(tildeGetData.topic.name, "Implicit Private Topic")
+		assert.equal(tildeGetData.name, "Implicit Private Topic")
 
 		const tildePutRes = await fetch(`${baseUrl}/api/topics/~/IMPLICIT_PRIVATE`, {
 			method: "PUT",

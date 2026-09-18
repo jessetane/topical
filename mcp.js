@@ -114,6 +114,10 @@ export function createMcpHandler (options = {}) {
 			return api.topics.backfill({ db, engine, actor, topicRef: args.topic, ...args })
 		},
 
+		get_topic (args, { actor }) {
+			return api.topics.get({ db, actor, topicRef: args.topic, include: args.include })
+		},
+
 		get_topic_state (args, { actor }) {
 			return api.topics.getState({ db, actor, topicRef: args.topic })
 		},

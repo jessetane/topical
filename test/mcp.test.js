@@ -128,6 +128,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(toolNames.includes("poll_signin"))
 		assert.ok(toolNames.includes("auth_status"))
 		assert.ok(toolNames.includes("list_topics"))
+		assert.ok(toolNames.includes("get_topic"))
 		assert.ok(toolNames.includes("get_topic_state"))
 		assert.ok(toolNames.includes("list_watchlists"))
 		assert.ok(toolNames.includes("create_watchlist"))
@@ -228,7 +229,17 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(nvda)
 		assert.equal(nvda.score, 0.65)
 
-		// Get topic state with defaultToken
+		// Get topic definition with get_topic
+		const topicCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 79,
+			method: "tools/call",
+			params: { name: "get_topic", arguments: { topic: "NVDA" } }
+		}, authToken)
+		const topicData = JSON.parse(topicCall.result.content[0].text)
+		assert.equal(topicData.id, "NVDA")
+
+		// Get topic state with get_topic_state
 		const stateCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 8,
@@ -236,9 +247,20 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 			params: { name: "get_topic_state", arguments: { topic: "NVDA" } }
 		}, authToken)
 		const stateData = JSON.parse(stateCall.result.content[0].text)
-		assert.equal(stateData.topic.id, "NVDA")
-		assert.equal(stateData.state.score, 0.65)
-		assert.equal(stateData.state.thesis, "Strong enterprise datacenter AI demand.")
+		assert.equal(stateData.topic_id, "NVDA")
+		assert.equal(stateData.score, 0.65)
+		assert.equal(stateData.thesis, "Strong enterprise datacenter AI demand.")
+
+		// Get topic with state included
+		const topicWithStateCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 80,
+			method: "tools/call",
+			params: { name: "get_topic", arguments: { topic: "NVDA", include: "state" } }
+		}, authToken)
+		const topicWithStateData = JSON.parse(topicWithStateCall.result.content[0].text)
+		assert.equal(topicWithStateData.topic.id, "NVDA")
+		assert.equal(topicWithStateData.state.score, 0.65)
 
 		// Unentitled user attempts to create watchlist -> returns isError
 		const unauthWl = await handler.handleRpcMessage({
@@ -539,7 +561,17 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		testDb.sessions.verify({ id: secondSession.id, userId: secondUser.id })
 		const otherToken = secondSession.token
 
-		// Other user can get state for public topic COMMUNITY_AI by simple id
+		// Other user can get public topic definition and state for COMMUNITY_AI by simple id
+		const publicTopicCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 209,
+			method: "tools/call",
+			params: { name: "get_topic", arguments: { topic: "COMMUNITY_AI" } }
+		}, otherToken)
+		assert.equal(publicTopicCall.result.isError, undefined)
+		const publicTopicResult = JSON.parse(publicTopicCall.result.content[0].text)
+		assert.equal(publicTopicResult.id, "COMMUNITY_AI")
+
 		const publicThesisCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 21,
@@ -548,7 +580,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, otherToken)
 		assert.equal(publicThesisCall.result.isError, undefined)
 		const publicData = JSON.parse(publicThesisCall.result.content[0].text)
-		assert.equal(publicData.topic.id, "COMMUNITY_AI")
+		assert.equal(publicData.topic_id, "COMMUNITY_AI")
 
 		// Other user cannot get state for private topic
 		const privateThesisCall = await handler.handleRpcMessage({

@@ -91,21 +91,36 @@ Information moves through three sequential stages:
 - **Path Param:** `/api/templates/<template_id>` (inspect a specific blueprint)  
 - **Response:** JSON array of abstract blueprint templates (e.g. `EQUITY`, `MACRO`).
 
-#### Get Topic State & Factor Attribution
+#### Get Topic Definition
 - **Method:** `GET`  
 - **Path:** `/api/topics/<topic_id>` (e.g. `/api/topics/SPY` or `/api/topics/NVDA`)  
 - **Headers:** `Authorization: Bearer <token>`  
-- **Response:** Detailed object with nested `topic` and `state`:
+- **Query Parameters:** `include=state` (optional, return joined `{ topic, state }` response).  
+- **Response:** Registered topic configuration and pipeline parameters:
   ```json
   {
-    "topic": { "id": "SPX", "name": "S&P 500 Composite", "score": -0.26, "confidence": 0.89 },
-    "state": {
-      "score": -0.26,
-      "confidence": 0.89,
-      "thesis": "Bearish tilt driven by yield pressures and volatility.",
-      "top_drivers": ["Bond yield volatility", "Tech earnings concentration"],
-      "factor_attribution": { "rates": -0.15, "earnings": +0.08 }
-    }
+    "id": "SPX",
+    "name": "S&P 500 Composite",
+    "extends": "EQUITY",
+    "routing": { "match": "..." },
+    "analysis": { "score_delta": "..." },
+    "dependencies": { "NVDA": 0.4, "FED_RATES": -0.2 }
+  }
+  ```
+
+#### Get Topic State & Factor Attribution
+- **Method:** `GET`  
+- **Path:** `/api/topics/<topic_id>/state`  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** Runtime intelligence state and factor attribution:
+  ```json
+  {
+    "topic_id": "SPX",
+    "score": -0.26,
+    "confidence": 0.89,
+    "thesis": "Bearish tilt driven by yield pressures and volatility.",
+    "top_drivers": ["Bond yield volatility", "Tech earnings concentration"],
+    "factor_attribution": { "rates": -0.15, "earnings": +0.08 }
   }
   ```
 
@@ -382,7 +397,7 @@ Information moves through three sequential stages:
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
 - **Protocol:** Streamable JSON-RPC 2.0 (Methods: `initialize`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `ping`).
 
-#### MCP Tool Catalog (26 Tools)
+#### MCP Tool Catalog (27 Tools)
 
 * **Authentication & Session**:
   * `request_signin`: Send magic link sign-in verification email.  
@@ -391,6 +406,7 @@ Information moves through three sequential stages:
 * **Topics & Topic State**:
   * `list_topics`: List all tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.  
   * `list_templates` / `list_topic_types`: List blueprint archetype templates (e.g. `EQUITY`, `MACRO`).  
+  * `get_topic`: Get topic definition, configuration, and pipeline blueprints.  
   * `get_topic_state`: Get active sentiment score, confidence, thesis summary, top catalysts, and factor attribution.  
   * `create_topic`: Create a custom monitored topic with 3-stage pipeline configuration.  
   * `update_topic`: Update topic definitions, keywords, prompts, or template archetypes.  
