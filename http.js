@@ -5,11 +5,9 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import * as dbModule from "./db/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
-import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates, getTemplate } from "./topic.js"
-import { resolveTopicRef as resolveTopicRefUtil, validateAndQualifyWatchlistTopics as validateAndQualifyWatchlistTopicsUtil } from "./resolver.js"
+import * as api from "./api/index.js"
 import { createMcpHandler } from "./mcp.js"
 import { createOAuthHandler } from "./oauth.js"
-import { handleWatchlistCreate, handleWatchlistUpdate } from "./notify.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const publicDir = join(__dirname, "public")
@@ -25,14 +23,6 @@ export function createHttpHandler (options = {}) {
 	const adminKey = options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
 	const mcpHandler = createMcpHandler({ db, engine, appName, appUrl })
 	const oauthHandler = createOAuthHandler({ db, appName, appUrl })
-
-	function resolveTopicRef (topicRef, user) {
-		return resolveTopicRefUtil(topicRef, user, db)
-	}
-
-	function validateAndQualifyWatchlistTopics (topics, user) {
-		return validateAndQualifyWatchlistTopicsUtil(topics, user, db)
-	}
 
 	const statics = ecstatic(publicDir, {
 		cache: "no-cache",
@@ -72,21 +62,7 @@ export function createHttpHandler (options = {}) {
 			const q = new URLSearchParams(req.url.split("?")[1])
 			token = q.get("authorization") || q.get("token") || ""
 		}
-		if (!token) return null
-		if (adminKey && token === adminKey) {
-			return { id: "admin", email: `admin@${appSlugLower}.local`, capabilities: ["admin"] }
-		}
-		const session = db.sessions.getByToken(token)
-		if (session && session.verified) {
-			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
-			return {
-				id: session.userId,
-				email: session.email,
-				sessionToken: session.token,
-				capabilities: capabilities
-			}
-		}
-		return null
+		return api.auth.resolveAuthToken({ db, token, adminKey, appSlugLower })
 	}
 
 	function hasCapability (user, cap) {
@@ -122,6 +98,13 @@ export function createHttpHandler (options = {}) {
 			return
 		}
 		sendText(res, 200, content, contentType)
+	}
+
+	function handleApiError (res, err) {
+		const status = err.statusCode || err.status || 400
+		const body = { error: err.message }
+		if (status === 403) body.code = "FORBIDDEN"
+		sendJson(res, status, body)
 	}
 
 	// --- HTTP Request Logger (API endpoints only) ---
@@ -241,36 +224,14 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				const email = normalizeEmail(body.email)
-				if (!email) {
-					sendJson(res, 400, { error: "Valid email address is required" })
-					return
-				}
 				const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress || null
 				const ua = req.headers["user-agent"] || null
-				const session = db.sessions.create({
-					identifier: email,
-					channel: "email",
-					ip: ip,
-					ua: ua
-				})
-
 				try {
-					await sendMail({
-						to: email,
-						subject: `Sign in to ${appName}`,
-						text: `Click here to finish signing in: ${appUrl}/api/verify/${session.id}`
-					})
-				} catch (mailErr) {
-					// In local dev/testing where Mailgun is unconfigured, log banner
-					console.log(`[Auth] Verification link for ${email}: ${appUrl}/api/verify/${session.id}`)
+					const result = await api.auth.requestSignin({ db, email: body.email, appName, appUrl, ip, ua })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-
-				sendJson(res, 200, {
-					status: "pending",
-					pollUrl: `${appUrl}/api/signin/${session.id}`,
-					message: `Verification link sent to: ${email}`
-				})
 				return
 			}
 
@@ -328,25 +289,25 @@ export function createHttpHandler (options = {}) {
 					return
 				}
 				if (method === "POST") {
-					let user = db.users.getByEmail(session.identifier)
-					if (!user) {
-						user = db.users.findOrCreateByEmail(session.identifier)
-					}
-					db.sessions.verify({ id: session.id, userId: user.id })
+					try {
+						const verified = api.auth.verifySession({ db, sessionId })
+						// Notify any long-poll waiter
+						const waiter = signinWaiters.get(sessionId)
+						if (waiter) {
+							waiter()
+							signinWaiters.delete(sessionId)
+						}
 
-					// Notify any long-poll waiter
-					const waiter = signinWaiters.get(session.id)
-					if (waiter) {
-						waiter()
-						signinWaiters.delete(session.id)
-					}
-
-					if (req.headers.accept && req.headers.accept.includes("application/json")) {
-						sendJson(res, 200, { token: session.token, user: user })
+						if (req.headers.accept && req.headers.accept.includes("application/json")) {
+							sendJson(res, 200, { token: verified.token, user: verified.user })
+							return
+						}
+						sendText(res, 200, `Signed in successfully as ${verified.user.email}, you may close this window at any time.`)
+						return
+					} catch (err) {
+						handleApiError(res, err)
 						return
 					}
-					sendText(res, 200, `Signed in successfully as ${user.email}, you may close this window at any time.`)
-					return
 				}
 				res.statusCode = 405
 				res.setHeader("allow", "GET, POST")
@@ -406,226 +367,146 @@ export function createHttpHandler (options = {}) {
 			// User & Capability Management API (Admin only)
 			if (pathname === "/api/users" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
+				try {
+					const usersList = api.users.list({ db, actor: user })
+					sendJson(res, 200, usersList)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				if (!hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: "Forbidden: User management is restricted to admin users", code: "FORBIDDEN" })
-					return
-				}
-				const usersList = db.users.list()
-				sendJson(res, 200, usersList)
 				return
 			}
 
 			if (pathname.startsWith("/api/users/")) {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
-				if (!hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: "Forbidden: User management is restricted to admin users", code: "FORBIDDEN" })
-					return
-				}
 				const subPath = pathname.slice(11).trim()
 				if (!subPath) {
 					sendJson(res, 400, { error: "User ID or email is required" })
 					return
 				}
-				if (method === "GET") {
-					const target = decodeURIComponent(subPath)
-					const targetUser = db.users.get(target) || db.users.getByEmail(target)
-					if (!targetUser) {
-						sendJson(res, 404, { error: `User not found: ${target}` })
+				try {
+					if (method === "GET") {
+						const target = decodeURIComponent(subPath)
+						const targetUser = api.users.get({ db, actor: user, id: target })
+						sendJson(res, 200, targetUser)
 						return
 					}
-					sendJson(res, 200, targetUser)
-					return
-				}
-				if (subPath.endsWith("/grant") && method === "POST") {
-					const target = decodeURIComponent(subPath.slice(0, -6).trim())
-					const bodyStr = await getBody(req)
-					let body = {}
-					try { body = JSON.parse(bodyStr) } catch (e) {
-						sendJson(res, 400, { error: "Invalid JSON body" })
-						return
-					}
-					const cap = body.capability || body.cap
-					if (!cap || typeof cap !== "string" || !cap.trim()) {
-						sendJson(res, 400, { error: "Capability name is required" })
-						return
-					}
-					const updated = db.users.grantCapability(target, cap.trim())
-					if (!updated) {
-						sendJson(res, 404, { error: `User not found: ${target}` })
-						return
-					}
-					sendJson(res, 200, updated)
-					return
-				}
-				if (subPath.endsWith("/revoke") && method === "POST") {
-					const target = decodeURIComponent(subPath.slice(0, -7).trim())
-					const bodyStr = await getBody(req)
-					let body = {}
-					try { body = JSON.parse(bodyStr) } catch (e) {
-						sendJson(res, 400, { error: "Invalid JSON body" })
-						return
-					}
-					const cap = body.capability || body.cap
-					if (!cap || typeof cap !== "string" || !cap.trim()) {
-						sendJson(res, 400, { error: "Capability name is required" })
-						return
-					}
-					const updated = db.users.revokeCapability(target, cap.trim())
-					if (!updated) {
-						sendJson(res, 404, { error: `User not found: ${target}` })
-						return
-					}
-					sendJson(res, 200, updated)
-					return
-				}
-				if (subPath.endsWith("/capabilities") && (method === "PUT" || method === "POST")) {
-					const target = decodeURIComponent(subPath.slice(0, -13).trim())
-					const bodyStr = await getBody(req)
-					let body = {}
-					try { body = JSON.parse(bodyStr) } catch (e) {
-						sendJson(res, 400, { error: "Invalid JSON body" })
-						return
-					}
-					let updated = null
-					if (body.action === "revoke" || body.revoke) {
-						const cap = body.capability || body.revoke
-						if (!cap) {
-							sendJson(res, 400, { error: "Capability name is required to revoke" })
+					if (subPath.endsWith("/grant") && method === "POST") {
+						const target = decodeURIComponent(subPath.slice(0, -6).trim())
+						const bodyStr = await getBody(req)
+						let body = {}
+						try { body = JSON.parse(bodyStr) } catch (e) {
+							sendJson(res, 400, { error: "Invalid JSON body" })
 							return
 						}
-						updated = db.users.revokeCapability(target, cap)
-					} else if (body.action === "grant" || body.grant) {
-						const cap = body.capability || body.grant
-						if (!cap) {
-							sendJson(res, 400, { error: "Capability name is required to grant" })
+						const cap = body.capability || body.cap
+						const updated = api.users.grantCapability({ db, actor: user, user: target, capability: cap })
+						sendJson(res, 200, updated)
+						return
+					}
+					if (subPath.endsWith("/revoke") && method === "POST") {
+						const target = decodeURIComponent(subPath.slice(0, -7).trim())
+						const bodyStr = await getBody(req)
+						let body = {}
+						try { body = JSON.parse(bodyStr) } catch (e) {
+							sendJson(res, 400, { error: "Invalid JSON body" })
 							return
 						}
-						updated = db.users.grantCapability(target, cap)
-					} else if (Array.isArray(body.capabilities)) {
-						updated = db.users.setCapabilities(target, body.capabilities)
-					} else if (body.capability) {
-						updated = db.users.grantCapability(target, body.capability)
-					} else {
-						sendJson(res, 400, { error: "Provide 'capabilities' array or 'capability' with optional action ('grant'/'revoke')" })
+						const cap = body.capability || body.cap
+						const updated = api.users.revokeCapability({ db, actor: user, user: target, capability: cap })
+						sendJson(res, 200, updated)
 						return
 					}
-					if (!updated) {
-						sendJson(res, 404, { error: `User not found: ${target}` })
+					if (subPath.endsWith("/capabilities") && (method === "PUT" || method === "POST")) {
+						const target = decodeURIComponent(subPath.slice(0, -13).trim())
+						const bodyStr = await getBody(req)
+						let body = {}
+						try { body = JSON.parse(bodyStr) } catch (e) {
+							sendJson(res, 400, { error: "Invalid JSON body" })
+							return
+						}
+						let updated = null
+						if (body.action === "revoke" || body.revoke) {
+							const cap = body.capability || body.revoke
+							if (!cap) {
+								sendJson(res, 400, { error: "Capability name is required to revoke" })
+								return
+							}
+							updated = api.users.revokeCapability({ db, actor: user, user: target, capability: cap })
+						} else if (body.action === "grant" || body.grant) {
+							const cap = body.capability || body.grant
+							if (!cap) {
+								sendJson(res, 400, { error: "Capability name is required to grant" })
+								return
+							}
+							updated = api.users.grantCapability({ db, actor: user, user: target, capability: cap })
+						} else if (Array.isArray(body.capabilities)) {
+							updated = api.users.setCapabilities({ db, actor: user, user: target, capabilities: body.capabilities })
+						} else if (body.capability) {
+							updated = api.users.grantCapability({ db, actor: user, user: target, capability: body.capability })
+						} else {
+							sendJson(res, 400, { error: "Provide 'capabilities' array or 'capability' with optional action ('grant'/'revoke')" })
+							return
+						}
+						sendJson(res, 200, updated)
 						return
 					}
-					sendJson(res, 200, updated)
+					if (method === "PUT" || method === "POST") {
+						const target = decodeURIComponent(subPath)
+						const bodyStr = await getBody(req)
+						let body = {}
+						try { body = JSON.parse(bodyStr) } catch (e) {
+							sendJson(res, 400, { error: "Invalid JSON body" })
+							return
+						}
+						let updated = null
+						if (body.action === "revoke" || body.revoke) {
+							const cap = body.capability || body.revoke
+							if (!cap) {
+								sendJson(res, 400, { error: "Capability name is required to revoke" })
+								return
+							}
+							updated = api.users.revokeCapability({ db, actor: user, user: target, capability: cap })
+						} else if (body.action === "grant" || body.grant) {
+							const cap = body.capability || body.grant
+							if (!cap) {
+								sendJson(res, 400, { error: "Capability name is required to grant" })
+								return
+							}
+							updated = api.users.grantCapability({ db, actor: user, user: target, capability: cap })
+						} else if (Array.isArray(body.capabilities)) {
+							updated = api.users.setCapabilities({ db, actor: user, user: target, capabilities: body.capabilities })
+						} else if (body.capability) {
+							updated = api.users.grantCapability({ db, actor: user, user: target, capability: body.capability })
+						} else {
+							sendJson(res, 400, { error: "Provide 'capabilities' array or 'capability' with optional action ('grant'/'revoke')" })
+							return
+						}
+						sendJson(res, 200, updated)
+						return
+					}
+					sendJson(res, 405, { error: "Method Not Allowed" })
+					return
+				} catch (err) {
+					handleApiError(res, err)
 					return
 				}
-				if (method === "PUT" || method === "POST") {
-					const target = decodeURIComponent(subPath)
-					const bodyStr = await getBody(req)
-					let body = {}
-					try { body = JSON.parse(bodyStr) } catch (e) {
-						sendJson(res, 400, { error: "Invalid JSON body" })
-						return
-					}
-					let updated = null
-					if (body.action === "revoke" || body.revoke) {
-						const cap = body.capability || body.revoke
-						if (!cap) {
-							sendJson(res, 400, { error: "Capability name is required to revoke" })
-							return
-						}
-						updated = db.users.revokeCapability(target, cap)
-					} else if (body.action === "grant" || body.grant) {
-						const cap = body.capability || body.grant
-						if (!cap) {
-							sendJson(res, 400, { error: "Capability name is required to grant" })
-							return
-						}
-						updated = db.users.grantCapability(target, cap)
-					} else if (Array.isArray(body.capabilities)) {
-						updated = db.users.setCapabilities(target, body.capabilities)
-					} else if (body.capability) {
-						updated = db.users.grantCapability(target, body.capability)
-					} else {
-						sendJson(res, 400, { error: "Provide 'capabilities' array or 'capability' with optional action ('grant'/'revoke')" })
-						return
-					}
-					if (!updated) {
-						sendJson(res, 404, { error: `User not found: ${target}` })
-						return
-					}
-					sendJson(res, 200, updated)
-					return
-				}
-				sendJson(res, 405, { error: "Method Not Allowed" })
-				return
 			}
 
 			// Ingestion API (CloudEvents, JSON Feed, direct articles)
 			if (pathname === "/api/ingest" && method === "POST") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				let articles = []
-				if (Array.isArray(body)) {
-					articles = body
-				} else if (body.items && Array.isArray(body.items)) {
-					articles = body.items.map(function(item) {
-						return {
-							id: item.id,
-							title: item.title,
-							content: item.content_text || item.content_html || item.content || item.summary || "",
-							url: item.url || item.external_url || "",
-							source: body.title || "json_feed",
-							published_at: item.date_published ? new Date(item.date_published).getTime() : Date.now()
-						}
-					})
-				} else if (body.specversion && body.data) {
-					articles = Array.isArray(body.data) ? body.data : [body.data]
-				} else if (body.title) {
-					articles = [body]
+				try {
+					const result = await api.articles.ingest({ db, engine, actor: user, data: body })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				if (articles.length === 0) {
-					sendJson(res, 400, { error: "No articles found in payload" })
-					return
-				}
-				const normalizedArticles = articles.map(function(a) {
-					return {
-						id: a.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-						title: a.title || "",
-						content: a.content || a.body || "",
-						url: a.url || "",
-						source: a.source || "ingest_api",
-						published_at: a.published_at ? Number(a.published_at) : Date.now()
-					}
-				})
-				let routedCount = 0
-				if (engine && typeof engine.ingestArticles === "function") {
-					const result = await engine.ingestArticles(normalizedArticles)
-					routedCount = result?.routedCount || (Array.isArray(result) ? result.length : normalizedArticles.length)
-				} else if (db.articles) {
-					for (const art of normalizedArticles) {
-						db.articles.insert(art)
-					}
-				}
-				sendJson(res, 200, { ok: true, count: normalizedArticles.length, routed_count: routedCount })
 				return
 			}
 
@@ -636,170 +517,85 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 401, { error: "Unauthorized" })
 					return
 				}
-				const isAdmin = hasCapability(user, "admin")
-				const filter = {}
-				const mode = parsedUrl.searchParams.get("mode") || parsedUrl.searchParams.get("type")
-				if (mode) filter.mode = mode
-				if (parsedUrl.searchParams.has("is_public")) filter.isPublic = parsedUrl.searchParams.get("is_public") === "true"
-				if (!isAdmin) {
-					filter.ownerId = user.id
-					filter.isPublic = true
+				try {
+					const mode = parsedUrl.searchParams.get("mode") || parsedUrl.searchParams.get("type")
+					const isPublic = parsedUrl.searchParams.has("is_public") ? parsedUrl.searchParams.get("is_public") === "true" : undefined
+					const sources = api.sources.list({ db, actor: user, mode, isPublic })
+					sendJson(res, 200, sources)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const sources = db.sources ? db.sources.list(filter) : []
-				sendJson(res, 200, sources)
 				return
 			}
 
 			if (pathname === "/api/sources" && method === "POST") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				if (!body.id || !body.name) {
-					sendJson(res, 400, { error: "Source id and name are required" })
-					return
-				}
-				const ownerId = (hasCapability(user, "admin") && body.owner_id !== undefined) ? body.owner_id : user.id
 				try {
-					const created = db.sources.create({
-						id: body.id,
-						owner_id: ownerId,
-						name: body.name,
-						description: body.description || "",
-						mode: body.mode || "pull",
-						url: body.url || null,
-						parameters: body.parameters || null,
-						is_public: body.is_public ? 1 : 0
-					})
+					const created = api.sources.create({ db, actor: user, data: body })
 					sendJson(res, 201, created)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
+					handleApiError(res, err)
 				}
 				return
 			}
 
 			if (pathname.startsWith("/api/sources/")) {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
 				const sourceId = pathname.slice(13).trim()
 				if (!sourceId) {
 					sendJson(res, 400, { error: "Source ID is required" })
 					return
 				}
-				const existing = db.sources.get(sourceId, user.id) || (db.sources.get(sourceId, "")?.is_public ? db.sources.get(sourceId, "") : null) || (hasCapability(user, "admin") ? db.sources.get(sourceId, "") : null)
-				if (!existing && method === "GET") {
-					sendJson(res, 404, { error: `Source not found: ${sourceId}` })
-					return
-				}
-				if (method === "GET") {
-					sendJson(res, 200, existing)
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
-				const targetOwner = existing ? existing.owner_id : user.id
-				if (targetOwner !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: "Forbidden: Access denied" })
-					return
-				}
-				if (method === "PUT" || method === "PATCH") {
-					const bodyStr = await getBody(req)
-					let body = {}
-					try { body = JSON.parse(bodyStr) } catch (e) {
-						sendJson(res, 400, { error: "Invalid JSON body" })
+				try {
+					if (method === "GET") {
+						const existing = api.sources.get({ db, actor: user, id: sourceId })
+						sendJson(res, 200, existing)
 						return
 					}
-					const updated = db.sources.update(sourceId, targetOwner, body)
-					if (!updated) {
-						sendJson(res, 404, { error: `Source not found: ${sourceId}` })
+					if (method === "PUT" || method === "PATCH") {
+						const bodyStr = await getBody(req)
+						let body = {}
+						try { body = JSON.parse(bodyStr) } catch (e) {
+							sendJson(res, 400, { error: "Invalid JSON body" })
+							return
+						}
+						const updated = api.sources.update({ db, actor: user, id: sourceId, data: body })
+						sendJson(res, 200, updated)
 						return
 					}
-					sendJson(res, 200, updated)
-					return
-				}
-				if (method === "DELETE") {
-					const deleted = db.sources.delete(sourceId, targetOwner)
-					if (!deleted) {
-						sendJson(res, 404, { error: `Source not found: ${sourceId}` })
+					if (method === "DELETE") {
+						const result = api.sources.deleteSource({ db, actor: user, id: sourceId })
+						sendJson(res, 200, result)
 						return
 					}
-					sendJson(res, 200, { ok: true, deleted: sourceId })
+					sendJson(res, 405, { error: "Method Not Allowed" })
+					return
+				} catch (err) {
+					handleApiError(res, err)
 					return
 				}
-				sendJson(res, 405, { error: "Method Not Allowed" })
-				return
 			}
 
 			// 4. Watchlists API
 			if (pathname === "/api/watchlists" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
+				try {
+					const enriched = api.watchlists.list({ db, actor: user })
+					sendJson(res, 200, enriched)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const lists = db.watchlists.listForUser(user.id)
-				const allStates = db.topicState.list()
-				const stateMap = new Map()
-				for (const st of allStates) {
-					stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
-				}
-				const allTopics = db.topics ? db.topics.list() : []
-				const topicMap = new Map()
-				for (const t of allTopics) {
-					topicMap.set(toQualifiedTopicId(t), t)
-					topicMap.set(t.id, t)
-				}
-				const enriched = lists.map(function(list) {
-					const enrichedTopics = list.topics.map(function(item) {
-						const normalized = db.watchlists.normalizeTopicItem(item, list.triggers)
-						if (!normalized) return item
-						const top = topicMap.get(normalized.topic)
-						if (top && !isScoredTopic(top)) {
-							return normalized
-						}
-						const state = stateMap.get(normalized.topic)
-						return {
-							...normalized,
-							score: state ? state.score : 0.0,
-							confidence: state ? state.confidence : 0.0,
-							thesis: state ? state.thesis : null
-						}
-					})
-					return {
-						...list,
-						topics: enrichedTopics
-					}
-				})
-				sendJson(res, 200, enriched)
 				return
 			}
 
 			if (pathname === "/api/watchlists" && method === "POST") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
@@ -810,276 +606,99 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: "Watchlist name is required" })
 					return
 				}
-				const emails = Array.isArray(body.emails) && body.emails.length > 0 ? body.emails : (user.email ? [user.email] : [])
-				let created = null
 				try {
-					const topics = body.topics !== undefined ? validateAndQualifyWatchlistTopics(body.topics, user) : []
-					created = db.watchlists.create({
-						user_id: user.id,
-						name: body.name,
-						topics: topics,
-						emails: emails,
-						channels: body.channels || ["email"],
-						webhook_url: body.webhook_url || null,
-						min_delta: body.min_delta !== undefined ? body.min_delta : null,
-						min_confidence: body.min_confidence !== undefined ? body.min_confidence : null,
-						debounce_ms: body.debounce_ms !== undefined ? body.debounce_ms : 15000,
-						is_active: body.is_active !== undefined ? body.is_active : true
-					})
+					const created = api.watchlists.create({ db, engine, actor: user, data: body, appName })
+					sendJson(res, 201, created)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
-					return
+					handleApiError(res, err)
 				}
-				if (engine) {
-					if (typeof engine.reloadWatchlists === "function") {
-						engine.reloadWatchlists().catch(function(err) {
-							console.error("[HTTP] Engine reloadWatchlists error:", err.message)
-						})
-					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
-						engine.loadActiveWatchlistTopics()
-					}
-				}
-				if (notifier && typeof notifier.handleWatchlistCreate === "function") {
-					notifier.handleWatchlistCreate(created).catch(function(err) {
-						console.error("[HTTP] Watchlist welcome email error:", err.message)
-					})
-				} else {
-					handleWatchlistCreate(created, { db, appName }).catch(function(err) {
-						console.error("[HTTP] Watchlist welcome email error:", err.message)
-					})
-				}
-				sendJson(res, 201, created)
 				return
 			}
 
 			if (pathname.startsWith("/api/watchlists/") && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
 				const listId = pathname.slice(16)
-				const list = db.watchlists.get(listId)
-				if (!list || (list.user_id !== user.id && !hasCapability(user, "admin"))) {
-					sendJson(res, 404, { error: "Watchlist not found" })
-					return
+				try {
+					const list = api.watchlists.get({ db, actor: user, id: listId })
+					sendJson(res, 200, list)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				sendJson(res, 200, list)
 				return
 			}
 
 			if (pathname.startsWith("/api/watchlists/") && (method === "PUT" || method === "PATCH")) {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const listId = pathname.slice(16)
-				const existing = db.watchlists.get(listId)
-				if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
-					sendJson(res, 404, { error: "Watchlist not found" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				let updated = null
 				try {
-					if (body.topics !== undefined) {
-						body.topics = validateAndQualifyWatchlistTopics(body.topics, user)
-					}
-					updated = db.watchlists.update(listId, body)
+					const updated = api.watchlists.update({ db, engine, actor: user, id: listId, data: body, appName })
+					sendJson(res, 200, updated)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
-					return
+					handleApiError(res, err)
 				}
-				if (engine) {
-					if (typeof engine.reloadWatchlists === "function") {
-						engine.reloadWatchlists().catch(function(err) {
-							console.error("[HTTP] Engine reloadWatchlists error:", err.message)
-						})
-					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
-						engine.loadActiveWatchlistTopics()
-					}
-				}
-				if (notifier && typeof notifier.handleWatchlistUpdate === "function") {
-					notifier.handleWatchlistUpdate(existing, updated).catch(function(err) {
-						console.error("[HTTP] Watchlist welcome update email error:", err.message)
-					})
-				} else {
-					handleWatchlistUpdate(existing, updated, { db, appName }).catch(function(err) {
-						console.error("[HTTP] Watchlist welcome update email error:", err.message)
-					})
-				}
-				sendJson(res, 200, updated)
 				return
 			}
 
 			if (pathname.startsWith("/api/watchlists/") && method === "DELETE") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const listId = pathname.slice(16)
-				const existing = db.watchlists.get(listId)
-				if (!existing || (existing.user_id !== user.id && !hasCapability(user, "admin"))) {
-					sendJson(res, 404, { error: "Watchlist not found" })
-					return
+				try {
+					const result = api.watchlists.deleteWatchlist({ db, engine, actor: user, id: listId })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				db.watchlists.delete(listId)
-				if (engine) {
-					if (typeof engine.reloadWatchlists === "function") {
-						engine.reloadWatchlists().catch(function(err) {
-							console.error("[HTTP] Engine reloadWatchlists error:", err.message)
-						})
-					} else if (typeof engine.loadActiveWatchlistTopics === "function") {
-						engine.loadActiveWatchlistTopics()
-					}
-				}
-				sendJson(res, 200, { ok: true, deleted: listId })
 				return
 			}
 
 			// 5. Topics API (Authenticated & Access Controlled)
 			if (pathname === "/api/topics" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
+				try {
+					const results = api.topics.list({ db, actor: user })
+					sendJson(res, 200, results)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const allTopics = hasCapability(user, "admin") ? db.topics.list() : db.topics.list({ owner_id: user.id })
-				const allStates = db.topicState.list()
-				const stateMap = new Map()
-				for (const st of allStates) {
-					stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
-				}
-				const results = allTopics.map(function(t) {
-					const st = stateMap.get(toQualifiedTopicId(t))
-					return {
-						...t,
-						score: st ? st.score : 0.0,
-						confidence: st ? st.confidence : 0.0,
-						updated_at: st ? st.updated_at : t.updated_at
-					}
-				})
-				sendJson(res, 200, results.map(formatTopic))
 				return
 			}
 
 			if ((pathname.startsWith("/api/templates") || pathname.startsWith("/api/types")) && method === "GET") {
 				const parts = pathname.split("/").filter(Boolean)
 				if (parts.length === 2) {
-					sendJson(res, 200, { templates: listTemplates(db), types: listTemplates(db) })
+					const templates = api.topics.listTemplates({ db })
+					sendJson(res, 200, { templates: templates, types: templates })
 					return
 				}
 				const templateParam = parts[2]
-				const result = getTemplate(templateParam, db)
-				if (!result) {
+				try {
+					const result = api.topics.getTemplate({ db, template: templateParam })
+					sendJson(res, 200, result)
+				} catch (err) {
 					sendJson(res, 400, { error: `Invalid topic template: '${templateParam}'` })
-					return
 				}
-				sendJson(res, 200, result)
 				return
 			}
 
 			if (pathname === "/api/topics" && method === "POST") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				const rawId = (body.id || "").trim()
-				if (!rawId) {
-					sendJson(res, 400, { error: "Topic ID is required" })
-					return
-				}
-				let targetOwner = user.id
-				let topicId = rawId
-				if (rawId.startsWith("~/") || rawId.startsWith("~")) {
-					topicId = rawId.startsWith("~/") ? rawId.slice(2).trim() : rawId.slice(1).trim()
-					targetOwner = user.id
-				} else if (rawId.includes("/")) {
-					const parsed = parseTopicId(rawId)
-					topicId = parsed.id
-					targetOwner = parsed.owner_id
-				} else if (body.owner_id !== undefined) {
-					targetOwner = body.owner_id
-				}
-				if (targetOwner !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: `Forbidden: Cannot create topic under namespace '${targetOwner}'` })
-					return
-				}
-				let extendsRef = body.extends || (body.type && body.type !== "CUSTOM" ? body.type : null)
-				if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
-					extendsRef = null
-				}
-				if (extendsRef && !getTemplate(extendsRef, db)) {
-					sendJson(res, 400, { error: `Invalid template reference: ${extendsRef}` })
-					return
-				}
-				const sources = Array.isArray(body.sources) ? body.sources : null
-				const dependencies = (typeof body.dependencies === "object" && body.dependencies !== null) ? body.dependencies : {}
-				const config = (typeof body.config === "object" && body.config !== null) ? body.config : {}
-				const isPublic = body.is_public ? 1 : 0
-				let routing = body.routing !== undefined ? body.routing : null
-				let analysis = body.analysis !== undefined ? body.analysis : null
-				let synthesis = body.synthesis !== undefined ? body.synthesis : null
-				const meta = (body.meta && typeof body.meta === "object") ? body.meta : {}
-				const topicDef = {
-					id: topicId,
-					owner_id: targetOwner,
-					name: body.name || topicId,
-					description: body.description || "",
-					extends: extendsRef,
-					is_template: body.is_template ? 1 : 0,
-					is_public: isPublic,
-					keywords: Array.isArray(body.keywords) ? body.keywords : [],
-					meta: meta,
-					sources: sources,
-					routing: routing,
-					analysis: analysis,
-					synthesis: synthesis,
-					dependencies: dependencies,
-					config: config,
-					updated_at: Date.now()
-				}
 				try {
-					validateTopicDefinition(topicDef)
-					let resultTopic
-					if (engine && typeof engine.registerTopic === "function") {
-						const reg = await engine.registerTopic(topicDef)
-						resultTopic = reg.topic
-					} else {
-						resultTopic = db.topics.upsert(topicDef)
-					}
-					if (engine && engine.dagResolver?.clearCache) {
-						engine.dagResolver.clearCache()
-					}
-					sendJson(res, 201, formatTopic(resultTopic))
+					const result = await api.topics.create({ db, engine, actor: user, data: body })
+					sendJson(res, 201, result)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
+					handleApiError(res, err)
 				}
 				return
 			}
@@ -1091,79 +710,35 @@ export function createHttpHandler (options = {}) {
 
 			if (pathname.startsWith("/api/topics/") && pathname.endsWith("/entities") && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized." })
-					return
-				}
 				const topicRef = pathname.slice(12, -9).trim()
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
-					return
-				}
-				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-				if (!isAllowed) {
-					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-					return
-				}
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
-				const entities = db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit })
-				sendJson(res, 200, entities)
+				try {
+					const entities = api.logs.getEntities({ db, actor: user, topicRef, limit })
+					sendJson(res, 200, entities)
+				} catch (err) {
+					handleApiError(res, err)
+				}
 				return
 			}
 
 			if (pathname.startsWith("/api/topics/") && pathname.endsWith("/shifts") && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized." })
-					return
-				}
 				const topicRef = pathname.slice(12, -7).trim()
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
-					return
-				}
-				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-				if (!isAllowed) {
-					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-					return
-				}
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
-				const shifts = db.logs.getShifts(parsed.id, parsed.owner_id, limit)
-				sendJson(res, 200, shifts)
+				try {
+					const shifts = api.logs.getShifts({ db, actor: user, topicRef, limit })
+					sendJson(res, 200, shifts)
+				} catch (err) {
+					handleApiError(res, err)
+				}
 				return
 			}
 
 			if (pathname.startsWith("/api/topics/") && method === "PUT") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				const topicRef = pathname.slice(12).trim()
 				if (!topicRef) {
 					sendJson(res, 400, { error: "Topic ID or reference is required" })
-					return
-				}
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
-					return
-				}
-				if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: `Forbidden. Access to topic denied: ${topicRef}` })
-					return
-				}
-				const existing = db.topics.get(parsed.id, parsed.owner_id)
-				if (!existing) {
-					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
 					return
 				}
 				const bodyStr = await getBody(req)
@@ -1172,189 +747,78 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				let extendsRef = body.extends !== undefined ? body.extends : (body.type && body.type !== "CUSTOM" ? body.type : existing.extends)
-				if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
-					extendsRef = null
-				}
-				if (extendsRef && !getTemplate(extendsRef, db)) {
-					sendJson(res, 400, { error: `Invalid template reference: ${extendsRef}` })
-					return
-				}
-				const meta = body.meta !== undefined ? (typeof body.meta === "object" ? body.meta : {}) : (existing.meta || {})
-				const topicDef = {
-					id: parsed.id,
-					owner_id: parsed.owner_id,
-					name: body.name !== undefined ? body.name : existing.name,
-					description: body.description !== undefined ? body.description : existing.description,
-					extends: extendsRef,
-					is_template: body.is_template !== undefined ? (body.is_template ? 1 : 0) : (existing.is_template ? 1 : 0),
-					is_public: body.is_public !== undefined ? (body.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
-					keywords: body.keywords !== undefined ? (Array.isArray(body.keywords) ? body.keywords : []) : existing.keywords,
-					meta: meta,
-					sources: body.sources !== undefined ? (Array.isArray(body.sources) ? body.sources : null) : existing.sources,
-					routing: body.routing !== undefined ? body.routing : existing.routing,
-					analysis: body.analysis !== undefined ? body.analysis : existing.analysis,
-					synthesis: body.synthesis !== undefined ? body.synthesis : existing.synthesis,
-					dependencies: body.dependencies !== undefined ? body.dependencies : existing.dependencies,
-					config: body.config !== undefined ? body.config : existing.config,
-					updated_at: Date.now()
-				}
 				try {
-					validateTopicDefinition(topicDef)
-					let resultTopic
-					if (engine && typeof engine.registerTopic === "function") {
-						const reg = await engine.registerTopic(topicDef)
-						resultTopic = reg.topic
-					} else {
-						resultTopic = db.topics.upsert(topicDef)
-					}
-					if (engine && engine.dagResolver?.clearCache) {
-						engine.dagResolver.clearCache()
-					}
-					sendJson(res, 200, formatTopic(resultTopic))
+					const result = await api.topics.update({ db, engine, actor: user, topicRef, data: body })
+					sendJson(res, 200, result)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
+					handleApiError(res, err)
 				}
 				return
 			}
 
 			if (pathname.startsWith("/api/topics/") && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
 				const topicRef = pathname.slice(12).trim()
 				if (!topicRef) {
 					sendJson(res, 400, { error: "Topic ID or reference is required" })
 					return
 				}
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
-					return
+				try {
+					const result = api.topics.getState({ db, actor: user, topicRef })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const topic = db.topics.get(parsed.id, parsed.owner_id)
-				const state = db.topicState.get(parsed.id, parsed.owner_id)
-				if (!topic && !state) {
-					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
-					return
-				}
-				const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-				if (!isAllowed) {
-					sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-					return
-				}
-				const finalState = (state && topic && !isScoredTopic(topic)) ? null : state
-				sendJson(res, 200, { topic: formatTopic(topic), ...(finalState ? { state: finalState } : {}) })
 				return
 			}
 
 			if (pathname.startsWith("/api/topics/") && method === "DELETE") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account." })
-					return
-				}
 				const topicRef = pathname.slice(12).trim()
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
+				if (!topicRef) {
+					sendJson(res, 400, { error: "Topic ID or reference is required" })
 					return
 				}
-				if (parsed.owner_id !== user.id && !hasCapability(user, "admin")) {
-					sendJson(res, 403, { error: `Forbidden: Access to delete topic denied: ${topicRef}` })
-					return
-				}
-				const existing = db.topics.get(parsed.id, parsed.owner_id)
-				if (!existing) {
-					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
-					return
-				}
+				const force = parsedUrl.searchParams.get("force") === "true" || parsedUrl.searchParams.get("force") === "1"
 				try {
-					const force = parsedUrl.searchParams.get("force") === "true" || parsedUrl.searchParams.get("force") === "1"
-					if (engine && typeof engine.deleteTopic === "function") {
-						await engine.deleteTopic(toQualifiedTopicId(parsed), { force })
-					} else {
-						db.topics.deleteTopic(parsed.id, parsed.owner_id, { force })
-					}
-					if (engine && engine.dagResolver?.clearCache) {
-						engine.dagResolver.clearCache()
-					}
-					sendJson(res, 200, { ok: true, deleted: toQualifiedTopicId(parsed) })
+					const result = await api.topics.deleteTopic({ db, engine, actor: user, topicRef, force })
+					sendJson(res, 200, result)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
+					handleApiError(res, err)
 				}
 				return
 			}
 
 			if (pathname === "/api/shifts" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
 				const topicRef = parsedUrl.searchParams.get("topic")
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
-				let shifts = []
-				if (topicRef) {
-					const parsed = resolveTopicRef(topicRef, user)
-					const topic = db.topics.get(parsed.id, parsed.owner_id)
-					const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-					if (!isAllowed) {
-						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-						return
-					}
-					shifts = db.logs.getShifts(parsed.id, parsed.owner_id, limit)
-				} else {
-					shifts = db.logs.getShifts(null, null, limit, { userId: user.id, isAdmin: hasCapability(user, "admin") })
+				try {
+					const shifts = api.logs.getShifts({ db, actor: user, topicRef, limit })
+					sendJson(res, 200, shifts)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				sendJson(res, 200, shifts)
 				return
 			}
 
 			if (pathname === "/api/articles" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
 				const topicRef = parsedUrl.searchParams.get("topic")
 				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "20", 10)))
 				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))
-				let topicId = null
-				let ownerId = null
-				if (topicRef) {
-					const parsed = resolveTopicRef(topicRef, user)
-					const topic = db.topics.get(parsed.id, parsed.owner_id)
-					const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-					if (!isAllowed) {
-						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-						return
-					}
-					topicId = parsed.id
-					ownerId = parsed.owner_id
+				try {
+					const articles = api.articles.list({ db, actor: user, topicRef, limit, offset })
+					sendJson(res, 200, articles)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const articles = db.articles ? db.articles.getArticles({ topicId, ownerId, limit, offset }) : []
-				sendJson(res, 200, articles)
 				return
 			}
 
 			// Topic on-demand backfill
 			if ((pathname.startsWith("/api/topics/") && pathname.endsWith("/backfill") && method === "POST") || (pathname === "/api/backfill" && method === "POST")) {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
-				if (!isPaid(user)) {
-					sendJson(res, 403, { error: "Forbidden: Write operations require a paid account", code: "FORBIDDEN" })
-					return
-				}
 				let topicRef = ""
 				let body = {}
 				const bodyStr = await getBody(req)
@@ -1370,44 +834,23 @@ export function createHttpHandler (options = {}) {
 					sendJson(res, 400, { error: "Topic ID or reference is required" })
 					return
 				}
-				const parsed = resolveTopicRef(topicRef, user)
-				if (!parsed || !parsed.id) {
-					sendJson(res, 400, { error: `Invalid topic reference: ${topicRef}` })
-					return
-				}
-				const existing = db.topics.get(parsed.id, parsed.owner_id)
-				if (!existing) {
-					sendJson(res, 404, { error: `Topic not found: ${topicRef}` })
-					return
-				}
-				const isOwner = parsed.owner_id === user.id
-				const isAdmin = hasCapability(user, "admin")
-				if (parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === "") {
-					if (!isAdmin) {
-						sendJson(res, 403, { error: "Forbidden: Only admins can backfill shared/public topics." })
-						return
-					}
-				} else if (!isOwner && !isAdmin) {
-					sendJson(res, 403, { error: `Forbidden: Access to private topic denied: ${topicRef}` })
-					return
-				}
 				const duration = body.duration || parsedUrl.searchParams.get("duration") || "3d"
 				const fetchFeeds = body.fetch_feeds !== undefined ? Boolean(body.fetch_feeds) : (parsedUrl.searchParams.get("fetch_feeds") !== null ? parsedUrl.searchParams.get("fetch_feeds") !== "false" : true)
 				const rawMax = body.max_articles || parsedUrl.searchParams.get("max_articles") || "100"
 				const maxArticles = Math.min(100, Math.max(1, parseInt(rawMax, 10)))
 				try {
-					if (engine && typeof engine.backfillTopic === "function") {
-						const result = await engine.backfillTopic(toQualifiedTopicId(parsed), {
-							duration: duration,
-							fetchFeeds: fetchFeeds,
-							maxArticles: maxArticles
-						})
-						sendJson(res, 200, result)
-						return
-					}
-					sendJson(res, 503, { error: "Engine backfill is unavailable in standalone mode." })
+					const result = await api.topics.backfill({
+						db,
+						engine,
+						actor: user,
+						topicRef,
+						duration,
+						fetchFeeds,
+						maxArticles
+					})
+					sendJson(res, 200, result)
 				} catch (err) {
-					sendJson(res, 400, { error: err.message })
+					handleApiError(res, err)
 				}
 				return
 			}
@@ -1415,90 +858,57 @@ export function createHttpHandler (options = {}) {
 			// Execution logs query across 3-stage pipeline
 			if (pathname === "/api/logs" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
 				const stage = parsedUrl.searchParams.get("stage") || "all"
 				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "50", 10)))
 				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))
-				let topicId = null
-				let ownerId = null
 				const topicRef = parsedUrl.searchParams.get("topic")
-				if (topicRef) {
-					const parsed = resolveTopicRef(topicRef, user)
-					const topic = db.topics.get(parsed.id, parsed.owner_id)
-					const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-					if (!isAllowed) {
-						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-						return
-					}
-					topicId = parsed.id
-					ownerId = parsed.owner_id
-				}
 				const minDeltaParam = parsedUrl.searchParams.get("min_delta")
 				const matchedParam = parsedUrl.searchParams.get("matched")
 				const sinceParam = parsedUrl.searchParams.get("since")
 				const untilParam = parsedUrl.searchParams.get("until")
-				const options = {
-					topicId,
-					ownerId,
-					event: stage !== "all" ? stage : undefined,
-					articleId: parsedUrl.searchParams.get("article_id") || null,
-					minDelta: minDeltaParam !== null ? parseFloat(minDeltaParam) : null,
-					matched: matchedParam !== null ? (matchedParam === "true" || matchedParam === "1") : null,
-					since: sinceParam !== null ? parseInt(sinceParam, 10) : null,
-					until: untilParam !== null ? parseInt(untilParam, 10) : null,
-					limit,
-					offset,
-					userId: user.id,
-					isAdmin: hasCapability(user, "admin")
+				try {
+					const logs = api.logs.list({
+						db,
+						actor: user,
+						topicRef,
+						stage,
+						articleId: parsedUrl.searchParams.get("article_id") || null,
+						minDelta: minDeltaParam !== null ? parseFloat(minDeltaParam) : undefined,
+						matched: matchedParam !== null ? (matchedParam === "true" || matchedParam === "1") : undefined,
+						since: sinceParam !== null ? parseInt(sinceParam, 10) : undefined,
+						until: untilParam !== null ? parseInt(untilParam, 10) : undefined,
+						limit,
+						offset
+					})
+					sendJson(res, 200, logs)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const logs = db.logs ? db.logs.getLogs(options) : []
-				sendJson(res, 200, logs)
 				return
 			}
 
 			// Execution errors query (quarantined/failed tasks)
 			if ((pathname === "/api/errors" || pathname === "/api/execution-errors") && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized. Provide Authorization: Bearer <token> or X-API-Key." })
-					return
-				}
 				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "50", 10)))
 				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))
-				const stage = parsedUrl.searchParams.get("stage") || "all"
-				let topicId = null
-				let ownerId = null
 				const topicRef = parsedUrl.searchParams.get("topic")
-				if (topicRef) {
-					const parsed = resolveTopicRef(topicRef, user)
-					const topic = db.topics.get(parsed.id, parsed.owner_id)
-					const isAllowed = Boolean(topic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === user.id || hasCapability(user, "admin")
-					if (!isAllowed) {
-						sendJson(res, 403, { error: `Forbidden. Access to private topic denied: ${topicRef}` })
-						return
-					}
-					topicId = parsed.id
-					ownerId = parsed.owner_id
+				try {
+					const logs = api.logs.list({
+						db,
+						actor: user,
+						topicRef,
+						event: "error",
+						articleId: parsedUrl.searchParams.get("article_id") || null,
+						limit,
+						offset
+					})
+					sendJson(res, 200, logs)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const options = {
-					topicId,
-					ownerId,
-					event: "error",
-					articleId: parsedUrl.searchParams.get("article_id") || null,
-					limit,
-					offset,
-					userId: user.id,
-					isAdmin: hasCapability(user, "admin")
-				}
-				const logs = db.logs ? db.logs.getLogs(options) : []
-				sendJson(res, 200, logs)
 				return
 			}
-
-
 
 			// Fallback to ecstatic static files
 			statics(req, res, function() {
