@@ -114,7 +114,7 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 			}
 			if (hasAdminCapability(user) && typeof topicsRepo.list === "function") {
 				const allTopics = topicsRepo.list()
-				const matches = allTopics.filter(function(t) { return t.id === parsed.id })
+				const matches = allTopics.filter(function (t) { return t.id === parsed.id })
 				if (matches.length === 1) {
 					return {
 						...parsed,

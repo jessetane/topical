@@ -74,6 +74,19 @@ Information moves through three sequential stages:
 
 ---
 
+## Topic Reference & Namespacing Rules
+
+Topic identifiers in {{APP_NAME}} support multi-tenant ownership and canonical platform scoping:
+
+* **Platform Topics**: Unqualified symbols (e.g. `SPX`, `NVDA`, `FED_RATES`) resolve directly to platform/system topics.
+* **Your Topics**: Topics you create are owned by your user account. You can refer to them using:
+  * Unqualified symbol: `NYC_CONSTRUCTION` (automatically resolves to your topic when no platform topic shares the name).
+  * Explicit home shorthand: `~/NYC_CONSTRUCTION` (unambiguously targets your topic, avoiding collision with platform topics).
+  * Qualified username: `<username>/NYC_CONSTRUCTION` or `<uuid>/NYC_CONSTRUCTION`.
+* **Composite Dependencies & Watchlists**: You can supply dependencies and watchlist items as bare symbols (`"NVDA_AI_DEMAND": 0.3`) or explicit shorthands (`"~/NVDA_AI_DEMAND": 0.3`). The system automatically validates and qualifies ownership at write time.
+
+---
+
 ## REST Endpoints
 
 ### 1. Topics, Theses & Intelligence

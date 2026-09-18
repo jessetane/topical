@@ -529,7 +529,7 @@ const toolDefinitions = [
 				},
 				dependencies: {
 					type: "object",
-					description: "Constituent topic weights if topic is composite (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
+					description: "Constituent topic weights if topic is composite (e.g. {'NVDA': 0.6, 'AAPL': 0.4} or {'~/MY_SUBTOPIC': 0.5}). Unqualified names resolve to platform topics or your topics."
 				},
 				is_public: {
 					type: "boolean",
@@ -584,7 +584,7 @@ const toolDefinitions = [
 			properties: {
 				topic: {
 					type: "string",
-					description: "Topic identifier or qualified symbol (e.g. 'NYC_CONSTRUCTION' or 'alice/NYC_CONSTRUCTION')."
+					description: "Topic identifier or symbol (e.g. 'NYC_CONSTRUCTION', '~/MY_TOPIC', or 'alice/NYC_CONSTRUCTION')."
 				},
 				name: {
 					type: "string",
@@ -634,7 +634,7 @@ const toolDefinitions = [
 				},
 				dependencies: {
 					type: "object",
-					description: "Optional updated constituent dependencies if composite."
+					description: "Optional updated constituent dependencies if composite (e.g. {'NVDA': 0.6} or {'~/MY_SUBTOPIC': 0.5})."
 				},
 				is_public: {
 					type: "boolean",
@@ -755,7 +755,7 @@ const toolDefinitions = [
 			properties: {
 				topic: {
 					type: "string",
-					description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', 'alice/TECH_BASKET')."
+					description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', '~/MY_TOPIC', 'alice/TECH_BASKET')."
 				},
 				include: {
 					type: "string",
@@ -797,7 +797,7 @@ const toolDefinitions = [
 			properties: {
 				topic: {
 					type: "string",
-					description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', 'AAPL')."
+					description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', '~/MY_TOPIC')."
 				}
 			},
 			required: ["topic"]

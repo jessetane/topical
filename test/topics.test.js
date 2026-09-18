@@ -1331,7 +1331,7 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	const user = { id: "user_123", capabilities: [] }
 	const qualified = validateAndQualifyDependencies({
 		"GLOBAL_TOPIC": 0.5,
-		"USER_LOCAL_TOPIC": 0.5
+		"~/USER_LOCAL_TOPIC": 0.5
 	}, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
 	assert.deepEqual(qualified, {
 		"GLOBAL_TOPIC": 0.5,
