@@ -794,7 +794,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				arguments: {
 					id: "reuters_wire",
 					name: "Reuters Wire",
-					mode: "pull",
+					mode: "push",
 					url: "https://reuters.com/wire/rss",
 					is_public: true
 				}

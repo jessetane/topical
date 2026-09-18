@@ -60,16 +60,44 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 	if (rawArticles.length === 0) {
 		throw createError("No articles found in payload", 400)
 	}
-	const normalizedArticles = rawArticles.map(function(a) {
-		return {
+	const isAdmin = hasCapability(actor, "admin")
+	const normalizedArticles = []
+	for (const a of rawArticles) {
+		const rawSource = a.source ? String(a.source).trim() : ""
+		if (!rawSource) {
+			throw createError("Article source is required.", 400)
+		}
+		if (db && db.sources) {
+			let foundSource = db.sources.get(rawSource, actor.id)
+			if (!foundSource && (isAdmin || rawSource)) {
+				foundSource = db.sources.get(rawSource, "")
+			}
+			if (!foundSource) {
+				const allWithId = db.sources.list ? db.sources.list().filter(function(s) { return s.id === rawSource }) : []
+				if (allWithId.length > 0) {
+					foundSource = allWithId[0]
+				}
+			}
+			if (!foundSource) {
+				throw createError(`Forbidden: Source '${rawSource}' is not registered. Please register the source via create_source before pushing.`, 403)
+			}
+			if (foundSource.mode !== "push" && !isAdmin) {
+				throw createError(`Forbidden: Cannot push to pull-mode source '${rawSource}'. Push ingestion is only supported for sources configured with mode: 'push'.`, 403)
+			}
+			const isOwner = foundSource.owner_id === actor.id || (foundSource.owner_id === "" && isAdmin) || isAdmin
+			if (!isOwner) {
+				throw createError(`Forbidden: Access denied to source '${rawSource}'.`, 403)
+			}
+		}
+		normalizedArticles.push({
 			id: a.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
 			title: a.title || "",
 			content: a.content || a.body || "",
 			url: a.url || "",
-			source: a.source || "ingest_api",
+			source: rawSource,
 			published_at: a.published_at ? Number(a.published_at) : Date.now()
-		}
-	})
+		})
+	}
 	let routedCount = 0
 	if (engine && typeof engine.ingestArticles === "function") {
 		const result = await engine.ingestArticles(normalizedArticles)
@@ -122,7 +150,7 @@ const toolDefinitions = [
 	},
 	{
 		name: "ingest_article",
-		description: "Ingest a news article or data item into the pipeline.",
+		description: "Ingest a news article or data item into the pipeline for a registered push-mode source.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -140,14 +168,14 @@ const toolDefinitions = [
 				},
 				source: {
 					type: "string",
-					description: "Source identifier or name."
+					description: "Registered push-mode source ID owned by the user (or platform push source)."
 				},
 				published_at: {
 					type: "number",
 					description: "Unix epoch timestamp in milliseconds."
 				}
 			},
-			required: ["title"]
+			required: ["title", "source"]
 		},
 		outputSchema: {
 			type: "object",

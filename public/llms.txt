@@ -233,6 +233,7 @@ Information moves through three sequential stages:
 - **Method:** `POST`  
 - **Path:** `/api/ingest`  
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
+- **Access Control:** The `source` field must correspond to a registered source configured with `mode: "push"` owned by the authenticated user (or platform-owned if caller is admin).
 - **Body:** CloudEvents v1.0, JSON Feed, or plain article object:
   ```json
   {
@@ -434,7 +435,7 @@ Information moves through three sequential stages:
   * `ingest_article`: Ingest a single news article or data item into the intelligence pipeline.  
   * `list_sources`: List configured news/data ingestion sources.  
   * `get_source`: Get source configuration by ID.  
-  * `create_source`: Create an ingestion source configuration.  
+  * `create_source`: Register a stateful ingestion source (push webhooks, authenticated APIs, or reusable named feeds). (Note: Public RSS/Atom feed URLs can be provided directly in topic `sources` without creating a source entity).  
   * `update_source`: Update an existing ingestion source configuration.  
   * `delete_source`: Delete an ingestion source configuration.
 * **Watchlists & Alerts**:
