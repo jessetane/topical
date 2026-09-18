@@ -914,4 +914,40 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 
 		testDb.close()
 	})
+
+	await t.test("Watchlist strips invalid events gracefully on read from legacy database records", function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("legacy@example.com", { capabilities: ["paid"] })
+
+		// Insert directly into sqlite to simulate legacy records
+		testDb.sqlite.prepare(`
+			INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`).run(
+			"legacy-wl-1",
+			testUser.id,
+			"Legacy Watchlist",
+			1,
+			JSON.stringify([{ topic: "NVDA", events: ["processed", "analyzed"] }]),
+			JSON.stringify({ events: ["processed"] }),
+			JSON.stringify({}),
+			JSON.stringify({}),
+			Date.now(),
+			Date.now()
+		)
+
+		const fetched = testDb.watchlists.get("legacy-wl-1")
+		assert.ok(fetched)
+		assert.deepEqual(fetched.triggers.events, ["analyzed", "synthesized"])
+
+		const normalized = testDb.watchlists.normalizeTopicItem(fetched.topics[0], fetched.triggers)
+		assert.deepEqual(normalized.triggers.events, ["analyzed"])
+
+		const active = testDb.watchlists.listActive()
+		assert.equal(active.length, 1)
+		assert.deepEqual(active[0].normalized_topics[0].triggers.events, ["analyzed"])
+
+		testDb.close()
+	})
 })
+
