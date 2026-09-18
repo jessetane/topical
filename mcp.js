@@ -80,7 +80,7 @@ export function createMcpHandler (options = {}) {
 		},
 
 		list_sessions (args, { actor }) {
-			return api.auth.listSessions({ db, actor })
+			return api.auth.listSessions({ db, actor, ...args })
 		},
 
 		delete_session (args, { actor }) {
@@ -88,7 +88,7 @@ export function createMcpHandler (options = {}) {
 		},
 
 		list_topics (args, { actor }) {
-			return api.topics.list({ db, actor })
+			return api.topics.list({ db, actor, ...args })
 		},
 
 		list_templates (args) {
@@ -124,7 +124,7 @@ export function createMcpHandler (options = {}) {
 		},
 
 		get_shifts (args, { actor }) {
-			return api.logs.getShifts({ db, actor, topicRef: args.topic, limit: args.limit })
+			return api.logs.getShifts({ db, actor, topicRef: args.topic, limit: args.limit, ...args })
 		},
 
 		get_entities (args, { actor }) {
@@ -144,7 +144,7 @@ export function createMcpHandler (options = {}) {
 		},
 
 		get_source (args, { actor }) {
-			return api.sources.get({ db, actor, id: args.id })
+			return api.sources.get({ db, actor, id: args.id, ...args })
 		},
 
 		create_source (args, { actor }) {
@@ -160,11 +160,11 @@ export function createMcpHandler (options = {}) {
 		},
 
 		list_watchlists (args, { actor }) {
-			return api.watchlists.list({ db, actor })
+			return api.watchlists.list({ db, actor, ...args })
 		},
 
 		get_watchlist (args, { actor }) {
-			return api.watchlists.get({ db, actor, id: args.id })
+			return api.watchlists.get({ db, actor, id: args.id, ...args })
 		},
 
 		create_watchlist (args, { actor }) {

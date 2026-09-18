@@ -326,7 +326,9 @@ export function createHttpHandler (options = {}) {
 			if (pathname === "/api/sessions" && method === "GET") {
 				const user = await getAuth(req)
 				try {
-					const activeSessions = api.auth.listSessions({ db, actor: user })
+					const all = parsedUrl.searchParams.get("all") === "true" || parsedUrl.searchParams.get("all_users") === "true"
+					const userId = parsedUrl.searchParams.get("user_id") || parsedUrl.searchParams.get("user") || parsedUrl.searchParams.get("userId")
+					const activeSessions = api.auth.listSessions({ db, actor: user, all, userId })
 					sendJson(res, 200, { user: user, sessions: activeSessions })
 				} catch (err) {
 					handleApiError(res, err)
@@ -533,7 +535,9 @@ export function createHttpHandler (options = {}) {
 				try {
 					const mode = parsedUrl.searchParams.get("mode") || parsedUrl.searchParams.get("type")
 					const isPublic = parsedUrl.searchParams.has("is_public") ? parsedUrl.searchParams.get("is_public") === "true" : undefined
-					const sources = api.sources.list({ db, actor: user, mode, isPublic })
+					const all = parsedUrl.searchParams.get("all") === "true" || parsedUrl.searchParams.get("all_users") === "true"
+					const ownerId = parsedUrl.searchParams.get("owner_id") || parsedUrl.searchParams.get("owner") || parsedUrl.searchParams.get("user_id") || parsedUrl.searchParams.get("user")
+					const sources = api.sources.list({ db, actor: user, mode, isPublic, all, ownerId })
 					sendJson(res, 200, sources)
 				} catch (err) {
 					handleApiError(res, err)
@@ -599,7 +603,9 @@ export function createHttpHandler (options = {}) {
 			if (pathname === "/api/watchlists" && method === "GET") {
 				const user = await getAuth(req)
 				try {
-					const enriched = api.watchlists.list({ db, actor: user })
+					const all = parsedUrl.searchParams.get("all") === "true" || parsedUrl.searchParams.get("all_users") === "true"
+					const userId = parsedUrl.searchParams.get("user_id") || parsedUrl.searchParams.get("user") || parsedUrl.searchParams.get("userId")
+					const enriched = api.watchlists.list({ db, actor: user, all, userId })
 					sendJson(res, 200, enriched)
 				} catch (err) {
 					handleApiError(res, err)
@@ -674,7 +680,9 @@ export function createHttpHandler (options = {}) {
 			if (pathname === "/api/topics" && method === "GET") {
 				const user = await getAuth(req)
 				try {
-					const results = api.topics.list({ db, actor: user })
+					const all = parsedUrl.searchParams.get("all") === "true" || parsedUrl.searchParams.get("all_users") === "true"
+					const ownerId = parsedUrl.searchParams.get("owner_id") || parsedUrl.searchParams.get("owner") || parsedUrl.searchParams.get("user_id") || parsedUrl.searchParams.get("user")
+					const results = api.topics.list({ db, actor: user, all, owner_id: ownerId })
 					sendJson(res, 200, results)
 				} catch (err) {
 					handleApiError(res, err)
@@ -823,8 +831,10 @@ export function createHttpHandler (options = {}) {
 				const user = await getAuth(req)
 				const topicRef = parsedUrl.searchParams.get("topic")
 				const limit = Math.min(100, parseInt(parsedUrl.searchParams.get("limit") || "20", 10))
+				const all = parsedUrl.searchParams.get("all") === "true" || parsedUrl.searchParams.get("all_users") === "true"
+				const ownerId = parsedUrl.searchParams.get("owner_id") || parsedUrl.searchParams.get("owner") || parsedUrl.searchParams.get("user_id") || parsedUrl.searchParams.get("user")
 				try {
-					const shifts = api.logs.getShifts({ db, actor: user, topicRef, limit })
+					const shifts = api.logs.getShifts({ db, actor: user, topicRef, limit, all, ownerId })
 					sendJson(res, 200, shifts)
 				} catch (err) {
 					handleApiError(res, err)
@@ -896,6 +906,8 @@ export function createHttpHandler (options = {}) {
 				const matchedParam = parsedUrl.searchParams.get("matched")
 				const sinceParam = parsedUrl.searchParams.get("since")
 				const untilParam = parsedUrl.searchParams.get("until")
+				const all = parsedUrl.searchParams.get("all") === "true" || parsedUrl.searchParams.get("all_users") === "true"
+				const ownerId = parsedUrl.searchParams.get("owner_id") || parsedUrl.searchParams.get("owner") || parsedUrl.searchParams.get("user_id") || parsedUrl.searchParams.get("user")
 				try {
 					const logs = api.logs.list({
 						db,
@@ -908,7 +920,9 @@ export function createHttpHandler (options = {}) {
 						since: sinceParam !== null ? parseInt(sinceParam, 10) : undefined,
 						until: untilParam !== null ? parseInt(untilParam, 10) : undefined,
 						limit,
-						offset
+						offset,
+						all,
+						ownerId
 					})
 					sendJson(res, 200, logs)
 				} catch (err) {
