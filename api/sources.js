@@ -183,13 +183,13 @@ const toolDefinitions = [
 	},
 	{
 		name: "create_source",
-		description: "Create an ingestion source configuration.",
+		description: "Register a stateful ingestion source (e.g. push webhooks, authenticated APIs, or reusable named feeds). NOTE: For standard public RSS/Atom feeds, you do NOT need to create a source entity here; you can provide raw feed URLs directly in topic 'sources' arrays.",
 		inputSchema: {
 			type: "object",
 			properties: {
 				id: {
 					type: "string",
-					description: "Unique source identifier (e.g. 'bloomberg_rss')."
+					description: "Unique source identifier (e.g. 'custom_webhook', 'finnhub', 'reuters_connect')."
 				},
 				name: {
 					type: "string",
@@ -201,19 +201,19 @@ const toolDefinitions = [
 				},
 				mode: {
 					type: "string",
-					description: "Source mode: 'pull' (polled/RSS) or 'push' (webhook/realtime). Default: 'pull'."
+					description: "Source mode: 'pull' (polled API/feed) or 'push' (webhook/realtime ingest). Default: 'pull'."
 				},
 				url: {
 					type: "string",
-					description: "Source URL (e.g. RSS feed endpoint)."
+					description: "Optional source endpoint or base URL."
 				},
 				parameters: {
 					type: "object",
-					description: "Optional extra parameters."
+					description: "Optional configuration parameters (e.g. headers, API keys, poll intervals)."
 				},
 				is_public: {
 					type: "boolean",
-					description: "Whether the source is public (default: false)."
+					description: "Whether the source is shared across all users (default: false)."
 				}
 			},
 			required: ["id", "name"]
@@ -237,7 +237,7 @@ const toolDefinitions = [
 	},
 	{
 		name: "update_source",
-		description: "Update an existing ingestion source configuration.",
+		description: "Update an existing registered ingestion source configuration.",
 		inputSchema: {
 			type: "object",
 			properties: {

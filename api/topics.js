@@ -447,7 +447,7 @@ const toolDefinitions = [
 				sources: {
 					type: "array",
 					items: { type: "string" },
-					description: "Array of specific sources (URLs like 'https://...' or registered source IDs like 'finnhub', 'sec', 'stocktwits')."
+					description: "Array of news/data sources. Can include raw HTTP/HTTPS RSS/Atom feed URLs (e.g. 'https://news.google.com/rss/search?q=...') or registered source IDs (e.g. 'sec', 'finnhub', 'stocktwits')."
 				},
 				routing: {
 					type: "object",
@@ -585,7 +585,7 @@ const toolDefinitions = [
 				sources: {
 					type: "array",
 					items: { type: "string" },
-					description: "Optional updated array of sources with explicit type prefix (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
+					description: "Optional updated array of sources (raw feed URLs or registered source IDs like 'sec', 'finnhub', 'stocktwits')."
 				},
 				routing: {
 					type: "object",
