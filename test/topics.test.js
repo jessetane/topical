@@ -14,6 +14,8 @@ import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { BaseScorer } from "../scorers/base.js"
 import { NativeScorer } from "../scorers/native.js"
 import { GeminiScorer } from "../scorers/gemini.js"
+import { createDb } from "../db/index.js"
+import { list, getState } from "../api/topics.js"
 
 test("Topic parsing: handles bare, qualified, and custom tenant topics", function() {
 	const bare = parseTopicId("NVDA")
@@ -1346,6 +1348,62 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	assert.throws(function() {
 		validateAndQualifyDependencies({ "user_456/OTHER_PRIVATE": 1.0 }, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
 	}, /Access to private topic denied/)
+})
+
+test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics", function() {
+	const db = createDb(":memory:")
+	const user = db.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
+	db.topics.upsert({
+		id: "LEAF_A",
+		owner_id: user.id,
+		name: "Leaf Topic A",
+		is_public: 0
+	})
+	db.topics.upsert({
+		id: "LEAF_B",
+		owner_id: user.id,
+		name: "Leaf Topic B",
+		is_public: 0
+	})
+	db.topics.upsert({
+		id: "MY_COMPOSITE",
+		owner_id: user.id,
+		name: "My Composite Topic",
+		dependencies: {
+			[`${user.id}/LEAF_A`]: 0.6,
+			[`${user.id}/LEAF_B`]: 0.4
+		},
+		is_public: 0
+	})
+	db.topicState.upsert({
+		topic_id: "LEAF_A",
+		owner_id: user.id,
+		score: 1.0,
+		confidence: 0.8,
+		updated_at: Date.now()
+	})
+	db.topicState.upsert({
+		topic_id: "LEAF_B",
+		owner_id: user.id,
+		score: 0.5,
+		confidence: 0.9,
+		updated_at: Date.now()
+	})
+
+	const state = getState({ db, actor: user, topic: "MY_COMPOSITE" })
+	assert.ok(state)
+	assert.equal(state.topic_id, "MY_COMPOSITE")
+	assert.equal(state.score, 0.8) // 0.6 * 1.0 + 0.4 * 0.5 = 0.8
+	assert.ok(state.confidence > 0)
+	assert.ok(state.factor_attribution)
+	assert.equal(state.factor_attribution[`${user.id}/LEAF_A`].contribution, 0.6)
+	assert.equal(state.factor_attribution[`${user.id}/LEAF_B`].contribution, 0.2)
+
+	const topicsList = list({ db, actor: user })
+	const compInList = topicsList.find(function(t) { return t.id === "MY_COMPOSITE" })
+	assert.ok(compInList)
+	assert.equal(compInList.score, 0.8)
+	db.close()
 })
 
 

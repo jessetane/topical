@@ -1,6 +1,7 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, validateAndQualifyDependencies } from "../resolver.js"
+import { isCompositeTopic, calculateTier1Rollup } from "../composite.js"
 
 export {
 	list,
@@ -59,10 +60,19 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 	}
 	const results = allTopics.map(function (t) {
 		const st = stateMap.get(toQualifiedTopicId(t))
+		let score = st ? st.score : 0.0
+		let conf = st ? st.confidence : 0.0
+		if (!st && isCompositeTopic(t)) {
+			const rollup = calculateTier1Rollup(t, stateMap)
+			if (rollup && rollup.coverage_ratio > 0) {
+				score = rollup.score
+				conf = rollup.confidence
+			}
+		}
 		return {
 			...t,
-			score: st ? st.score : 0.0,
-			confidence: st ? st.confidence : 0.0,
+			score: score,
+			confidence: conf,
 			updated_at: st ? st.updated_at : t.updated_at
 		}
 	})
@@ -134,6 +144,29 @@ function getState ({ db, actor, topic, topicRef } = {}) {
 		}
 	}
 	if (!state) {
+		if (foundTopic && isCompositeTopic(foundTopic)) {
+			const allStates = db.topicState ? db.topicState.list() : []
+			const stateMap = new Map()
+			for (const st of allStates) {
+				stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
+			}
+			const rollup = calculateTier1Rollup(foundTopic, stateMap)
+			if (rollup && rollup.coverage_ratio > 0) {
+				return {
+					topic_id: parsed.id,
+					owner_id: parsed.owner_id,
+					score: rollup.score,
+					confidence: rollup.confidence,
+					score_at_last_synthesis: null,
+					score_at_last_shift: null,
+					thesis: "",
+					top_drivers: [],
+					factor_attribution: rollup.factor_attribution,
+					last_article_id: null,
+					updated_at: foundTopic?.updated_at || Date.now()
+				}
+			}
+		}
 		return {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
