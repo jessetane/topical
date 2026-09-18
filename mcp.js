@@ -1,6 +1,34 @@
+import { readFileSync, existsSync } from "node:fs"
+import { join, dirname } from "node:path"
+import { fileURLToPath } from "node:url"
 import RpcEngine from "rpc-engine"
 import * as api from "./api/index.js"
 import { getBody, normalizeEmail, sendMail } from "./util.js"
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const llmsPath = join(__dirname, "public", "llms.txt")
+
+function getMcpInstructions (appName, appSlugLower, appSlugUpper, appUrl) {
+	try {
+		if (existsSync(llmsPath)) {
+			const raw = readFileSync(llmsPath, "utf8")
+			const guideStart = raw.indexOf("## System Guide & Operator Mental Model")
+			const apiRefStart = raw.indexOf("# {{APP_NAME}} API Reference")
+			let guideText = ""
+			if (guideStart !== -1) {
+				guideText = apiRefStart !== -1 ? raw.slice(guideStart, apiRefStart).trim() : raw.slice(guideStart).trim()
+			} else {
+				guideText = raw
+			}
+			return guideText
+				.replaceAll("{{APP_NAME}}", appName || "Topical")
+				.replaceAll("{{APP_SLUG_LOWER}}", appSlugLower || "topical")
+				.replaceAll("{{APP_SLUG_UPPER}}", appSlugUpper || "TOPICAL")
+				.replaceAll("{{APP_URL}}", appUrl || "http://localhost:8080")
+		}
+	} catch (e) {}
+	return `You are connected to ${appName || "Topical"}, an event-driven quantitative intelligence and narrative monitoring engine.`
+}
 
 export function createMcpHandler (options = {}) {
 	const db = options.db
@@ -9,6 +37,7 @@ export function createMcpHandler (options = {}) {
 	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
+	const instructions = getMcpInstructions(appName, appSlugLower, appSlugUpper, appUrl)
 	function getAdminKey () {
 		return options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
 	}
@@ -201,6 +230,7 @@ export function createMcpHandler (options = {}) {
 					name: appSlugLower,
 					version: "0.1.0"
 				},
+				instructions: instructions,
 				capabilities: {
 					tools: {}
 				}

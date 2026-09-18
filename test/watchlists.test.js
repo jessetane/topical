@@ -415,7 +415,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		testDb.close()
 	})
 
-	await t.test("Notifier handles processed evaluation events and watchlist name in subject header", async function () {
+	await t.test("Notifier handles routed/analyzed evaluation events and watchlist name in subject header", async function () {
 		const signalUser = db.users.findOrCreateByEmail("signals@example.com")
 		db.watchlists.create({
 			id: "wl_signals",

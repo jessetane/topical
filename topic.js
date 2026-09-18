@@ -270,35 +270,12 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 	return topics
 }
 
-export const STANDARD_TOPICS = loadTopicsFromDir()
-
-export function listTemplates(db = null) {
-	const templates = new Map()
-	for (const t of STANDARD_TOPICS) {
-		if (t.is_template) {
-			templates.set(t.id.toUpperCase(), t)
-		}
-	}
-	if (db && db.topics && typeof db.topics.list === "function") {
-		const dbTemplates = db.topics.list({ is_template: true })
-		for (const t of dbTemplates) {
-			templates.set(t.id.toUpperCase(), t)
-		}
-	}
-	return Array.from(templates.values())
-}
-
 export function getTemplate(id, db = null) {
 	if (!id) return null
 	const upper = String(id).toUpperCase().trim()
 	if (db && db.topics && typeof db.topics.get === "function") {
 		const found = db.topics.get(upper, "") || db.topics.get(id, "")
 		if (found && found.is_template) return found
-	}
-	for (const t of STANDARD_TOPICS) {
-		if (t.is_template && t.id.toUpperCase() === upper) {
-			return t
-		}
 	}
 	try {
 		const templatePath = `config.d/topics/templates/${id.toLowerCase()}.json`
@@ -319,15 +296,35 @@ export function validateTemplateRequirements(topicDef, db = null) {
 		const missingKeys = []
 		const topicMeta = (topicDef.meta && typeof topicDef.meta === "object") ? topicDef.meta : {}
 		for (const key of Object.keys(template.meta)) {
-			const val = topicMeta[key] !== undefined ? topicMeta[key] : (key === "tickers" ? topicDef.tickers : undefined)
-			if (val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0)) {
+			const val = topicMeta[key]
+			if (val === undefined || val === null || val === "") {
+				missingKeys.push(key)
+			} else if (Array.isArray(val) && val.length === 0) {
 				missingKeys.push(key)
 			}
 		}
 		if (missingKeys.length > 0) {
-			throw new Error(`Topic '${topicDef.id}' extends template '${topicDef.extends}' which expects meta parameters: ${JSON.stringify(template.meta)}. Please provide required meta in 'meta' or omit 'extends' to define a custom standalone topic.`)
+			throw new Error(`Topic '${topicDef.id || ""}' extends template '${topicDef.extends}' which expects meta parameters: ${JSON.stringify(template.meta)}. Please provide required meta in 'meta' or omit 'extends' to define a custom standalone topic.`)
 		}
 	}
 	return true
+}
+
+export const STANDARD_TOPICS = loadTopicsFromDir()
+
+export function listTemplates(db = null) {
+	const templates = new Map()
+	for (const t of STANDARD_TOPICS) {
+		if (t.is_template) {
+			templates.set(t.id.toUpperCase(), t)
+		}
+	}
+	if (db && db.topics && typeof db.topics.list === "function") {
+		const dbTemplates = db.topics.list({ is_template: true })
+		for (const t of dbTemplates) {
+			templates.set(t.id.toUpperCase(), t)
+		}
+	}
+	return Array.from(templates.values())
 }
 

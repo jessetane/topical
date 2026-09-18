@@ -236,7 +236,16 @@ const toolDefinitions = [
 				},
 				triggers: {
 					type: "object",
-					description: "Alert triggers: { min_delta, min_confidence, events }."
+					description: "Alert triggers: { min_delta, min_confidence, events }. Valid events are: 'routed' (Stage 1 semantic routing match), 'analyzed' (Stage 2 scoring/entities), 'synthesized' (Stage 3 thesis/composite rollup).",
+					properties: {
+						min_delta: { type: "number", description: "Minimum absolute score shift required to trigger an alert." },
+						min_confidence: { type: "number", description: "Minimum confidence score (0.0 to 1.0) required." },
+						events: {
+							type: "array",
+							items: { type: "string", enum: ["routed", "analyzed", "synthesized"] },
+							description: "Pipeline lifecycle events to listen for: 'routed' (Stage 1 routing), 'analyzed' (Stage 2 scoring/entities), 'synthesized' (Stage 3 narrative thesis/composite rollup)."
+						}
+					}
 				},
 				destinations: {
 					type: "object",
@@ -312,7 +321,16 @@ const toolDefinitions = [
 				},
 				triggers: {
 					type: "object",
-					description: "Optional updated triggers: { min_delta, min_confidence, events }."
+					description: "Optional updated triggers: { min_delta, min_confidence, events }. Valid events are: 'routed' (Stage 1 semantic routing match), 'analyzed' (Stage 2 scoring/entities), 'synthesized' (Stage 3 thesis/composite rollup).",
+					properties: {
+						min_delta: { type: "number", description: "Minimum absolute score shift required to trigger an alert." },
+						min_confidence: { type: "number", description: "Minimum confidence score (0.0 to 1.0) required." },
+						events: {
+							type: "array",
+							items: { type: "string", enum: ["routed", "analyzed", "synthesized"] },
+							description: "Pipeline lifecycle events to listen for: 'routed' (Stage 1 routing), 'analyzed' (Stage 2 scoring/entities), 'synthesized' (Stage 3 narrative thesis/composite rollup)."
+						}
+					}
 				},
 				destinations: {
 					type: "object",

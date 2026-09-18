@@ -3,9 +3,56 @@ name: {{APP_SLUG_LOWER}}
 description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, market surveillance, watchlists, and real-time intelligence streams.
 ---
 
-# {{APP_NAME}} API Reference
+# {{APP_NAME}} System Guide
 
 Base URL: {{APP_URL}}
+
+## System Guide & Operator Mental Model
+
+### 1. Core Purpose & 3-Stage Intelligence Pipeline
+{{APP_NAME}} is an event-driven quantitative intelligence and narrative monitoring engine. It evaluates incoming articles, data feeds, and document streams through three sequential stages to track quantitative scores, active catalysts, and evolving theses:
+
+* **Stage 1: Routing (Semantic Triage)**:
+  Casts an initial wider net (`routing.match`, `routing.threshold`) to rapidly filter high-volume incoming streams against candidate topics cost-effectively.
+* **Stage 2: Analysis (Precision Scoring & Extraction)**:
+  Applies rigorous matching criteria (`analysis.match`) to routed articles and evaluates quantitative score shifts and confidence via LLM scoring rubrics (`analysis.score_delta`, -1.0 to +1.0) or deterministic math formulas (`analysis.score_formula`).
+  *(Optional / Secondary)*: Can also extract structured entity fields (`analysis.extract`) when specific metadata attributes are required alongside scoring.
+* **Stage 3: Synthesis (Living Theses & Composite Rollups)**:
+  Maintains living, synthesized qualitative narratives, active catalysts, and multi-factor attribution (`synthesis.prompt`). Automatically triggers when a topic's score drifts beyond `drift_threshold` or when `ttl_ms` expires.
+
+### 2. Topic Architecture & Composite Intelligence
+* **Leaf (Stand-alone) Topics**:
+  Ingest raw data sources (RSS, news feeds, push webhooks), filter and score incoming articles, and build baseline topic states.
+* **Composite Topics**:
+  Hierarchical rollup topics that aggregate constituent subtopics using weighted dependencies (e.g. `SPX` aggregating `{"SPX_DIRECT": 0.25, "FED_RATES": -0.10, "NVDA": 0.04}`). Composites represent the primary intelligence modeling tool: they continuously synthesize multi-factor narratives without ingesting redundant articles directly.
+* **Namespacing & Scoping**:
+  - **Platform Topics**: Unqualified canonical topic IDs (e.g. `SEMICONDUCTORS`, `ENERGY_PRICES`, `INFLATION`).
+  - **User Topics**: Topics you create are owned by your account. Reference them using bare names (e.g. `MY_TOPIC`) or explicit home shorthand (`~/MY_TOPIC`).
+  - **Qualified Names**: `<username>/<topic_id>` or `<uuid>/<topic_id>`.
+  - Stored composite dependencies and watchlist entries are automatically resolved and qualified upon save.
+
+### 3. Consumption, Alerting & Streaming via Watchlists
+Watchlists are persistent database objects that bind monitored topics to alert rules and delivery channels:
+* **Lifecycle Events**:
+  - `routed`: Triggered when an article matches Stage 1 routing criteria.
+  - `analyzed`: Triggered when an article is scored or entities are extracted in Stage 2.
+  - `synthesized`: Triggered when a narrative thesis or composite rollup updates in Stage 3.
+* **Triggers**:
+  - `min_delta`: Minimum absolute score change required to trigger an alert.
+  - `min_confidence`: Minimum confidence score (0.0 to 1.0) required.
+  - `events`: Array of lifecycle events to listen for (`["routed", "analyzed", "synthesized"]`).
+* **Delivery Destinations & Channels**:
+  - `emails`: Recipient email addresses (dispatched with debounced digest summaries).
+  - `webhooks`: HTTP webhook endpoints (signed with HMAC SHA-256 signatures).
+  - `delivery`: Cadence (`"realtime"`) and `debounce_ms` (default: 15000ms) to prevent notification storms.
+  - `WebSocket`: Live full-duplex WebSocket stream (`/ws`) for real-time client applications.
+* **Operator Rule**:
+  Do not assume watchlist state; discover existing watchlists using `list_watchlists` / `get_watchlist` before using `update_watchlist` / `create_watchlist`.
+
+
+---
+
+# {{APP_NAME}} API Reference
 
 ## Assistant Persona & Interaction Guidelines
 
@@ -61,29 +108,6 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 3. **Verify Active Session & Logout**:
    - Call `GET /api/sessions` with `Authorization: Bearer <token>` to confirm session validity.  
    - Call `DELETE /api/sessions` with `Authorization: Bearer <token>` to revoke the active session token (logout).
-
----
-
-## Core Architecture: 3-Stage Intelligence Pipeline
-
-Information moves through three sequential stages:
-
-1. **Stage 1 (Routing)**: Fast semantic triage and relevance filtering against candidate topics (`routing.match`, `routing.threshold`).  
-2. **Stage 2 (Analysis)**: Stateful quantitative scoring and structured entity extraction (`analysis.match`, `analysis.score_delta`, `analysis.extract`).  
-3. **Stage 3 (Synthesis)**: Bottom-up composite rollup and macro narrative synthesis (`synthesis.prompt`, `synthesis.drift_threshold`).
-
----
-
-## Topic Reference & Namespacing Rules
-
-Topic identifiers in {{APP_NAME}} support multi-tenant ownership and canonical platform scoping:
-
-* **Platform Topics**: Unqualified symbols (e.g. `SPX`, `NVDA`, `FED_RATES`) resolve directly to platform/system topics.
-* **Your Topics**: Topics you create are owned by your user account. You can refer to them using:
-  * Unqualified symbol: `NYC_CONSTRUCTION` (automatically resolves to your topic when no platform topic shares the name).
-  * Explicit home shorthand: `~/NYC_CONSTRUCTION` (unambiguously targets your topic, avoiding collision with platform topics).
-  * Qualified username: `<username>/NYC_CONSTRUCTION` or `<uuid>/NYC_CONSTRUCTION`.
-* **Composite Dependencies & Watchlists**: You can supply dependencies and watchlist items as bare symbols (`"NVDA_AI_DEMAND": 0.3`) or explicit shorthands (`"~/NVDA_AI_DEMAND": 0.3`). The system automatically validates and qualifies ownership at write time.
 
 ---
 

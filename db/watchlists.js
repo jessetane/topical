@@ -26,7 +26,7 @@ export function normalizeTopicItem (item, defaultTriggers = {}) {
 	if (!item) return null
 	const defMinDelta = defaultTriggers.min_delta !== undefined ? defaultTriggers.min_delta : 0
 	const defMinConf = defaultTriggers.min_confidence !== undefined ? defaultTriggers.min_confidence : 0
-	const defEvents = Array.isArray(defaultTriggers.events) ? defaultTriggers.events : ["processed", "analyzed", "synthesized"]
+	const defEvents = Array.isArray(defaultTriggers.events) ? defaultTriggers.events : ["routed", "analyzed", "synthesized"]
 	if (typeof item === "string") {
 		const parsed = parseTopicId(item)
 		return {
@@ -75,7 +75,7 @@ export function hydrate (row) {
 	out.triggers = {
 		min_delta: out.triggers.min_delta !== undefined && out.triggers.min_delta !== null ? Number(out.triggers.min_delta) : 0,
 		min_confidence: out.triggers.min_confidence !== undefined && out.triggers.min_confidence !== null ? Number(out.triggers.min_confidence) : 0,
-		events: Array.isArray(out.triggers.events) ? out.triggers.events : ["processed", "analyzed", "synthesized"]
+		events: Array.isArray(out.triggers.events) ? out.triggers.events : ["routed", "analyzed", "synthesized"]
 	}
 	out.destinations = {
 		emails: Array.isArray(out.destinations.emails) ? out.destinations.emails : [],
@@ -129,7 +129,7 @@ export function create (db, data) {
 			: (data.min_confidence !== undefined && data.min_confidence !== null ? Number(data.min_confidence) : 0),
 		events: Array.isArray(rawTrig.events)
 			? rawTrig.events
-			: (Array.isArray(data.events) ? data.events : ["processed", "analyzed", "synthesized"])
+			: (Array.isArray(data.events) ? data.events : ["routed", "analyzed", "synthesized"])
 	}
 	const triggersStr = JSON.stringify(triggers)
 	const rawDest = data.destinations || {}
