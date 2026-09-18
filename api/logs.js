@@ -9,29 +9,40 @@ export {
 	toolDefinitions
 }
 
-function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId, min_delta, minDelta, matched, since, until, limit = 50, offset = 0 } = {}) {
+function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId, min_delta, minDelta, matched, since, until, limit = 50, offset = 0, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	const isAdmin = hasCapability(actor, "admin")
+	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
+	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	if (isAll && !isAdmin) {
+		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
+	}
+	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
+		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
 	}
 	const chosenEvent = event || stage || "all"
 	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || "50", 10)))
 	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
-	let topicId = null
-	let ownerId = null
+	let effectiveTopicId = null
+	let effectiveOwnerId = null
 	const targetTopic = topic || topicRef
 	if (targetTopic) {
 		const parsed = resolveTopicRef(targetTopic, actor, db)
 		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
 		if (!isAllowed) {
 			throw createError(`Forbidden: Access to private topic denied: ${targetTopic}`, 403)
 		}
-		topicId = parsed.id
-		ownerId = parsed.owner_id
+		effectiveTopicId = parsed.id
+		effectiveOwnerId = parsed.owner_id
+	} else if (isAdmin && targetOwner) {
+		effectiveOwnerId = targetOwner
 	}
 	const options = {
-		topicId,
-		ownerId,
+		topicId: effectiveTopicId,
+		ownerId: effectiveOwnerId,
 		event: chosenEvent,
 		articleId: article_id || articleId || null,
 		minDelta: min_delta !== undefined ? min_delta : (minDelta !== undefined ? minDelta : null),
@@ -41,7 +52,7 @@ function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId
 		limit: parsedLimit,
 		offset: parsedOffset,
 		userId: actor.id,
-		isAdmin: hasCapability(actor, "admin")
+		isAdmin: isAdmin && isAll
 	}
 	return db.logs ? db.logs.getLogs(options) : []
 }
@@ -67,9 +78,18 @@ function getEntities ({ db, actor, topic, topicRef, limit = 20 } = {}) {
 	return db.logs ? db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit: parsedLimit }) : []
 }
 
-function getShifts ({ db, actor, topic, topicRef, limit = 20 } = {}) {
+function getShifts ({ db, actor, topic, topicRef, limit = 20, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Provide Authorization: Bearer <token> or X-API-Key.", 401)
+	}
+	const isAdmin = hasCapability(actor, "admin")
+	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
+	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	if (isAll && !isAdmin) {
+		throw createError("Forbidden: Listing shifts for all users is restricted to admin users.", 403)
+	}
+	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
+		throw createError("Forbidden: Listing shifts for other users is restricted to admin users.", 403)
 	}
 	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
 	const targetTopic = topic || topicRef
@@ -79,13 +99,19 @@ function getShifts ({ db, actor, topic, topicRef, limit = 20 } = {}) {
 			throw createError(`Invalid topic reference: ${targetTopic}`, 400)
 		}
 		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
 		if (!isAllowed) {
 			throw createError(`Forbidden. Access to private topic denied: ${targetTopic}`, 403)
 		}
 		return db.logs ? db.logs.getShifts(parsed.id, parsed.owner_id, parsedLimit) : []
 	}
-	return db.logs ? db.logs.getShifts(null, null, parsedLimit, { userId: actor.id, isAdmin: hasCapability(actor, "admin") }) : []
+	if (isAdmin && isAll) {
+		return db.logs ? db.logs.getShifts(null, null, parsedLimit, { isAdmin: true }) : []
+	}
+	if (isAdmin && targetOwner) {
+		return db.logs ? db.logs.getShifts(null, targetOwner, parsedLimit, { userId: targetOwner, isAdmin: false }) : []
+	}
+	return db.logs ? db.logs.getShifts(null, null, parsedLimit, { userId: actor.id, isAdmin: false }) : []
 }
 
 const toolDefinitions = [
@@ -136,6 +162,14 @@ const toolDefinitions = [
 				until: {
 					type: "number",
 					description: "Unix timestamp in ms upper bound."
+				},
+				all: {
+					type: "boolean",
+					description: "Admin only: List logs across all users (default: false)."
+				},
+				owner_id: {
+					type: "string",
+					description: "Admin only: Filter logs for a specific user ID or owner."
 				}
 			}
 		},
@@ -177,6 +211,14 @@ const toolDefinitions = [
 				limit: {
 					type: "number",
 					description: "Maximum number of shifts to return (default: 20)."
+				},
+				all: {
+					type: "boolean",
+					description: "Admin only: List shifts across all users (default: false)."
+				},
+				owner_id: {
+					type: "string",
+					description: "Admin only: Filter shifts for a specific user ID or owner."
 				}
 			}
 		},

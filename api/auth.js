@@ -103,9 +103,24 @@ function getStatus ({ actor } = {}) {
 	}
 }
 
-function listSessions ({ db, actor } = {}) {
+function listSessions ({ db, actor, all, all_users, allUsers, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	const isAdmin = hasCapability(actor, "admin")
+	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
+	const targetUser = (user || user_id || userId) || undefined
+	if (isAll && !isAdmin) {
+		throw createError("Forbidden: Listing sessions for all users is restricted to admin users.", 403)
+	}
+	if (targetUser && targetUser !== actor.id && !isAdmin) {
+		throw createError("Forbidden: Listing sessions for other users is restricted to admin users.", 403)
+	}
+	if (isAdmin && isAll) {
+		return db.sessions ? (db.sessions.listAllVerified ? db.sessions.listAllVerified() : db.sessions.listVerifiedByUserId(actor.id)) : []
+	}
+	if (isAdmin && targetUser) {
+		return db.sessions ? db.sessions.listVerifiedByUserId(targetUser) : []
 	}
 	return db.sessions ? db.sessions.listVerifiedByUserId(actor.id) : []
 }
@@ -258,7 +273,16 @@ const toolDefinitions = [
 		description: "List active verified sessions for the authenticated user.",
 		inputSchema: {
 			type: "object",
-			properties: {}
+			properties: {
+				all: {
+					type: "boolean",
+					description: "Admin only: List active sessions across all users (default: false)."
+				},
+				user_id: {
+					type: "string",
+					description: "Admin only: Filter sessions for a specific user ID."
+				}
+			}
 		},
 		outputSchema: {
 			type: "array",

@@ -12,11 +12,27 @@ export {
 	toolDefinitions
 }
 
-function list ({ db, actor } = {}) {
+function list ({ db, actor, all, all_users, allUsers, user, user_id, userId, owner, owner_id, ownerId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
-	const lists = db.watchlists.listForUser(actor.id)
+	const isAdmin = hasCapability(actor, "admin")
+	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
+	const targetUser = (user || user_id || userId || owner || owner_id || ownerId) || undefined
+	if (isAll && !isAdmin) {
+		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
+	}
+	if (targetUser && targetUser !== actor.id && !isAdmin) {
+		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
+	}
+	let lists
+	if (isAdmin && isAll) {
+		lists = db.watchlists.list ? db.watchlists.list() : db.watchlists.listForUser(actor.id)
+	} else if (isAdmin && targetUser) {
+		lists = db.watchlists.listForUser(targetUser)
+	} else {
+		lists = db.watchlists.listForUser(actor.id)
+	}
 	const allStates = db.topicState ? db.topicState.list() : []
 	const stateMap = new Map()
 	for (const st of allStates) {
@@ -165,10 +181,19 @@ function deleteWatchlist ({ db, engine, actor, id } = {}) {
 const toolDefinitions = [
 	{
 		name: "list_watchlists",
-		description: "List watchlists configured for the authenticated user.",
+		description: "List alert watchlists configured for the authenticated user.",
 		inputSchema: {
 			type: "object",
-			properties: {}
+			properties: {
+				all: {
+					type: "boolean",
+					description: "Admin only: List watchlists across all users in the system (default: false)."
+				},
+				user_id: {
+					type: "string",
+					description: "Admin only: Filter watchlists for a specific user ID."
+				}
+			}
 		},
 		outputSchema: {
 			type: "array",

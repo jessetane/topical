@@ -9,26 +9,46 @@ export {
 	toolDefinitions
 }
 
-function list ({ db, actor, mode, type, is_public, isPublic } = {}) {
+function list ({ db, actor, mode, type, is_public, isPublic, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	const isAdmin = actor && hasCapability(actor, "admin")
+	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
+	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	if (isAll && !isAdmin) {
+		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
+	}
+	if (targetOwner && targetOwner !== (actor ? actor.id : "") && !isAdmin) {
+		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
+	}
 	const filter = {}
 	const effectiveMode = mode || type
 	if (effectiveMode) filter.mode = effectiveMode
 	const effectivePublic = is_public !== undefined ? is_public : isPublic
 	if (effectivePublic !== undefined) filter.isPublic = effectivePublic
-	if (!isAdmin) {
+	if (isAdmin && isAll) {
+		// No ownerId filter
+	} else if (isAdmin && targetOwner) {
+		filter.ownerId = targetOwner
+		filter.isPublic = true
+	} else {
 		filter.ownerId = actor ? actor.id : ""
 		filter.isPublic = true
 	}
 	return db.sources ? db.sources.list(filter) : []
 }
 
-function get ({ db, actor, id, ownerId } = {}) {
+function get ({ db, actor, id, ownerId, owner, owner_id } = {}) {
 	if (!id) {
 		throw createError("Source ID is required.", 400)
 	}
-	const targetOwner = (hasCapability(actor, "admin") && ownerId !== undefined) ? ownerId : (actor ? actor.id : "")
-	const existing = db.sources ? (db.sources.get(id, targetOwner) || (hasCapability(actor, "admin") ? db.sources.get(id, "") : null)) : null
+	const targetOwner = (hasCapability(actor, "admin") && (ownerId !== undefined || owner !== undefined || owner_id !== undefined))
+		? (ownerId !== undefined ? ownerId : (owner_id !== undefined ? owner_id : owner))
+		: (actor ? actor.id : "")
+	let existing = db.sources ? (db.sources.get(id, targetOwner) || (hasCapability(actor, "admin") ? db.sources.get(id, "") : null)) : null
+	if (!existing && hasCapability(actor, "admin") && db.sources && typeof db.sources.list === "function") {
+		const allSources = db.sources.list()
+		const match = allSources.find(function(s) { return s.id === id })
+		if (match) existing = match
+	}
 	if (!existing) {
 		throw createError(`Source not found: ${id}`, 404)
 	}
@@ -128,6 +148,14 @@ const toolDefinitions = [
 				is_public: {
 					type: "boolean",
 					description: "Optional filter for public sources."
+				},
+				all: {
+					type: "boolean",
+					description: "Admin only: List sources across all users (default: false)."
+				},
+				owner_id: {
+					type: "string",
+					description: "Admin only: Filter sources owned by a specific user."
 				}
 			}
 		},
@@ -160,6 +188,10 @@ const toolDefinitions = [
 				id: {
 					type: "string",
 					description: "The source ID to retrieve."
+				},
+				owner_id: {
+					type: "string",
+					description: "Optional owner ID filter (admin only)."
 				}
 			},
 			required: ["id"]

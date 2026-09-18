@@ -31,11 +31,27 @@ function getTemplate ({ db, template, type } = {}) {
 	return listTemplates({ db, template, type })
 }
 
-function list ({ db, actor } = {}) {
+function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
-	const allTopics = hasCapability(actor, "admin") ? db.topics.list() : db.topics.list({ owner_id: actor.id })
+	const isAdmin = hasCapability(actor, "admin")
+	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
+	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	if (isAll && !isAdmin) {
+		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
+	}
+	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
+		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
+	}
+	let allTopics
+	if (isAdmin && isAll) {
+		allTopics = db.topics.list()
+	} else if (isAdmin && targetOwner) {
+		allTopics = db.topics.list({ owner_id: targetOwner })
+	} else {
+		allTopics = db.topics.list({ owner_id: actor.id })
+	}
 	const allStates = db.topicState ? db.topicState.list() : []
 	const stateMap = new Map()
 	for (const st of allStates) {
@@ -369,10 +385,19 @@ async function backfill ({ db, engine, actor, topic, topicRef, duration = "3d", 
 const toolDefinitions = [
 	{
 		name: "list_topics",
-		description: "List all tracked topics, current sentiment scores (-1.0 to +1.0), and confidence metrics.",
+		description: "List tracked topics, current sentiment scores (-1.0 to +1.0), and confidence metrics.",
 		inputSchema: {
 			type: "object",
-			properties: {}
+			properties: {
+				all: {
+					type: "boolean",
+					description: "Admin only: List topics across all users in the system (default: false)."
+				},
+				owner_id: {
+					type: "string",
+					description: "Admin only: Filter topics for a specific user ID or owner."
+				}
+			}
 		},
 		outputSchema: {
 			type: "array",
