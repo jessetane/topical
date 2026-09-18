@@ -1,6 +1,6 @@
-# Sentinel Unified Topic & Composite Intelligence Engine
+# Topical Unified Topic & Composite Intelligence Engine
 
-Sentinel is an autonomous, multi-tenant, dependency-aware quantitative intelligence and stateful narrative synthesis engine.
+Topical is an autonomous, multi-tenant, dependency-aware quantitative intelligence and stateful narrative synthesis engine.
 
 ---
 
@@ -259,7 +259,7 @@ console.log("Attribution:", state.factor_attribution)
 
 The engine reads configuration from `.env` or the process environment:
 
-* `APP_NAME`: Application display name for UI, MCP prompts, and alerts (e.g. `Sentinel`).
+* `APP_NAME`: Application display name for UI, MCP prompts, and alerts (e.g. `Topical`).
 * `APP_URL`: Base HTTP URL for the service (default `http://localhost:8080`).
 * `ADMIN_API_KEY`: Master API key for administrative authentication.
 * `GEMINI_API_KEY`: API key for Gemini inference when using Gemini scorer, router, or synthesizer.
