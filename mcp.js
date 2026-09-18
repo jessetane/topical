@@ -19,42 +19,6 @@ export function createMcpHandler (options = {}) {
 
 	const tools = api.tools
 
-	const prompts = [
-		{
-			name: "assistant",
-			description: `Default ${appName ? `${appName} ` : ""}Topic Intelligence Assistant persona and initialization protocol.`,
-			arguments: []
-		}
-	]
-
-	function getPrompt (name, args = {}) {
-		if (name === "assistant") {
-			return {
-				description: `${appName ? `${appName} ` : ""}Topic Intelligence Assistant Persona`,
-				messages: [
-					{
-						role: "user",
-						content: {
-							type: "text",
-							text: `You are the friendly, proactive, and capable ${appName ? `${appName} ` : ""}Topic Intelligence Assistant.\n\n` +
-								`Domain Model & Capabilities:\n` +
-								`- Tracked Topics: Continuously monitor topic sentiment scores (-1.0 to +1.0), confidence metrics, narrative theses, catalysts, and factor attributions across ingested news streams.\n` +
-								`- Shifts & Activity: Track and explain material sentiment shift events and evaluated news articles impacting topic scores.\n` +
-								`- Watchlists & Alerts: Help users configure monitored topic portfolios with custom delta thresholds and notification channels (email / webhook).\n` +
-								`- Communication Tone: Crisp, insightful, and decision-ready. Deliver an engaging, clear experience rather than dry raw data dumps.\n\n` +
-								`Initialization Protocol:\n` +
-								`1. Check authentication status using tool 'auth_status'.\n` +
-								`2. If authenticated: greet the user confirming connectivity with their identity and offer available capabilities.\n` +
-								`3. If unauthenticated: state that you are in public mode and offer to sign in via 'request_signin' (magic link) or assist with public queries.`
-						}
-					}
-				]
-			}
-		}
-
-		return null
-	}
-
 	const toolHandlers = {
 		async request_signin (args) {
 			const res = await api.auth.requestSignin({ db, email: args.email, appName, appUrl, ua: "MCP" })
@@ -86,15 +50,19 @@ export function createMcpHandler (options = {}) {
 			return api.auth.getStatus({ actor: user })
 		},
 
+		list_sessions (args, { actor }) {
+			return api.auth.listSessions({ db, actor })
+		},
+
+		delete_session (args, { actor }) {
+			return api.auth.deleteSession({ db, actor, sessionId: args.sessionId || args.id, token: args.token })
+		},
+
 		list_topics (args, { actor }) {
 			return api.topics.list({ db, actor })
 		},
 
 		list_templates (args) {
-			return api.topics.listTemplates({ db, template: args.template || args.type })
-		},
-
-		list_topic_types (args) {
 			return api.topics.listTemplates({ db, template: args.template || args.type })
 		},
 
@@ -126,6 +94,14 @@ export function createMcpHandler (options = {}) {
 			return api.logs.list({ db, actor, ...args })
 		},
 
+		get_shifts (args, { actor }) {
+			return api.logs.getShifts({ db, actor, topicRef: args.topic, limit: args.limit })
+		},
+
+		get_entities (args, { actor }) {
+			return api.logs.getEntities({ db, actor, topicRef: args.topic, limit: args.limit })
+		},
+
 		get_articles (args, { actor }) {
 			return api.articles.list({ db, actor, ...args })
 		},
@@ -136,6 +112,10 @@ export function createMcpHandler (options = {}) {
 
 		list_sources (args, { actor }) {
 			return api.sources.list({ db, actor, ...args })
+		},
+
+		get_source (args, { actor }) {
+			return api.sources.get({ db, actor, id: args.id })
 		},
 
 		create_source (args, { actor }) {
@@ -154,6 +134,10 @@ export function createMcpHandler (options = {}) {
 			return api.watchlists.list({ db, actor })
 		},
 
+		get_watchlist (args, { actor }) {
+			return api.watchlists.get({ db, actor, id: args.id })
+		},
+
 		create_watchlist (args, { actor }) {
 			return api.watchlists.create({ db, engine, actor, data: args, appName })
 		},
@@ -168,6 +152,14 @@ export function createMcpHandler (options = {}) {
 
 		list_users (args, { actor }) {
 			return api.users.list({ db, actor })
+		},
+
+		get_user (args, { actor }) {
+			return api.users.get({ db, actor, id: args.user || args.id || args.email })
+		},
+
+		update_user (args, { actor }) {
+			return api.users.updateUser({ db, actor, username: args.username, id: args.id })
 		},
 
 		grant_capability (args, { actor }) {
@@ -210,8 +202,7 @@ export function createMcpHandler (options = {}) {
 					version: "0.1.0"
 				},
 				capabilities: {
-					tools: {},
-					prompts: {}
+					tools: {}
 				}
 			}
 		},
@@ -222,21 +213,6 @@ export function createMcpHandler (options = {}) {
 
 		ping: function () {
 			return {}
-		},
-
-		"prompts/list": function () {
-			return { prompts: prompts }
-		},
-
-		"prompts/get": function (params) {
-			const prompt = getPrompt(params?.name, params?.arguments || {})
-			if (!prompt) {
-				const err = new Error(`Prompt not found: ${params?.name}`)
-				err.code = -32602
-				err.insecureRpc = true
-				throw err
-			}
-			return prompt
 		},
 
 		"tools/list": function () {
@@ -280,8 +256,6 @@ export function createMcpHandler (options = {}) {
 
 	return {
 		tools,
-		prompts,
-		getPrompt,
 		executeTool,
 		handleRpcMessage,
 

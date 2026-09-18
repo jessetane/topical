@@ -56,7 +56,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const initData = await initRes.json()
 		assert.equal(initData.id, 100)
 		assert.ok(initData.result.capabilities.tools)
-		assert.ok(initData.result.capabilities.prompts)
+		assert.equal(initData.result.capabilities.prompts, undefined)
 
 		const toolsRes = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",
@@ -77,40 +77,6 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}
 	})
 
-	await t.test("MCP initialize and prompts/list & prompts/get return assistant workflow", async function () {
-		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
-
-		const initRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 1,
-			method: "initialize",
-			params: {}
-		})
-		assert.equal(initRes.id, 1)
-		assert.ok(initRes.result.capabilities.prompts)
-		assert.ok(initRes.result.capabilities.tools)
-
-		const promptsList = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 2,
-			method: "prompts/list",
-			params: {}
-		})
-		assert.ok(Array.isArray(promptsList.result.prompts))
-		assert.equal(promptsList.result.prompts.length, 1)
-		assert.equal(promptsList.result.prompts[0].name, "assistant")
-
-		const promptGet = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 3,
-			method: "prompts/get",
-			params: { name: "assistant" }
-		})
-		assert.ok(promptGet.result.messages[0].content.text.includes("Sentinel Test Topic Intelligence Assistant"))
-		assert.ok(promptGet.result.messages[0].content.text.includes("Initialization Protocol"))
-	})
-
 	await t.test("MCP tools/list returns list of registered tools", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
 		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
@@ -127,14 +93,28 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(toolNames.includes("request_signin"))
 		assert.ok(toolNames.includes("poll_signin"))
 		assert.ok(toolNames.includes("auth_status"))
+		assert.ok(toolNames.includes("list_sessions"))
+		assert.ok(toolNames.includes("delete_session"))
 		assert.ok(toolNames.includes("list_topics"))
 		assert.ok(toolNames.includes("get_topic"))
 		assert.ok(toolNames.includes("get_topic_state"))
+		assert.ok(toolNames.includes("list_templates"))
+		assert.ok(!toolNames.includes("list_topic_types"))
 		assert.ok(toolNames.includes("list_watchlists"))
+		assert.ok(toolNames.includes("get_watchlist"))
 		assert.ok(toolNames.includes("create_watchlist"))
 		assert.ok(toolNames.includes("update_watchlist"))
 		assert.ok(toolNames.includes("delete_watchlist"))
+		assert.ok(toolNames.includes("list_sources"))
+		assert.ok(toolNames.includes("get_source"))
+		assert.ok(toolNames.includes("create_source"))
+		assert.ok(toolNames.includes("update_source"))
+		assert.ok(toolNames.includes("delete_source"))
+		assert.ok(toolNames.includes("get_shifts"))
+		assert.ok(toolNames.includes("get_entities"))
 		assert.ok(toolNames.includes("list_users"))
+		assert.ok(toolNames.includes("get_user"))
+		assert.ok(toolNames.includes("update_user"))
 		assert.ok(toolNames.includes("grant_capability"))
 		assert.ok(toolNames.includes("revoke_capability"))
 		assert.ok(toolNames.includes("set_capabilities"))
@@ -210,6 +190,44 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const authStatusPayload = JSON.parse(authStatus.result.content[0].text)
 		assert.equal(authStatusPayload.authenticated, true)
 		assert.equal(authStatusPayload.user.email, "trader@market.io")
+
+		// 6. List sessions via MCP
+		const listSessCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 61,
+			method: "tools/call",
+			params: { name: "list_sessions", arguments: {} }
+		}, authToken)
+		assert.equal(listSessCall.result.isError, undefined)
+		const sessionsPayload = JSON.parse(listSessCall.result.content[0].text)
+		assert.ok(Array.isArray(sessionsPayload))
+		assert.equal(sessionsPayload.length, 1)
+
+		// Create a second session for this user to test delete_session
+		const traderUserObj = testDb.users.getByEmail("trader@market.io")
+		const extraSession = testDb.sessions.create({ identifier: "trader@market.io" })
+		testDb.sessions.verify({ id: extraSession.id, userId: traderUserObj.id })
+
+		const listSessAfter = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 62,
+			method: "tools/call",
+			params: { name: "list_sessions", arguments: {} }
+		}, authToken)
+		const sessionsAfter = JSON.parse(listSessAfter.result.content[0].text)
+		assert.equal(sessionsAfter.length, 2)
+
+		// Delete second session via delete_session tool
+		const delSessCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 63,
+			method: "tools/call",
+			params: { name: "delete_session", arguments: { sessionId: extraSession.id } }
+		}, authToken)
+		assert.equal(delSessCall.result.isError, undefined)
+		const delSessPayload = JSON.parse(delSessCall.result.content[0].text)
+		assert.equal(delSessPayload.ok, true)
+		assert.equal(delSessPayload.deleted, extraSession.id)
 	})
 
 	await t.test("MCP Domain Tools (topics, topic_state, watchlists)", async function () {
@@ -318,6 +336,21 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.deepEqual(updatedWl.destinations.webhooks, ["https://example.com/alerts"])
 		assert.equal(updatedWl.triggers.min_delta, 0.12)
 		assert.equal(updatedWl.triggers.min_confidence, 0.88)
+
+		// Get watchlist via get_watchlist tool
+		const getWlCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 101,
+			method: "tools/call",
+			params: {
+				name: "get_watchlist",
+				arguments: { id: createdWl.id }
+			}
+		}, authToken)
+		assert.equal(getWlCall.result.isError, undefined)
+		const fetchedWl = JSON.parse(getWlCall.result.content[0].text)
+		assert.equal(fetchedWl.id, createdWl.id)
+		assert.equal(fetchedWl.name, "AI & Semi Equities")
 
 		// Create custom topic via MCP
 		const createTopicCall = await handler.handleRpcMessage({
@@ -712,6 +745,39 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		}, "test-admin-secret")
 		assert.equal(notFoundCall.result.isError, true)
 		assert.ok(notFoundCall.result.content[0].text.includes("User not found"))
+
+		// 8. User gets own profile via get_user
+		const getUserSelf = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 37,
+			method: "tools/call",
+			params: { name: "get_user", arguments: {} }
+		}, authToken)
+		assert.equal(getUserSelf.result.isError, undefined)
+		const userSelfData = JSON.parse(getUserSelf.result.content[0].text)
+		assert.equal(userSelfData.email, "trader@market.io")
+
+		// 9. User updates own username via update_user
+		const updateSelf = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 38,
+			method: "tools/call",
+			params: { name: "update_user", arguments: { username: "trader_pro" } }
+		}, authToken)
+		assert.equal(updateSelf.result.isError, undefined)
+		const updatedSelfData = JSON.parse(updateSelf.result.content[0].text)
+		assert.equal(updatedSelfData.username, "trader_pro")
+
+		// 10. Admin gets another user by ID via get_user
+		const adminGetUser = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 39,
+			method: "tools/call",
+			params: { name: "get_user", arguments: { id: targetUser.id } }
+		}, "test-admin-secret")
+		assert.equal(adminGetUser.result.isError, undefined)
+		const adminGetUserData = JSON.parse(adminGetUser.result.content[0].text)
+		assert.equal(adminGetUserData.email, "mcp_target@market.io")
 	})
 
 	await t.test("MCP Extended Tools (sources, ingestion, entity extraction)", async function () {
@@ -816,6 +882,51 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		assert.ok(Array.isArray(entitiesData))
 		assert.ok(entitiesData.length > 0)
 		assert.equal(entitiesData[0].entities[0].name, "Blackwell")
+
+		// 5b. Get source by ID via get_source
+		const getSrcRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 431,
+			method: "tools/call",
+			params: {
+				name: "get_source",
+				arguments: { id: "reuters_wire" }
+			}
+		}, authToken)
+		assert.equal(getSrcRes.result.isError, undefined)
+		const getSrcData = JSON.parse(getSrcRes.result.content[0].text)
+		assert.equal(getSrcData.id, "reuters_wire")
+		assert.equal(getSrcData.name, "Reuters Wire (Updated)")
+
+		// 5c. Get entities for topic via get_entities
+		const getEntitiesRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 432,
+			method: "tools/call",
+			params: {
+				name: "get_entities",
+				arguments: { topic: "NVDA" }
+			}
+		}, authToken)
+		assert.equal(getEntitiesRes.result.isError, undefined)
+		const entitiesTopicData = JSON.parse(getEntitiesRes.result.content[0].text)
+		assert.ok(Array.isArray(entitiesTopicData))
+		assert.ok(entitiesTopicData.some(function (row) { return row.entities && row.entities.some(function (e) { return e.name === "Blackwell" }) }))
+
+		// 5d. Get shifts for topic via get_shifts
+		const getShiftsRes = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 433,
+			method: "tools/call",
+			params: {
+				name: "get_shifts",
+				arguments: { topic: "NVDA" }
+			}
+		}, authToken)
+		assert.equal(getShiftsRes.result.isError, undefined)
+		const shiftsData = JSON.parse(getShiftsRes.result.content[0].text)
+		assert.ok(Array.isArray(shiftsData))
+		assert.ok(shiftsData.length > 0)
 
 		// 6. Delete source via MCP
 		const delSrc = await handler.handleRpcMessage({
