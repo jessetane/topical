@@ -1,0 +1,168 @@
+import { createError, hasCapability } from "./errors.js"
+import { resolveTopicRef } from "../resolver.js"
+import { DEFAULT_OWNER } from "../topic.js"
+
+export {
+	list,
+	getEntities,
+	getShifts,
+	toolDefinitions
+}
+
+function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId, min_delta, minDelta, matched, since, until, limit = 50, offset = 0 } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	const chosenEvent = event || stage || "all"
+	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || "50", 10)))
+	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
+	let topicId = null
+	let ownerId = null
+	const targetTopic = topic || topicRef
+	if (targetTopic) {
+		const parsed = resolveTopicRef(targetTopic, actor, db)
+		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
+		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+		if (!isAllowed) {
+			throw createError(`Forbidden: Access to private topic denied: ${targetTopic}`, 403)
+		}
+		topicId = parsed.id
+		ownerId = parsed.owner_id
+	}
+	const options = {
+		topicId,
+		ownerId,
+		event: chosenEvent,
+		articleId: article_id || articleId || null,
+		minDelta: min_delta !== undefined ? min_delta : (minDelta !== undefined ? minDelta : null),
+		matched: matched !== undefined ? matched : null,
+		since: since || null,
+		until: until || null,
+		limit: parsedLimit,
+		offset: parsedOffset,
+		userId: actor.id,
+		isAdmin: hasCapability(actor, "admin")
+	}
+	return db.logs ? db.logs.getLogs(options) : []
+}
+
+function getEntities ({ db, actor, topic, topicRef, limit = 20 } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized.", 401)
+	}
+	const targetTopic = topic || topicRef
+	if (!targetTopic) {
+		throw createError("Topic reference is required.", 400)
+	}
+	const parsed = resolveTopicRef(targetTopic, actor, db)
+	if (!parsed || !parsed.id) {
+		throw createError(`Invalid topic reference: ${targetTopic}`, 400)
+	}
+	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
+	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+	if (!isAllowed) {
+		throw createError(`Forbidden. Access to private topic denied: ${targetTopic}`, 403)
+	}
+	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
+	return db.logs ? db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit: parsedLimit }) : []
+}
+
+function getShifts ({ db, actor, topic, topicRef, limit = 20 } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Provide Authorization: Bearer <token> or X-API-Key.", 401)
+	}
+	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
+	const targetTopic = topic || topicRef
+	if (targetTopic) {
+		const parsed = resolveTopicRef(targetTopic, actor, db)
+		if (!parsed || !parsed.id) {
+			throw createError(`Invalid topic reference: ${targetTopic}`, 400)
+		}
+		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
+		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+		if (!isAllowed) {
+			throw createError(`Forbidden. Access to private topic denied: ${targetTopic}`, 403)
+		}
+		return db.logs ? db.logs.getShifts(parsed.id, parsed.owner_id, parsedLimit) : []
+	}
+	return db.logs ? db.logs.getShifts(null, null, parsedLimit, { userId: actor.id, isAdmin: hasCapability(actor, "admin") }) : []
+}
+
+const toolDefinitions = [
+	{
+		name: "get_logs",
+		description: "Query execution logs across topic lifecycle stages: routing, analysis, synthesis, and errors.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Optional topic symbol or ID (e.g. 'NVDA', 'alex/real_estate')."
+				},
+				event: {
+					type: "string",
+					enum: ["all", "routing", "analysis", "synthesis", "error"],
+					description: "Filter by execution event. Options: 'all', 'routing', 'analysis', 'synthesis', 'error' (default: 'all')."
+				},
+				stage: {
+					type: "string",
+					enum: ["all", "routing", "analysis", "synthesis", "error"],
+					description: "Alias for event filter."
+				},
+				article_id: {
+					type: "string",
+					description: "Optional article ID to trace execution across stages for a single article."
+				},
+				min_delta: {
+					type: "number",
+					description: "Optional minimum score delta threshold (filters analysis/synthesis logs where |score_delta| >= min_delta)."
+				},
+				matched: {
+					type: "boolean",
+					description: "Optional match status filter (applicable to routing stage)."
+				},
+				limit: {
+					type: "number",
+					description: "Maximum number of logs to return (default: 50)."
+				},
+				offset: {
+					type: "number",
+					description: "Pagination offset (default: 0)."
+				},
+				since: {
+					type: "number",
+					description: "Unix timestamp in ms lower bound."
+				},
+				until: {
+					type: "number",
+					description: "Unix timestamp in ms upper bound."
+				}
+			}
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "number" },
+					event: { type: "string" },
+					topic_id: { type: "string" },
+					owner_id: { type: "string" },
+					article_id: { type: ["string", "null"] },
+					article_title: { type: ["string", "null"] },
+					article_source: { type: ["string", "null"] },
+					matched: { type: ["boolean", "null"] },
+					old_score: { type: ["number", "null"] },
+					new_score: { type: ["number", "null"] },
+					score_delta: { type: ["number", "null"] },
+					confidence: { type: ["number", "null"] },
+					reason: { type: "string" },
+					entities: { type: ["object", "array", "null"] },
+					metadata_json: { type: ["object", "null"] },
+					created_at: { type: "number" }
+				}
+			}
+		}
+	}
+]
+

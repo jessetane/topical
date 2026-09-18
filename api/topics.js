@@ -1,0 +1,760 @@
+import { createError, hasCapability, isPaid } from "./errors.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
+import { resolveTopicRef } from "../resolver.js"
+
+export {
+	list,
+	get,
+	getState,
+	create,
+	update,
+	deleteTopic,
+	backfill,
+	listTemplates,
+	getTemplate,
+	toolDefinitions
+}
+
+function listTemplates ({ db, template, type } = {}) {
+	const target = template || type
+	if (target && typeof target === "string" && target.trim()) {
+		const result = getTemplateUtil(target.trim(), db)
+		if (!result) {
+			throw createError(`Invalid topic template: ${target}`, 400)
+		}
+		return result
+	}
+	return listTemplatesUtil(db)
+}
+
+function getTemplate ({ db, template, type } = {}) {
+	return listTemplates({ db, template, type })
+}
+
+function list ({ db, actor } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
+	}
+	const allTopics = hasCapability(actor, "admin") ? db.topics.list() : db.topics.list({ owner_id: actor.id })
+	const allStates = db.topicState ? db.topicState.list() : []
+	const stateMap = new Map()
+	for (const st of allStates) {
+		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
+	}
+	const results = allTopics.map(function (t) {
+		const st = stateMap.get(toQualifiedTopicId(t))
+		return {
+			...t,
+			score: st ? st.score : 0.0,
+			confidence: st ? st.confidence : 0.0,
+			updated_at: st ? st.updated_at : t.updated_at
+		}
+	})
+	return results.map(function (t) { return formatTopic(t) })
+}
+
+function get ({ db, actor, topic, topicRef } = {}) {
+	return getState({ db, actor, topic, topicRef })
+}
+
+function getState ({ db, actor, topic, topicRef } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	const targetRef = topic || topicRef
+	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+		throw createError("Topic reference is required.", 400)
+	}
+	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	if (!parsed || !parsed.id) {
+		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+	}
+	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
+	const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
+	if (!foundTopic && !state) {
+		throw createError(`Topic not found: ${targetRef}`, 404)
+	}
+	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+	if (!isAllowed) {
+		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
+	}
+	const finalState = (state && foundTopic && !isScoredTopic(foundTopic)) ? null : state
+	return { topic: formatTopic(foundTopic), ...(finalState ? { state: finalState } : {}) }
+}
+
+async function create ({ db, engine, actor, data = {} } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	if (!isPaid(actor)) {
+		throw createError("Forbidden: Write operations require a paid account.", 403)
+	}
+	const rawId = (data.id || "").trim()
+	if (!rawId) {
+		throw createError("Topic ID is required.", 400)
+	}
+	let targetOwner = actor.id
+	let topicId = rawId
+	if (rawId.startsWith("~/") || rawId.startsWith("~")) {
+		topicId = rawId.startsWith("~/") ? rawId.slice(2).trim() : rawId.slice(1).trim()
+		targetOwner = actor.id
+	} else if (rawId.includes("/")) {
+		const parsed = parseTopicId(rawId)
+		topicId = parsed.id
+		targetOwner = parsed.owner_id
+	} else if (data.owner_id !== undefined) {
+		targetOwner = data.owner_id
+	}
+	if (targetOwner !== actor.id && !hasCapability(actor, "admin")) {
+		throw createError(`Forbidden: Cannot create topic under namespace '${targetOwner}'.`, 403)
+	}
+	let extendsRef = data.extends || (data.type && data.type !== "CUSTOM" ? data.type : null)
+	if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
+		extendsRef = null
+	}
+	if (extendsRef && !getTemplateUtil(extendsRef, db)) {
+		throw createError(`Invalid template reference: ${extendsRef}`, 400)
+	}
+	const sources = Array.isArray(data.sources) ? data.sources : null
+	const dependencies = (typeof data.dependencies === "object" && data.dependencies !== null) ? data.dependencies : {}
+	const config = (typeof data.config === "object" && data.config !== null) ? data.config : {}
+	const isPublic = data.is_public ? 1 : 0
+	let routing = data.routing !== undefined ? data.routing : null
+	let analysis = data.analysis !== undefined ? data.analysis : null
+	let synthesis = data.synthesis !== undefined ? data.synthesis : null
+	const meta = (data.meta && typeof data.meta === "object") ? data.meta : {}
+	const topicDef = {
+		id: topicId,
+		owner_id: targetOwner,
+		name: data.name || topicId,
+		description: data.description || "",
+		extends: extendsRef,
+		is_template: data.is_template ? 1 : 0,
+		is_public: isPublic,
+		keywords: Array.isArray(data.keywords) ? data.keywords : [],
+		meta: meta,
+		sources: sources,
+		routing: routing,
+		analysis: analysis,
+		synthesis: synthesis,
+		dependencies: dependencies,
+		config: config,
+		updated_at: Date.now()
+	}
+	try {
+		validateTopicDefinition(topicDef)
+	} catch (err) {
+		throw createError(`Failed to create topic: ${err.message}`, 400)
+	}
+	let resultTopic
+	if (engine && typeof engine.registerTopic === "function") {
+		const reg = await engine.registerTopic(topicDef)
+		resultTopic = reg.topic
+	} else {
+		resultTopic = db.topics.upsert(topicDef)
+	}
+	if (engine && engine.dagResolver?.clearCache) {
+		engine.dagResolver.clearCache()
+	}
+	return formatTopic(resultTopic)
+}
+
+async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	if (!isPaid(actor)) {
+		throw createError("Forbidden: Write operations require a paid account.", 403)
+	}
+	const targetRef = topic || topicRef || data.topic
+	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+		throw createError("Topic reference is required.", 400)
+	}
+	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	if (!parsed || !parsed.id) {
+		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+	}
+	if (parsed.owner_id !== actor.id && !hasCapability(actor, "admin")) {
+		throw createError(`Forbidden: Access to topic denied: ${targetRef}`, 403)
+	}
+	const existing = db.topics.get(parsed.id, parsed.owner_id)
+	if (!existing) {
+		throw createError(`Topic not found: ${targetRef}`, 404)
+	}
+	let extendsRef = data.extends !== undefined ? data.extends : (data.type && data.type !== "CUSTOM" ? data.type : existing.extends)
+	if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
+		extendsRef = null
+	}
+	if (extendsRef && !getTemplateUtil(extendsRef, db)) {
+		throw createError(`Invalid template reference: ${extendsRef}`, 400)
+	}
+	const meta = data.meta !== undefined ? (typeof data.meta === "object" ? data.meta : {}) : (existing.meta || {})
+	const topicDef = {
+		id: parsed.id,
+		owner_id: parsed.owner_id,
+		name: data.name !== undefined ? data.name : existing.name,
+		description: data.description !== undefined ? data.description : existing.description,
+		extends: extendsRef,
+		is_template: data.is_template !== undefined ? (data.is_template ? 1 : 0) : (existing.is_template ? 1 : 0),
+		is_public: data.is_public !== undefined ? (data.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
+		keywords: data.keywords !== undefined ? (Array.isArray(data.keywords) ? data.keywords : []) : existing.keywords,
+		meta: meta,
+		sources: data.sources !== undefined ? (Array.isArray(data.sources) ? data.sources : null) : existing.sources,
+		routing: data.routing !== undefined ? data.routing : existing.routing,
+		analysis: data.analysis !== undefined ? data.analysis : existing.analysis,
+		synthesis: data.synthesis !== undefined ? data.synthesis : existing.synthesis,
+		dependencies: data.dependencies !== undefined ? data.dependencies : existing.dependencies,
+		config: data.config !== undefined ? data.config : existing.config,
+		updated_at: Date.now()
+	}
+	try {
+		validateTopicDefinition(topicDef)
+	} catch (err) {
+		throw createError(`Failed to update topic: ${err.message}`, 400)
+	}
+	let resultTopic
+	if (engine && typeof engine.registerTopic === "function") {
+		const reg = await engine.registerTopic(topicDef)
+		resultTopic = reg.topic
+	} else {
+		resultTopic = db.topics.upsert(topicDef)
+	}
+	if (engine && engine.dagResolver?.clearCache) {
+		engine.dagResolver.clearCache()
+	}
+	return formatTopic(resultTopic)
+}
+
+async function deleteTopic ({ db, engine, actor, topic, topicRef, force } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	if (!isPaid(actor)) {
+		throw createError("Forbidden: Write operations require a paid account.", 403)
+	}
+	const targetRef = topic || topicRef
+	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+		throw createError("Topic reference is required.", 400)
+	}
+	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	if (!parsed || !parsed.id) {
+		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+	}
+	if (parsed.owner_id !== actor.id && !hasCapability(actor, "admin")) {
+		throw createError(`Forbidden: Access to delete topic denied: ${targetRef}`, 403)
+	}
+	const existing = db.topics.get(parsed.id, parsed.owner_id)
+	if (!existing) {
+		throw createError(`Topic not found: ${targetRef}`, 404)
+	}
+	if (engine && typeof engine.deleteTopic === "function") {
+		await engine.deleteTopic(toQualifiedTopicId(parsed), { force: !!force })
+	} else {
+		db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: !!force })
+	}
+	if (engine && engine.dagResolver?.clearCache) {
+		engine.dagResolver.clearCache()
+	}
+	return { ok: true, deleted: toQualifiedTopicId(parsed) }
+}
+
+async function backfill ({ db, engine, actor, topic, topicRef, duration = "3d", fetch_feeds, fetchFeeds, max_articles, maxArticles } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	if (!isPaid(actor)) {
+		throw createError("Forbidden: Write operations require a paid account.", 403)
+	}
+	const targetRef = topic || topicRef
+	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+		throw createError("Topic reference is required.", 400)
+	}
+	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	if (!parsed || !parsed.id) {
+		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+	}
+	const existing = db.topics.get(parsed.id, parsed.owner_id)
+	if (!existing) {
+		throw createError(`Topic not found: ${targetRef}`, 404)
+	}
+	const isOwner = parsed.owner_id === actor.id
+	const isAdmin = hasCapability(actor, "admin")
+	if (parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === "") {
+		if (!isAdmin) {
+			throw createError("Forbidden: Only admins can backfill shared/public topics.", 403)
+		}
+	} else if (!isOwner && !isAdmin) {
+		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
+	}
+	const resolvedFetchFeeds = fetch_feeds !== undefined ? Boolean(fetch_feeds) : (fetchFeeds !== undefined ? Boolean(fetchFeeds) : true)
+	const resolvedMaxArticles = Math.min(100, Math.max(1, parseInt(max_articles || maxArticles || "100", 10)))
+	if (engine && typeof engine.backfillTopic === "function") {
+		return await engine.backfillTopic(toQualifiedTopicId(parsed), {
+			duration: duration,
+			fetchFeeds: resolvedFetchFeeds,
+			maxArticles: resolvedMaxArticles
+		})
+	}
+	throw createError("Engine backfill is unavailable in standalone mode.", 503)
+}
+
+const toolDefinitions = [
+	{
+		name: "list_topics",
+		description: "List all tracked topics, current sentiment scores (-1.0 to +1.0), and confidence metrics.",
+		inputSchema: {
+			type: "object",
+			properties: {}
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					owner_id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					is_template: { type: "boolean" },
+					extends: { type: ["string", "null"] },
+					is_public: { type: "boolean" },
+					keywords: { type: "array", items: { type: "string" } },
+					meta: { type: "object" },
+					sources: { type: ["array", "null"], items: { type: "string" } },
+					routing: { type: ["object", "null"] },
+					analysis: { type: ["object", "null"] },
+					synthesis: { type: ["object", "null"] },
+					dependencies: { type: "object" },
+					config: { type: "object" },
+					score: { type: "number" },
+					confidence: { type: "number" },
+					updated_at: { type: "number" }
+				},
+				required: ["id"]
+			}
+		}
+	},
+	{
+		name: "list_templates",
+		description: "List supported topic templates and blueprints (e.g. EQUITY, MACRO). Pass an optional 'template' name to inspect a specific archetype.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				template: {
+					type: "string",
+					description: "Optional specific topic template to inspect."
+				}
+			},
+			required: []
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					is_template: { type: "boolean" },
+					sources: { type: "array", items: { type: "string" } },
+					routing: { type: "object" },
+					analysis: { type: "object" },
+					synthesis: { type: "object" }
+				},
+				required: ["id"]
+			}
+		}
+	},
+	{
+		name: "list_topic_types",
+		description: "List supported topic templates and blueprints (alias for list_templates).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				type: {
+					type: "string",
+					description: "Optional specific topic type / template archetype to inspect."
+				},
+				template: {
+					type: "string",
+					description: "Optional specific template to inspect."
+				},
+				eval_mode: {
+					type: "string",
+					description: "Optional evaluation mode."
+				}
+			}
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					name: { type: "string" },
+					description: { type: "string" },
+					is_template: { type: "boolean" },
+					sources: { type: "array", items: { type: "string" } },
+					routing: { type: "object" },
+					analysis: { type: "object" },
+					synthesis: { type: "object" }
+				},
+				required: ["id"]
+			}
+		}
+	},
+	{
+		name: "create_topic",
+		description: "Create a custom topic. Fields: 'id', 'name', 'description', 'extends' (blueprint template), optional 'sources' (RSS URLs), and 3-stage pipeline configs ('routing', 'analysis', 'synthesis').",
+		inputSchema: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "Unique topic identifier / symbol (e.g. 'NYC_CONSTRUCTION', 'TECH_BASKET')."
+				},
+				name: {
+					type: "string",
+					description: "Human-readable display name shown in LLM prompts and UI."
+				},
+				description: {
+					type: "string",
+					description: "Summary of what this topic tracks."
+				},
+				extends: {
+					type: "string",
+					description: "Base template archetype to inherit from (e.g. 'EQUITY', 'MACRO', 'CUSTOM')."
+				},
+				is_template: {
+					type: "boolean",
+					description: "Whether this topic acts as a blueprint template (default: false)."
+				},
+				sources: {
+					type: "array",
+					items: { type: "string" },
+					description: "Array of specific sources (URLs like 'https://...' or registered source IDs like 'finnhub', 'sec', 'stocktwits')."
+				},
+				routing: {
+					type: "object",
+					description: "Stage 1 semantic triage configuration.",
+					properties: {
+						match: {
+							type: "string",
+							description: "Relevancy matching criteria describing articles that should pass Stage 1 (e.g. 'Articles directly reporting on NYC residential architecture and new building permits')."
+						},
+						threshold: {
+							type: "number",
+							description: "Minimum semantic similarity / confidence threshold between 0.0 and 1.0 (e.g. 0.40)."
+						},
+						max_words: {
+							type: "number",
+							description: "Maximum word limit for article text during routing triage."
+						}
+					}
+				},
+				analysis: {
+					type: "object",
+					description: "Stage 2 stateful analysis, factor scoring, and structured entity extraction configuration.",
+					properties: {
+						match: {
+							type: "string",
+							description: "Relevancy criteria for Stage 2. If article does not match this criteria, analysis returns match: false."
+						},
+						score_delta: {
+							type: "string",
+							description: "Qualitative scoring rubric explaining how to calculate numeric score delta (-1.0 to +1.0). Do NOT write 'SIGNAL = YES/NO' here; write guidelines for evaluating price/sentiment pressure."
+						},
+						score_formula: {
+							type: "string",
+							description: "Optional deterministic math formula using extracted variables (e.g. '(funding_amount > 10000000 ? 0.3 : 0.1)')."
+						},
+						extract: {
+							type: "object",
+							description: "Structured schema describing key/value entity fields to extract from matching articles (e.g. { 'project_name': 'string', 'address': 'string' })."
+						},
+						max_words: {
+							type: "number",
+							description: "Maximum word limit for article content evaluated by LLM."
+						}
+					}
+				},
+				synthesis: {
+					type: "object",
+					description: "Stage 3 narrative synthesis configuration.",
+					properties: {
+						prompt: {
+							type: "string",
+							description: "Directives for synthesizing periodic narrative summaries and active catalysts."
+						},
+						drift_threshold: {
+							type: "number",
+							description: "Score deviation threshold before re-triggering narrative synthesis (e.g. 0.10)."
+						},
+						ttl_ms: {
+							type: "number",
+							description: "Maximum time in milliseconds before narrative thesis expires and re-synthesizes."
+						}
+					}
+				},
+				dependencies: {
+					type: "object",
+					description: "Constituent topic weights if topic is composite (e.g. {'NVDA': 0.6, 'AAPL': 0.4})."
+				},
+				is_public: {
+					type: "boolean",
+					description: "Whether topic is visible to other users (default: false)."
+				},
+				keywords: {
+					type: "array",
+					items: { type: "string" },
+					description: "Optional keywords array for vector embeddings or RSS query templates."
+				},
+				meta: {
+					type: "object",
+					description: "Optional metadata object containing domain-specific attributes (e.g. tickers, cik, sector)."
+				},
+				config: {
+					type: "object",
+					description: "Optional advanced tuning settings."
+				}
+			},
+			required: ["id"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				owner_id: { type: "string" },
+				name: { type: "string" },
+				description: { type: "string" },
+				is_template: { type: "boolean" },
+				extends: { type: ["string", "null"] },
+				is_public: { type: "boolean" },
+				keywords: { type: "array", items: { type: "string" } },
+				meta: { type: "object" },
+				sources: { type: ["array", "null"], items: { type: "string" } },
+				routing: { type: ["object", "null"] },
+				analysis: { type: ["object", "null"] },
+				synthesis: { type: ["object", "null"] },
+				dependencies: { type: "object" },
+				config: { type: "object" },
+				score: { type: "number" },
+				confidence: { type: "number" },
+				updated_at: { type: "number" }
+			},
+			required: ["id"]
+		}
+	},
+	{
+		name: "update_topic",
+		description: "Update an existing custom topic's configuration, pipeline stages, or templates.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Topic identifier or qualified symbol (e.g. 'NYC_CONSTRUCTION' or 'alice/NYC_CONSTRUCTION')."
+				},
+				name: {
+					type: "string",
+					description: "Optional updated human-readable display name."
+				},
+				description: {
+					type: "string",
+					description: "Optional updated summary."
+				},
+				extends: {
+					type: "string",
+					description: "Optional updated blueprint archetype."
+				},
+				sources: {
+					type: "array",
+					items: { type: "string" },
+					description: "Optional updated array of sources with explicit type prefix (e.g. 'rss:https://...', 'finnhub', 'sec', 'stocktwits')."
+				},
+				routing: {
+					type: "object",
+					description: "Optional updated Stage 1 routing config ({ match, threshold, max_words }).",
+					properties: {
+						match: { type: "string", description: "Relevance matching criteria." },
+						threshold: { type: "number", description: "Minimum relevance threshold (0.0 - 1.0)." },
+						max_words: { type: "number", description: "Max word boundary." }
+					}
+				},
+				analysis: {
+					type: "object",
+					description: "Optional updated Stage 2 analysis config ({ match, score_delta, score_formula, extract, max_words }). Note: Use 'match' for relevancy criteria, 'score_delta' for qualitative scoring rubric (set to null or omit for pure entity extraction).",
+					properties: {
+						match: { type: "string", description: "Relevancy matching criteria." },
+						score_delta: { type: "string", description: "Sentiment scoring rubric guidelines." },
+						score_formula: { type: "string", description: "Deterministic calculation formula." },
+						extract: { type: "object", description: "Entity extraction JSON schema." },
+						max_words: { type: "number", description: "Max word boundary." }
+					}
+				},
+				synthesis: {
+					type: "object",
+					description: "Optional updated Stage 3 synthesis config ({ prompt, drift_threshold, ttl_ms }).",
+					properties: {
+						prompt: { type: "string", description: "Synthesis prompt directives." },
+						drift_threshold: { type: "number", description: "Drift trigger threshold." },
+						ttl_ms: { type: "number", description: "Thesis expiration TTL in ms." }
+					}
+				},
+				dependencies: {
+					type: "object",
+					description: "Optional updated constituent dependencies if composite."
+				},
+				is_public: {
+					type: "boolean",
+					description: "Optional updated visibility setting."
+				},
+				keywords: {
+					type: "array",
+					items: { type: "string" },
+					description: "Optional updated keywords."
+				},
+				meta: {
+					type: "object",
+					description: "Optional updated metadata object (e.g. tickers, cik, sector)."
+				},
+				config: {
+					type: "object",
+					description: "Optional updated extra config settings."
+				}
+			},
+			required: ["topic"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				owner_id: { type: "string" },
+				name: { type: "string" },
+				description: { type: "string" },
+				is_template: { type: "boolean" },
+				extends: { type: ["string", "null"] },
+				is_public: { type: "boolean" },
+				keywords: { type: "array", items: { type: "string" } },
+				meta: { type: "object" },
+				sources: { type: ["array", "null"], items: { type: "string" } },
+				routing: { type: ["object", "null"] },
+				analysis: { type: ["object", "null"] },
+				synthesis: { type: ["object", "null"] },
+				dependencies: { type: "object" },
+				config: { type: "object" },
+				score: { type: "number" },
+				confidence: { type: "number" },
+				updated_at: { type: "number" }
+			},
+			required: ["id"]
+		}
+	},
+	{
+		name: "delete_topic",
+		description: "Delete a custom topic and its associated narrative thesis.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Topic symbol or ID (e.g. 'NYC_CONSTRUCTION' or 'alice/NYC_CONSTRUCTION')."
+				},
+				force: {
+					type: "boolean",
+					description: "Force delete even if referenced in an active watchlist (default: false)."
+				}
+			},
+			required: ["topic"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				ok: { type: "boolean" },
+				deleted: { type: "string" }
+			},
+			required: ["ok", "deleted"]
+		}
+	},
+	{
+		name: "backfill_topic",
+		description: "Explicitly backfill historical articles and evaluate thesis for a topic (topic owner or admin only).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Topic symbol or ID (e.g. 'ACI' or 'alex/leads') to backfill."
+				},
+				duration: {
+					type: "string",
+					description: "Lookback duration (e.g. '24h', '3d', '5d'). Defaults to '3d', max '5d'."
+				},
+				fetch_feeds: {
+					type: "boolean",
+					description: "Whether to fetch historical articles from external RSS/SEC/Finnhub feeds (default: true)."
+				},
+				max_articles: {
+					type: "integer",
+					description: "Maximum recent articles to evaluate in chronological order (default: 100, max: 100)."
+				}
+			},
+			required: ["topic"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				ok: { type: "boolean" },
+				topic: { type: "string" },
+				window: { type: "string" },
+				total_fetched: { type: "integer" },
+				total_inserted: { type: "integer" },
+				total_routed: { type: "integer" },
+				total_scored: { type: "integer" },
+				thesis: { type: ["object", "null"] }
+			},
+			required: ["ok", "topic"]
+		}
+	},
+	{
+		name: "get_topic_state",
+		description: "Get current topic state including active score, confidence, narrative thesis summary, top catalysts, and factor attribution for a topic (e.g. SPX, NVDA, AAPL).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Topic symbol or ID (e.g. 'SPX', 'NVDA', 'AAPL')."
+				}
+			},
+			required: ["topic"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						owner_id: { type: "string" },
+						name: { type: "string" }
+					}
+				},
+				state: {
+					type: "object",
+					properties: {
+						score: { type: "number" },
+						confidence: { type: "number" },
+						score_at_last_synthesis: { type: ["number", "null"] },
+						score_at_last_shift: { type: ["number", "null"] },
+						thesis: { type: "string" },
+						top_drivers: { type: "array", items: { type: "string" } },
+						factor_attribution: { type: "object" },
+						last_article_id: { type: ["string", "null"] },
+						updated_at: { type: "number" }
+					}
+				}
+			}
+		}
+	}
+]
