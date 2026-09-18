@@ -236,6 +236,37 @@ export function validateAndQualifyWatchlistTopics(topics, user = null, db = null
 	return out
 }
 
+export function validateAndQualifyDependencies(dependencies, user = null, db = null, selfTopic = null) {
+	if (!dependencies || typeof dependencies !== "object") return {}
+	const out = {}
+	const selfParsed = selfTopic ? parseTopicId(selfTopic) : null
+	const selfQualified = selfParsed ? toQualifiedTopicId(selfParsed) : null
+	for (const [rawRef, weight] of Object.entries(dependencies)) {
+		if (typeof rawRef !== "string" || !rawRef.trim()) continue
+		const parsed = resolveTopicRef(rawRef.trim(), user, db)
+		if (!parsed || !parsed.id) {
+			throw new Error(`Invalid dependency topic reference: ${rawRef}`)
+		}
+		const qualified = toQualifiedTopicId(parsed)
+		if (selfQualified && qualified === selfQualified) {
+			throw new Error(`Self-referential dependency detected: ${selfQualified} cannot depend on itself`)
+		}
+		if (db && db.topics && typeof db.topics.get === "function") {
+			const topicObj = db.topics.get(parsed.id, parsed.owner_id)
+			if (!topicObj) {
+				throw new Error(`Dependent topic "${rawRef}" does not exist`)
+			}
+			const isAdmin = hasAdminCapability(user)
+			const isAllowed = topicObj.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			if (!isAllowed) {
+				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
+			}
+		}
+		out[qualified] = weight
+	}
+	return out
+}
+
 export async function resolveTopic(topicRef, store = null) {
 	if (!topicRef) return null
 	const parsed = parseTopicId(topicRef)

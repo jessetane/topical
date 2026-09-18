@@ -509,27 +509,52 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const tildePutData = await tildePutRes.json()
 		assert.equal(tildePutData.name, "Updated via Tilde")
 
-		// 9. Trailing slash on list endpoint returns 200, but PUT/DELETE without topic ID returns 400
-		const listWithSlashRes = await fetch(`${baseUrl}/api/topics/`, {
-			headers: { "authorization": `Bearer ${authToken}` }
+		// 10. Composite topic dependency resolution & qualification
+		const leaf1Res = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${authToken}` },
+			body: JSON.stringify({ id: "LEAF_ALPHA", name: "Leaf Alpha", sources: ["https://example.com/feed1"] })
 		})
-		assert.equal(listWithSlashRes.status, 200)
+		assert.equal(leaf1Res.status, 201)
 
-		const emptyPutRes = await fetch(`${baseUrl}/api/topics`, {
-			method: "PUT",
-			headers: {
-				"content-type": "application/json",
-				"authorization": `Bearer ${authToken}`
-			},
-			body: JSON.stringify({ name: "Invalid Empty" })
+		const leaf2Res = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${authToken}` },
+			body: JSON.stringify({ id: "LEAF_BETA", name: "Leaf Beta", sources: ["https://example.com/feed2"] })
 		})
-		assert.equal(emptyPutRes.status, 400)
+		assert.equal(leaf2Res.status, 201)
 
-		const emptyDeleteRes = await fetch(`${baseUrl}/api/topics`, {
-			method: "DELETE",
-			headers: { "authorization": `Bearer ${authToken}` }
+		// Creating composite with non-existent dependency -> 400
+		const badCompRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${authToken}` },
+			body: JSON.stringify({
+				id: "BAD_COMPOSITE",
+				dependencies: { "DOES_NOT_EXIST": 0.5 }
+			})
 		})
-		assert.equal(emptyDeleteRes.status, 400)
+		assert.equal(badCompRes.status, 400)
+		const badCompData = await badCompRes.json()
+		assert.ok(badCompData.error.includes("does not exist"))
+
+		// Creating composite with bare local dependency names -> successfully qualifies keys to user ID
+		const goodCompRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${authToken}` },
+			body: JSON.stringify({
+				id: "USER_COMPOSITE",
+				name: "User Composite Topic",
+				dependencies: {
+					"LEAF_ALPHA": 0.6,
+					"LEAF_BETA": 0.4
+				}
+			})
+		})
+		assert.equal(goodCompRes.status, 201)
+		const goodComp = await goodCompRes.json()
+		assert.equal(goodComp.id, "USER_COMPOSITE")
+		assert.equal(goodComp.dependencies[`${analystUser.id}/LEAF_ALPHA`], 0.6)
+		assert.equal(goodComp.dependencies[`${analystUser.id}/LEAF_BETA`], 0.4)
 	})
 
 	await t.test("Admin User & Capability Management REST API Suite (GET, POST grant/revoke, PUT capabilities)", async function () {

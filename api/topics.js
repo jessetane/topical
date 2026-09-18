@@ -1,6 +1,6 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
-import { resolveTopicRef } from "../resolver.js"
+import { resolveTopicRef, validateAndQualifyDependencies } from "../resolver.js"
 
 export {
 	list,
@@ -169,7 +169,13 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		throw createError(`Invalid template reference: ${extendsRef}`, 400)
 	}
 	const sources = Array.isArray(data.sources) ? data.sources : null
-	const dependencies = (typeof data.dependencies === "object" && data.dependencies !== null) ? data.dependencies : {}
+	const rawDependencies = (typeof data.dependencies === "object" && data.dependencies !== null) ? data.dependencies : {}
+	let dependencies = rawDependencies
+	try {
+		dependencies = validateAndQualifyDependencies(rawDependencies, actor, db, { id: topicId, owner_id: targetOwner })
+	} catch (err) {
+		throw createError(`Failed to create topic: ${err.message}`, 400)
+	}
 	const config = (typeof data.config === "object" && data.config !== null) ? data.config : {}
 	const isPublic = data.is_public ? 1 : 0
 	let routing = data.routing !== undefined ? data.routing : null
@@ -242,6 +248,15 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		throw createError(`Invalid template reference: ${extendsRef}`, 400)
 	}
 	const meta = data.meta !== undefined ? (typeof data.meta === "object" ? data.meta : {}) : (existing.meta || {})
+	const rawDependencies = data.dependencies !== undefined ? data.dependencies : existing.dependencies
+	let dependencies = (typeof rawDependencies === "object" && rawDependencies !== null) ? rawDependencies : {}
+	if (data.dependencies !== undefined && typeof data.dependencies === "object" && data.dependencies !== null) {
+		try {
+			dependencies = validateAndQualifyDependencies(data.dependencies, actor, db, { id: parsed.id, owner_id: parsed.owner_id })
+		} catch (err) {
+			throw createError(`Failed to update topic: ${err.message}`, 400)
+		}
+	}
 	const topicDef = {
 		id: parsed.id,
 		owner_id: parsed.owner_id,
@@ -256,7 +271,7 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		routing: data.routing !== undefined ? data.routing : existing.routing,
 		analysis: data.analysis !== undefined ? data.analysis : existing.analysis,
 		synthesis: data.synthesis !== undefined ? data.synthesis : existing.synthesis,
-		dependencies: data.dependencies !== undefined ? data.dependencies : existing.dependencies,
+		dependencies: dependencies,
 		config: data.config !== undefined ? data.config : existing.config,
 		updated_at: Date.now()
 	}

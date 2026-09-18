@@ -5,7 +5,7 @@ import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
-import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers } from "../resolver.js"
+import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Router } from "../router.js"
@@ -1306,6 +1306,46 @@ test("DB topics: saves and hydrates meta.tickers properly", function() {
 	assert.ok(retrieved)
 	assert.deepEqual(retrieved.meta, { tickers: ["NVDA"], sector: "Semiconductors" })
 	store.close()
+})
+
+test("validateAndQualifyDependencies: resolves local and global topics, rejects self-references and missing dependencies", function() {
+	const mockDb = {
+		topics: {
+			get: function(id, ownerId) {
+				if (id === "GLOBAL_TOPIC" && ownerId === "") {
+					return { id: "GLOBAL_TOPIC", owner_id: "", is_public: 1 }
+				}
+				if (id === "USER_LOCAL_TOPIC" && ownerId === "user_123") {
+					return { id: "USER_LOCAL_TOPIC", owner_id: "user_123", is_public: 0 }
+				}
+				if (id === "OTHER_PRIVATE" && ownerId === "user_456") {
+					return { id: "OTHER_PRIVATE", owner_id: "user_456", is_public: 0 }
+				}
+				if (id === "MY_COMP" && ownerId === "user_123") {
+					return { id: "MY_COMP", owner_id: "user_123", is_public: 0 }
+				}
+				return null
+			}
+		}
+	}
+	const user = { id: "user_123", capabilities: [] }
+	const qualified = validateAndQualifyDependencies({
+		"GLOBAL_TOPIC": 0.5,
+		"USER_LOCAL_TOPIC": 0.5
+	}, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	assert.deepEqual(qualified, {
+		"GLOBAL_TOPIC": 0.5,
+		"user_123/USER_LOCAL_TOPIC": 0.5
+	})
+	assert.throws(function() {
+		validateAndQualifyDependencies({ "MY_COMP": 1.0 }, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /cannot depend on itself/)
+	assert.throws(function() {
+		validateAndQualifyDependencies({ "DOES_NOT_EXIST": 1.0 }, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /Dependent topic "DOES_NOT_EXIST" does not exist/)
+	assert.throws(function() {
+		validateAndQualifyDependencies({ "user_456/OTHER_PRIVATE": 1.0 }, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /Access to private topic denied/)
 })
 
 

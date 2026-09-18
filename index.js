@@ -6,7 +6,7 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
-import { resolveTopic, resolveEffectiveTopic, isArticleSourceAllowedForTopic } from "./resolver.js"
+import { resolveTopic, resolveTopicRef, resolveEffectiveTopic, isArticleSourceAllowedForTopic } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
 import { parseDurationMs, backfillHistoricalArticles } from "./backfill.js"
@@ -199,9 +199,10 @@ export class Engine extends EventTarget {
 		const constituentStateMap = new Map()
 
 		for (const depRef of Object.keys(rawDeps)) {
-			const depParsed = parseTopicId(depRef)
+			const depParsed = resolveTopicRef(depRef, { id: parsed.owner_id }, this.store.db) || parseTopicId(depRef)
 			const depState = this.store.getTopicState(depParsed.id, depParsed.owner_id)
 			constituentStateMap.set(toQualifiedTopicId(depParsed), depState)
+			constituentStateMap.set(depRef, depState)
 		}
 
 		const rollup = calculateTier1Rollup(compositeTopic, constituentStateMap)
@@ -648,11 +649,11 @@ export class Engine extends EventTarget {
 				try { rawDeps = JSON.parse(rawDeps) } catch (e) { rawDeps = {} }
 			}
 			for (const depRef of Object.keys(rawDeps)) {
-				const depParsed = parseTopicId(depRef)
+				const depParsed = resolveTopicRef(depRef, { id: compInfo.topic.owner_id }, this.store.db) || parseTopicId(depRef)
 				const depQualified = toQualifiedTopicId(depParsed)
 				if (!stateMap.has(depQualified)) {
 					const depState = this.store.getTopicState(depParsed.id, depParsed.owner_id)
-					stateMap.set(depQualified, {
+					const stateObj = {
 						topic_id: depParsed.id,
 						owner_id: depParsed.owner_id,
 						score: depState ? depState.score : 0.0,
@@ -660,7 +661,11 @@ export class Engine extends EventTarget {
 						last_article_id: depState ? depState.last_article_id : null,
 						thesis: depState ? depState.thesis : null,
 						evaluated: depState !== null && depState !== undefined
-					})
+					}
+					stateMap.set(depQualified, stateObj)
+					if (depRef !== depQualified) {
+						stateMap.set(depRef, stateObj)
+					}
 				}
 			}
 		}
@@ -737,17 +742,19 @@ export class Engine extends EventTarget {
 			}
 			const constituentStateMap = new Map()
 			for (const depRef of Object.keys(rawDeps)) {
-				const depParsed = parseTopicId(depRef)
+				const depParsed = resolveTopicRef(depRef, { id: compTopic.owner_id }, this.store.db) || parseTopicId(depRef)
 				const depQualified = toQualifiedTopicId(depParsed)
-				const depState = stateMap.get(depQualified)
+				const depState = stateMap.get(depQualified) || stateMap.get(depRef)
 				if (depState && depState.evaluated !== false) {
-					constituentStateMap.set(depQualified, {
+					const mappedState = {
 						score: depState.score,
 						base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 						confidence: depState.confidence,
 						last_article_id: depState.last_article_id,
 						thesis: depState.thesis
-					})
+					}
+					constituentStateMap.set(depQualified, mappedState)
+					constituentStateMap.set(depRef, mappedState)
 				}
 			}
 			const finalRollup = calculateTier1Rollup(compTopic, constituentStateMap, effectiveConfig)
@@ -857,10 +864,11 @@ export class Engine extends EventTarget {
 							}
 						}
 						for (const depRef of Object.keys(rawDeps)) {
-							const depParsed = parseTopicId(depRef)
+							const depParsed = resolveTopicRef(depRef, { id: compTopic.owner_id }, this.store.db) || parseTopicId(depRef)
 							const baseScore = this.store.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
 							if (baseScore !== null) {
 								baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
+								baselineScoresMap.set(depRef, baseScore)
 							}
 						}
 						const synthResult = await this.synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
