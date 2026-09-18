@@ -102,9 +102,19 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 		synthesis: { prompt: "Synthesize findings" }
 	}))
 
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "INVALID_EQUITY_NO_TICKERS",
+			extends: "EQUITY",
+			keywords: ["keyword1"],
+			routing: { match: "some match criteria", threshold: 0.3 }
+		})
+	}, /extends template 'EQUITY' which expects meta parameters/)
+
 	assert.ok(validateTopicDefinition({
 		id: "VALID_TOPIC-1.0",
 		extends: "EQUITY",
+		meta: { tickers: ["TEST"] },
 		keywords: ["keyword1"],
 		routing: { match: "some match criteria", threshold: 0.3 }
 	}))

@@ -4,6 +4,9 @@
 	"description": "Base blueprint for corporate equities: SEC filings, earnings, price pressure, and narrative synthesis.",
 	"is_template": true,
 	"is_public": true,
+	"meta": {
+		"tickers": ["{ticker}"]
+	},
 	"sources": [
 		"sec",
 		"finnhub",

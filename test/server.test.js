@@ -354,6 +354,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(equityTemplateRes.status, 200)
 		const equityTemplateData = await equityTemplateRes.json()
 		assert.equal(equityTemplateData.id, "EQUITY")
+		assert.deepEqual(equityTemplateData.meta, { tickers: ["{ticker}"] })
 		assert.ok(equityTemplateData.routing.match.includes("Focus on corporate developments"))
 		assert.ok(equityTemplateData.analysis.score_delta.includes("Score expected price pressure"))
 
@@ -366,7 +367,23 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const invalidTemplateParamRes = await fetch(`${baseUrl}/api/templates/INVALID_TYPE`)
 		assert.equal(invalidTemplateParamRes.status, 400)
 
-		// 5d. Creating under another namespace without admin returns 403
+		// 5d. Creating topic extending template without expected meta parameters returns 400
+		const missingMetaRes = await fetch(`${baseUrl}/api/topics`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({
+				id: "INCOMPLETE_EQUITY",
+				extends: "EQUITY"
+			})
+		})
+		assert.equal(missingMetaRes.status, 400)
+		const missingMetaData = await missingMetaRes.json()
+		assert.ok(missingMetaData.error.includes("which expects meta parameters"))
+
+		// 5e. Creating under another namespace without admin returns 403
 		const foreignNamespaceRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
 			headers: {

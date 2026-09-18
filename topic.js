@@ -125,7 +125,7 @@ export function validateTopicSource(src) {
 	throw new Error(`Invalid source: "${src}". All sources must be a valid URL (http/https) or registered source ID.`)
 }
 
-export function validateTopicDefinition(topic) {
+export function validateTopicDefinition(topic, db = null) {
 	if (!topic || typeof topic !== "object") {
 		throw new Error("Topic definition must be an object")
 	}
@@ -139,6 +139,7 @@ export function validateTopicDefinition(topic) {
 		if (typeof topic.extends !== "string" || !topic.extends.trim()) {
 			throw new Error("Topic 'extends' must be a non-empty string")
 		}
+		validateTemplateRequirements(topic, db)
 	}
 	if (topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0) {
 		const hasKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0
@@ -307,3 +308,26 @@ export function getTemplate(id, db = null) {
 	} catch (e) {}
 	return null
 }
+
+export function validateTemplateRequirements(topicDef, db = null) {
+	if (!topicDef || !topicDef.extends) return true
+	const template = getTemplate(topicDef.extends, db)
+	if (!template) {
+		throw new Error(`Invalid template reference: "${topicDef.extends}"`)
+	}
+	if (template.meta && typeof template.meta === "object" && Object.keys(template.meta).length > 0) {
+		const missingKeys = []
+		const topicMeta = (topicDef.meta && typeof topicDef.meta === "object") ? topicDef.meta : {}
+		for (const key of Object.keys(template.meta)) {
+			const val = topicMeta[key] !== undefined ? topicMeta[key] : (key === "tickers" ? topicDef.tickers : undefined)
+			if (val === undefined || val === null || val === "" || (Array.isArray(val) && val.length === 0)) {
+				missingKeys.push(key)
+			}
+		}
+		if (missingKeys.length > 0) {
+			throw new Error(`Topic '${topicDef.id}' extends template '${topicDef.extends}' which expects meta parameters: ${JSON.stringify(template.meta)}. Please provide required meta in 'meta' or omit 'extends' to define a custom standalone topic.`)
+		}
+	}
+	return true
+}
+

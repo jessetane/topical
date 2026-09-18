@@ -155,7 +155,6 @@ Information moves through three sequential stages:
     "id": "NYC_CONSTRUCTION",
     "name": "NYC Construction & Design Leads",
     "is_public": false,
-    "extends": "EQUITY",
     "sources": [
       "https://newyorkyimby.com/feed",
       "https://www.brownstoner.com/feed/"

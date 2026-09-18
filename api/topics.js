@@ -195,7 +195,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		updated_at: Date.now()
 	}
 	try {
-		validateTopicDefinition(topicDef)
+		validateTopicDefinition(topicDef, db)
 	} catch (err) {
 		throw createError(`Failed to create topic: ${err.message}`, 400)
 	}
@@ -261,7 +261,7 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		updated_at: Date.now()
 	}
 	try {
-		validateTopicDefinition(topicDef)
+		validateTopicDefinition(topicDef, db)
 	} catch (err) {
 		throw createError(`Failed to update topic: ${err.message}`, 400)
 	}
@@ -409,6 +409,7 @@ const toolDefinitions = [
 					name: { type: "string" },
 					description: { type: "string" },
 					is_template: { type: "boolean" },
+					meta: { type: "object" },
 					sources: { type: "array", items: { type: "string" } },
 					routing: { type: "object" },
 					analysis: { type: "object" },
@@ -420,7 +421,7 @@ const toolDefinitions = [
 	},
 	{
 		name: "create_topic",
-		description: "Create a custom topic. Fields: 'id', 'name', 'description', 'extends' (blueprint template), optional 'sources' (RSS URLs), and 3-stage pipeline configs ('routing', 'analysis', 'synthesis').",
+		description: "Create a custom topic. Fields: 'id', 'name', 'description', optional 'extends' (blueprint template), optional 'sources' (RSS URLs), and 3-stage pipeline configs ('routing', 'analysis', 'synthesis').",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -438,7 +439,7 @@ const toolDefinitions = [
 				},
 				extends: {
 					type: "string",
-					description: "Base template archetype to inherit from (e.g. 'EQUITY', 'MACRO', 'CUSTOM')."
+					description: "Optional blueprint template to inherit from (e.g. 'EQUITY', 'MACRO'). When extending a template, supply any expected parameters in 'meta' (inspect via 'list_templates')."
 				},
 				is_template: {
 					type: "boolean",
@@ -526,7 +527,7 @@ const toolDefinitions = [
 				},
 				meta: {
 					type: "object",
-					description: "Optional metadata object containing domain-specific attributes (e.g. tickers, cik, sector)."
+					description: "Optional metadata object containing template parameters or custom attributes (e.g. { tickers: ['AAPL'] })."
 				},
 				config: {
 					type: "object",
@@ -580,7 +581,7 @@ const toolDefinitions = [
 				},
 				extends: {
 					type: "string",
-					description: "Optional updated blueprint archetype."
+					description: "Optional updated blueprint template to inherit from (e.g. 'EQUITY', 'MACRO')."
 				},
 				sources: {
 					type: "array",
@@ -631,7 +632,7 @@ const toolDefinitions = [
 				},
 				meta: {
 					type: "object",
-					description: "Optional updated metadata object (e.g. tickers, cik, sector)."
+					description: "Optional updated metadata object containing template parameters or custom attributes (e.g. { tickers: ['AAPL'] })."
 				},
 				config: {
 					type: "object",

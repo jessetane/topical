@@ -19,15 +19,12 @@ function seedBuiltinTemplates(db) {
 			const fullPath = join(templatesDir, file)
 			const content = JSON.parse(readFileSync(fullPath, "utf8"))
 			if (!content || !content.id) continue
-			const existing = db.prepare("SELECT id FROM topics WHERE owner_id = '' AND id = ?").get(content.id)
-			if (!existing) {
-				upsert(db, {
-					...content,
-					owner_id: "",
-					is_template: 1,
-					is_public: 1
-				})
-			}
+			upsert(db, {
+				...content,
+				owner_id: "",
+				is_template: 1,
+				is_public: 1
+			})
 		}
 	} catch (e) {}
 }

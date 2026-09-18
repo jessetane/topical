@@ -418,6 +418,23 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 		const equityTemplate = JSON.parse(equityTemplateCall.result.content[0].text)
 		assert.equal(equityTemplate.id, "EQUITY")
 		assert.ok(equityTemplate.analysis.score_delta !== undefined)
+		assert.deepEqual(equityTemplate.meta, { tickers: ["{ticker}"] })
+
+		// Extending template without expected meta parameters returns error
+		const missingMetaCreateCall = await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id: 1111,
+			method: "tools/call",
+			params: {
+				name: "create_topic",
+				arguments: {
+					id: "INCOMPLETE_EQUITY_MCP",
+					extends: "EQUITY"
+				}
+			}
+		}, authToken)
+		assert.equal(missingMetaCreateCall.result.isError, true)
+		assert.ok(missingMetaCreateCall.result.content[0].text.includes("which expects meta parameters"))
 
 		// Invalid topic template returns error
 		const invalidCreateCall = await handler.handleRpcMessage({
