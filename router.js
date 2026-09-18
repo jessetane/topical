@@ -11,7 +11,7 @@ export function createDefaultRouterProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.ROUTER_PROVIDER
 	let providerType = (envProvider || (cfg && cfg.router && cfg.router.provider) || "vector").toLowerCase().trim()
-	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !engineConfig) {
+	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !engineConfig) {
 		providerType = "mock"
 	}
 	if (providerType === "mock") {

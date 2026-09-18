@@ -223,7 +223,7 @@ export function createDefaultSynthesizer(cfg = null) {
 	const envProvider = process.env.SYNTHESIZER_PROVIDER
 	const synthCfg = configObj.synthesizer || {}
 	let provider = (envProvider || synthCfg.provider || "native").toLowerCase().trim()
-	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !cfg) {
+	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !cfg) {
 		provider = "mock"
 	}
 	const envModel = process.env.SYNTHESIZER_MODEL

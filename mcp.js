@@ -21,13 +21,13 @@ function getMcpInstructions (appName, appSlugLower, appSlugUpper, appUrl) {
 				guideText = raw
 			}
 			return guideText
-				.replaceAll("{{APP_NAME}}", appName || "Topical")
-				.replaceAll("{{APP_SLUG_LOWER}}", appSlugLower || "topical")
-				.replaceAll("{{APP_SLUG_UPPER}}", appSlugUpper || "TOPICAL")
+				.replaceAll("{{APP_NAME}}", appName || "Topic Engine")
+				.replaceAll("{{APP_SLUG_LOWER}}", appSlugLower || "app")
+				.replaceAll("{{APP_SLUG_UPPER}}", appSlugUpper || "APP")
 				.replaceAll("{{APP_URL}}", appUrl || "http://localhost:8080")
 		}
 	} catch (e) {}
-	return `You are connected to ${appName || "Topical"}, an event-driven quantitative intelligence and narrative monitoring engine.`
+	return `You are connected to ${appName || "Topic Engine"}, an event-driven quantitative intelligence and narrative monitoring engine.`
 }
 
 export function createMcpHandler (options = {}) {

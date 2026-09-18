@@ -11,7 +11,7 @@ export function createDefaultScorerProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.SCORER_PROVIDER
 	let providerName = (envProvider || cfg.scorer?.provider || "native").toLowerCase().trim()
-	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !process.env.SENTINEL_LIVE_TESTS && !envProvider && !engineConfig) {
+	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !engineConfig) {
 		providerName = "mock"
 	}
 	if (providerName === "mock") {
