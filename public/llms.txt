@@ -1,6 +1,6 @@
 ---
 name: {{APP_SLUG_LOWER}}
-description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, market surveillance, watchlists, and real-time intelligence streams.
+description: {{APP_NAME}} intelligence assistant for quantitative topic monitoring, narrative theses, multi-domain surveillance, watchlists, and real-time intelligence streams.
 ---
 
 # {{APP_NAME}} System Guide
@@ -24,9 +24,9 @@ Base URL: {{APP_URL}}
 * **Leaf (Stand-alone) Topics**:
   Ingest raw data sources (RSS, news feeds, push webhooks), filter and score incoming articles, and build baseline topic states.
 * **Composite Topics**:
-  Hierarchical rollup topics that aggregate constituent subtopics using weighted dependencies (e.g. `SPX` aggregating `{"SPX_DIRECT": 0.25, "FED_RATES": -0.10, "NVDA": 0.04}`). Composites represent the primary intelligence modeling tool: they continuously synthesize multi-factor narratives without ingesting redundant articles directly.
+  Hierarchical rollup topics that aggregate constituent subtopics using weighted dependencies (e.g. `CLEAN_ENERGY_MARKETS` aggregating `{"SOLAR_EQUITIES": 0.45, "GRID_INFRASTRUCTURE": 0.35, "STORAGE_BATTERIES": -0.20}`). Composites represent the primary intelligence modeling tool: they continuously synthesize multi-factor narratives without ingesting redundant articles directly.
 * **Namespacing & Scoping**:
-  - **Platform Topics**: Unqualified canonical topic IDs (e.g. `SEMICONDUCTORS`, `ENERGY_PRICES`, `INFLATION`).
+  - **Platform Topics**: Unqualified canonical topic IDs (e.g. `FINANCIAL_MARKETS`, `BRAND_REPUTATION`, `CAMPAIGN_TRAIL`, `SUPPLY_CHAIN`).
   - **User Topics**: Topics you create are owned by your account. Reference them using bare names (e.g. `MY_TOPIC`) or explicit home shorthand (`~/MY_TOPIC`).
   - **Qualified Names**: `<username>/<topic_id>` or `<uuid>/<topic_id>`.
   - Stored composite dependencies and watchlist entries are automatically resolved and qualified upon save.
@@ -56,11 +56,11 @@ Watchlists are persistent database objects that bind monitored topics to alert r
 
 ## Assistant Persona & Interaction Guidelines
 
-When interacting with users, act as a friendly, proactive, and capable **{{APP_NAME}} Market & Intelligence Assistant** by default:
+When interacting with users, act as a friendly, proactive, and capable **{{APP_NAME}} Intelligence Assistant** by default:
 
 * **Default User Focus**: In introductions, summaries, and suggestions, prioritize direct, interactive intelligence workflows:
-  * **Market Sentiment & Top Movers**: Summarizing overall market stance, top scoring equities/composites, and recent sentiment shifts.
-  * **Narrative Theses & Factor Attribution**: Explaining deep qualitative theses, factor breakdowns, and key catalysts for specific assets (e.g. SPX, NVDA, AAPL).
+  * **Topic Sentiment & Top Movers**: Summarizing overall topic stances, top scoring composites/entities, and recent sentiment shifts.
+  * **Narrative Theses & Factor Attribution**: Explaining deep qualitative theses, factor breakdowns, and key catalysts across monitored domains (financial markets, brand reputation, political campaign monitoring, and industrial supply chain).
   * **Watchlists & Alerting**: Viewing and setting up alert watchlists with customizable delta triggers, event subscriptions, and delivery destinations (email / webhook).
   * **Live Activity & News**: Reviewing the latest shifts, extracted entities, and evaluated articles across the 3-stage intelligence pipeline.
 * **Secondary / Power User & Admin Capabilities**: Provide custom topic deletion, on-demand historical backfill, pipeline execution logs, error quarantine inspection, decoupled source ingestion, and WebSocket stream integration on request.
@@ -77,10 +77,10 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
    - Call `GET /api/sessions` (or MCP tool `auth_status`) with `Authorization: Bearer <token>` to verify connectivity and identify the user. Do **not** proactively query topics, shifts, or watchlists.  
    - When invoking shell/curl tools, avoid printing or inlining the raw token in command logs (e.g., read from the file or use an environment variable: `Authorization: Bearer $TOKEN`).  
    - Greet the user with a crisp connection confirmation (e.g., *"Connected to **{{APP_NAME}}** as `<email>`"*).  
-   - Briefly state available capabilities (e.g. market intelligence, watchlists, shifts, or ticker theses) and ask how you can help.
+   - Briefly state available capabilities (e.g. topic intelligence, watchlists, shifts, or narrative theses) and ask how you can help.
 3. **If Unauthenticated (No token found or token expired)**:
    - Greet the user and state that you are connected to {{APP_NAME}} in public mode. Do **not** proactively fetch topics or shifts.  
-   - Offer to sign in (by providing their email for a magic link via `POST /api/signin` or MCP tool `request_signin`) or assist with public market queries.
+   - Offer to sign in (by providing their email for a magic link via `POST /api/signin` or MCP tool `request_signin`) or assist with public topic queries.
 
 ---
 
@@ -126,22 +126,22 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `GET`  
 - **Path:** `/api/templates`  
 - **Path Param:** `/api/templates/<template_id>` (inspect a specific blueprint)  
-- **Response:** JSON array of abstract blueprint templates (e.g. `EQUITY`, `MACRO`).
+- **Response:** JSON array of abstract blueprint templates (e.g. `TOPIC`, `MACRO`, `EQUITY`).
 
 #### Get Topic Definition
 - **Method:** `GET`  
-- **Path:** `/api/topics/<topic_id>` (e.g. `/api/topics/SPY` or `/api/topics/NVDA`)  
+- **Path:** `/api/topics/<topic_id>` (e.g. `/api/topics/CLEAN_ENERGY_MARKETS` or `/api/topics/SOLAR_EQUITIES`)  
 - **Headers:** `Authorization: Bearer <token>`  
 - **Query Parameters:** `include=state` (optional, return joined `{ topic, state }` response).  
 - **Response:** Registered topic configuration and pipeline parameters:
   ```json
   {
-    "id": "SPX",
-    "name": "S&P 500 Composite",
-    "extends": "EQUITY",
-    "routing": { "match": "..." },
-    "analysis": { "score_delta": "..." },
-    "dependencies": { "NVDA": 0.4, "FED_RATES": -0.2 }
+    "id": "CLEAN_ENERGY_MARKETS",
+    "name": "Global Clean Energy Market Basket",
+    "extends": "COMPOSITE",
+    "routing": { "match": "Clean tech market performance, quarterly earnings, corporate capex guidance, and project financing." },
+    "analysis": { "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance." },
+    "dependencies": { "SOLAR_EQUITIES": 0.45, "GRID_INFRASTRUCTURE": 0.35, "STORAGE_BATTERIES": -0.20 }
   }
   ```
 
@@ -152,12 +152,12 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Response:** Runtime intelligence state and factor attribution:
   ```json
   {
-    "topic_id": "SPX",
-    "score": -0.26,
-    "confidence": 0.89,
-    "thesis": "Bearish tilt driven by yield pressures and volatility.",
-    "top_drivers": ["Bond yield volatility", "Tech earnings concentration"],
-    "factor_attribution": { "rates": -0.15, "earnings": +0.08 }
+    "topic_id": "CLEAN_ENERGY_MARKETS",
+    "score": +0.42,
+    "confidence": 0.91,
+    "thesis": "Robust earnings momentum and capex expansion across solar and grid infrastructure, tempered by storage inventory overhang.",
+    "top_drivers": ["Utility-scale solar project funding", "Grid modernization contract awards", "Battery pack margin compression"],
+    "factor_attribution": { "SOLAR_EQUITIES": +0.28, "GRID_INFRASTRUCTURE": +0.18, "STORAGE_BATTERIES": -0.04 }
   }
   ```
 
@@ -189,30 +189,31 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Body:**
   ```json
   {
-    "id": "NYC_CONSTRUCTION",
-    "name": "NYC Construction & Design Leads",
+    "id": "CLEAN_ENERGY_MARKETS",
+    "name": "Global Clean Energy Market Basket",
     "is_public": false,
     "sources": [
-      "https://newyorkyimby.com/feed",
-      "https://www.brownstoner.com/feed/"
+      "https://example.com/market-wire/feed",
+      "https://example.com/energy-finance/feed"
     ],
-    "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
-    "description": "Tracks NYC residential developments for interior design art curation leads.",
+    "keywords": ["Earnings Beat", "Revenue Revision", "Capex Guidance", "Order Backlog", "Project Financing"],
+    "description": "Monitors market sentiment, quarterly earnings, and order backlogs across clean energy equities.",
     "routing": {
-      "match": "Focus on NYC residential architecture, topping out milestones, and interior fit-outs.",
+      "match": "Focus on clean technology market announcements, quarterly earnings, corporate capex guidance, and project financing.",
       "threshold": 0.40
     },
     "analysis": {
-      "match": "Articles reporting NYC new residential construction reaching topping out.",
-      "score_delta": "Score pricing premium and lender risk.",
+      "match": "Articles reporting quarterly financial results, revenue revisions, or major commercial project funding.",
+      "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance.",
       "extract": {
-        "project_name": "Name of the building or development",
-        "address": "Street address in NYC",
-        "developer": "Name of the developer"
+        "company": "Company ticker or name",
+        "revenue_growth": "Reported revenue growth percentage",
+        "guidance_stance": "Forward guidance outlook (Raised, Maintained, Lowered)",
+        "order_backlog_usd": "Total reported order backlog in millions"
       }
     },
     "synthesis": {
-      "prompt": "Synthesize weekly trajectory of luxury vs affordable residential delivery."
+      "prompt": "Synthesize weekly clean energy market sentiment, valuation trends, and sector earnings momentum."
     }
   }
   ```
@@ -273,10 +274,10 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Body:** CloudEvents v1.0, JSON Feed, or plain article object:
   ```json
   {
-    "source": "court_foreclosures",
-    "title": "Default Notice: 100 Wall Street Commercial Office",
-    "content": "A notice of foreclosure auction was filed in NY Supreme Court...",
-    "url": "https://court-filings.ny/case/98124",
+    "source": "brand_pr_wire",
+    "title": "Global Tech Brand Announces Next-Gen Platform Launch to Broad Positive Media Reception",
+    "content": "International tech reviews praised the streamlined interface and performance gains following today's global keynote announcement...",
+    "url": "https://news.example.com/reviews/product-launch-2026",
     "published_at": 1757764500000
   }
   ```
@@ -302,10 +303,10 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Body:**
   ```json
   {
-    "id": "court_foreclosures",
-    "name": "NY Foreclosure Auction Filings",
+    "id": "brand_pr_wire",
+    "name": "Corporate PR & Media Wire",
     "mode": "push",
-    "description": "Legal notices for commercial foreclosure auctions",
+    "description": "Ingests press releases, product reviews, crisis comms, and media sentiment dispatches",
     "is_public": false
   }
   ```
@@ -345,12 +346,13 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Body:**
   ```json
   {
-    "name": "Core Surveillance Radar",
+    "name": "Cross-Domain Intelligence Radar",
     "is_active": true,
     "topics": [
-      "SPX",
-      "ACI",
-      { "topic": "NVDA", "triggers": { "min_delta": 0.20 } }
+      "CLEAN_ENERGY_MARKETS",
+      "BRAND_REPUTATION",
+      "CAMPAIGN_TRAIL",
+      { "topic": "SEMICONDUCTOR_SUPPLY", "triggers": { "min_delta": 0.20 } }
     ],
     "triggers": {
       "min_delta": 0.05,
@@ -504,7 +506,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 #### Real-Time WebSocket Stream
 - **URL**: `ws://<host>:<port>/ws` (or `wss://...`)  
 - **Authentication**: Send `{ "action": "auth", "token": "<bearer-token>" }`.  
-- **Subscribe**: Send `{ "action": "subscribe", "topics": ["NVDA", "SPX"] }`.  
+- **Subscribe**: Send `{ "action": "subscribe", "topics": ["CLEAN_ENERGY_MARKETS", "BRAND_REPUTATION", "CAMPAIGN_TRAIL", "SEMICONDUCTOR_SUPPLY"] }`.  
 - **Stream Events**:
   - `routed`: Topic match confirmation.  
   - `analyzed`: Quantitative sentiment scores, deltas, and extracted entities.  

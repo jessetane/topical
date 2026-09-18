@@ -1,6 +1,6 @@
 # Sentinel Unified Topic & Composite Intelligence Engine
 
-Sentinel is an autonomous, multi-tenant, dependency-aware financial intelligence and stateful narrative synthesis engine.
+Sentinel is an autonomous, multi-tenant, dependency-aware quantitative intelligence and stateful narrative synthesis engine.
 
 ---
 
