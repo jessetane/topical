@@ -86,21 +86,26 @@ function create ({ db, engine, actor, data = {}, appName = "" } = {}) {
 		throw createError("Forbidden: Write operations require a paid account.", 403)
 	}
 	const topics = data.topics !== undefined ? validateAndQualifyWatchlistTopics(data.topics, actor, db) : []
-	const created = db.watchlists.create({
-		user_id: actor.id,
-		name: data.name,
-		topics: topics,
-		triggers: data.triggers,
-		destinations: data.destinations,
-		delivery: data.delivery,
-		emails: data.emails,
-		channels: data.channels,
-		webhook_url: data.webhook_url,
-		min_delta: data.min_delta,
-		min_confidence: data.min_confidence,
-		debounce_ms: data.debounce_ms,
-		is_active: data.is_active !== undefined ? data.is_active : true
-	})
+	let created
+	try {
+		created = db.watchlists.create({
+			user_id: actor.id,
+			name: data.name,
+			topics: topics,
+			triggers: data.triggers,
+			destinations: data.destinations,
+			delivery: data.delivery,
+			emails: data.emails,
+			channels: data.channels,
+			webhook_url: data.webhook_url,
+			min_delta: data.min_delta,
+			min_confidence: data.min_confidence,
+			debounce_ms: data.debounce_ms,
+			is_active: data.is_active !== undefined ? data.is_active : true
+		})
+	} catch (err) {
+		throw createError(err.message, 400)
+	}
 	if (engine && typeof engine.reloadWatchlists === "function") {
 		engine.reloadWatchlists().catch(function (err) {
 			console.error("[Watchlist] Engine reloadWatchlists error:", err.message)
@@ -143,7 +148,12 @@ function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
 	if (data.debounce_ms !== undefined) updateData.debounce_ms = data.debounce_ms
 	if (data.is_active !== undefined) updateData.is_active = data.is_active
 
-	const updated = db.watchlists.update(id, updateData)
+	let updated
+	try {
+		updated = db.watchlists.update(id, updateData)
+	} catch (err) {
+		throw createError(err.message, 400)
+	}
 	if (engine && typeof engine.reloadWatchlists === "function") {
 		engine.reloadWatchlists().catch(function (err) {
 			console.error("[Watchlist] Engine reloadWatchlists error:", err.message)

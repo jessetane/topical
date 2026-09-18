@@ -866,4 +866,52 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("New hardware cycle launch."))
 		testDb.close()
 	})
+
+	await t.test("Watchlist rejects invalid or unknown events with an explicit error", function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("events@example.com", { capabilities: ["paid"] })
+
+		// Reject at watchlist trigger level on create
+		assert.throws(function () {
+			testDb.watchlists.create({
+				user_id: testUser.id,
+				name: "Invalid Triggers",
+				topics: ["NVDA"],
+				triggers: {
+					events: ["analysis", "synthesis"]
+				}
+			})
+		}, /Invalid watchlist event: "analysis"/)
+
+		// Reject at item trigger level on create
+		assert.throws(function () {
+			testDb.watchlists.create({
+				user_id: testUser.id,
+				name: "Invalid Item Triggers",
+				topics: [{ topic: "NVDA", triggers: { events: ["unknown_event"] } }]
+			})
+		}, /Invalid watchlist event: "unknown_event"/)
+
+		// Valid creation
+		const validList = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Valid Events",
+			topics: ["NVDA"],
+			triggers: {
+				events: ["analyzed", "synthesized"]
+			}
+		})
+		assert.ok(validList)
+
+		// Reject at update
+		assert.throws(function () {
+			testDb.watchlists.update(validList.id, {
+				triggers: {
+					events: ["routing"]
+				}
+			})
+		}, /Invalid watchlist event: "routing"/)
+
+		testDb.close()
+	})
 })

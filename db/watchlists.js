@@ -2,6 +2,19 @@ import { randomUUID } from "node:crypto"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 
 export const MAX_TOPICS_PER_WATCHLIST = 100
+export const VALID_WATCHLIST_EVENTS = new Set(["routed", "analyzed", "synthesized"])
+
+export function validateWatchlistEvents (events) {
+	if (events === undefined || events === null) return
+	if (!Array.isArray(events)) {
+		throw new Error("Watchlist events must be an array of strings")
+	}
+	for (const e of events) {
+		if (typeof e !== "string" || !VALID_WATCHLIST_EVENTS.has(e.trim())) {
+			throw new Error(`Invalid watchlist event: "${e}". Valid events are: 'routed', 'analyzed', 'synthesized'.`)
+		}
+	}
+}
 
 export function init (db) {
 	db.exec(`
@@ -26,7 +39,10 @@ export function normalizeTopicItem (item, defaultTriggers = {}) {
 	if (!item) return null
 	const defMinDelta = defaultTriggers.min_delta !== undefined ? defaultTriggers.min_delta : 0
 	const defMinConf = defaultTriggers.min_confidence !== undefined ? defaultTriggers.min_confidence : 0
-	const defEvents = Array.isArray(defaultTriggers.events) ? defaultTriggers.events : ["routed", "analyzed", "synthesized"]
+	if (defaultTriggers.events !== undefined && defaultTriggers.events !== null) {
+		validateWatchlistEvents(defaultTriggers.events)
+	}
+	const defEvents = Array.isArray(defaultTriggers.events) ? defaultTriggers.events : ["analyzed", "synthesized"]
 	if (typeof item === "string") {
 		const parsed = parseTopicId(item)
 		return {
@@ -43,13 +59,18 @@ export function normalizeTopicItem (item, defaultTriggers = {}) {
 	if (typeof item === "object" && item.topic) {
 		const parsed = parseTopicId(item.topic)
 		const trig = item.triggers || {}
+		if (trig.events !== undefined && trig.events !== null) {
+			validateWatchlistEvents(trig.events)
+		} else if (item.events !== undefined && item.events !== null) {
+			validateWatchlistEvents(item.events)
+		}
 		const itemDelta = trig.min_delta !== undefined && trig.min_delta !== null
 			? Number(trig.min_delta)
 			: (item.min_delta !== undefined && item.min_delta !== null ? Number(item.min_delta) : defMinDelta)
 		const itemConf = trig.min_confidence !== undefined && trig.min_confidence !== null
 			? Number(trig.min_confidence)
 			: (item.min_confidence !== undefined && item.min_confidence !== null ? Number(item.min_confidence) : defMinConf)
-		const itemEvents = Array.isArray(trig.events) ? trig.events : defEvents
+		const itemEvents = Array.isArray(trig.events) ? trig.events : (Array.isArray(item.events) ? item.events : defEvents)
 		return {
 			topic: toQualifiedTopicId(parsed),
 			id: parsed.id,
@@ -75,7 +96,7 @@ export function hydrate (row) {
 	out.triggers = {
 		min_delta: out.triggers.min_delta !== undefined && out.triggers.min_delta !== null ? Number(out.triggers.min_delta) : 0,
 		min_confidence: out.triggers.min_confidence !== undefined && out.triggers.min_confidence !== null ? Number(out.triggers.min_confidence) : 0,
-		events: Array.isArray(out.triggers.events) ? out.triggers.events : ["routed", "analyzed", "synthesized"]
+		events: Array.isArray(out.triggers.events) ? out.triggers.events : ["analyzed", "synthesized"]
 	}
 	out.destinations = {
 		emails: Array.isArray(out.destinations.emails) ? out.destinations.emails : [],
@@ -121,6 +142,22 @@ export function create (db, data) {
 	const topicsStr = JSON.stringify(rawTopics)
 
 	const rawTrig = data.triggers || {}
+	if (rawTrig.events !== undefined && rawTrig.events !== null) {
+		validateWatchlistEvents(rawTrig.events)
+	} else if (data.events !== undefined && data.events !== null) {
+		validateWatchlistEvents(data.events)
+	}
+	if (rawTopics.length > 0) {
+		for (const item of rawTopics) {
+			if (item && typeof item === "object") {
+				if (item.triggers?.events !== undefined && item.triggers?.events !== null) {
+					validateWatchlistEvents(item.triggers.events)
+				} else if (item.events !== undefined && item.events !== null) {
+					validateWatchlistEvents(item.events)
+				}
+			}
+		}
+	}
 	const triggers = {
 		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null
 			? Number(rawTrig.min_delta)
@@ -130,7 +167,7 @@ export function create (db, data) {
 			: (data.min_confidence !== undefined && data.min_confidence !== null ? Number(data.min_confidence) : 0),
 		events: Array.isArray(rawTrig.events)
 			? rawTrig.events
-			: (Array.isArray(data.events) ? data.events : ["routed", "analyzed", "synthesized"])
+			: (Array.isArray(data.events) ? data.events : ["analyzed", "synthesized"])
 	}
 	const triggersStr = JSON.stringify(triggers)
 	const rawDest = data.destinations || {}
@@ -196,6 +233,22 @@ export function update (db, id, data) {
 		throw new Error(`Cadence "${data.cadence}" is not supported. Only "realtime" cadence is supported.`)
 	}
 	const rawTrig = data.triggers || {}
+	if (rawTrig.events !== undefined && rawTrig.events !== null) {
+		validateWatchlistEvents(rawTrig.events)
+	} else if (data.events !== undefined && data.events !== null) {
+		validateWatchlistEvents(data.events)
+	}
+	if (data.topics !== undefined && Array.isArray(data.topics)) {
+		for (const item of data.topics) {
+			if (item && typeof item === "object") {
+				if (item.triggers?.events !== undefined && item.triggers?.events !== null) {
+					validateWatchlistEvents(item.triggers.events)
+				} else if (item.events !== undefined && item.events !== null) {
+					validateWatchlistEvents(item.events)
+				}
+			}
+		}
+	}
 	const triggers = {
 		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null
 			? Number(rawTrig.min_delta)
