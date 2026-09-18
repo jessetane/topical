@@ -3,6 +3,7 @@ import { createError, hasCapability } from "./errors.js"
 export {
 	list,
 	get,
+	updateUser,
 	grantCapability,
 	revokeCapability,
 	setCapabilities,
@@ -23,11 +24,30 @@ function get ({ db, actor, id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized.", 401)
 	}
+	const targetId = id || actor.id
 	const isAdmin = hasCapability(actor, "admin")
-	if (!isAdmin && actor.id !== id) {
+	if (!isAdmin && actor.id !== targetId && actor.email !== targetId) {
 		throw createError("Forbidden", 403)
 	}
-	const user = db.users.get(id) || db.users.getByEmail(id)
+	const user = db.users.get(targetId) || db.users.getByEmail(targetId)
+	if (!user) {
+		throw createError("User not found", 404)
+	}
+	return user
+}
+
+function updateUser ({ db, actor, id, username } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized.", 401)
+	}
+	const targetId = (hasCapability(actor, "admin") && id) ? id : actor.id
+	if (id && id !== actor.id && !hasCapability(actor, "admin")) {
+		throw createError("Forbidden", 403)
+	}
+	if (username !== undefined) {
+		db.users.updateUsername(targetId, username)
+	}
+	const user = db.users.get(targetId)
 	if (!user) {
 		throw createError("User not found", 404)
 	}
@@ -119,6 +139,56 @@ const toolDefinitions = [
 				},
 				required: ["id", "email", "capabilities"]
 			}
+		}
+	},
+	{
+		name: "get_user",
+		description: "Get details and capabilities of a user by ID or email (admin or self).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				user: {
+					type: "string",
+					description: "User ID or email address to retrieve."
+				}
+			},
+			required: ["user"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				email: { type: "string" },
+				username: { type: ["string", "null"] },
+				capabilities: { type: "array", items: { type: "string" } },
+				created: { type: "string" }
+			},
+			required: ["id", "email", "capabilities"]
+		}
+	},
+	{
+		name: "update_user",
+		description: "Update profile settings for the authenticated user (e.g. username).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				username: {
+					type: "string",
+					description: "New username to set."
+				}
+			},
+			required: ["username"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				email: { type: "string" },
+				username: { type: ["string", "null"] },
+				capabilities: { type: "array", items: { type: "string" } },
+				created: { type: "string" }
+			},
+			required: ["id", "email", "capabilities"]
 		}
 	},
 	{

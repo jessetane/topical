@@ -163,6 +163,71 @@ const toolDefinitions = [
 				}
 			}
 		}
+	},
+	{
+		name: "get_shifts",
+		description: "Query recent sentiment shifts and score change events.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Optional topic symbol or ID to filter shifts."
+				},
+				limit: {
+					type: "number",
+					description: "Maximum number of shifts to return (default: 20)."
+				}
+			}
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "number" },
+					topic_id: { type: "string" },
+					owner_id: { type: "string" },
+					old_score: { type: ["number", "null"] },
+					new_score: { type: ["number", "null"] },
+					score_delta: { type: ["number", "null"] },
+					reason: { type: "string" },
+					created_at: { type: "number" }
+				}
+			}
+		}
+	},
+	{
+		name: "get_entities",
+		description: "Query structured entities extracted from articles for a specific topic.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				topic: {
+					type: "string",
+					description: "Topic symbol or ID (e.g. 'NVDA', 'alex/real_estate')."
+				},
+				limit: {
+					type: "number",
+					description: "Maximum number of entity extraction records to return (default: 20)."
+				}
+			},
+			required: ["topic"]
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "number" },
+					topic_id: { type: "string" },
+					owner_id: { type: "string" },
+					article_id: { type: ["string", "null"] },
+					entities: { type: ["object", "array", "null"] },
+					created_at: { type: "number" }
+				}
+			}
+		}
 	}
 ]
 

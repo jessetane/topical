@@ -419,44 +419,6 @@ const toolDefinitions = [
 		}
 	},
 	{
-		name: "list_topic_types",
-		description: "List supported topic templates and blueprints (alias for list_templates).",
-		inputSchema: {
-			type: "object",
-			properties: {
-				type: {
-					type: "string",
-					description: "Optional specific topic type / template archetype to inspect."
-				},
-				template: {
-					type: "string",
-					description: "Optional specific template to inspect."
-				},
-				eval_mode: {
-					type: "string",
-					description: "Optional evaluation mode."
-				}
-			}
-		},
-		outputSchema: {
-			type: "array",
-			items: {
-				type: "object",
-				properties: {
-					id: { type: "string" },
-					name: { type: "string" },
-					description: { type: "string" },
-					is_template: { type: "boolean" },
-					sources: { type: "array", items: { type: "string" } },
-					routing: { type: "object" },
-					analysis: { type: "object" },
-					synthesis: { type: "object" }
-				},
-				required: ["id"]
-			}
-		}
-	},
-	{
 		name: "create_topic",
 		description: "Create a custom topic. Fields: 'id', 'name', 'description', 'extends' (blueprint template), optional 'sources' (RSS URLs), and 3-stage pipeline configs ('routing', 'analysis', 'synthesis').",
 		inputSchema: {

@@ -152,6 +152,36 @@ const toolDefinitions = [
 		}
 	},
 	{
+		name: "get_source",
+		description: "Get an ingestion source configuration by ID.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The source ID to retrieve."
+				}
+			},
+			required: ["id"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				owner_id: { type: "string" },
+				name: { type: "string" },
+				description: { type: "string" },
+				mode: { type: "string" },
+				url: { type: ["string", "null"] },
+				parameters: { type: ["object", "null"] },
+				is_public: { type: "boolean" },
+				created_at: { type: "number" },
+				updated_at: { type: "number" }
+			},
+			required: ["id", "name", "mode"]
+		}
+	},
+	{
 		name: "create_source",
 		description: "Create an ingestion source configuration.",
 		inputSchema: {

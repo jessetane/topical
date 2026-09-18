@@ -153,10 +153,10 @@ const toolDefinitions = [
 			type: "object",
 			properties: {
 				ok: { type: "boolean" },
-				id: { type: "string" },
+				count: { type: "number" },
 				routed_count: { type: "number" }
 			},
-			required: ["ok"]
+			required: ["ok", "count"]
 		}
 	}
 ]

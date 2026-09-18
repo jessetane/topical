@@ -191,6 +191,36 @@ const toolDefinitions = [
 		}
 	},
 	{
+		name: "get_watchlist",
+		description: "Get an existing watchlist configuration by ID.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The watchlist ID to retrieve."
+				}
+			},
+			required: ["id"]
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				id: { type: "string" },
+				user_id: { type: "string" },
+				name: { type: "string" },
+				is_active: { type: "boolean" },
+				topics: { type: "array" },
+				triggers: { type: "object" },
+				destinations: { type: "object" },
+				delivery: { type: "object" },
+				created_at: { type: "number" },
+				updated_at: { type: "number" }
+			},
+			required: ["id", "name"]
+		}
+	},
+	{
 		name: "create_watchlist",
 		description: "Create a new alert watchlist for monitored topics.",
 		inputSchema: {
