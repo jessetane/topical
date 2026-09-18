@@ -87,7 +87,7 @@ Information moves through three sequential stages:
 
 #### List Templates (Blueprints)
 - **Method:** `GET`  
-- **Path:** `/api/templates` (or `/api/types`)  
+- **Path:** `/api/templates`  
 - **Path Param:** `/api/templates/<template_id>` (inspect a specific blueprint)  
 - **Response:** JSON array of abstract blueprint templates (e.g. `EQUITY`, `MACRO`).
 
@@ -220,7 +220,7 @@ Information moves through three sequential stages:
 
 #### Query Execution Errors
 - **Method:** `GET`  
-- **Path:** `/api/errors` (or `/api/execution-errors`)  
+- **Path:** `/api/errors`  
 - **Headers:** `Authorization: Bearer <token>`  
 - **Query Parameters:** `topic`, `stage`, `article_id`, `limit` (default: 50), `offset` (default: 0).  
 - **Response:** Quarantined execution errors for inspecting failed processing or LLM invocations.
@@ -349,6 +349,12 @@ Information moves through three sequential stages:
 
 ### 5. User Profile & Account Management
 
+#### Get Profile
+- **Method:** `GET`  
+- **Path:** `/api/user` (or `/api/users/<user_id_or_email>` for admins)  
+- **Headers:** `Authorization: Bearer <token>`  
+- **Response:** User profile and capability metadata.
+
 #### Update Profile / Username
 - **Method:** `PATCH`  
 - **Path:** `/api/user`  
@@ -358,6 +364,11 @@ Information moves through three sequential stages:
 #### List Sessions & Token Status
 - **Method:** `GET`  
 - **Path:** `/api/sessions`  
+- **Headers:** `Authorization: Bearer <token>`
+
+#### Delete Session by ID
+- **Method:** `DELETE`  
+- **Path:** `/api/sessions/:id`  
 - **Headers:** `Authorization: Bearer <token>`
 
 #### Logout / Revoke Active Session
@@ -395,44 +406,50 @@ Information moves through three sequential stages:
 - **Method:** `POST`  
 - **Path:** `/mcp`  
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
-- **Protocol:** Streamable JSON-RPC 2.0 (Methods: `initialize`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `ping`).
+- **Protocol:** Streamable JSON-RPC 2.0 (Methods: `initialize`, `tools/list`, `tools/call`, `ping`).
 
-#### MCP Tool Catalog (27 Tools)
+#### MCP Tool Catalog (34 Tools)
 
 * **Authentication & Session**:
   * `request_signin`: Send magic link sign-in verification email.  
   * `poll_signin`: Poll or verify pending magic link sign-in request.  
-  * `auth_status`: Check authentication state and active user identity.
+  * `auth_status`: Check authentication state and active user identity.  
+  * `list_sessions`: List active sessions and tokens for the authenticated user.  
+  * `delete_session`: Revoke/delete a specific session by ID or active session token.
 * **Topics & Topic State**:
   * `list_topics`: List all tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.  
-  * `list_templates` / `list_topic_types`: List blueprint archetype templates (e.g. `EQUITY`, `MACRO`).  
+  * `list_templates`: List blueprint archetype templates (e.g. `EQUITY`, `MACRO`).  
   * `get_topic`: Get topic definition, configuration, and pipeline blueprints.  
   * `get_topic_state`: Get active sentiment score, confidence, thesis summary, top catalysts, and factor attribution.  
   * `create_topic`: Create a custom monitored topic with 3-stage pipeline configuration.  
   * `update_topic`: Update topic definitions, keywords, prompts, or template archetypes.  
   * `delete_topic`: Delete a topic and associated narrative state.  
   * `backfill_topic`: Explicitly backfill historical news articles and evaluate thesis for a topic.
-* **Pipeline Execution Logs**:
-  * `get_logs`: Query execution logs across routing, analysis, synthesis, and error events.
+* **Pipeline Execution Logs & Analysis**:
+  * `get_logs`: Query execution logs across routing, analysis, synthesis, and error events.  
+  * `get_shifts`: Query timeline of material score shifts across topics.  
+  * `get_entities`: Query structured entities extracted during Stage 2 analysis.
 * **Ingestion & Sources**:
   * `get_articles`: Retrieve ingested news articles with optional topic filter and pagination.  
   * `ingest_article`: Ingest a single news article or data item into the intelligence pipeline.  
   * `list_sources`: List configured news/data ingestion sources.  
+  * `get_source`: Get source configuration by ID.  
   * `create_source`: Create an ingestion source configuration.  
   * `update_source`: Update an existing ingestion source configuration.  
   * `delete_source`: Delete an ingestion source configuration.
 * **Watchlists & Alerts**:
   * `list_watchlists`: List alert watchlists configured for the user.  
+  * `get_watchlist`: Get alert watchlist configuration by ID.  
   * `create_watchlist`: Create a new alert watchlist with delta thresholds and destinations.  
   * `update_watchlist`: Update an existing alert watchlist.  
   * `delete_watchlist`: Delete an existing alert watchlist.
 * **User & Capability Administration**:
   * `list_users`: List registered users and their assigned capabilities (admin only).  
+  * `get_user`: Get user profile and capabilities (self or by ID for admins).  
+  * `update_user`: Update user profile details (such as username).  
   * `grant_capability`: Grant a capability (e.g. `admin`, `paid`) to a user (admin only).  
   * `revoke_capability`: Revoke a capability from a user (admin only).  
   * `set_capabilities`: Set the full list of capabilities for a user (admin only).
-* **Prompts**:
-  * `assistant`: Default intelligence assistant persona and initialization protocol prompt.
 
 ---
 
