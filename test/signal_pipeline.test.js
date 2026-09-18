@@ -161,6 +161,7 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	assert.equal(modifiedLeaves.size, 0, "Non-matching analysis topics must NOT dirty modifiedLeaves")
 
 	clientWs.close()
+	await wsServer.close()
 	httpServer.close()
 	engine.stop()
 	store.close()

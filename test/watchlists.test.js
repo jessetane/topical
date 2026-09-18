@@ -27,7 +27,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			},
 			delivery: {
 				cadence: "realtime",
-				debounce_ms: 1000
+				debounce_ms: 10
 			}
 		})
 		assert.ok(list.id)
@@ -149,8 +149,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 	})
 
 	await t.test("Notifier formats constituent drivers for composite topic shifts", async function () {
-		const userC = db.users.findOrCreateByEmail("macro@example.com")
-		db.watchlists.create({
+		const testDb = createDb(":memory:")
+		const userC = testDb.users.findOrCreateByEmail("macro@example.com")
+		testDb.watchlists.create({
 			id: "wl_macro",
 			user_id: userC.id,
 			name: "Index Alerts",
@@ -166,27 +167,27 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				debounce_ms: 10
 			}
 		})
-		db.topics.upsert({
+		testDb.topics.upsert({
 			id: "SPX",
 			owner_id: "",
 			name: "S&P 500 Index",
 			dependencies: { "NVDA": 0.6, "ACI": 0.4 }
 		})
-		db.topicState.upsert({
+		testDb.topicState.upsert({
 			topic_id: "NVDA",
 			owner_id: "",
 			score: 0.55,
 			confidence: 0.90,
 			thesis: "Major data center compute demand"
 		})
-		db.topicState.upsert({
+		testDb.topicState.upsert({
 			topic_id: "ACI",
 			owner_id: "",
 			score: 0.08,
 			confidence: 0.80,
 			thesis: "Strong grocery sales"
 		})
-		db.logs.insert({
+		testDb.logs.insert({
 			event: "analysis",
 			topic_id: "NVDA",
 			owner_id: "",
@@ -196,7 +197,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			reason: "Major data center blowout earnings",
 			created_at: Date.now() - 3600000
 		})
-		db.logs.insert({
+		testDb.logs.insert({
 			event: "analysis",
 			topic_id: "ACI",
 			owner_id: "",
@@ -206,7 +207,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			reason: "Strong grocery sales",
 			created_at: Date.now() - 3600000
 		})
-		db.topicState.upsert({
+		testDb.topicState.upsert({
 			topic_id: "SPX",
 			owner_id: "",
 			score: 0.362,
@@ -219,7 +220,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		const dispatched = []
 		const notifier = createNotifier({
-			db: db,
+			db: testDb,
 			debounceMs: 10,
 			sendMail: async function (opts) {
 				dispatched.push(opts)
@@ -241,6 +242,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Weight: 60.0%"))
 		assert.ok(dispatched[0].text.includes("ACI"))
 		assert.ok(dispatched[0].text.includes("Weight: 40.0%"))
+		testDb.close()
 	})
 
 	await t.test("HTTP Watchlists Endpoints (GET, POST, PUT, DELETE)", async function () {
@@ -412,7 +414,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(engine.watchedTopics.has("SPX"))
 		assert.ok(!engine.watchedTopics.has("AAPL"))
 		assert.equal(engine.watchedTopics.size, 1)
-		testDb.close()
+		engine.stop()
 	})
 
 	await t.test("Notifier handles routed/analyzed evaluation events and watchlist name in subject header", async function () {

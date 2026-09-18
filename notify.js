@@ -883,6 +883,7 @@ export function createNotifier (options = {}) {
 					debouncers.delete(key)
 					dispatchCoalescedEmail(email, entry.buffer, list, topicQualified)
 				}, debounceTime)
+				if (entry.timer.unref) entry.timer.unref()
 			}
 
 			// Fan out to webhooks
@@ -904,6 +905,7 @@ export function createNotifier (options = {}) {
 					debouncers.delete(key)
 					dispatchCoalescedWebhook(wh, entry.buffer, list, topicQualified)
 				}, debounceTime)
+				if (entry.timer.unref) entry.timer.unref()
 			}
 		}
 
@@ -935,6 +937,7 @@ export function createNotifier (options = {}) {
 					debouncers.delete(key)
 					dispatchCoalescedEmail(email, entry.buffer, null, topicQualified)
 				}, target.debounceMs || defaultDebounceMs)
+				if (entry.timer.unref) entry.timer.unref()
 			}
 		}
 	}

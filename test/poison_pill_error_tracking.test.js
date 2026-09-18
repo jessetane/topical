@@ -7,6 +7,8 @@ import { createMcpHandler } from "../mcp.js"
 test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and prevent infinite loops", async function() {
 	const dbPath = "tmp/test_poison_pill.db"
 	rmSync(dbPath, { force: true })
+	rmSync(`${dbPath}-wal`, { force: true })
+	rmSync(`${dbPath}-shm`, { force: true })
 
 	let processAttempts = 0
 	const mockScorer = {
@@ -120,11 +122,16 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 	assert.equal(parsedLogs[0].article_id, "poison_art")
 
 	engine.stop()
+	rmSync(dbPath, { force: true })
+	rmSync(`${dbPath}-wal`, { force: true })
+	rmSync(`${dbPath}-shm`, { force: true })
 })
 
 test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand backfill evaluates pending articles", async function() {
 	const dbPath = "tmp/test_poll_cycle_backfill.db"
 	rmSync(dbPath, { force: true })
+	rmSync(`${dbPath}-wal`, { force: true })
+	rmSync(`${dbPath}-shm`, { force: true })
 
 	const processedArticles = []
 	const mockScorer = {
@@ -201,4 +208,7 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 	assert.equal(evalLogs[0].article_id, "unscored_art_1")
 
 	engine.stop()
+	rmSync(dbPath, { force: true })
+	rmSync(`${dbPath}-wal`, { force: true })
+	rmSync(`${dbPath}-shm`, { force: true })
 })

@@ -47,6 +47,9 @@ export function createServer (options = {}) {
 	}
 
 	async function close () {
+		if (notifier && typeof notifier.clear === "function") {
+			notifier.clear()
+		}
 		if (wsServer && typeof wsServer.close === "function") {
 			await wsServer.close()
 		}
