@@ -98,6 +98,7 @@ export function createWatchlists (db) {
 		listForUser: function(userId) { return listForUser(db, userId) },
 		listActive: function() { return listActive(db) },
 		removeTopicFromAll: function(topicRef) { return removeTopicFromAll(db, topicRef) },
+		list: function(filter) { return list(db, filter) },
 		normalizeTopicItem: normalizeTopicItem
 	}
 }
@@ -255,6 +256,22 @@ export function update (db, id, data) {
 export function deleteWatchlist (db, id) {
 	const res = db.prepare("DELETE FROM watchlists WHERE id = ?").run(id)
 	return res.changes > 0
+}
+
+export function list (db, filter = {}) {
+	let query = "SELECT * FROM watchlists WHERE 1=1"
+	const params = []
+	if (filter.userId !== undefined && filter.userId !== null) {
+		query += " AND user_id = ?"
+		params.push(filter.userId)
+	}
+	if (filter.isActive !== undefined) {
+		query += " AND is_active = ?"
+		params.push(filter.isActive ? 1 : 0)
+	}
+	query += " ORDER BY created_at ASC"
+	const rows = db.prepare(query).all(...params)
+	return rows.map(hydrate)
 }
 
 export function listForUser (db, userId) {

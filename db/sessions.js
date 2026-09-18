@@ -40,6 +40,7 @@ export function createSessions (db) {
 		getByToken: function(token) { return getByToken(db, token) },
 		verify: function(opts) { return verify(db, opts) },
 		listVerifiedByUserId: function(userId, maxAge) { return listVerifiedByUserId(db, userId, maxAge) },
+		listAllVerified: function(maxAge) { return listAllVerified(db, maxAge) },
 		deleteByToken: function(token) { return deleteByToken(db, token) },
 		deleteById: function(id) { return deleteById(db, id) },
 		delete: function(idOrToken) { return deleteSession(db, idOrToken) },
@@ -112,6 +113,16 @@ export function listVerifiedByUserId (db, userId, maxAge = 1000 * 60 * 60 * 24 *
 		FROM sessions
 		WHERE user_id = ? AND verified IS NOT NULL AND verified > ?
 	`).all(userId, minVerified)
+}
+
+export function listAllVerified (db, maxAge = 1000 * 60 * 60 * 24 * 90) {
+	const minVerified = new Date(Date.now() - maxAge).toISOString()
+	return db.prepare(`
+		SELECT id, user_id AS userId, token, channel, identifier, ip, ua, created, verified
+		FROM sessions
+		WHERE verified IS NOT NULL AND verified > ?
+		ORDER BY verified DESC
+	`).all(minVerified)
 }
 
 export function deleteByToken (db, token) {
