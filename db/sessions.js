@@ -41,6 +41,8 @@ export function createSessions (db) {
 		verify: function(opts) { return verify(db, opts) },
 		listVerifiedByUserId: function(userId, maxAge) { return listVerifiedByUserId(db, userId, maxAge) },
 		deleteByToken: function(token) { return deleteByToken(db, token) },
+		deleteById: function(id) { return deleteById(db, id) },
+		delete: function(idOrToken) { return deleteSession(db, idOrToken) },
 		createAuthCode: function(opts) { return createAuthCode(db, opts) },
 		getAndConsumeAuthCode: function(code) { return getAndConsumeAuthCode(db, code) },
 		pruneExpiredAuthCodes: function() { return pruneExpiredAuthCodes(db) }
@@ -114,6 +116,14 @@ export function listVerifiedByUserId (db, userId, maxAge = 1000 * 60 * 60 * 24 *
 
 export function deleteByToken (db, token) {
 	db.prepare("DELETE FROM sessions WHERE token = ?").run(token)
+}
+
+export function deleteById (db, id) {
+	db.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+}
+
+export function deleteSession (db, idOrToken) {
+	db.prepare("DELETE FROM sessions WHERE id = ? OR token = ?").run(idOrToken, idOrToken)
 }
 
 export function createAuthCode (db, { code, sessionToken, userId = null, clientId = null, redirectUri, codeChallenge = null, codeChallengeMethod = "S256", ttlMs = 300000 }) {

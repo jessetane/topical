@@ -1,11 +1,13 @@
 import { normalizeEmail, sendMail } from "../util.js"
-import { createError } from "./errors.js"
+import { createError, hasCapability } from "./errors.js"
 
 export {
 	requestSignin,
 	pollSignin,
 	verifySession,
 	getStatus,
+	listSessions,
+	deleteSession,
 	resolveAuthToken,
 	toolDefinitions
 }
@@ -99,6 +101,47 @@ function getStatus ({ actor } = {}) {
 			capabilities: actor.capabilities || []
 		}
 	}
+}
+
+function listSessions ({ db, actor } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	return db.sessions ? db.sessions.listVerifiedByUserId(actor.id) : []
+}
+
+function deleteSession ({ db, actor, sessionId, id, token } = {}) {
+	if (!actor) {
+		throw createError("Unauthorized. Please provide a valid auth token.", 401)
+	}
+	const targetSessionId = sessionId || id
+	if (targetSessionId) {
+		const existing = db.sessions ? db.sessions.get(targetSessionId) : null
+		if (!existing) {
+			throw createError("Session not found", 404)
+		}
+		if (existing.userId !== actor.id && existing.user_id !== actor.id && !hasCapability(actor, "admin")) {
+			throw createError("Forbidden: Cannot delete other user's session", 403)
+		}
+		if (db.sessions && typeof db.sessions.deleteById === "function") {
+			db.sessions.deleteById(targetSessionId)
+		} else if (db.sessions && typeof db.sessions.delete === "function") {
+			db.sessions.delete(targetSessionId)
+		}
+		return { ok: true, deleted: targetSessionId }
+	}
+	const targetToken = token || actor.sessionToken
+	if (targetToken) {
+		const existing = db.sessions ? db.sessions.getByToken(targetToken) : null
+		if (existing && existing.userId !== actor.id && existing.user_id !== actor.id && !hasCapability(actor, "admin")) {
+			throw createError("Forbidden: Cannot delete other user's session", 403)
+		}
+		if (db.sessions && typeof db.sessions.deleteByToken === "function") {
+			db.sessions.deleteByToken(targetToken)
+		}
+		return { ok: true, deleted: targetToken }
+	}
+	throw createError("Session ID or token is required to delete session", 400)
 }
 
 function resolveAuthToken ({ db, token, adminKey, appSlugLower = "app" } = {}) {
@@ -208,6 +251,56 @@ const toolDefinitions = [
 				message: { type: "string" }
 			},
 			required: ["authenticated"]
+		}
+	},
+	{
+		name: "list_sessions",
+		description: "List active verified sessions for the authenticated user.",
+		inputSchema: {
+			type: "object",
+			properties: {}
+		},
+		outputSchema: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					id: { type: "string" },
+					token: { type: "string" },
+					channel: { type: "string" },
+					identifier: { type: "string" },
+					ip: { type: ["string", "null"] },
+					ua: { type: ["string", "null"] },
+					created: { type: "string" },
+					verified: { type: ["string", "null"] }
+				},
+				required: ["id", "token"]
+			}
+		}
+	},
+	{
+		name: "delete_session",
+		description: "Revoke / delete an active session by session ID or token (defaults to current session).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				sessionId: {
+					type: "string",
+					description: "Optional session ID to revoke."
+				},
+				token: {
+					type: "string",
+					description: "Optional session token to revoke."
+				}
+			}
+		},
+		outputSchema: {
+			type: "object",
+			properties: {
+				ok: { type: "boolean" },
+				deleted: { type: "string" }
+			},
+			required: ["ok", "deleted"]
 		}
 	}
 ]

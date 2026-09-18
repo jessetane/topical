@@ -216,6 +216,13 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
+			// Auth status
+			if ((pathname === "/api/auth/status" || pathname === "/api/auth") && method === "GET") {
+				const user = await getAuth(req)
+				sendJson(res, 200, api.auth.getStatus({ actor: user }))
+				return
+			}
+
 			// 3. Magic link signin flow
 			if (pathname === "/api/signin" && method === "POST") {
 				const bodyStr = await getBody(req)
@@ -318,49 +325,55 @@ export function createHttpHandler (options = {}) {
 			// Session verification & listing
 			if (pathname === "/api/sessions" && method === "GET") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
+				try {
+					const activeSessions = api.auth.listSessions({ db, actor: user })
+					sendJson(res, 200, { user: user, sessions: activeSessions })
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const activeSessions = db.sessions.listVerifiedByUserId(user.id)
-				sendJson(res, 200, { user: user, sessions: activeSessions })
+				return
+			}
+
+			if (pathname.startsWith("/api/sessions/") && method === "DELETE") {
+				const user = await getAuth(req)
+				const targetSessionId = pathname.slice(14).trim()
+				try {
+					const result = api.auth.deleteSession({ db, actor: user, sessionId: targetSessionId })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
+				}
 				return
 			}
 
 			if (pathname === "/api/sessions" && method === "DELETE") {
 				const user = await getAuth(req)
-				if (!user || !user.sessionToken) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
+				const targetSessionId = parsedUrl.searchParams.get("id") || parsedUrl.searchParams.get("sessionId") || parsedUrl.searchParams.get("session_id")
+				const targetToken = parsedUrl.searchParams.get("token")
+				try {
+					const result = api.auth.deleteSession({ db, actor: user, sessionId: targetSessionId, token: targetToken })
+					sendJson(res, 200, result)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				db.sessions.deleteByToken(user.sessionToken)
-				sendJson(res, 200, { ok: true, deleted: user.sessionToken })
 				return
 			}
 
 			// User profile update
 			if (pathname === "/api/user" && method === "PATCH") {
 				const user = await getAuth(req)
-				if (!user) {
-					sendJson(res, 401, { error: "Unauthorized" })
-					return
-				}
 				const bodyStr = await getBody(req)
 				let body = {}
 				try { body = JSON.parse(bodyStr) } catch (e) {
 					sendJson(res, 400, { error: "Invalid JSON body" })
 					return
 				}
-				if (body.username) {
-					try {
-						db.users.updateUsername(user.id, body.username)
-					} catch (err) {
-						sendJson(res, 400, { error: err.message })
-						return
-					}
+				try {
+					const updatedUser = api.users.updateUser({ db, actor: user, username: body.username })
+					sendJson(res, 200, updatedUser)
+				} catch (err) {
+					handleApiError(res, err)
 				}
-				const updatedUser = db.users.get(user.id)
-				sendJson(res, 200, updatedUser)
 				return
 			}
 
@@ -669,11 +682,11 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 
-			if ((pathname.startsWith("/api/templates") || pathname.startsWith("/api/types")) && method === "GET") {
+			if (pathname.startsWith("/api/templates") && method === "GET") {
 				const parts = pathname.split("/").filter(Boolean)
 				if (parts.length === 2) {
 					const templates = api.topics.listTemplates({ db })
-					sendJson(res, 200, { templates: templates, types: templates })
+					sendJson(res, 200, { templates: templates })
 					return
 				}
 				const templateParam = parts[2]
@@ -905,7 +918,7 @@ export function createHttpHandler (options = {}) {
 			}
 
 			// Execution errors query (quarantined/failed tasks)
-			if ((pathname === "/api/errors" || pathname === "/api/execution-errors") && method === "GET") {
+			if (pathname === "/api/errors" && method === "GET") {
 				const user = await getAuth(req)
 				const limit = Math.min(200, Math.max(1, parseInt(parsedUrl.searchParams.get("limit") || "50", 10)))
 				const offset = Math.max(0, parseInt(parsedUrl.searchParams.get("offset") || "0", 10))

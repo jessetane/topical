@@ -49,6 +49,14 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(llmsAliasText.includes("Sentinel Test"))
 	})
 
+	await t.test("GET /api/auth/status returns unauthenticated / authenticated user details", async function () {
+		const unauthRes = await fetch(`${baseUrl}/api/auth/status`)
+		assert.equal(unauthRes.status, 200)
+		const unauthData = await unauthRes.json()
+		assert.equal(unauthData.authenticated, false)
+		assert.equal(unauthData.mode, "public")
+	})
+
 	let authToken = null
 	let sessionId = null
 
@@ -91,7 +99,17 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(pollData.email, "analyst@example.com")
 	})
 
-	await t.test("GET /api/sessions returns active sessions with Bearer token", async function () {
+	await t.test("GET /api/auth/status returns authenticated info when token provided", async function () {
+		const authRes = await fetch(`${baseUrl}/api/auth/status`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(authRes.status, 200)
+		const authData = await authRes.json()
+		assert.equal(authData.authenticated, true)
+		assert.equal(authData.user.email, "analyst@example.com")
+	})
+
+	await t.test("GET /api/sessions and DELETE /api/sessions/:id and DELETE /api/sessions", async function () {
 		const res = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -99,6 +117,47 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const data = await res.json()
 		assert.equal(data.user.email, "analyst@example.com")
 		assert.equal(data.sessions.length, 1)
+
+		// Create a second session for the same user to test session deletion by ID
+		const userObj = testDb.users.getByEmail("analyst@example.com")
+		const secondSession = testDb.sessions.create({ identifier: "analyst@example.com" })
+		testDb.sessions.verify({ id: secondSession.id, userId: userObj.id })
+
+		const afterAddRes = await fetch(`${baseUrl}/api/sessions`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		const afterAddData = await afterAddRes.json()
+		assert.equal(afterAddData.sessions.length, 2)
+
+		// Delete second session by ID
+		const delIdRes = await fetch(`${baseUrl}/api/sessions/${secondSession.id}`, {
+			method: "DELETE",
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(delIdRes.status, 200)
+		const delIdData = await delIdRes.json()
+		assert.equal(delIdData.ok, true)
+		assert.equal(delIdData.deleted, secondSession.id)
+
+		const afterDelRes = await fetch(`${baseUrl}/api/sessions`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		const afterDelData = await afterDelRes.json()
+		assert.equal(afterDelData.sessions.length, 1)
+	})
+
+	await t.test("PATCH /api/user updates username", async function () {
+		const patchRes = await fetch(`${baseUrl}/api/user`, {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ username: "senior_analyst" })
+		})
+		assert.equal(patchRes.status, 200)
+		const updated = await patchRes.json()
+		assert.equal(updated.username, "senior_analyst")
 	})
 
 	await t.test("GET /api/topics and /api/topics/:id", async function () {
@@ -284,28 +343,28 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(invalidEvalRes.status, 400)
 
-		// 5c. GET /api/types and /api/templates returns blueprint templates
-		const listTypesRes = await fetch(`${baseUrl}/api/types`)
-		assert.equal(listTypesRes.status, 200)
-		const listTypesData = await listTypesRes.json()
-		assert.ok(Array.isArray(listTypesData.types))
-		assert.ok(listTypesData.types.length >= 2)
+		// 5c. GET /api/templates returns blueprint templates
+		const listTemplatesRes = await fetch(`${baseUrl}/api/templates`)
+		assert.equal(listTemplatesRes.status, 200)
+		const listTemplatesData = await listTemplatesRes.json()
+		assert.ok(Array.isArray(listTemplatesData.templates))
+		assert.ok(listTemplatesData.templates.length >= 2)
 
-		const equityTypeRes = await fetch(`${baseUrl}/api/types/EQUITY`)
-		assert.equal(equityTypeRes.status, 200)
-		const equityTypeData = await equityTypeRes.json()
-		assert.equal(equityTypeData.id, "EQUITY")
-		assert.ok(equityTypeData.routing.match.includes("Focus on corporate developments"))
-		assert.ok(equityTypeData.analysis.score_delta.includes("Score expected price pressure"))
+		const equityTemplateRes = await fetch(`${baseUrl}/api/templates/EQUITY`)
+		assert.equal(equityTemplateRes.status, 200)
+		const equityTemplateData = await equityTemplateRes.json()
+		assert.equal(equityTemplateData.id, "EQUITY")
+		assert.ok(equityTemplateData.routing.match.includes("Focus on corporate developments"))
+		assert.ok(equityTemplateData.analysis.score_delta.includes("Score expected price pressure"))
 
-		const macroTypeRes = await fetch(`${baseUrl}/api/templates/MACRO`)
-		assert.equal(macroTypeRes.status, 200)
-		const macroTypeData = await macroTypeRes.json()
-		assert.equal(macroTypeData.id, "MACRO")
-		assert.ok(macroTypeData.routing.match.includes("macroeconomic data releases"))
+		const macroTemplateRes = await fetch(`${baseUrl}/api/templates/MACRO`)
+		assert.equal(macroTemplateRes.status, 200)
+		const macroTemplateData = await macroTemplateRes.json()
+		assert.equal(macroTemplateData.id, "MACRO")
+		assert.ok(macroTemplateData.routing.match.includes("macroeconomic data releases"))
 
-		const invalidTypeParamRes = await fetch(`${baseUrl}/api/types/INVALID_TYPE`)
-		assert.equal(invalidTypeParamRes.status, 400)
+		const invalidTemplateParamRes = await fetch(`${baseUrl}/api/templates/INVALID_TYPE`)
+		assert.equal(invalidTemplateParamRes.status, 400)
 
 		// 5d. Creating under another namespace without admin returns 403
 		const foreignNamespaceRes = await fetch(`${baseUrl}/api/topics`, {
