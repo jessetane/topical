@@ -711,7 +711,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const dispatched = []
 		const notifier = createNotifier({
 			db: testDb,
-			appName: "Sentinel",
+			appName: "Test App",
 			sendMail: async function(opts) {
 				dispatched.push(opts)
 			}
@@ -728,7 +728,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(dispatched.length, 1)
 		assert.equal(dispatched[0].to, "empty@example.com")
 		assert.equal(dispatched[0].subject, "[Pending Setup] Notification Channel Configured")
-		assert.ok(dispatched[0].text.includes("Sentinel Intelligence Alert"))
+		assert.ok(dispatched[0].text.includes("Test App Intelligence Alert"))
 		assert.ok(dispatched[0].text.includes("Watchlist:    Pending Setup"))
 		assert.ok(dispatched[0].text.includes("Status:       Notifications Active"))
 		assert.ok(dispatched[0].text.includes("Your notification channel has been configured for this watchlist."))
@@ -759,7 +759,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const dispatched = []
 		const notifier = createNotifier({
 			db: testDb,
-			appName: "Sentinel",
+			appName: "Test App",
 			sendMail: async function(opts) {
 				dispatched.push(opts)
 			}
@@ -801,7 +801,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const dispatched = []
 		const notifier = createNotifier({
 			db: testDb,
-			appName: "Sentinel",
+			appName: "Test App",
 			sendMail: async function(opts) {
 				dispatched.push(opts)
 			}
@@ -841,7 +841,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const dispatched = []
 		const notifier = createNotifier({
 			db: testDb,
-			appName: "Sentinel",
+			appName: "Test App",
 			sendMail: async function(opts) {
 				dispatched.push(opts)
 			}

@@ -13,7 +13,7 @@ import { VectorRouter } from "../routers/vector.js"
 import { getScorerMaxWords, getSourceConfig } from "../config.js"
 
 test("symbol_metadata lazily creates DB records and stores company names", async function() {
-	const dbPath = "tmp/test_sentinel_meta.db"
+	const dbPath = "tmp/test_meta.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 
@@ -33,7 +33,7 @@ test("symbol_metadata lazily creates DB records and stores company names", async
 })
 
 test("isArticleRelevantToSymbol filters false positive names and matches real company news", function() {
-	const dbPath = "tmp/test_sentinel_relevance.db"
+	const dbPath = "tmp/test_relevance.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({
@@ -73,7 +73,7 @@ test("isArticleRelevantToSymbol filters false positive names and matches real co
 })
 
 test("RssSource uses resolver queries and pre-filters false positives", async function() {
-	const dbPath = "tmp/test_sentinel_rss.db"
+	const dbPath = "tmp/test_rss.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({
@@ -182,7 +182,7 @@ test("Backfill ignores non-matching false positive articles for topic", async fu
 })
 
 test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to provider", async function() {
-	const dbPath = "tmp/test_sentinel_context.db"
+	const dbPath = "tmp/test_context.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({
@@ -262,7 +262,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 })
 
 test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta noise", async function() {
-	const dbPath = "tmp/test_sentinel_thesis_protect.db"
+	const dbPath = "tmp/test_thesis_protect.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({
@@ -317,7 +317,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 })
 
 test("Store.insertArticle gracefully handles duplicate IDs without throwing errors", function() {
-	const dbPath = "tmp/test_sentinel_dup_id.db"
+	const dbPath = "tmp/test_dup_id.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 
@@ -348,7 +348,7 @@ test("Store.insertArticle gracefully handles duplicate IDs without throwing erro
 })
 
 test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async function() {
-	const dbPath = "tmp/test_sentinel_stocktwits_dedup.db"
+	const dbPath = "tmp/test_stocktwits_dedup.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 
@@ -460,7 +460,7 @@ test("NativeScorer handles autoSpawn=false and availability check gracefully", a
 })
 
 test("Scorer preserves immutable article titles and never updates them", async function() {
-	const dbPath = "tmp/test_sentinel_title_immutable.db"
+	const dbPath = "tmp/test_title_immutable.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({
@@ -498,7 +498,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 })
 
 test("Store tracks routing_logs and backfill avoids infinite re-routing", async function() {
-	const dbPath = "tmp/test_sentinel_routing_logs.db"
+	const dbPath = "tmp/test_routing_logs.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({
@@ -576,7 +576,7 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 })
 
 test("Store supports insertLogsBatch in a transaction", async function() {
-	const dbPath = "tmp/test_sentinel_routing_logs_batch.db"
+	const dbPath = "tmp/test_routing_logs_batch.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "EQUITY" })
@@ -611,7 +611,7 @@ test("Store supports insertLogsBatch in a transaction", async function() {
 })
 
 test("Scorer sets isShift false when topic score is already clamped at boundary and delta does not move score", async function() {
-	const dbPath = "tmp/test_sentinel_clamped_shift.db"
+	const dbPath = "tmp/test_clamped_shift.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 	store.upsertTopic({

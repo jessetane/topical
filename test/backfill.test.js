@@ -53,7 +53,7 @@ test("backfillHistoricalArticles throws when target topics are missing", async f
 })
 
 test("backfillHistoricalArticles fetches and inserts historical articles without routing or scoring", async function() {
-	const dbPath = "tmp/test_sentinel_manual_backfill.db"
+	const dbPath = "tmp/test_manual_backfill.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 
@@ -113,7 +113,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 })
 
 test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles when lookbackMs is 0", async function() {
-	const dbPath = "tmp/test_sentinel_eval_unrouted.db"
+	const dbPath = "tmp/test_eval_unrouted.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 
@@ -198,8 +198,8 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 	rmSync(dbPath, { force: true })
 })
 
-test("SentinelEngine.backfillTopic processes articles in chronological order (oldest to newest)", async function() {
-	const dbPath = "tmp/test_sentinel_chrono_backfill.db"
+test("Engine.backfillTopic processes articles in chronological order (oldest to newest)", async function() {
+	const dbPath = "tmp/test_chrono_backfill.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 
@@ -291,8 +291,8 @@ test("SentinelEngine.backfillTopic processes articles in chronological order (ol
 	rmSync(dbPath, { force: true })
 })
 
-test("SentinelEngine.backfillTopic preserves historical evaluations older than window and rewinds recent window", async function() {
-	const dbPath = "tmp/test_sentinel_targeted_rewind.db"
+test("Engine.backfillTopic preserves historical evaluations older than window and rewinds recent window", async function() {
+	const dbPath = "tmp/test_targeted_rewind.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
 

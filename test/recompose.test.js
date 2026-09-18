@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 
 test("Recompose Composite: reconstructs score history with accurate multi-topic damping and shift events", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-recompose-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -188,7 +188,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 })
 
 test("Engine: batch cascade rollup processes articles chronologically with per-article damping and rank propagation", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-batch-cascade-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-batch-cascade-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -265,7 +265,7 @@ test("Engine: batch cascade rollup processes articles chronologically with per-a
 })
 
 test("Engine: backfillNetworkArticles passes candidate articles through cascade rollup", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-backfill-cascade-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-backfill-cascade-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -341,7 +341,7 @@ test("Engine: backfillNetworkArticles passes candidate articles through cascade 
 })
 
 test("recomposeTopic: timeline serializes cleanly to JSON and preserves constituent confidence", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-recompose-json-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-json-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -372,7 +372,7 @@ test("recomposeTopic: timeline serializes cleanly to JSON and preserves constitu
 })
 
 test("recomposeTopic: zero-delta noise evaluation on secondary constituent does not damp primary constituent move", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-recompose-zero-delta-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-zero-delta-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -402,7 +402,7 @@ test("recomposeTopic: zero-delta noise evaluation on secondary constituent does 
 })
 
 test("Engine: cascade rollup does not let historical evaluations on untouched leaves clobber current scores", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-stale-eval-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-stale-eval-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -442,7 +442,7 @@ test("Engine: cascade rollup does not let historical evaluations on untouched le
 })
 
 test("Engine: cascade rollup broadcasts synthesized event when composite state is updated", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-thesis-event-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-thesis-event-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -490,7 +490,7 @@ test("Engine: cascade rollup broadcasts synthesized event when composite state i
 })
 
 test("recomposeTopic: zero-delta historical evaluation does not leak modern present-day last_article_id from pre-existing state", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-leak-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-leak-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -525,7 +525,7 @@ test("recomposeTopic: zero-delta historical evaluation does not leak modern pres
 })
 
 test("Engine: live cascade rollup prevents future batch evaluations from leaking backward into earlier zero-delta evaluations", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-live-future-leak-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-live-future-leak-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -572,7 +572,7 @@ test("Engine: live cascade rollup prevents future batch evaluations from leaking
 })
 
 test("recomposeTopic: nested child composite zero-delta move does not cause parent to damp sibling constituent", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-nested-zero-test-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-nested-zero-test-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {
@@ -607,7 +607,7 @@ test("recomposeTopic: nested child composite zero-delta move does not cause pare
 })
 
 test("Engine: live cascade rollup preserves existing damping when an article evaluates a constituent with zero delta", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-damping-preservation-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-damping-preservation-"))
 	const dbPath = join(tempDir, "test.db")
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({
@@ -703,7 +703,7 @@ test("calculateTier1Rollup: preserves established base_score conviction and damp
 })
 
 test("recomposeTopic: respects damping: false option and skips multi-constituent delta damping", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "sentinel-recompose-no-damping-"))
+	const tempDir = mkdtempSync(join(tmpdir(), "recompose-no-damping-"))
 	const dbPath = join(tempDir, "test.db")
 	const store = new Store(dbPath)
 	t.after(function() {

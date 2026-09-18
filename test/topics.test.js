@@ -369,7 +369,7 @@ test("Composite Math: multi-topic article dampening scales composite multipliers
 })
 
 test("Database Store: idempotent migrations, deduplication, and referential integrity", async function() {
-	const dbPath = "tmp/test_sentinel_topics_db.db"
+	const dbPath = "tmp/test_topics_db.db"
 	rmSync(dbPath, { force: true })
 
 	const store = new Store(dbPath)
@@ -714,7 +714,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 })
 
 test("Store: retrieves unified topic_state, factor attribution, and shift events", async function() {
-	const dbPath = "tmp/test_sentinel_bridge.db"
+	const dbPath = "tmp/test_bridge.db"
 	rmSync(dbPath, { force: true })
 
 	const store = new Store(dbPath)

@@ -7,7 +7,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 	const testDb = createDb(":memory:")
 	const server = createServer({
 		db: testDb,
-		appName: "Sentinel Test",
+		appName: "Test App",
 		appUrl: "http://127.0.0.1:9199",
 		port: 9199,
 		host: "127.0.0.1"
@@ -79,7 +79,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 
 	await t.test("MCP tools/list returns list of registered tools", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl })
 
 		const res = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -125,7 +125,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 
 	await t.test("MCP Magic Link Auth Flow via Tools", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl })
 
 		// Check auth status (unauthenticated)
 		const unauth = await handler.handleRpcMessage({
@@ -232,7 +232,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 
 	await t.test("MCP Domain Tools (topics, topic_state, watchlists)", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl })
 
 		// List topics with defaultToken
 		const topicsCall = await handler.handleRpcMessage({
@@ -667,7 +667,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 	await t.test("MCP User Capability Management Suite (list_users, grant_capability, revoke_capability, set_capabilities)", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
 		process.env.ADMIN_API_KEY = "test-admin-secret"
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl, adminKey: "test-admin-secret" })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl, adminKey: "test-admin-secret" })
 
 		// Create target user
 		const targetUser = testDb.users.findOrCreateByEmail("mcp_target@market.io")
@@ -799,7 +799,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 
 	await t.test("MCP Extended Tools (sources, ingestion, entity extraction)", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl, adminKey: "test-admin-secret" })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl, adminKey: "test-admin-secret" })
 
 		// 1. Create source via MCP
 		const createSrc = await handler.handleRpcMessage({
@@ -960,7 +960,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 
 	await t.test("MCP get_logs Lifecycle Stage Inspection Suite", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl, adminKey: "test-admin-secret" })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl, adminKey: "test-admin-secret" })
 
 		// Populate logs across different stages
 		const articleId = "art_trace_123"
@@ -1128,7 +1128,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 
 	await t.test("get_articles tool returns all ingested articles by default with pagination, and filters by topic", async function () {
 		const { createMcpHandler } = await import("../mcp.js")
-		const handler = createMcpHandler({ db: testDb, appName: "Sentinel Test", appUrl: baseUrl })
+		const handler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl })
 		testDb.articles.insert({
 			id: "art_unrouted_mcp_1",
 			title: "Unrouted Global Macro Story",
@@ -1206,7 +1206,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				}
 			}
 		}
-		const handler = createMcpHandler({ db: testDb, engine: mockEngine, appName: "Sentinel Test", appUrl: baseUrl })
+		const handler = createMcpHandler({ db: testDb, engine: mockEngine, appName: "Test App", appUrl: baseUrl })
 
 		// Non-admin attempting to backfill public/shared topic -> Forbidden
 		const sharedBackfillRes = await handler.handleRpcMessage({

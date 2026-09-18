@@ -8,7 +8,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	const testDb = createDb(":memory:")
 	const server = createServer({
 		db: testDb,
-		appName: "Sentinel Test",
+		appName: "Test App",
 		appUrl: "http://127.0.0.1:8999",
 		port: 8999,
 		host: "127.0.0.1"
@@ -28,25 +28,25 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(res.status, 200)
 		const data = await res.json()
 		assert.equal(data.status, "ok")
-		assert.equal(data.service, "sentinel-test")
+		assert.equal(data.service, "test-app")
 	})
 
 	await t.test("GET /skill and /llms.txt renders with app variables", async function () {
 		const res = await fetch(`${baseUrl}/skill`)
 		assert.equal(res.status, 200)
 		const text = await res.text()
-		assert.ok(text.includes("Sentinel Test API Reference"))
+		assert.ok(text.includes("Test App API Reference"))
 		assert.ok(text.includes("/api/signin"))
 
 		const llmsRes = await fetch(`${baseUrl}/llms.txt`)
 		assert.equal(llmsRes.status, 200)
 		const llmsText = await llmsRes.text()
-		assert.ok(llmsText.includes("Sentinel Test"))
+		assert.ok(llmsText.includes("Test App"))
 
 		const llmsAliasRes = await fetch(`${baseUrl}/llms`)
 		assert.equal(llmsAliasRes.status, 200)
 		const llmsAliasText = await llmsAliasRes.text()
-		assert.ok(llmsAliasText.includes("Sentinel Test"))
+		assert.ok(llmsAliasText.includes("Test App"))
 	})
 
 	await t.test("GET /api/auth/status returns unauthenticated / authenticated user details", async function () {
@@ -764,7 +764,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	await t.test("server.close() terminates active WebSocket connections immediately", async function () {
 		const tempServer = createServer({
 			db: testDb,
-			appName: "Sentinel Shutdown Test",
+			appName: "Test App Shutdown Test",
 			port: 0,
 			host: "127.0.0.1"
 		})

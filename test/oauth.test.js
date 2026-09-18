@@ -8,7 +8,7 @@ test("OAuth 2.1 RFC 8414 & PKCE Authorization Suite for MCP", async function (t)
 	const testDb = createDb(":memory:")
 	const server = createServer({
 		db: testDb,
-		appName: "Sentinel Test",
+		appName: "Test App",
 		appUrl: "http://127.0.0.1:9299",
 		port: 9299,
 		host: "127.0.0.1"
@@ -64,7 +64,7 @@ test("OAuth 2.1 RFC 8414 & PKCE Authorization Suite for MCP", async function (t)
 		const res = await fetch(`${baseUrl}/oauth/authorize?client_id=claude&redirect_uri=https://claude.ai/callback&state=xyz123`)
 		assert.equal(res.status, 200)
 		const html = await res.text()
-		assert.ok(html.includes("Sentinel Test"))
+		assert.ok(html.includes("Test App"))
 		assert.ok(html.includes("authForm"))
 	})
 
