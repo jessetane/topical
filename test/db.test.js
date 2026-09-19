@@ -60,12 +60,10 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 		id: "BRAND_ACME",
 		owner_id: "",
 		name: "Acme Corp Brand Sentiment",
-		extends: "EQUITY",
-		keywords: ["Acme Corp", "Acme"]
+		extends: "EQUITY"
 	})
 	assert.equal(topic.id, "BRAND_ACME")
 	assert.equal(topic.name, "Acme Corp Brand Sentiment")
-	assert.deepEqual(topic.keywords, ["Acme Corp", "Acme"])
 
 	topicState.upsert({
 		topic_id: "BRAND_ACME",

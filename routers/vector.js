@@ -13,8 +13,6 @@ const engineConfig = loadEngineConfig()
 export function buildTopicSemanticProfile(topic) {
 	const name = (topic && topic.name) ? topic.name : (topic ? topic.id : "")
 	const id = topic ? topic.id : ""
-	const rawKeywords = (topic && Array.isArray(topic.keywords)) ? topic.keywords : []
-	const keywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") }).join(", ")
 	const description = (topic && topic.description) ? topic.description : ""
 	const routingMatch = (topic && topic.routing && topic.routing.match) ? topic.routing.match : ""
 
@@ -26,7 +24,6 @@ export function buildTopicSemanticProfile(topic) {
 	}
 	if (description) parts.push(description.trim().replace(/\.+$/, ""))
 	if (routingMatch) parts.push(routingMatch.trim().replace(/\.+$/, ""))
-	if (keywords) parts.push(keywords.trim().replace(/\.+$/, ""))
 
 	return parts.join(". ").trim()
 }

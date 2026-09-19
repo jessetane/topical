@@ -80,7 +80,6 @@ export function formatTopic(t) {
 		return fallback
 	}
 	const meta = (t.meta && typeof t.meta === "object") ? t.meta : parseField(t.meta, null)
-	const keywords = Array.isArray(t.keywords) ? t.keywords : parseField(t.keywords, null)
 	const sources = Array.isArray(t.sources) ? t.sources : parseField(t.sources, null)
 	const dependencies = t.dependencies ? parseField(t.dependencies, null) : null
 	const routing = t.routing ? parseField(t.routing, null) : null
@@ -95,7 +94,6 @@ export function formatTopic(t) {
 	}
 	if (t.extends !== undefined && t.extends !== null && t.extends !== "") out.extends = t.extends
 	if (t.is_public !== undefined && t.is_public !== null) out.is_public = Boolean(t.is_public)
-	if (keywords && keywords.length > 0) out.keywords = keywords
 	if (meta && typeof meta === "object" && Object.keys(meta).length > 0) out.meta = meta
 	if (sources && sources.length > 0) out.sources = sources
 	if (dependencies && typeof dependencies === "object" && Object.keys(dependencies).length > 0) out.dependencies = dependencies
@@ -142,10 +140,9 @@ export function validateTopicDefinition(topic, db = null) {
 		validateTemplateRequirements(topic, db)
 	}
 	if (topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0) {
-		const hasKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0
 		const hasTickers = topic.meta && Array.isArray(topic.meta.tickers) && topic.meta.tickers.length > 0
-		if (hasKeywords || hasTickers) {
-			throw new Error("Composite topics cannot declare direct keywords or tickers; they aggregate constituents.")
+		if (hasTickers) {
+			throw new Error("Composite topics cannot declare direct tickers; they aggregate constituents.")
 		}
 	}
 	if (topic.sources !== undefined && topic.sources !== null) {
@@ -252,7 +249,6 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 				extends: raw.extends || null,
 				is_public: raw.is_public !== undefined ? (raw.is_public ? 1 : 0) : 1,
 				sources: raw.sources || null,
-				keywords: raw.keywords || (raw.queries && raw.queries.keywords) || [],
 				meta: meta,
 				dependencies: raw.dependencies || {},
 				routing: raw.routing || null,

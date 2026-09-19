@@ -185,8 +185,6 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	}
 	const childSources = Array.isArray(topic.sources) && topic.sources.length > 0 ? topic.sources : null
 	const effectiveSources = childSources || resolvedParent.sources || null
-	const childKeywords = Array.isArray(topic.keywords) && topic.keywords.length > 0 ? topic.keywords : null
-	const effectiveKeywords = childKeywords || resolvedParent.keywords || []
 	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(topic.meta || {}) }
 
 	return {
@@ -195,7 +193,6 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		...mergedStages,
 		meta: effectiveMeta,
 		sources: effectiveSources,
-		keywords: effectiveKeywords,
 		is_template: Boolean(topic.is_template)
 	}
 }
@@ -377,7 +374,6 @@ export function getTopicTemplateContext(topic) {
 		id: topic.id || "",
 		name: topic.name || topic.id || "",
 		owner_id: topic.owner_id || "",
-		keywords: topic.keywords || (topic.name ? [topic.name] : []),
 		tickers: tickers
 	}
 }
@@ -489,12 +485,11 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 export async function resolveSymbolMetadata(symbol, store = null) {
 	const topic = await resolveTopic(symbol, store)
 	if (!topic) return null
-	const keywords = topic.keywords || []
+	const name = topic.name && topic.name !== topic.id ? topic.name : null
 	return {
 		symbol: topic.id,
-		company_name: topic.name,
-		search_query: (keywords.length > 0) ? `"${keywords[0]}" OR "$${topic.id}"` : `"$${topic.id}"`,
-		keywords: keywords.length > 0 ? keywords : [topic.id]
+		company_name: topic.name || topic.id,
+		search_query: name ? `"${name}" OR "$${topic.id}"` : `"$${topic.id}"`
 	}
 }
 
@@ -520,20 +515,12 @@ export function isArticleRelevantToTopic(article, topic) {
 	if (!topic) return false
 
 	const text = `${article.title || ""} ${article.content || ""}`
-	const keywords = Array.isArray(topic.keywords) ? topic.keywords : []
 	const tickers = extractTopicTickers(topic).map(function(t) { return t.toUpperCase() })
 
-	for (const rawKw of keywords) {
-		if (!rawKw) continue
-		const kw = rawKw.trim()
-		if (kw.startsWith("$")) {
-			const clean = kw.slice(1).trim()
-			const regex = new RegExp(`\\$${escapeRegex(clean)}\\b`, "i")
-			if (regex.test(text)) return true
-		} else {
-			const regex = new RegExp(`\\b${escapeRegex(kw)}\\b`, "i")
-			if (regex.test(text)) return true
-		}
+	if (topic.name && topic.name.trim()) {
+		const name = topic.name.trim()
+		const nameRegex = new RegExp(`\\b${escapeRegex(name)}\\b`, "i")
+		if (nameRegex.test(text)) return true
 	}
 
 	for (const ticker of tickers) {
@@ -557,8 +544,7 @@ export function isArticleRelevantToSymbol(article, symbol, store = null) {
 		topic = {
 			id: symbol,
 			owner_id: DEFAULT_OWNER,
-			meta: { tickers: [symbol] },
-			keywords: []
+			meta: { tickers: [symbol] }
 		}
 	}
 	return isArticleRelevantToTopic(article, topic)

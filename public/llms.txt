@@ -196,7 +196,6 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
       "https://example.com/market-wire/feed",
       "https://example.com/energy-finance/feed"
     ],
-    "keywords": ["Earnings Beat", "Revenue Revision", "Capex Guidance", "Order Backlog", "Project Financing"],
     "description": "Monitors market sentiment, quarterly earnings, and order backlogs across clean energy equities.",
     "routing": {
       "match": "Focus on clean technology market announcements, quarterly earnings, corporate capex guidance, and project financing.",
@@ -461,7 +460,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
   * `get_topic`: Get topic definition, configuration, and pipeline blueprints.  
   * `get_topic_state`: Get active sentiment score, confidence, thesis summary, top catalysts, and factor attribution.  
   * `create_topic`: Create a custom monitored topic with 3-stage pipeline configuration.  
-  * `update_topic`: Update topic definitions, keywords, prompts, or template archetypes.  
+  * `update_topic`: Update topic definitions, descriptions, prompts, or template archetypes.  
   * `delete_topic`: Delete a topic and associated narrative state.  
   * `backfill_topic`: Explicitly backfill historical news articles and evaluate thesis for a topic.
 * **Pipeline Execution Logs & Analysis**:

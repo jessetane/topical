@@ -321,7 +321,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", keywords: ["oil"] }] })
+		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", meta: { keywords: ["oil"] } }] })
 		assert.ok(Array.isArray(errArticles))
 		assert.equal(errArticles.length, 0)
 	} finally {
@@ -354,7 +354,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", keywords: ["oil"] }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", meta: { keywords: ["oil"] } }] })
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
 		assert.equal(articles[0].title, "Global crude oil prices stabilize after supply updates")
@@ -625,7 +625,7 @@ test("extractTopicTickers extracts explicitly declared tickers and returns empty
 	const multiTickerTopic = { id: "ENERGY", extends: "MACRO", meta: { tickers: ["USO", "XLE"] } }
 	assert.deepEqual(extractTopicTickers(multiTickerTopic), ["USO", "XLE"])
 
-	const macroUntracked = { id: "INFLATION", extends: "MACRO", keywords: ["CPI", "PPI"] }
+	const macroUntracked = { id: "INFLATION", extends: "MACRO", meta: { queries: ["CPI", "PPI"] } }
 	assert.deepEqual(extractTopicTickers(macroUntracked), [])
 
 	const customUntracked = { id: "alex/NYC_RE_PROJECTS", sources: ["https://example.com/rss"] }
@@ -653,7 +653,7 @@ test("FinnhubSource: only fetches general news and skips company-news for macro 
 				id: "INFLATION",
 				extends: "MACRO",
 				sources: ["finnhub"],
-				keywords: ["inflation"]
+				meta: { queries: ["inflation"] }
 			}
 		]
 		await source.fetchArticles({ leafTopics: macroLeaf })
@@ -743,8 +743,7 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 		id: "NYC_REST_WEEK",
 		name: "NYC Restaurant Week",
 		borough: "brooklyn",
-		meta: { tickers: ["FOOD", "DINE"] },
-		keywords: ["restaurant week", "michelin"]
+		meta: { tickers: ["FOOD", "DINE"], search_terms: ["restaurant week", "michelin"] }
 	}
 	assert.deepEqual(interpolateTopicTemplate("https://eater.com/{borough}/feed", customTopic), ["https://eater.com/brooklyn/feed"])
 	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={id}", customTopic), ["https://news.google.com/rss/search?q=NYC_REST_WEEK"])
@@ -752,7 +751,7 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 		"https://news.google.com/rss/search?q=FOOD",
 		"https://news.google.com/rss/search?q=DINE"
 	])
-	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={keywords}", customTopic), [
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={search_terms}", customTopic), [
 		"https://news.google.com/rss/search?q=restaurant%20week",
 		"https://news.google.com/rss/search?q=michelin"
 	])
@@ -765,9 +764,9 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 
 	const cashtagTopic = {
 		id: "NVDA",
-		keywords: ["$NVDA", "$100B"]
+		meta: { cashtags: ["$NVDA", "$100B"] }
 	}
-	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={keywords}", cashtagTopic), [
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={cashtags}", cashtagTopic), [
 		"https://news.google.com/rss/search?q=%24NVDA",
 		"https://news.google.com/rss/search?q=%24100B"
 	])

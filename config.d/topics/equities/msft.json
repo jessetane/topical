@@ -8,14 +8,5 @@
 		"tickers": [
 			"MSFT"
 		]
-	},
-	"keywords": [
-		"Microsoft",
-		"Satya Nadella",
-		"Azure",
-		"Windows",
-		"Office 365",
-		"OpenAI",
-		"Copilot"
-	]
+	}
 }

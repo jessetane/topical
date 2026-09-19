@@ -65,9 +65,9 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 		validateTopicDefinition({
 			id: "INVALID_COMPOSITE",
 			dependencies: { "NVDA": 1.0 },
-			keywords: ["Nvidia"]
+			meta: { tickers: ["NVDA"] }
 		})
-	}, /Composite topics cannot declare direct keywords or tickers/)
+	}, /Composite topics cannot declare direct tickers/)
 
 	assert.throws(function() {
 		validateTopicDefinition({
@@ -108,7 +108,6 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 		validateTopicDefinition({
 			id: "INVALID_EQUITY_NO_TICKERS",
 			extends: "EQUITY",
-			keywords: ["keyword1"],
 			routing: { match: "some match criteria", threshold: 0.3 }
 		})
 	}, /extends template 'EQUITY' which expects meta parameters/)
@@ -117,7 +116,6 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 		id: "VALID_TOPIC-1.0",
 		extends: "EQUITY",
 		meta: { tickers: ["TEST"] },
-		keywords: ["keyword1"],
 		routing: { match: "some match criteria", threshold: 0.3 }
 	}))
 })
@@ -132,7 +130,6 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 						owner_id: "",
 						is_template: 1,
 						sources: ["sec", "finnhub"],
-						keywords: ["stock", "equity"],
 						routing: { threshold: 0.25, match: "Match company news" },
 						analysis: { score_delta: "Score price pressure" },
 						synthesis: { prompt: "Synthesize company equity thesis" }
@@ -154,7 +151,6 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 		owner_id: "",
 		extends: "EQUITY_BASE",
 		meta: { tickers: ["NVDA"] },
-		keywords: ["Nvidia", "GPU"],
 		routing: { threshold: 0.40 }
 	}
 
@@ -162,7 +158,6 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 	assert.equal(effective.id, "NVDA")
 	assert.deepEqual(effective.sources, ["sec", "finnhub"])
 	assert.deepEqual(effective.meta.tickers, ["NVDA"])
-	assert.deepEqual(effective.keywords, ["Nvidia", "GPU"])
 	assert.equal(effective.routing.threshold, 0.40)
 	assert.equal(effective.routing.match, "Match company news")
 	assert.equal(effective.analysis.score_delta, "Score price pressure")
@@ -453,8 +448,8 @@ test("Router: routes articles through provider across active leaf topics", async
 
 	const router = new Router(mockProvider)
 	const activeLeafTopics = [
-		{ id: "NVDA", owner_id: "", meta: { tickers: ["NVDA"] }, keywords: ["Nvidia"] },
-		{ id: "AMD", owner_id: "", meta: { tickers: ["AMD"] }, keywords: ["Advanced Micro Devices", "AMD"] }
+		{ id: "NVDA", owner_id: "", meta: { tickers: ["NVDA"] } },
+		{ id: "AMD", owner_id: "", meta: { tickers: ["AMD"] } }
 	]
 
 	const art = {
@@ -482,14 +477,12 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 	// Composite Rank 2: SPY (depends on MACRO_REGIME and SPY_DIRECT)
 	engine.store.upsertTopic({
 		id: "FED_RATES",
-		owner_id: "",
-		keywords: ["Federal Reserve", "FOMC"]
+		owner_id: ""
 	})
 
 	engine.store.upsertTopic({
 		id: "SPY_DIRECT",
-		owner_id: "",
-		keywords: ["S&P 500", "SPY"]
+		owner_id: ""
 	})
 
 	engine.store.upsertTopic({
@@ -563,8 +556,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 
 	engine.store.upsertTopic({
 		id: "LEAF_A",
-		owner_id: "",
-		keywords: ["Rates"]
+		owner_id: ""
 	})
 
 	engine.store.upsertTopic({
@@ -627,8 +619,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		owner_id: "",
 		name: "Airbnb",
 		extends: "EQUITY",
-		meta: { tickers: ["ABNB"] },
-		keywords: ["Airbnb", "vacation rentals"]
+		meta: { tickers: ["ABNB"] }
 	})
 
 	// Initial state with drift baseline anchor at 0.0
@@ -831,12 +822,11 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.ok(nvda)
 	assert.equal(nvda.extends, "EQUITY")
 	assert.ok(nvda.meta.tickers.includes("NVDA"))
-	assert.ok(nvda.keywords.includes("Jensen Huang"))
 
 	const fed = topics.find(function(t) { return t.id === "FED_RATES" })
 	assert.ok(fed)
 	assert.equal(fed.extends, "MACRO")
-	assert.ok(fed.keywords.includes("FOMC"))
+	assert.ok(fed.meta.keywords.includes("FOMC"))
 
 	const equityTemplate = topics.find(function(t) { return t.id === "EQUITY" })
 	assert.ok(equityTemplate)
@@ -1291,7 +1281,7 @@ test("Topic validation: rejects composite topics declaring meta.tickers", functi
 				tickers: ["AAPL"]
 			}
 		})
-	}, /Composite topics cannot declare direct keywords or tickers/)
+	}, /Composite topics cannot declare direct tickers/)
 })
 
 test("DB topics: saves and hydrates meta.tickers properly", function() {

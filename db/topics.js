@@ -40,7 +40,6 @@ export function init (db) {
 			extends TEXT,
 			is_public INTEGER NOT NULL DEFAULT 0,
 			sources TEXT,
-			keywords TEXT,
 			meta TEXT,
 			tickers TEXT,
 			dependencies TEXT,
@@ -67,7 +66,6 @@ export function hydrate (row) {
 	if (!row) return null
 	const out = { ...row }
 	try { out.sources = row.sources ? JSON.parse(row.sources) : null } catch (e) { out.sources = null }
-	try { out.keywords = row.keywords ? JSON.parse(row.keywords) : [] } catch (e) { out.keywords = [] }
 	try { out.meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { out.meta = {} }
 	try { out.dependencies = row.dependencies ? JSON.parse(row.dependencies) : {} } catch (e) { out.dependencies = {} }
 	try { out.routing = row.routing ? JSON.parse(row.routing) : null } catch (e) { out.routing = null }
@@ -98,7 +96,6 @@ export function upsert (db, topic) {
 	const extendsVal = topic.extends ? String(topic.extends).trim() : null
 	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : (parsed.owner_id === DEFAULT_OWNER ? 1 : 0)
 	const sourcesStr = topic.sources !== undefined && topic.sources !== null ? JSON.stringify(topic.sources) : null
-	const keywordsStr = JSON.stringify(topic.keywords || [])
 	const metaObj = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const metaStr = JSON.stringify(metaObj)
 	const tickersArr = (metaObj && Array.isArray(metaObj.tickers)) ? metaObj.tickers : []
@@ -112,8 +109,8 @@ export function upsert (db, topic) {
 	const updatedAt = topic.updated_at || now
 
 	db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, keywords, meta, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, meta, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -121,7 +118,6 @@ export function upsert (db, topic) {
 			extends = excluded.extends,
 			is_public = excluded.is_public,
 			sources = excluded.sources,
-			keywords = excluded.keywords,
 			meta = excluded.meta,
 			tickers = excluded.tickers,
 			dependencies = excluded.dependencies,
@@ -138,7 +134,6 @@ export function upsert (db, topic) {
 		extendsVal,
 		isPublic,
 		sourcesStr,
-		keywordsStr,
 		metaStr,
 		tickersStr,
 		depsStr,

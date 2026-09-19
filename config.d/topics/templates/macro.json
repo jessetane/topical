@@ -19,7 +19,12 @@
 	},
 	"synthesis": {
 		"prompt": "Synthesize underlying macroeconomic trajectory, policy developments, and market implications.",
-		"drift_threshold": 0.10,
+		"drift_threshold": 0.1,
 		"ttl_ms": 86400000
+	},
+	"meta": {
+		"keywords": [
+			"{keyword}"
+		]
 	}
 }

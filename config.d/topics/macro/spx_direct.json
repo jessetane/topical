@@ -4,14 +4,16 @@
 	"description": "Broad US equity stock market index movements, S&P 500 index price action, equity market breadth, Wall Street trading sessions, institutional fund flows, and benchmark technical momentum.",
 	"is_public": true,
 	"extends": "MACRO",
-	"keywords": [
-		"S&P 500",
-		"SPX",
-		"broad market",
-		"Wall Street opening",
-		"market rally",
-		"market selloff",
-		"equity benchmark",
-		"equity indices"
-	]
+	"meta": {
+		"keywords": [
+			"S&P 500",
+			"SPX",
+			"broad market",
+			"Wall Street opening",
+			"market rally",
+			"market selloff",
+			"equity benchmark",
+			"equity indices"
+		]
+	}
 }

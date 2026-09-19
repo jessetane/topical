@@ -163,10 +163,8 @@ export class Synthesizer {
 		const score = leafThesis ? leafThesis.score : 0.0
 		const confidence = leafThesis ? leafThesis.confidence : 0.0
 
-		const rawKeywords = Array.isArray(leafTopic?.keywords) ? leafTopic.keywords : []
-		const keywords = rawKeywords.filter(function(k) { return k && !k.startsWith("$") }).join(", ")
 		const description = (leafTopic && leafTopic.description) ? leafTopic.description : ""
-		const domainStr = [description, keywords ? `Keywords: ${keywords}` : ""].filter(Boolean).join(". ") || "General market asset"
+		const domainStr = description || "General market asset"
 
 		let eventLines = []
 		if (materialLogs.length === 0) {

@@ -79,18 +79,18 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 
 	try {
 		const leafTopics = [
-			{ id: "NVDA", extends: "EQUITY", meta: { tickers: ["NVDA"] }, keywords: ["Nvidia AI"], sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={keywords}"] },
-			{ id: "NVDA_LEAF", extends: "EQUITY", meta: { tickers: ["NVDA"] }, keywords: ["Nvidia AI"], sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={keywords}"] },
-			{ id: "AI_CHIPS", extends: "EQUITY", meta: { tickers: ["NVDA"] }, keywords: ["Nvidia AI"], sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={keywords}"] }
+			{ id: "NVDA", extends: "EQUITY", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
+			{ id: "NVDA_LEAF", extends: "EQUITY", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
+			{ id: "AI_CHIPS", extends: "EQUITY", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] }
 		]
 
 		await source.fetchArticles({ leafTopics })
 
-		// Even though 3 topics share NVDA ticker and Nvidia AI keywords, each distinct URL should only be fetched once!
+		// Even though 3 topics share NVDA ticker and Nvidia AI queries, each distinct URL should only be fetched once!
 		const tickerUrls = requestedUrls.filter(u => u.includes("NVDA"))
-		const keywordUrls = requestedUrls.filter(u => u.includes("Nvidia"))
+		const queryUrls = requestedUrls.filter(u => u.includes("Nvidia"))
 		assert.equal(tickerUrls.length, 1)
-		assert.equal(keywordUrls.length, 1)
+		assert.equal(queryUrls.length, 1)
 	} finally {
 		globalThis.fetch = originalFetch
 	}

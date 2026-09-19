@@ -8,14 +8,13 @@ test("Vector Router - Semantic profile serializer and relevance_threshold hierar
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		keywords: ["Apple", "$AAPL", "iPhone"],
+		description: "Designer and manufacturer of consumer electronics including iPhone and Mac.",
 		routing: { threshold: 0.45 }
 	}
 
 	const profile = buildTopicSemanticProfile(topic)
 	assert.ok(profile.includes("Apple Inc. (AAPL)"))
-	assert.ok(profile.includes("Apple, iPhone"))
-	assert.ok(!profile.includes("Keywords:"))
+	assert.ok(profile.includes("consumer electronics including iPhone and Mac"))
 
 	// 1. Topic override (routing.threshold)
 	assert.equal(getEffectiveThreshold(topic, { relevance_threshold: 0.25 }), 0.45)
@@ -50,7 +49,7 @@ test("Vector Router - Embeddings generation, caching, and local semantic routing
 		id: "TSLA",
 		owner_id: "",
 		name: "Tesla, Inc.",
-		keywords: ["Tesla", "$TSLA", "Cybertruck", "Model Y"],
+		description: "Manufacturer of electric vehicles, battery energy storage systems, and solar panels.",
 		routing: { threshold: 0.25 }
 	}
 
@@ -58,7 +57,7 @@ test("Vector Router - Embeddings generation, caching, and local semantic routing
 		id: "FED_RATES",
 		owner_id: "",
 		name: "Federal Reserve Interest Rates",
-		keywords: ["FOMC", "interest rates", "Powell", "inflation"],
+		description: "Central bank monetary policy, benchmark discount rates, and FOMC announcements.",
 		routing: { threshold: 0.25 }
 	}
 
@@ -104,7 +103,7 @@ test("Vector Router - Relevance threshold sensitivity", async function() {
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		keywords: ["Apple", "$AAPL", "iPhone"],
+		description: "Designer and manufacturer of premium smartphones, computers, and tablets.",
 		routing: { threshold: 0.50 }
 	}
 
@@ -112,7 +111,7 @@ test("Vector Router - Relevance threshold sensitivity", async function() {
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		keywords: ["Apple", "$AAPL", "iPhone", "smartphones", "consumer electronics"],
+		description: "Global consumer electronics, smartphones, computers, supply chain and peripherals.",
 		routing: { threshold: 0.20 }
 	}
 
@@ -165,7 +164,6 @@ test("Vector Router - Router integration passes all articles to semantic router 
 			owner_id: "",
 			name: "Nvidia Corporation",
 			tickers: ["NVDA"],
-			keywords: ["Nvidia", "$NVDA", "GPU"],
 			routing: { threshold: 0.25 }
 		}
 	]
@@ -214,21 +212,21 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 			id: "AAPL",
 			owner_id: "",
 			name: "Apple Inc.",
-			keywords: ["Apple", "$AAPL", "iPhone", "AirTag", "MacBook"],
+			description: "Consumer electronics manufacturer producing iPhone, MacBook, and Apple accessories.",
 			routing: { threshold: 0.30 }
 		},
 		{
 			id: "ABNB",
 			owner_id: "",
 			name: "Airbnb",
-			keywords: ["Airbnb", "$ABNB", "vacation rentals", "short-term rentals"],
+			description: "Online marketplace for vacation rentals and short-term homestays.",
 			routing: { threshold: 0.30 }
 		},
 		{
 			id: "WU",
 			owner_id: "",
 			name: "Western Union",
-			keywords: ["Western Union", "$WU", "remittances", "money transfer"],
+			description: "Financial services and cross-border money transfer remittance network.",
 			routing: { threshold: 0.30 }
 		}
 	]
@@ -312,7 +310,6 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 		owner_id: "",
 		name: "Artificial Intelligence Compute",
 		description: "Leading designer of graphics processing units, AI accelerators, data center compute clusters.",
-		keywords: ["GPU", "accelerator", "datacenter"],
 		routing: { threshold: 0.30 }
 	}
 
@@ -321,7 +318,6 @@ test("Vector Router - Top-K and score-gap margin prevents multi-topic cross-cont
 		owner_id: "",
 		name: "Enterprise Cloud Infrastructure",
 		description: "Enterprise cloud software platform, server infrastructure, hyperscale data center operations.",
-		keywords: ["cloud", "enterprise", "datacenter"],
 		routing: { threshold: 0.30 }
 	}
 

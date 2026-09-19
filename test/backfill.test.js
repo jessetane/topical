@@ -62,8 +62,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "EQUITY",
-		meta: { tickers: ["ACI"] },
-		keywords: ["Albertsons Companies", "Safeway"]
+		meta: { tickers: ["ACI"] }
 	})
 
 	const mockSource = new MockHistoricalSource()
@@ -122,8 +121,7 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "EQUITY",
-		meta: { tickers: ["ACI"] },
-		keywords: ["Albertsons", "Safeway"]
+		meta: { tickers: ["ACI"] }
 	})
 
 	const oldArt = {

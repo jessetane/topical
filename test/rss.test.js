@@ -136,14 +136,14 @@ test("BaseScorer validateAnalysisOutput normalizes scores and delta bounds deter
 	assert.equal(llmOutput.confidence, 0.85)
 })
 
-test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately", async function() {
+test("expandTopicRssFeeds expands ticker, template, and static feeds accurately", async function() {
 	const { expandTopicRssFeeds } = await import("../sources/rss.js")
 	// 1. Topic inheriting EQUITY defaults
 	const equityTopic = {
 		id: "NVDA",
+		name: "NVIDIA Corp.",
 		extends: "EQUITY",
-		meta: { tickers: ["NVDA"] },
-		keywords: ["NVIDIA", "Blackwell"]
+		meta: { tickers: ["NVDA"] }
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
 	assert.ok(equityFeeds.some(function(f) { return f.includes("search?q=NVDA") }))
@@ -154,8 +154,7 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 		sources: [
 			"https://newyorkyimby.com/feed",
 			"https://www.brownstoner.com/feed/"
-		],
-		keywords: ["topping out", "interiors"]
+		]
 	}
 	const customFeeds = expandTopicRssFeeds(customTopic)
 	assert.equal(customFeeds.length, 2)
@@ -165,9 +164,9 @@ test("expandTopicRssFeeds expands ticker, keywords, and static feeds accurately"
 	// 3. Topic with multiple tickers
 	const multiTickerTopic = {
 		id: "GOOGL",
+		name: "Google LLC",
 		extends: "EQUITY",
-		meta: { tickers: ["GOOGL", "GOOG"] },
-		keywords: ["Google"]
+		meta: { tickers: ["GOOGL", "GOOG"] }
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
 	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=GOOGL") }))

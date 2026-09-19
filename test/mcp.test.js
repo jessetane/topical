@@ -362,10 +362,10 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				arguments: {
 					id: "NYC_INTERIORS",
 					name: "NYC Interior Design Leads",
+					description: "Interior design leads in NYC developments",
 					extends: "CUSTOM",
 					is_public: false,
 					sources: ["https://newyorkyimby.com/feed", "https://www.brownstoner.com/feed/"],
-					keywords: ["Topping Out", "Interior Renderings", "Façade Installation"],
 					analysis: { match: "Extract interior design leads" }
 				}
 			}
@@ -461,14 +461,14 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 				arguments: {
 					topic: "NYC_INTERIORS",
 					name: "NYC Interior Design Leads (Updated)",
-					keywords: ["Topping Out", "Interior Renderings", "Façade Installation", "Sales Gallery"]
+					description: "Updated interior design leads in NYC developments"
 				}
 			}
 		}, authToken)
 		assert.equal(updateTopicCall.result.isError, undefined)
 		const updatedTopic = JSON.parse(updateTopicCall.result.content[0].text)
 		assert.equal(updatedTopic.name, "NYC Interior Design Leads (Updated)")
-		assert.ok(updatedTopic.keywords.includes("Sales Gallery"))
+		assert.equal(updatedTopic.description, "Updated interior design leads in NYC developments")
 
 		// List topics should now include NYC_INTERIORS for this user
 		const listTopicsAfter = await handler.handleRpcMessage({

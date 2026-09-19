@@ -4,15 +4,17 @@
 	"description": "Global energy commodity markets, Brent and WTI crude oil prices, natural gas benchmark pricing, OPEC+ production quotas and spare capacity, refinery utilization, Strategic Petroleum Reserve (SPR) actions, and energy supply security.",
 	"is_public": true,
 	"extends": "MACRO",
-	"keywords": [
-		"OPEC",
-		"crude oil",
-		"Brent crude",
-		"WTI",
-		"natural gas",
-		"oil production",
-		"energy crisis",
-		"strategic petroleum reserve",
-		"Strait of Hormuz"
-	]
+	"meta": {
+		"keywords": [
+			"OPEC",
+			"crude oil",
+			"Brent crude",
+			"WTI",
+			"natural gas",
+			"oil production",
+			"energy crisis",
+			"strategic petroleum reserve",
+			"Strait of Hormuz"
+		]
+	}
 }

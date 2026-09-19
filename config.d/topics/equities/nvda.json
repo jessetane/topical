@@ -8,14 +8,5 @@
 		"tickers": [
 			"NVDA"
 		]
-	},
-	"keywords": [
-		"NVIDIA",
-		"Jensen Huang",
-		"Blackwell",
-		"Hopper",
-		"data center GPU",
-		"AI chips",
-		"GeForce"
-	]
+	}
 }

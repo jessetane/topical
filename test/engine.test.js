@@ -40,8 +40,7 @@ test("isArticleRelevantToSymbol filters false positive names and matches real co
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
-		meta: { tickers: ["WU"] },
-		keywords: ["Western Union", "$WU"]
+		meta: { tickers: ["WU"] }
 	})
 
 	const falsePositives = [
@@ -81,8 +80,7 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 		owner_id: "",
 		name: "Western Union",
 		extends: "EQUITY",
-		meta: { tickers: ["WU"] },
-		keywords: ["Western Union", "$WU"]
+		meta: { tickers: ["WU"] }
 	})
 
 	const source = new RssSource()
@@ -98,11 +96,11 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 					<source>The Real Deal</source>
 				</item>
 				<item>
-					<title>Western Union Reports Strong Q2 2026 Earnings</title>
-					<link>https://example.com/western-union-earnings</link>
+					<title>Western Union Reports Record Remittance Volume</title>
+					<link>https://example.com/wu-news</link>
 					<pubDate>${nowUtc}</pubDate>
-					<description>Western Union published record digital transactions.</description>
-					<source>BusinessWire</source>
+					<description>Western Union announced record quarterly remittance volume.</description>
+					<source>Business Wire</source>
 				</item>
 			</channel>
 		</rss>
@@ -120,19 +118,32 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 	store.close()
 })
 
-test("Backfill ignores non-matching false positive articles for topic", async function() {
-	const dbPath = "tmp/test_engine_backfill.db"
+test("Engine backfillUnevaluatedArticles filters out false positives before scoring", async function() {
+	const dbPath = "tmp/test_backfill_filter.db"
 	rmSync(dbPath, { force: true })
-	const engine = new Engine({ dbPath: dbPath, topics: ["WU"] })
-	engine.router = new Router(new VectorRouter())
+	const engine = new Engine({ dbPath: dbPath })
+	engine.router = {
+		provider: { name: "MockRouter" },
+		routeArticles: async function(articles) {
+			const res = new Map()
+			for (const a of articles) {
+				// Match only if Western Union is in title/content
+				if (a.title && a.title.includes("Western Union")) {
+					res.set(a.id, ["WU"])
+				} else {
+					res.set(a.id, [])
+				}
+			}
+			return res
+		}
+	}
 
 	engine.store.upsertTopic({
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
 		extends: "EQUITY",
-		meta: { tickers: ["WU"] },
-		keywords: ["Western Union", "$WU"]
+		meta: { tickers: ["WU"] }
 	})
 
 	engine.store.insertArticle({
@@ -190,8 +201,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		owner_id: "",
 		name: "Apple Inc.",
 		extends: "EQUITY",
-		meta: { tickers: ["AAPL"] },
-		keywords: ["Apple Inc", "$AAPL"]
+		meta: { tickers: ["AAPL"] }
 	})
 	store.upsertTopicState({
 		topic_id: "AAPL",
@@ -270,8 +280,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		owner_id: "",
 		name: "Airbnb",
 		extends: "EQUITY",
-		meta: { tickers: ["ABNB"] },
-		keywords: ["Airbnb"]
+		meta: { tickers: ["ABNB"] }
 	})
 	store.upsertTopicState({
 		topic_id: "ABNB",
@@ -671,8 +680,7 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 		owner_id: "",
 		name: "Tesla Inc",
 		extends: "EQUITY",
-		meta: { tickers: ["TSLA"] },
-		keywords: ["Tesla"]
+		meta: { tickers: ["TSLA"] }
 	})
 
 	const remoteArticles = []
