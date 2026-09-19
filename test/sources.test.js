@@ -104,6 +104,57 @@ test("FinnhubSource: parses general and company news correctly", async function(
 	}
 })
 
+test("FinnhubSource: routine polling advances lastMinId and fetches newer articles", async function() {
+	const source = new FinnhubSource("test_api_key")
+	const originalFetch = globalThis.fetch
+	let requestedMinId = null
+	globalThis.fetch = async function(url) {
+		if (url.includes("/api/v1/news?")) {
+			const u = new URL(url)
+			requestedMinId = u.searchParams.get("minId")
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return [
+						{
+							id: 5500,
+							headline: "Tech earnings surge",
+							summary: "Tech earnings beat estimates.",
+							url: "https://example.com/news/5500",
+							source: "Dow Jones",
+							datetime: Math.floor((Date.now() - 300000) / 1000) // 5 mins ago
+						}
+					]
+				}
+			}
+		}
+		return { status: 404, ok: false, headers: { get: function() { return null } } }
+	}
+
+	try {
+		// Routine poll cycle with 20s lookbackMs
+		const articles = await source.fetchArticles({
+			leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }],
+			lookbackMs: 20000
+		})
+		assert.equal(requestedMinId, "0")
+		assert.equal(articles.length, 1)
+		assert.equal(articles[0].id, "finnhub_5500")
+		assert.equal(source.lastMinId, 5500)
+
+		// Subsequent routine poll cycle uses advanced minId cursor
+		await source.fetchArticles({
+			leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }],
+			lookbackMs: 20000
+		})
+		assert.equal(requestedMinId, "5500")
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
 test("FinnhubSource: returns empty array when API key is not configured", async function() {
 	const source = new FinnhubSource("")
 	const articles = await source.fetchArticles()

@@ -77,9 +77,10 @@ export class FinnhubSource extends BaseSource {
 		if (!hasAnySubscribedTopic) {
 			return []
 		}
+		const isBackfill = options.isBackfill === true || (options.lookbackMs && options.lookbackMs > 3600000)
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
-		if (store && this.lastMinId === 0 && lookbackMs === 0) {
+		if (store && this.lastMinId === 0 && !isBackfill) {
 			this.lastMinId = store.getKV("finnhub_lastMinId", 0)
 		}
 		const articles = []
@@ -88,7 +89,7 @@ export class FinnhubSource extends BaseSource {
 		if (hasAnySubscribedTopic) {
 			await this.bucket.consume()
 			const explicitMinId = typeof options.minId === "number" ? options.minId : null
-			const effectiveMinId = (lookbackMs > 0) ? 0 : (explicitMinId !== null ? explicitMinId : (this.lastMinId || 0))
+			const effectiveMinId = isBackfill ? 0 : (explicitMinId !== null ? explicitMinId : (this.lastMinId || 0))
 			const url = `https://finnhub.io/api/v1/news?category=${encodeURIComponent(category)}&minId=${effectiveMinId}&token=${encodeURIComponent(this.apiKey)}`
 			try {
 				const { notModified, status, response: res } = await this.fetchWithConditionalCache(url)
@@ -114,7 +115,7 @@ export class FinnhubSource extends BaseSource {
 								maxId = item.id
 							}
 							const pubTime = item.datetime ? item.datetime * 1000 : Date.now()
-							if (cutoff > 0 && pubTime < cutoff) continue
+							if (isBackfill && cutoff > 0 && pubTime < cutoff) continue
 							const sourceName = item.source && item.source !== "Finnhub"
 								? `Finnhub News (${item.source})`
 								: "Finnhub News"
@@ -131,7 +132,7 @@ export class FinnhubSource extends BaseSource {
 							if (this.isDuplicate(art, store, batch)) continue
 							articles.push(art)
 						}
-						if (maxId > this.lastMinId && lookbackMs === 0) {
+						if (maxId > this.lastMinId && !isBackfill) {
 							this.lastMinId = maxId
 							if (store) store.setKV("finnhub_lastMinId", this.lastMinId)
 						}
@@ -148,8 +149,8 @@ export class FinnhubSource extends BaseSource {
 				else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 0, err.message)
 			}
 		}
-		// 2. Targeted per-ticker historical company news (only on historical backfill with lookbackMs > 0)
-		if (lookbackMs > 0 && targetTickers.length > 0) {
+		// 2. Targeted per-ticker historical company news (only on historical backfill with targetTickers)
+		if (isBackfill && lookbackMs > 0 && targetTickers.length > 0) {
 			const todayStr = new Date().toISOString().split("T")[0]
 			const defaultFromStr = new Date(Date.now() - lookbackMs).toISOString().split("T")[0]
 			const maxTickers = options.maxTickers || targetTickers.length
