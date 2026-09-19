@@ -81,6 +81,7 @@ export function createLogs (db) {
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
 		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
+		getStateAt: function(topicId, ownerId, cutoffMs) { return getStateAt(db, topicId, ownerId, cutoffMs) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) },
 		deleteSince: function(topicId, ownerId, sinceMs) { return deleteSince(db, topicId, ownerId, sinceMs) },
 		deleteForArticleTopic: function(articleId, topicId, ownerId, event) { return deleteForArticleTopic(db, articleId, topicId, ownerId, event) },
@@ -353,6 +354,59 @@ export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	return row ? row.new_score : null
+}
+
+export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
+	const parsed = normalizeKey(topicId, ownerId)
+	const scoreRow = db.prepare(`
+		SELECT new_score, confidence, article_id, created_at FROM logs
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND score_delta IS NOT NULL
+		ORDER BY created_at DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id, cutoffMs)
+	const artRow = db.prepare(`
+		SELECT article_id FROM logs
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND article_id IS NOT NULL AND (event = 'analysis' OR matched = 1)
+		ORDER BY created_at DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id, cutoffMs)
+	const synthRow = db.prepare(`
+		SELECT new_score, confidence, metadata_json, created_at FROM logs
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'synthesis'
+		ORDER BY created_at DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id, cutoffMs)
+	let synthMeta = null
+	if (synthRow && synthRow.metadata_json) {
+		try {
+			synthMeta = typeof synthRow.metadata_json === "string" ? JSON.parse(synthRow.metadata_json) : synthRow.metadata_json
+		} catch (e) {
+			synthMeta = null
+		}
+	}
+	const hasScore = scoreRow && scoreRow.new_score !== null && scoreRow.new_score !== undefined
+	const score = hasScore ? Number(scoreRow.new_score) : 0.0
+	const confidence = scoreRow && scoreRow.confidence !== null && scoreRow.confidence !== undefined ? Number(scoreRow.confidence) : (synthRow && synthRow.confidence !== null && synthRow.confidence !== undefined ? Number(synthRow.confidence) : 0.0)
+	const scoreAtLastShift = hasScore ? score : null
+	const lastArticleId = artRow?.article_id || null
+	const scoreAtLastSynthesis = synthRow && synthRow.new_score !== null && synthRow.new_score !== undefined ? Number(synthRow.new_score) : null
+	const thesis = synthMeta?.thesis || ""
+	const topDrivers = Array.isArray(synthMeta?.top_drivers) ? synthMeta.top_drivers : []
+	const factorAttribution = synthMeta?.factor_attribution || null
+	const updatedAt = scoreRow?.created_at || synthRow?.created_at || cutoffMs
+	return {
+		topic_id: parsed.id,
+		owner_id: parsed.owner_id,
+		score: score,
+		confidence: confidence,
+		score_at_last_synthesis: scoreAtLastSynthesis,
+		score_at_last_shift: scoreAtLastShift,
+		thesis: thesis,
+		top_drivers: topDrivers,
+		factor_attribution: factorAttribution,
+		last_article_id: lastArticleId,
+		updated_at: updatedAt
+	}
 }
 
 export function getIncompleteArticlesForTopic (db, topic, stage = "routing", options = {}) {

@@ -169,6 +169,10 @@ export class Store {
 		return this.logs.getScoreAt(topicId, ownerId, cutoffMs)
 	}
 
+	getStateAt(topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
+		return this.logs.getStateAt(topicId, ownerId, cutoffMs)
+	}
+
 	deleteLogsForTopic(topicId, ownerId = DEFAULT_OWNER) {
 		return this.logs.deleteForTopic(topicId, ownerId)
 	}

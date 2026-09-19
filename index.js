@@ -1018,14 +1018,9 @@ export class Engine extends EventTarget {
 			let candidateArticles = this.store.getMatchedArticlesForTopic(topic, { maxArticles, lookbackCutoff })
 			if (!candidateArticles || candidateArticles.length === 0) continue
 			const oldestPublishedAt = candidateArticles[0].published_at || lookbackCutoff
-			const baselineScore = this.store.getScoreAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+			const baselineState = this.store.getStateAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 			this.store.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-			const existingState = this.store.getTopicState(lParsed.id, lParsed.owner_id)
-			if (existingState) {
-				existingState.score = baselineScore !== null ? baselineScore : 0
-				existingState.score_at_last_shift = existingState.score
-				this.store.upsertTopicState(existingState)
-			}
+			this.store.upsertTopicState(baselineState)
 			this.clearExecutionErrors(qTopic)
 			const now = Date.now()
 			candidateArticles = candidateArticles.filter(function(art) {
@@ -1039,6 +1034,7 @@ export class Engine extends EventTarget {
 			if (candidateArticles.length === 0) continue
 			totalScored += candidateArticles.length
 			allBackfillArticles.push(...candidateArticles)
+			modifiedLeaves.add(qTopic)
 			await this.enqueueTopicScoring(qTopic, candidateArticles, modifiedLeaves, "Scoring backfill article")
 		}
 

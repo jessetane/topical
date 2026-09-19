@@ -425,3 +425,193 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 	rmSync(dbPath, { force: true })
 })
 
+test("Store.getStateAt recovers score, confidence, thesis, and drivers at historical cutoff timestamp", function() {
+	const dbPath = "tmp/test_get_state_at.db"
+	rmSync(dbPath, { force: true })
+	const store = new Store(dbPath)
+	const t0 = 1700000000000
+	store.logs.insert({
+		event: "analysis",
+		article_id: "art_early_1",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: 0,
+		new_score: -0.5,
+		score_delta: -0.5,
+		confidence: 0.85,
+		reason: "Early margin compression",
+		created_at: t0 + 1000
+	})
+	store.logs.insert({
+		event: "synthesis",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: -0.5,
+		new_score: -0.5,
+		score_delta: 0,
+		confidence: 0.85,
+		reason: "Early synthesis",
+		metadata_json: {
+			thesis: "Early thesis on margin contraction",
+			top_drivers: ["Inflationary supply chain", "Labor wage hikes"],
+			factor_attribution: { inflation: -0.5 }
+		},
+		created_at: t0 + 2000
+	})
+	store.logs.insert({
+		event: "analysis",
+		article_id: "art_late_2",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: -0.5,
+		new_score: -0.9,
+		score_delta: -0.4,
+		confidence: 0.95,
+		reason: "Severe antitrust investigation",
+		created_at: t0 + 5000
+	})
+	store.logs.insert({
+		event: "synthesis",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: -0.9,
+		new_score: -0.9,
+		score_delta: 0,
+		confidence: 0.95,
+		reason: "Late synthesis",
+		metadata_json: {
+			thesis: "Late thesis on severe DOJ intervention",
+			top_drivers: ["DOJ antitrust lawsuit", "Store divestiture blocks"],
+			factor_attribution: { legal: -0.9 }
+		},
+		created_at: t0 + 6000
+	})
+	// 1. Check state before any logs exist (t0)
+	const cleanState = store.getStateAt("ACI", "", t0)
+	assert.equal(cleanState.score, 0.0)
+	assert.equal(cleanState.confidence, 0.0)
+	assert.equal(cleanState.thesis, "")
+	assert.deepEqual(cleanState.top_drivers, [])
+	assert.equal(cleanState.factor_attribution, null)
+	// 2. Check state at t0 + 3000 (after first analysis + synthesis, before second)
+	const midState = store.getStateAt("ACI", "", t0 + 3000)
+	assert.equal(midState.score, -0.5)
+	assert.equal(midState.confidence, 0.85)
+	assert.equal(midState.score_at_last_synthesis, -0.5)
+	assert.equal(midState.thesis, "Early thesis on margin contraction")
+	assert.deepEqual(midState.top_drivers, ["Inflationary supply chain", "Labor wage hikes"])
+	assert.deepEqual(midState.factor_attribution, { inflation: -0.5 })
+	assert.equal(midState.last_article_id, "art_early_1")
+	// 3. Check state at t0 + 10000 (after both syntheses)
+	const lateState = store.getStateAt("ACI", "", t0 + 10000)
+	assert.equal(lateState.score, -0.9)
+	assert.equal(lateState.confidence, 0.95)
+	assert.equal(lateState.thesis, "Late thesis on severe DOJ intervention")
+	assert.deepEqual(lateState.top_drivers, ["DOJ antitrust lawsuit", "Store divestiture blocks"])
+	store.close()
+	rmSync(dbPath, { force: true })
+})
+
+test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before replaying candidate articles", async function() {
+	const dbPath = "tmp/test_full_state_rewind.db"
+	rmSync(dbPath, { force: true })
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons Companies",
+		extends: "EQUITY",
+		meta: { tickers: ["ACI"] }
+	})
+	const now = Date.now()
+	const tPast = now - (10 * 86400000)
+	// Historical baseline analysis & synthesis 10 days ago
+	store.logs.insert({
+		event: "analysis",
+		article_id: "art_past",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: 0,
+		new_score: -0.4,
+		score_delta: -0.4,
+		confidence: 0.8,
+		reason: "Historical baseline move",
+		created_at: tPast
+	})
+	store.logs.insert({
+		event: "synthesis",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: -0.4,
+		new_score: -0.4,
+		score_delta: 0,
+		confidence: 0.8,
+		reason: "Baseline synthesis",
+		metadata_json: {
+			thesis: "Baseline thesis 10 days ago",
+			top_drivers: ["Supply chain bottlenecks"],
+			factor_attribution: { supply: -0.4 }
+		},
+		created_at: tPast + 1000
+	})
+	// Subsequent recent state 1 day ago before backfill
+	store.upsertTopicState({
+		topic_id: "ACI",
+		owner_id: "",
+		score: 0.7,
+		confidence: 0.9,
+		thesis: "Contradictory future thesis to be overwritten",
+		top_drivers: ["Unrelated future driver"],
+		factor_attribution: { future: 0.7 }
+	})
+	// Historical article from 2 days ago that will be backfilled
+	const artDiscovered = {
+		id: "art_backfill_2d",
+		title: "Albertsons Discovered News",
+		content: "Important news 2 days ago",
+		published_at: now - (2 * 86400000)
+	}
+	store.insertArticle(artDiscovered)
+	store.logs.insert({ event: "routing", article_id: "art_backfill_2d", topic_id: "ACI", owner_id: "", matched: 1 })
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({ dbPath: dbPath })
+	let seenStateAtScoring = null
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		processArticle: async function(s, topicRef, article) {
+			seenStateAtScoring = s.getTopicState("ACI", "")
+			s.logs.insert({
+				event: "analysis",
+				article_id: article.id,
+				topic_id: "ACI",
+				owner_id: "",
+				old_score: seenStateAtScoring.score,
+				new_score: -0.6,
+				score_delta: -0.2,
+				reason: "Scored",
+				created_at: Date.now()
+			})
+			return {
+				topicId: "ACI",
+				ownerId: "",
+				qualifiedId: "ACI",
+				state: { topic_id: "ACI", owner_id: "", score: -0.6, confidence: 0.85, thesis: "Scored thesis" },
+				analyzed: { score: -0.6, reason: "Scored" },
+				isShift: true,
+				score_delta: -0.2
+			}
+		}
+	}
+	// Run 3d backfill
+	const res = await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", maxArticles: 100 })
+	assert.equal(res.ok, true)
+	// Verify that when scoring began, the state was rewound to the 10-day-old baseline thesis, NOT the "future" thesis
+	assert.ok(seenStateAtScoring, "Scorer should receive topic state")
+	assert.equal(seenStateAtScoring.score, -0.4)
+	assert.equal(seenStateAtScoring.thesis, "Baseline thesis 10 days ago")
+	assert.deepEqual(seenStateAtScoring.top_drivers, ["Supply chain bottlenecks"])
+	engine.stop()
+	store.close()
+	rmSync(dbPath, { force: true })
+})
+
