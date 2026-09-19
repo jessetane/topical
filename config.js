@@ -52,19 +52,9 @@ export function loadSourceConfig(name, configDir = CONFIG_DIR) {
 export function getSourceConfig(sourceName, configDir = CONFIG_DIR) {
 	if (!sourceName) return {}
 	const normalized = String(sourceName).toLowerCase().trim()
-	if (normalized === "sec_edgar" || normalized.startsWith("sec")) {
-		return loadSourceConfig("sec", configDir)
-	}
-	if (normalized.includes("rss")) {
-		return loadSourceConfig("rss", configDir)
-	}
-	if (normalized === "stocktwits" || normalized === "social") {
-		const socialCfg = loadSourceConfig("social", configDir)
-		if (socialCfg && socialCfg[normalized]) {
-			return { ...socialCfg, ...socialCfg[normalized] }
-		}
-		return socialCfg
-	}
+	const rootId = normalized.split(/[:\s\(_]/)[0]
+	const direct = loadSourceConfig(rootId, configDir)
+	if (direct && Object.keys(direct).length > 0) return direct
 	return loadSourceConfig(normalized, configDir)
 }
 

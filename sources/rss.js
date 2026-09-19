@@ -5,7 +5,6 @@ import { DEFAULT_OWNER } from "../topic.js"
 import { resolveTopicSources, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import Queue from "queue"
 
-const rssConfig = loadSourceConfig("rss")
 const secConfig = loadSourceConfig("sec")
 
 export function cleanHtmlText(raw) {
@@ -35,12 +34,12 @@ export function expandTopicRssFeeds(topic, db = null) {
 export class RssSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("RSS_News")
-		this.maxAgeMs = rssConfig.max_age_ms || (24 * 60 * 60 * 1000)
-		this.userAgent = userAgent || process.env.RSS_USER_AGENT || rssConfig.user_agent || "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
+		this.maxAgeMs = 24 * 60 * 60 * 1000
+		this.userAgent = userAgent || process.env.RSS_USER_AGENT || "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
 		const currentAppName = process.env.APP_NAME || "App"
 		this.secUserAgent = process.env.SEC_USER_AGENT || secConfig.user_agent || `${currentAppName}Bot admin@localhost`
-		this.concurrency = rssConfig.concurrency || 20
-		this.minWords = rssConfig.min_words !== undefined ? rssConfig.min_words : 4
+		this.concurrency = 20
+		this.minWords = 4
 	}
 
 	hashId(input) {

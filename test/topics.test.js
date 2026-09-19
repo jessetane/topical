@@ -800,14 +800,11 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const synthPrompt = loadPromptTemplate("synthesizer")
 	assert.ok(synthPrompt.includes("top-tier quantitative intelligence strategist"))
 
-	const rssCfg = loadSourceConfig("rss")
-	assert.ok(rssCfg.ticker_feed_template.includes("news.google.com"))
-
 	const secCfg = loadSourceConfig("sec")
 	assert.ok(secCfg.watched_forms.includes("8-K"))
 
-	const socialCfg = loadSourceConfig("social")
-	assert.ok(socialCfg.stocktwits.symbols.includes("NVDA"))
+	const stocktwitsCfg = loadSourceConfig("stocktwits")
+	assert.ok(stocktwitsCfg.symbols.includes("NVDA"))
 
 	const topics = loadTopicsFromDir()
 	assert.ok(topics.length >= 17)

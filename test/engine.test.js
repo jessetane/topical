@@ -431,13 +431,13 @@ test("getScorerMaxWords respects article suggestions, source-level JSON config, 
 	const secLowerArticle = { source: "sec" }
 	assert.equal(getScorerMaxWords(secLowerArticle), 2000)
 
-	// 3. Source-level config lookup: RSS (600 words from config.d/sources/rss.json)
-	const rssArticle = { source: "yahoo_rss" }
-	assert.equal(getScorerMaxWords(rssArticle), 600)
-
-	// 4. Source-level config lookup: Social (200 for stocktwits from config.d/sources/social.json)
+	// 3. Source-level config lookup: StockTwits (200 words from config.d/sources/stocktwits.json)
 	const stocktwitsArticle = { source: "stocktwits" }
 	assert.equal(getScorerMaxWords(stocktwitsArticle), 200)
+
+	// 4. Source-level config lookup: Finnhub (600 words from config.d/sources/finnhub.json)
+	const finnhubArticle = { source: "finnhub" }
+	assert.equal(getScorerMaxWords(finnhubArticle), 600)
 
 	// 5. Unknown source falls back to engine default (600 words from engine.json)
 	const unknownArticle = { source: "unregistered_source" }

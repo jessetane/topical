@@ -4,7 +4,6 @@ import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
 import Queue from "queue"
 
 const stocktwitsConfig = loadSourceConfig("stocktwits")
-const socialConfig = loadSourceConfig("social")
 export class StockTwitsSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("StockTwits")
@@ -13,7 +12,7 @@ export class StockTwitsSource extends BaseSource {
 		this.history = new Map() // symbol -> array of timestamp counts
 		this.windowMs = 24 * 60 * 60 * 1000 // 24hr rolling baseline
 		this.lastMessageIds = new Map() // symbol -> max message id
-		this.concurrency = stocktwitsConfig.concurrency || (socialConfig.stocktwits && socialConfig.stocktwits.concurrency) || 6
+		this.concurrency = stocktwitsConfig.concurrency || 6
 	}
 
 	recordVolumeAndCheckSpike(symbol, currentVolume) {
