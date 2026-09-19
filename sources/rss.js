@@ -63,6 +63,24 @@ export class RssSource extends BaseSource {
 		}
 	}
 
+	formatFeedDescriptor(rawUrl) {
+		if (!rawUrl || typeof rawUrl !== "string") return ""
+		try {
+			const u = new URL(rawUrl)
+			const host = u.hostname.toLowerCase().replace(/^www\./, "")
+			let pathname = u.pathname.replace(/\/$/, "")
+			if (pathname === "/feed" || pathname === "/rss" || pathname === "/feed.xml" || pathname === "/rss.xml" || pathname === "/index.xml" || pathname === "/atom.xml") {
+				pathname = ""
+			} else if (pathname.endsWith("/feed") || pathname.endsWith("/rss")) {
+				pathname = pathname.replace(/\/(feed|rss)$/, "")
+			}
+			const search = u.search ? u.search : ""
+			return `${host}${pathname}${search}`
+		} catch {
+			return rawUrl.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "")
+		}
+	}
+
 	parseXml(xmlText) {
 		const items = []
 		if (!xmlText || typeof xmlText !== "string") return items
@@ -253,8 +271,9 @@ export class RssSource extends BaseSource {
 							sourceName = `RSS (${item.source})`
 						} else if (item.feedTitle) {
 							sourceName = `RSS (${item.feedTitle})`
-						} else if (domainDescs.length > 0) {
-							sourceName = `RSS (${domainDescs[0]})`
+						} else {
+							const desc = this.formatFeedDescriptor(feedUrl) || (domainDescs.length > 0 ? domainDescs[0] : "News")
+							sourceName = `RSS (${desc})`
 						}
 						const finalTitle = isSec && feedTicker && !item.title.toUpperCase().includes(feedTicker)
 							? `[SEC: ${feedTicker}] ${item.title}`

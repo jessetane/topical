@@ -263,7 +263,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 		assert.equal(channelTitleArticles.length, 1)
 		assert.equal(channelTitleArticles[0].source, "RSS (New York YIMBY - Construction News)")
 
-		// Custom RSS feed without item source or channel title falls back to domain
+		// Custom RSS feed without item source or channel title falls back to domain or path descriptor
 		const noTitleXml = `
 			<rss version="2.0">
 				<channel>
@@ -285,10 +285,10 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 			}
 		}
 		const domainArticles = await source.fetchArticles({
-			leafTopics: [{ id: "CUSTOM3", sources: ["https://newyorkyimby.com/feed"] }]
+			leafTopics: [{ id: "CUSTOM3", sources: ["https://newyorkyimby.com/category/real-estate/feed"] }]
 		})
 		assert.equal(domainArticles.length, 1)
-		assert.equal(domainArticles[0].source, "RSS (newyorkyimby.com)")
+		assert.equal(domainArticles[0].source, "RSS (newyorkyimby.com/category/real-estate)")
 	} finally {
 		globalThis.fetch = originalFetch
 	}
