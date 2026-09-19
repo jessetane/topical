@@ -67,6 +67,10 @@ export class RssSource extends BaseSource {
 		const items = []
 		if (!xmlText || typeof xmlText !== "string") return items
 
+		const headerBlock = xmlText.split(/<item[\s>]/i)[0].split(/<entry[\s>]/i)[0]
+		const channelTitleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(headerBlock)
+		const channelTitle = channelTitleMatch ? cleanHtmlText(channelTitleMatch[1]) : ""
+
 		const itemRegex = /<item>([\s\S]*?)<\/item>/gi
 		let match
 
@@ -82,7 +86,7 @@ export class RssSource extends BaseSource {
 			const url = linkMatch ? linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
 			const pubDateStr = pubDateMatch ? pubDateMatch[1].trim() : ""
 			const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
-			const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : "RSS Feed"
+			const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : ""
 
 			const publishedAt = pubDateStr ? new Date(pubDateStr).getTime() : Date.now()
 
@@ -92,7 +96,8 @@ export class RssSource extends BaseSource {
 					url: url,
 					description: description,
 					publishedAt: isNaN(publishedAt) ? Date.now() : publishedAt,
-					source: newsSource
+					source: newsSource,
+					feedTitle: channelTitle
 				})
 			}
 		}
@@ -112,7 +117,7 @@ export class RssSource extends BaseSource {
 				const url = linkMatch ? linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
 				const updatedStr = updatedMatch ? updatedMatch[1].trim() : ""
 				const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
-				const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : "Atom Feed"
+				const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : ""
 
 				const publishedAt = updatedStr ? new Date(updatedStr).getTime() : Date.now()
 
@@ -122,7 +127,8 @@ export class RssSource extends BaseSource {
 						url: url,
 						description: description,
 						publishedAt: isNaN(publishedAt) ? Date.now() : publishedAt,
-						source: newsSource
+						source: newsSource,
+						feedTitle: channelTitle
 					})
 				}
 			}
@@ -242,9 +248,11 @@ export class RssSource extends BaseSource {
 						if (isSec) {
 							sourceName = "SEC EDGAR"
 						} else if (isGoogleNews) {
-							sourceName = (item.source && item.source !== "RSS Feed" && item.source !== "Atom Feed") ? `Google News RSS (${item.source})` : "Google News RSS"
-						} else if (item.source && item.source !== "RSS Feed" && item.source !== "Atom Feed") {
+							sourceName = item.source ? `Google News RSS (${item.source})` : "Google News RSS"
+						} else if (item.source) {
 							sourceName = `RSS (${item.source})`
+						} else if (item.feedTitle) {
+							sourceName = `RSS (${item.feedTitle})`
 						} else if (domainDescs.length > 0) {
 							sourceName = `RSS (${domainDescs[0]})`
 						}
