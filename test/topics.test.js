@@ -795,7 +795,7 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.ok(routerPrompt.includes("high-precision topic intelligence news and event router"))
 
 	const scorerPrompt = loadPromptTemplate("scorer")
-	assert.ok(scorerPrompt.includes("expert quantitative intelligence engine"))
+	assert.ok(scorerPrompt.includes("expert quantitative intelligence analyst"))
 
 	const synthPrompt = loadPromptTemplate("synthesizer")
 	assert.ok(synthPrompt.includes("top-tier quantitative intelligence strategist"))

@@ -1,6 +1,6 @@
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { resolveEffectiveTopic } from "../resolver.js"
-import { loadEngineConfig, getScorerMaxWords } from "../config.js"
+import { loadEngineConfig, loadPromptTemplate, getScorerMaxWords } from "../config.js"
 
 const engineConfig = loadEngineConfig()
 
@@ -37,6 +37,8 @@ export function extractFormulaVariables(formula) {
 	const mathKeywords = new Set(["Math", "min", "max", "abs", "round", "floor", "ceil", "avg"])
 	return Array.from(new Set(matches.filter(function(v) { return !mathKeywords.has(v) })))
 }
+
+export const SCORE_DELTA_CALIBRATION_RULE = "- Score Delta Calibration: An incremental update (-1.0 to +1.0) to the topic's running score (0.0 for no change). Scale the magnitude proportionally: minor developments warrant small shifts, while only truly transformative, paradigm-shifting events should approach the full range."
 
 export class BaseScorer {
 	constructor(name) {
@@ -98,7 +100,7 @@ export class BaseScorer {
 
 			stateSection = `Current Topic State:\n- Current Score: ${currentThesis ? currentThesis.score : 0.0} (Confidence: ${currentThesis ? currentThesis.confidence : 0.0})\n- Last Updated: ${ageStr}\n- Current Thesis: "${currentThesis ? currentThesis.thesis : "No prior thesis state."}"\n${driversBlock}\n\n`
 			if (scoreDeltaRules) {
-				scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n- Noise & Echo Filter: If the news is immaterial PR, speculative fluff, or already reflected in the current thesis/catalysts, return score_delta 0.0.\n\n`
+				scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n${SCORE_DELTA_CALIBRATION_RULE}\n- Noise & Echo Filter: If the news is immaterial PR, speculative fluff, or already reflected in the current thesis/catalysts, return score_delta 0.0.\n\n`
 			}
 
 			if (scoreFormula) {
@@ -110,25 +112,17 @@ export class BaseScorer {
 			targetSchema = `{\n  "match": true,\n  "summary": "1-sentence summary of extracted event",\n  "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n}`
 		}
 
-		const prompt = `You are an expert quantitative intelligence analyst and stateful evaluator.
-
-Topic: ${topicLabel}
-
-Matching Criteria:
-${matchCriteria}
-
-${scoringSection}${stateSection}Task:
-1. Relevancy Check: If the article is irrelevant to the topic matching criteria or immaterial noise, return:
-{
-  "match": false,
-  "reason": "1-sentence explanation of why it was ignored"
-}
-
-2. If relevant (match is true), evaluate the article and respond ONLY with strict JSON matching this schema:
-${targetSchema}
-
-${extractionInstructions ? `${extractionInstructions}\n\n` : ""}Incoming Article:
-${formattedArticle}`
+		const template = loadPromptTemplate("scorer", config?.configDir)
+		const prompt = template
+			? template
+				.replace("{{topic_label}}", topicLabel)
+				.replace("{{match_criteria}}", matchCriteria)
+				.replace("{{scoring_section}}", scoringSection)
+				.replace("{{state_section}}", stateSection)
+				.replace("{{target_schema}}", targetSchema)
+				.replace("{{extraction_instructions}}", extractionInstructions ? `${extractionInstructions}\n\n` : "")
+				.replace("{{formatted_article}}", formattedArticle)
+			: `You are an expert quantitative intelligence analyst and stateful evaluator.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\n${scoringSection}${stateSection}Task:\n1. Relevancy Check: If the article is irrelevant to the topic matching criteria or immaterial noise, return:\n{\n  "match": false,\n  "reason": "1-sentence explanation of why it was ignored"\n}\n\n2. If relevant (match is true), evaluate the article and respond ONLY with strict JSON matching this schema:\n${targetSchema}\n\n${extractionInstructions ? `${extractionInstructions}\n\n` : ""}Incoming Article:\n${formattedArticle}`
 
 		return {
 			prompt,
@@ -177,26 +171,16 @@ ${formattedArticle}`
 			return `[ARTICLE ${idx}]\nSource: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
 		}).join("\n\n")
 
-		const prompt = `You are an expert quantitative intelligence analyst and stateful evaluator.
-
-Topic: ${topicLabel}
-
-Matching Criteria:
-${matchCriteria}
-${scoreDeltaRules ? `\nScoring Rubric:\n${scoreDeltaRules}\n` : ""}
-Task:
-Evaluate each incoming article independently against the topic.
-Respond ONLY with strict JSON containing a "results" array of objects with 0-based article_index:
-{
-  "results": [
-    ${targetSchema}
-    // OR if not matching:
-    // { "article_index": 0, "match": false, "reason": "why ignored" }
-  ]
-}
-
-Incoming Articles:
-${formattedArticles}`
+		const scoringSection = scoreDeltaRules ? `\nScoring Rubric:\n${scoreDeltaRules}\n${SCORE_DELTA_CALIBRATION_RULE}\n` : ""
+		const batchTemplate = loadPromptTemplate("scorer_batch", config?.configDir)
+		const prompt = batchTemplate
+			? batchTemplate
+				.replace("{{topic_label}}", topicLabel)
+				.replace("{{match_criteria}}", matchCriteria)
+				.replace("{{scoring_section}}", scoringSection)
+				.replace("{{target_schema}}", targetSchema)
+				.replace("{{formatted_articles}}", formattedArticles)
+			: `You are an expert quantitative intelligence analyst and stateful evaluator.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n${scoringSection}\nTask:\nEvaluate each incoming article independently against the topic.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\nIncoming Articles:\n${formattedArticles}`
 
 		return {
 			prompt,
