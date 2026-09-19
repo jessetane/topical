@@ -59,6 +59,7 @@ export class StockTwitsSource extends BaseSource {
 		}
 		if (targetSymbols.length === 0) return []
 		const symbols = targetSymbols
+		const isBackfill = options.isBackfill === true || (options.lookbackMs && options.lookbackMs > 3600000)
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
 		const articles = []
@@ -72,13 +73,13 @@ export class StockTwitsSource extends BaseSource {
 		for (const symbol of symbols) {
 			queue.push(async function() {
 				let lastId = this.lastMessageIds.get(symbol)
-				if (!lastId && store && lookbackMs === 0) {
+				if (!lastId && store && !isBackfill) {
 					lastId = store.getKV(`stocktwits_lastId_${symbol}`, null)
 					if (lastId) this.lastMessageIds.set(symbol, lastId)
 				}
-				const sinceParam = (lastId && lookbackMs === 0) ? `?since=${encodeURIComponent(lastId)}` : ""
+				const sinceParam = (lastId && !isBackfill) ? `?since=${encodeURIComponent(lastId)}` : ""
 				let maxCursor = null
-				const maxPages = lookbackMs > 0 ? 8 : 1
+				const maxPages = isBackfill ? 8 : 1
 				for (let page = 0; page < maxPages; page++) {
 					const pageParam = maxCursor ? `?max=${encodeURIComponent(maxCursor)}` : sinceParam
 					const url = `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol)}.json${pageParam}`
@@ -116,7 +117,7 @@ export class StockTwitsSource extends BaseSource {
 							const msgDate = new Date(msg.created_at).getTime()
 							if (msgDate < oldestPub) oldestPub = msgDate
 						}
-						if (maxId > (lastId || 0) && lookbackMs === 0) {
+						if (maxId > (lastId || 0) && !isBackfill) {
 							this.lastMessageIds.set(symbol, maxId)
 							if (store) store.setKV(`stocktwits_lastId_${symbol}`, maxId)
 						}
@@ -124,7 +125,7 @@ export class StockTwitsSource extends BaseSource {
 						let foundLink = false
 						for (const msg of messages) {
 							const pubTime = new Date(msg.created_at).getTime()
-							if (cutoff > 0 && pubTime < cutoff) continue
+							if (isBackfill && cutoff > 0 && pubTime < cutoff) continue
 							if (msg.links && msg.links.length > 0) {
 								for (let idx = 0; idx < msg.links.length; idx++) {
 									const link = msg.links[idx]
@@ -146,7 +147,7 @@ export class StockTwitsSource extends BaseSource {
 								}
 							}
 						}
-						if (spikeInfo.isSpike && !foundLink && lookbackMs === 0) {
+						if (spikeInfo.isSpike && !foundLink && !isBackfill) {
 							const timeBucket = Math.floor(Date.now() / (15 * 60 * 1000))
 							const spikeArt = {
 								id: `stocktwits_spike_${symbol}_${timeBucket}`,

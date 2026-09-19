@@ -213,6 +213,47 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 	}
 })
 
+test("StockTwitsSource: routine polling advances lastId cursor and sends ?since= parameter", async function() {
+	const source = new StockTwitsSource()
+	const originalFetch = globalThis.fetch
+	let requestedUrl = null
+	globalThis.fetch = async function(url) {
+		requestedUrl = url
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			json: async function() {
+				return {
+					messages: [
+						{
+							id: 888100,
+							body: "Tesla robotaxi update https://example.com/robotaxi",
+							created_at: new Date().toISOString(),
+							links: [{ url: "https://example.com/robotaxi" }]
+						}
+					]
+				}
+			}
+		}
+	}
+
+	const leafTopics = [{ id: "TSLA", extends: "EQUITY", meta: { tickers: ["TSLA"] } }]
+	try {
+		// 1st routine poll cycle: no since param initially
+		const arts = await source.fetchArticles({ leafTopics, lookbackMs: 20000 })
+		assert.equal(arts.length, 1)
+		assert.equal(source.lastMessageIds.get("TSLA"), 888100)
+		assert.ok(!requestedUrl.includes("since="))
+
+		// 2nd routine poll cycle: includes ?since=888100
+		await source.fetchArticles({ leafTopics, lookbackMs: 20000 })
+		assert.ok(requestedUrl.includes("since=888100"))
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
 test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", async function() {
 	const source = new RssSource()
 	const originalFetch = globalThis.fetch
