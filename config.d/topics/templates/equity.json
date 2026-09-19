@@ -11,7 +11,7 @@
 		"sec",
 		"finnhub",
 		"stocktwits",
-		"https://news.google.com/rss/search?q={tickers}+{name}"
+		"https://news.google.com/rss/search?q=%24{tickers}"
 	],
 	"routing": {
 		"match": "Focus on corporate developments, earnings, SEC filings, product cycles, leadership changes, regulatory actions, and market share shifts directly impacting the equity.",

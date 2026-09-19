@@ -146,7 +146,7 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 		meta: { tickers: ["NVDA"] }
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
-	assert.ok(equityFeeds.some(function(f) { return f.includes("search?q=NVDA") }))
+	assert.ok(equityFeeds.some(function(f) { return f.includes("search?q=%24NVDA") }))
 
 	// 2. Custom topic with explicit static feeds
 	const customTopic = {
@@ -169,8 +169,8 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 		meta: { tickers: ["GOOGL", "GOOG"] }
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
-	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=GOOGL") }))
-	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=GOOG") }))
+	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=%24GOOGL") }))
+	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=%24GOOG") }))
 })
 
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
