@@ -770,6 +770,15 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 		"https://news.google.com/rss/search?q=%24NVDA",
 		"https://news.google.com/rss/search?q=%24100B"
 	])
+
+	const stringifiedMetaTopic = {
+		id: "GEOPOLITICS",
+		meta: JSON.stringify({ keywords: ["tariffs", "trade war"] })
+	}
+	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={keywords}", stringifiedMetaTopic), [
+		"https://news.google.com/rss/search?q=tariffs",
+		"https://news.google.com/rss/search?q=trade%20war"
+	])
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {
@@ -919,12 +928,12 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	const equityAapl = {
 		id: "AAPL",
 		meta: { tickers: ["AAPL"] },
-		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q={tickers}+{name}"]
+		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
 	}
 	const equityMsft = {
 		id: "MSFT",
 		meta: { tickers: ["MSFT"] },
-		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q={tickers}+{name}"]
+		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
 	}
 	const sndkTopic = {
 		id: "SNDK",
@@ -933,7 +942,7 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 			"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
 			"finnhub",
 			"stocktwits",
-			"https://news.google.com/rss/search?q={tickers}+{name}"
+			"https://news.google.com/rss/search?q=%24{tickers}"
 		]
 	}
 
@@ -955,8 +964,8 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 		title: "Apple introduces new Mac lineup",
 		url: "https://news.google.com/rss/articles/CBMi_aapl",
 		sources: [
-			"https://news.google.com/rss/search?q=aapl+apple+inc.",
-			"https://news.google.com/rss/search?q={tickers}+{name}",
+			"https://news.google.com/rss/search?q=%24aapl",
+			"https://news.google.com/rss/search?q=%24{tickers}",
 			"news.google.com",
 			"google.com"
 		]

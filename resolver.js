@@ -365,12 +365,20 @@ export function extractDomainDescriptors(urlOrDomain) {
 
 export function getTopicTemplateContext(topic) {
 	if (!topic) return {}
-	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
+	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : (typeof topic.meta === "string" ? (function() { try { return JSON.parse(topic.meta) } catch (e) { return {} } })() : {})
 	const rawTickers = extractTopicTickers(topic)
 	const tickers = rawTickers.length > 0 ? rawTickers : (topic.id ? [topic.id] : [])
+	const merged = { ...meta, ...topic }
+	const cleanCtx = {}
+	for (const [k, v] of Object.entries(merged)) {
+		if (typeof v === "string" && ((v.startsWith("[") && v.endsWith("]")) || (v.startsWith("{") && v.endsWith("}")))) {
+			try { cleanCtx[k] = JSON.parse(v) } catch (e) { cleanCtx[k] = v }
+		} else {
+			cleanCtx[k] = v
+		}
+	}
 	return {
-		...meta,
-		...topic,
+		...cleanCtx,
 		id: topic.id || "",
 		name: topic.name || topic.id || "",
 		owner_id: topic.owner_id || "",
