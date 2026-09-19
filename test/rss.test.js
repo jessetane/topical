@@ -234,6 +234,33 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 		})
 		assert.equal(customArticles.length, 1)
 		assert.equal(customArticles[0].source, "RSS (Pluang)")
+
+		// Custom RSS feed without item source tag falls back to domain
+		const noSourceXml = `
+			<rss version="2.0">
+				<channel>
+					<item>
+						<title>New Development Topping Out In Brooklyn</title>
+						<link>https://newyorkyimby.com/brooklyn-tower</link>
+						<pubDate>${nowUtc}</pubDate>
+						<description>Construction milestone reached today in Downtown Brooklyn with structural framing finished.</description>
+					</item>
+				</channel>
+			</rss>
+		`
+		globalThis.fetch = async function() {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				text: async function() { return noSourceXml }
+			}
+		}
+		const domainArticles = await source.fetchArticles({
+			leafTopics: [{ id: "CUSTOM2", sources: ["https://newyorkyimby.com/feed"] }]
+		})
+		assert.equal(domainArticles.length, 1)
+		assert.equal(domainArticles[0].source, "RSS (newyorkyimby.com)")
 	} finally {
 		globalThis.fetch = originalFetch
 	}

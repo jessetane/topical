@@ -245,6 +245,8 @@ export class RssSource extends BaseSource {
 							sourceName = (item.source && item.source !== "RSS Feed" && item.source !== "Atom Feed") ? `Google News RSS (${item.source})` : "Google News RSS"
 						} else if (item.source && item.source !== "RSS Feed" && item.source !== "Atom Feed") {
 							sourceName = `RSS (${item.source})`
+						} else if (domainDescs.length > 0) {
+							sourceName = `RSS (${domainDescs[0]})`
 						}
 						const finalTitle = isSec && feedTicker && !item.title.toUpperCase().includes(feedTicker)
 							? `[SEC: ${feedTicker}] ${item.title}`
