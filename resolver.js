@@ -158,7 +158,7 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		try {
 			const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parentRef.id, parentRef.owner_id || "")
 			if (row) {
-				parent = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, keywords: row.keywords ? JSON.parse(row.keywords) : [], meta: row.meta ? JSON.parse(row.meta) : {} }
+				parent = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, meta: row.meta ? JSON.parse(row.meta) : {} }
 			}
 		} catch (e) {}
 	}

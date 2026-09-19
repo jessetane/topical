@@ -239,7 +239,6 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		extends: extendsRef,
 		is_template: data.is_template ? 1 : 0,
 		is_public: isPublic,
-		keywords: Array.isArray(data.keywords) ? data.keywords : [],
 		meta: meta,
 		sources: sources,
 		routing: routing,
@@ -314,7 +313,6 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		extends: extendsRef,
 		is_template: data.is_template !== undefined ? (data.is_template ? 1 : 0) : (existing.is_template ? 1 : 0),
 		is_public: data.is_public !== undefined ? (data.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
-		keywords: data.keywords !== undefined ? (Array.isArray(data.keywords) ? data.keywords : []) : existing.keywords,
 		meta: meta,
 		sources: data.sources !== undefined ? (Array.isArray(data.sources) ? data.sources : null) : existing.sources,
 		routing: data.routing !== undefined ? data.routing : existing.routing,
@@ -444,7 +442,6 @@ const toolDefinitions = [
 					is_template: { type: "boolean" },
 					extends: { type: ["string", "null"] },
 					is_public: { type: "boolean" },
-					keywords: { type: "array", items: { type: "string" } },
 					meta: { type: "object" },
 					sources: { type: ["array", "null"], items: { type: "string" } },
 					routing: { type: ["object", "null"] },
@@ -593,11 +590,6 @@ const toolDefinitions = [
 					type: "boolean",
 					description: "Whether topic is visible to other users (default: false)."
 				},
-				keywords: {
-					type: "array",
-					items: { type: "string" },
-					description: "Optional keywords array for vector embeddings or RSS query templates."
-				},
 				meta: {
 					type: "object",
 					description: "Optional metadata object containing template parameters or custom attributes (e.g. { tickers: ['AAPL'] })."
@@ -619,7 +611,6 @@ const toolDefinitions = [
 				is_template: { type: "boolean" },
 				extends: { type: ["string", "null"] },
 				is_public: { type: "boolean" },
-				keywords: { type: "array", items: { type: "string" } },
 				meta: { type: "object" },
 				sources: { type: ["array", "null"], items: { type: "string" } },
 				routing: { type: ["object", "null"] },
@@ -698,11 +689,6 @@ const toolDefinitions = [
 					type: "boolean",
 					description: "Optional updated visibility setting."
 				},
-				keywords: {
-					type: "array",
-					items: { type: "string" },
-					description: "Optional updated keywords."
-				},
 				meta: {
 					type: "object",
 					description: "Optional updated metadata object containing template parameters or custom attributes (e.g. { tickers: ['AAPL'] })."
@@ -724,7 +710,6 @@ const toolDefinitions = [
 				is_template: { type: "boolean" },
 				extends: { type: ["string", "null"] },
 				is_public: { type: "boolean" },
-				keywords: { type: "array", items: { type: "string" } },
 				meta: { type: "object" },
 				sources: { type: ["array", "null"], items: { type: "string" } },
 				routing: { type: ["object", "null"] },
@@ -832,7 +817,6 @@ const toolDefinitions = [
 				is_template: { type: "boolean" },
 				extends: { type: ["string", "null"] },
 				is_public: { type: "boolean" },
-				keywords: { type: "array", items: { type: "string" } },
 				meta: { type: "object" },
 				sources: { type: ["array", "null"], items: { type: "string" } },
 				routing: { type: ["object", "null"] },
