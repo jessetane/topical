@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { NativeScorer } from "./scorers/native.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, parseDecayDurationMs } from "./topic.js"
 import { SemanticDeduplicator } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 import { resolveEffectiveTopic } from "./resolver.js"
@@ -133,12 +133,25 @@ export class Scorer {
 		}
 
 		const hasScoring = isScoredTopic(topic)
+		const decayOption = topic?.analysis?.decay
+		const decayMs = (hasScoring && decayOption !== undefined && decayOption !== null) ? parseDecayDurationMs(decayOption) : null
 		for (let i = 0; i < candidateArticles.length; i++) {
 			const article = candidateArticles[i]
 			const analysisResult = (analysisResults && analysisResults.length > i) ? analysisResults[i] : null
 			const currentState = store.getTopicState(parsed.id, parsed.owner_id)
 			const oldScore = hasScoring && currentState ? currentState.score : 0.0
-
+			const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
+			const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
+			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
+			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
+			let baseScore = oldScore
+			if (hasScoring && decayMs && oldScore !== 0) {
+				const elapsedMs = Math.max(0, validArticleTime - validLastUpdated)
+				if (elapsedMs > 0) {
+					const decayFactor = Math.pow(0.5, elapsedMs / decayMs)
+					baseScore = Math.round(oldScore * decayFactor * 10000) / 10000
+				}
+			}
 			if (analysisResult && analysisResult.match === false) {
 				if (article.id) {
 					store.insertLog({
@@ -171,14 +184,11 @@ export class Scorer {
 				inMemoryArticles.push(article)
 				continue
 			}
-
 			const delta = (hasScoring && analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			const newScore = hasScoring ? Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000)) : 0.0
+			const newScore = hasScoring ? Math.max(-1.0, Math.min(1.0, Math.round((baseScore + delta) * 10000) / 10000)) : 0.0
 			const effectiveDelta = hasScoring ? Math.round((newScore - oldScore) * 10000) / 10000 : 0.0
-
 			const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : (analysisResult?.thesis ? analysisResult.thesis.trim() : "")
 			const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : (Array.isArray(analysisResult?.top_drivers) ? analysisResult.top_drivers : [])
-
 			const updatedState = {
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
@@ -190,10 +200,9 @@ export class Scorer {
 				top_drivers: finalTopDrivers,
 				factor_attribution: currentState?.factor_attribution || null,
 				last_article_id: effectiveDelta !== 0 ? article.id : (currentState ? currentState.last_article_id : article.id),
-				updated_at: Date.now()
+				updated_at: validArticleTime
 			}
 			store.upsertTopicState(updatedState)
-
 			if (article.id) {
 				store.insertLog({
 					event: "analysis",
@@ -201,7 +210,7 @@ export class Scorer {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					matched: 1,
-					old_score: oldScore,
+					old_score: baseScore,
 					new_score: newScore,
 					score_delta: delta,
 					confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,

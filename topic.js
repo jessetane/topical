@@ -56,6 +56,44 @@ export function formatTopicDisplay(topicRef) {
 	return (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) ? parsed.id : `${parsed.owner_id}/${parsed.id}`
 }
 
+export function parseDecayDurationMs(val) {
+	if (val === null || val === undefined || val === "") return null
+	if (typeof val === "number") return val > 0 ? val : null
+	if (typeof val !== "string") return null
+	const str = val.trim().toLowerCase()
+	if (!str) return null
+	if (str.endsWith("ms")) {
+		const ms = parseFloat(str.slice(0, -2))
+		return ms > 0 ? ms : null
+	}
+	if (str.endsWith("s")) {
+		const s = parseFloat(str.slice(0, -1))
+		return s > 0 ? s * 1000 : null
+	}
+	if (str.endsWith("m")) {
+		const m = parseFloat(str.slice(0, -1))
+		return m > 0 ? m * 60000 : null
+	}
+	if (str.endsWith("h")) {
+		const h = parseFloat(str.slice(0, -1))
+		return h > 0 ? h * 3600000 : null
+	}
+	if (str.endsWith("d")) {
+		const d = parseFloat(str.slice(0, -1))
+		return d > 0 ? d * 86400000 : null
+	}
+	if (str.endsWith("w")) {
+		const w = parseFloat(str.slice(0, -1))
+		return w > 0 ? w * 7 * 86400000 : null
+	}
+	if (str.endsWith("y")) {
+		const y = parseFloat(str.slice(0, -1))
+		return y > 0 ? y * 365 * 86400000 : null
+	}
+	const num = parseFloat(str)
+	return (!isNaN(num) && num > 0) ? num : null
+}
+
 export function isScoredTopic(t) {
 	if (!t || typeof t !== "object") return false
 	if (t.is_template) return false
@@ -203,6 +241,14 @@ export function validateTopicDefinition(topic, db = null) {
 				}
 				if (st.score_formula !== undefined && typeof st.score_formula !== "string") {
 					throw new Error("Topic 'analysis.score_formula' must be a string")
+				}
+				if (st.decay !== undefined && st.decay !== null) {
+					if (typeof st.decay !== "string" && typeof st.decay !== "number") {
+						throw new Error("Topic 'analysis.decay' must be a duration string (e.g. '14d', '24h') or milliseconds number")
+					}
+					if (parseDecayDurationMs(st.decay) === null) {
+						throw new Error(`Topic 'analysis.decay' value "${st.decay}" is not a valid positive duration`)
+					}
 				}
 			}
 			if (stage === "synthesis") {
