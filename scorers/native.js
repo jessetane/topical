@@ -122,8 +122,14 @@ export class NativeScorer extends BaseScorer {
 
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
 		if (!article) return currentThesis
+		const batch = await this.evaluateAnalysisBatch(topicRef, currentThesis, [article], analysisConfig, context)
+		return (batch && batch.length > 0) ? batch[0] : null
+	}
+
+	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
+		if (!articles || articles.length === 0) return []
 		const ctx = { ...context, analysisConfig: analysisConfig }
-		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, article, ctx, this.engineConfig || engineConfig)
+		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, articles, ctx, this.engineConfig || engineConfig)
 		const payload = {
 			model: this.model,
 			messages: [
@@ -137,10 +143,10 @@ export class NativeScorer extends BaseScorer {
 				}
 			],
 			temperature: 0.1,
-			max_tokens: 400,
+			max_tokens: 1000,
 			response_format: { type: "json_object" }
 		}
-		console.log(`[NativeScorer] Calling native inference server (${this.model}) for analysis on ${qualifiedTopic}...`)
+		console.log(`[NativeScorer] Calling native inference server (${this.model}) for analysis on ${qualifiedTopic} (${articles.length} article(s))...`)
 		const startTime = Date.now()
 		let res
 		try {
@@ -169,26 +175,21 @@ export class NativeScorer extends BaseScorer {
 		const data = await res.json()
 		const latencyMs = Date.now() - startTime
 		const content = data.choices && data.choices[0] && data.choices[0].message ? data.choices[0].message.content : ""
-		const result = this.safeParseJson(content)
-		this.validateAnalysisOutput(result, { scoreFormula: scoreFormula })
-		const oldScore = currentThesis ? currentThesis.score : 0.0
-		const delta = result.score_delta !== undefined ? result.score_delta : 0.0
-		const computedScore = Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000))
-		result.score = computedScore
+		const parsedJson = this.safeParseJson(content)
+		const rawResults = Array.isArray(parsedJson.results) ? parsedJson.results : (Array.isArray(parsedJson) ? parsedJson : [parsedJson])
 		const usageStr = this.formatUsageSummary(data.usage, latencyMs)
-		console.log(`[NativeScorer] Native analysis complete for ${qualifiedTopic}: match=${result.match} Delta ${delta > 0 ? "+" : ""}${delta} (New Score: ${computedScore}) | ${usageStr}`)
-		result._latencyMs = latencyMs
-		result._usage = data.usage
-		return result
-	}
 
-	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
-		if (!articles || articles.length === 0) return []
 		const results = []
-		for (const article of articles) {
-			const res = await this.evaluateAnalysis(topicRef, currentThesis, article, analysisConfig, context)
-			results.push(res)
+		for (let i = 0; i < articles.length; i++) {
+			const matchedObj = rawResults.find(function(r) { return r && (r.article_index === i || r.index === i) }) || rawResults[i] || { match: false, reason: "No result returned for article index" }
+			const cloned = { ...matchedObj }
+			this.validateAnalysisOutput(cloned, { scoreFormula: scoreFormula })
+			cloned._latencyMs = latencyMs
+			cloned._usage = data.usage
+			results.push(cloned)
 		}
+
+		console.log(`[NativeScorer] Native analysis complete for ${qualifiedTopic} (${articles.length} article(s)) | ${usageStr}`)
 		return results
 	}
 }

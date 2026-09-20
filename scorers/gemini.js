@@ -39,10 +39,16 @@ export class GeminiScorer extends BaseScorer {
 
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
 		if (!article) return currentThesis
+		const batch = await this.evaluateAnalysisBatch(topicRef, currentThesis, [article], analysisConfig, context)
+		return (batch && batch.length > 0) ? batch[0] : null
+	}
+
+	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
+		if (!articles || articles.length === 0) return []
 		this.ensureAi()
 		const ctx = { ...context, analysisConfig: analysisConfig }
-		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, article, ctx, this.engineConfig || engineConfig)
-		console.log(`[GeminiScorer] Calling AI model (${this.model}) for analysis on topic ${qualifiedTopic} using article: "${article.title || article.id}"...`)
+		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, articles, ctx, this.engineConfig || engineConfig)
+		console.log(`[GeminiScorer] Calling AI model (${this.model}) for analysis on topic ${qualifiedTopic} (${articles.length} article(s))...`)
 		let attempts = 0
 		while (attempts < 2) {
 			attempts++
@@ -56,32 +62,27 @@ export class GeminiScorer extends BaseScorer {
 					}
 				})
 				const text = response.text
-				const result = this.safeParseJson(text)
-				this.validateAnalysisOutput(result, { scoreFormula: scoreFormula })
-				const oldScore = currentThesis ? currentThesis.score : 0.0
-				const delta = result.score_delta !== undefined ? result.score_delta : 0.0
-				const computedScore = Math.max(-1.0, Math.min(1.0, Math.round((oldScore + delta) * 10000) / 10000))
-				result.score = computedScore
+				const parsedJson = this.safeParseJson(text)
+				const rawResults = Array.isArray(parsedJson.results) ? parsedJson.results : (Array.isArray(parsedJson) ? parsedJson : [parsedJson])
 				const latencyMs = Date.now() - startTime
-				result._latencyMs = latencyMs
-				result._usage = response.usageMetadata
 				const usageStr = this.formatUsageSummary(response.usageMetadata, latencyMs)
-				console.log(`[GeminiScorer] AI analysis complete for ${qualifiedTopic}: match=${result.match} Delta ${delta > 0 ? "+" : ""}${delta} (New Score: ${computedScore})${usageStr ? ` | ${usageStr}` : ""}`)
-				return result
+
+				const results = []
+				for (let i = 0; i < articles.length; i++) {
+					const matchedObj = rawResults.find(function(r) { return r && (r.article_index === i || r.index === i) }) || rawResults[i] || { match: false, reason: "No result returned for article index" }
+					const cloned = { ...matchedObj }
+					this.validateAnalysisOutput(cloned, { scoreFormula: scoreFormula })
+					cloned._latencyMs = latencyMs
+					cloned._usage = response.usageMetadata
+					results.push(cloned)
+				}
+
+				console.log(`[GeminiScorer] AI analysis complete for ${qualifiedTopic} (${articles.length} article(s)) | ${usageStr}`)
+				return results
 			} catch (err) {
 				console.error(`[GeminiScorer] Analysis attempt ${attempts} failed:`, err.message)
 				if (attempts >= 2) throw err
 			}
 		}
-	}
-
-	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
-		if (!articles || articles.length === 0) return []
-		const results = []
-		for (const article of articles) {
-			const res = await this.evaluateAnalysis(topicRef, currentThesis, article, analysisConfig, context)
-			results.push(res)
-		}
-		return results
 	}
 }

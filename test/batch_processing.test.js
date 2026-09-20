@@ -36,13 +36,13 @@ test("BaseScorer: evaluateAnalysisBatch defaults to sequential evaluateAnalysis"
 	assert.equal(results[0].reason, "Evaluated art1")
 })
 
-test("BaseScorer: buildAnalysisBatchPrompt creates structured batch prompt", function() {
+test("BaseScorer: buildAnalysisPrompt creates structured batch prompt", function() {
 	const scorer = new BaseScorer("TestScorer")
 	const articles = [
 		{ id: "art1", title: "First Article", source: "Reuters", content: "AI breakthroughs announced." },
 		{ id: "art2", title: "Second Article", source: "Bloomberg", content: "Oil prices steady." }
 	]
-	const { prompt, qualifiedTopic } = scorer.buildAnalysisBatchPrompt("NVDA", null, articles, {
+	const { prompt, qualifiedTopic } = scorer.buildAnalysisPrompt("NVDA", null, articles, {
 		analysisConfig: { match: "Match GPU and AI hardware", score_delta: "Score GPU revenue", extract: { product: "Product name" } }
 	})
 	assert.equal(qualifiedTopic, "NVDA")
