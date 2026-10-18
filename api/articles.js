@@ -67,6 +67,7 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 		if (!rawSource) {
 			throw createError("Article source is required.", 400)
 		}
+		let sourceUrl = null
 		if (db && db.sources) {
 			let foundSource = db.sources.get(rawSource, actor.id)
 			if (!foundSource && (isAdmin || rawSource)) {
@@ -88,13 +89,18 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 			if (!isOwner) {
 				throw createError(`Forbidden: Access denied to source '${rawSource}'.`, 403)
 			}
+			sourceUrl = foundSource.url || null
 		}
+		const sourceInstance = a.source_instance || sourceUrl || rawSource
+		const sourceTemplate = a.source_template || sourceUrl || rawSource
 		normalizedArticles.push({
 			id: a.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
 			title: a.title || "",
 			content: a.content || a.body || "",
 			url: a.url || "",
 			source: rawSource,
+			source_instance: sourceInstance,
+			source_template: sourceTemplate,
 			published_at: a.published_at ? Number(a.published_at) : Date.now()
 		})
 	}
@@ -142,6 +148,8 @@ const toolDefinitions = [
 					url: { type: "string" },
 					source: { type: "string" },
 					sources: { type: "array", items: { type: "string" } },
+					source_instance: { type: ["string", "null"] },
+					source_template: { type: ["string", "null"] },
 					published_at: { type: "number" },
 					ingested_at: { type: "number" }
 				}

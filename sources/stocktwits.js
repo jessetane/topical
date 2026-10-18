@@ -47,7 +47,7 @@ export class StockTwitsSource extends BaseSource {
 		const targetSymbols = []
 		for (const topic of leafTopics) {
 			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
-			if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:")) })) {
+			if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:") || s.includes("stocktwits.com")) })) {
 				continue
 			}
 			const tickers = extractTopicTickers(topic)
@@ -139,6 +139,8 @@ export class StockTwitsSource extends BaseSource {
 										is_chatter_spike: spikeInfo.isSpike,
 										chatter_ratio: spikeInfo.ratio,
 										sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
+										source_instance: `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol.toUpperCase())}.json`,
+										source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 										raw: msg
 									}
 									if (this.isDuplicate(art, store, batch)) continue
@@ -158,6 +160,8 @@ export class StockTwitsSource extends BaseSource {
 								is_chatter_spike: true,
 								chatter_ratio: spikeInfo.ratio,
 								sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
+								source_instance: `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol.toUpperCase())}.json`,
+								source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 								raw: { symbol, volume, ratio: spikeInfo.ratio }
 							}
 							if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)

@@ -189,9 +189,12 @@ export class RssSource extends BaseSource {
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
 				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-					if (src !== "finnhub" && !src.startsWith("finnhub:") && src !== "stocktwits" && !src.startsWith("stocktwits:")) {
+					if (src !== "finnhub" && src !== "finnhub_general" && src !== "finnhub_company" && !src.startsWith("finnhub:") && !src.startsWith("finnhub_") && src !== "stocktwits" && !src.startsWith("stocktwits:")) {
 						console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
 					}
+					continue
+				}
+				if (rawUrl.includes("finnhub.io") || rawUrl.includes("stocktwits.com/api")) {
 					continue
 				}
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
@@ -260,6 +263,13 @@ export class RssSource extends BaseSource {
 							...domainDescs,
 							...templates
 						]))
+						let primaryTemplate = feedUrl
+						for (const t of templates) {
+							if (t.startsWith("http://") || t.startsWith("https://")) {
+								primaryTemplate = t
+								break
+							}
+						}
 						const isGoogleNews = /news\.google\.com/i.test(feedUrl) || /google\.com\/rss/i.test(feedUrl)
 						let sourceName = "RSS News"
 						if (isSec) {
@@ -285,6 +295,8 @@ export class RssSource extends BaseSource {
 							source: sourceName,
 							published_at: item.publishedAt,
 							sources: originSources,
+							source_instance: feedUrl,
+							source_template: primaryTemplate,
 							raw: item
 						}
 						if (this.isDuplicate(art, store, batch)) continue

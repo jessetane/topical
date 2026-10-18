@@ -277,27 +277,41 @@ export async function resolveTopic(topicRef, store = null) {
 export function resolveTopicSources(topic, db = null) {
 	if (!topic) return []
 	let effective = topic
+	const topicsRepo = getTopicsRepo(db)
+	const rawSqlite = getRawSqlite(db)
 	if (typeof topic === "string") {
 		const parsed = parseTopicId(topic)
-		const topicsRepo = getTopicsRepo(db)
 		if (topicsRepo && typeof topicsRepo.get === "function") {
 			effective = topicsRepo.get(parsed.id, parsed.owner_id) || { id: parsed.id, owner_id: parsed.owner_id }
+		} else if (rawSqlite) {
+			try {
+				const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parsed.id, parsed.owner_id || "")
+				if (row) {
+					effective = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, meta: row.meta ? JSON.parse(row.meta) : {} }
+				}
+			} catch (e) {}
 		}
 	} else if (topic && (!topic.sources || (Array.isArray(topic.sources) && topic.sources.length === 0)) && topic.id && db) {
 		const parsed = parseTopicId(topic.id, topic.owner_id)
-		const topicsRepo = getTopicsRepo(db)
 		if (topicsRepo && typeof topicsRepo.get === "function") {
 			const fetched = topicsRepo.get(parsed.id, parsed.owner_id)
 			if (fetched) effective = { ...fetched, ...topic }
+		} else if (rawSqlite) {
+			try {
+				const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parsed.id, parsed.owner_id || "")
+				if (row) {
+					const fetched = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, meta: row.meta ? JSON.parse(row.meta) : {} }
+					effective = { ...fetched, ...topic }
+				}
+			} catch (e) {}
 		}
 	}
-	if (effective?.extends && (!effective.sources || effective.sources.length === 0)) {
+	if (effective?.extends) {
 		effective = resolveEffectiveTopic(effective, db)
 	}
 	const rawSources = Array.isArray(effective?.sources) ? effective.sources : (Array.isArray(topic.sources) ? topic.sources : [])
 	const resolved = []
 	const sourcesRepo = getSourcesRepo(db)
-	const rawSqlite = getRawSqlite(db)
 	for (const src of rawSources) {
 		if (typeof src !== "string") continue
 		const s = src.trim()
@@ -309,7 +323,7 @@ export function resolveTopicSources(topic, db = null) {
 			if (!sourceRow && topic.owner_id) {
 				sourceRow = sourcesRepo.get(s, "")
 			}
-			if (sourceRow && sourceRow.mode === "pull" && sourceRow.url) {
+			if (sourceRow && sourceRow.url) {
 				resolved.push(sourceRow.url)
 			} else {
 				resolved.push(s)
@@ -317,7 +331,7 @@ export function resolveTopicSources(topic, db = null) {
 		} else if (rawSqlite) {
 			try {
 				const row = rawSqlite.prepare("SELECT * FROM sources WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(s, topic.owner_id || "")
-				if (row && row.mode === "pull" && row.url) {
+				if (row && row.url) {
 					resolved.push(row.url)
 				} else {
 					resolved.push(s)
@@ -326,7 +340,21 @@ export function resolveTopicSources(topic, db = null) {
 				resolved.push(s)
 			}
 		} else {
-			resolved.push(s)
+			try {
+				const diskPath = `config.d/sources/${s}.json`
+				if (existsSync(diskPath)) {
+					const cfg = JSON.parse(readFileSync(diskPath, "utf8"))
+					if (cfg && cfg.url) {
+						resolved.push(cfg.url)
+					} else {
+						resolved.push(s)
+					}
+				} else {
+					resolved.push(s)
+				}
+			} catch (e) {
+				resolved.push(s)
+			}
 		}
 	}
 	return resolved
@@ -422,70 +450,55 @@ export function interpolateTopicTemplate(templateStr, topic) {
 }
 
 export function isArticleSourceAllowedForTopic(topic, article, db = null) {
-	if (!topic) return false
-	if (!article) return true
-	const sources = resolveTopicSources(topic, db)
-	if (sources.length === 0) return true
-	const artSource = (article.source || "").toLowerCase().trim()
-	const artUrl = (article.url || "").toLowerCase().trim()
-	let artHost = ""
-	try {
-		if (artUrl.startsWith("http://") || artUrl.startsWith("https://")) {
-			artHost = new URL(artUrl).hostname.toLowerCase().replace(/^www\./, "")
-		}
-	} catch (e) {}
-	const artSourcesList = Array.isArray(article.sources) ? article.sources.map(function(s) { return String(s).toLowerCase().trim() }) : []
-	for (const src of sources) {
+	if (!topic || !article) return false
+	const topicSources = resolveTopicSources(topic, db)
+	if (topicSources.length === 0) return false
+
+	const sourceInstance = article.source_instance ? String(article.source_instance).toLowerCase().trim() : null
+	const sourceTemplate = article.source_template ? String(article.source_template).toLowerCase().trim() : null
+	const articleUrl = article.url ? String(article.url).toLowerCase().trim() : null
+	const articleSources = Array.isArray(article.sources)
+		? article.sources.map(function(s) { return String(s).toLowerCase().trim() }).filter(Boolean)
+		: []
+
+	if (!sourceInstance && !sourceTemplate && !articleUrl && articleSources.length === 0) return false
+
+	const domainDescriptors = []
+	if (sourceInstance) domainDescriptors.push(...extractDomainDescriptors(sourceInstance))
+	if (articleUrl) domainDescriptors.push(...extractDomainDescriptors(articleUrl))
+
+	for (const src of topicSources) {
 		if (typeof src !== "string") continue
-		const s = src.trim().toLowerCase()
+		const s = src.toLowerCase().trim()
 		if (!s) continue
-		if (artSourcesList.includes(s)) {
-			return true
-		}
-		if (s.startsWith("http://") || s.startsWith("https://")) {
-			if (s.includes("{")) {
-				const expandedList = interpolateTopicTemplate(s, topic)
-				for (const exp of expandedList) {
-					const expLower = exp.toLowerCase()
-					if (artSourcesList.includes(expLower) || (artUrl && artUrl.startsWith(expLower))) {
-						return true
-					}
-				}
+
+		if (s.includes("{")) {
+			if (sourceTemplate && sourceTemplate === s) return true
+			const interpolated = interpolateTopicTemplate(src, topic)
+			for (const inter of interpolated) {
+				const interLower = inter.toLowerCase().trim()
+				if (sourceInstance && sourceInstance === interLower) return true
+				if (articleSources.includes(interLower)) return true
 			}
+			continue
+		}
+
+		if (sourceTemplate && sourceTemplate === s) return true
+		if (sourceInstance && sourceInstance === s) return true
+		if (articleSources.includes(s)) return true
+
+		if (s.startsWith("http://") || s.startsWith("https://")) {
 			try {
-				const srcParsed = new URL(s)
-				if (!srcParsed.search) {
-					const srcHost = srcParsed.hostname.toLowerCase().replace(/^www\./, "")
-					if (artHost && (artHost === srcHost || artHost.endsWith("." + srcHost) || srcHost.endsWith("." + artHost))) {
-						return true
-					}
-					for (const item of artSourcesList) {
-						if (item === srcHost || item.endsWith("." + srcHost) || srcHost.endsWith("." + item)) {
-							return true
-						}
+				const u = new URL(s)
+				if (!u.search && !s.includes("{")) {
+					const domains = extractDomainDescriptors(s)
+					for (const d of domains) {
+						const dLower = d.toLowerCase().trim()
+						if (domainDescriptors.includes(dLower) || articleSources.includes(dLower)) return true
 					}
 				}
 			} catch (e) {}
-			if (artUrl && artUrl.startsWith(s)) {
-				return true
-			}
-		} else {
-			if (artSource === s || artSource.startsWith(s + ":") || artSource.startsWith(s + "_") || s.startsWith(artSource + ":") || s.startsWith(artSource + "_") || artSource.endsWith("/" + s)) {
-				return true
-			}
 		}
-	}
-	const isRssArt = artSource.includes("rss") || (article.id && String(article.id).startsWith("rss_"))
-	if (isRssArt && artSourcesList.length === 0 && !artUrl) {
-		const hasRssSource = sources.some(function(src) {
-			if (typeof src !== "string") return false
-			const rawS = src.trim().toLowerCase()
-			return rawS.startsWith("http://") || rawS.startsWith("https://") || rawS === "rss"
-		})
-		if (hasRssSource) return true
-	}
-	if (!artSource || artSource === "unknown" || artSource === "generic" || artSource === "test" || artSource === "mock" || artSource === "synthetic" || artSource.startsWith("mock") || artSource.startsWith("test") || artSource.startsWith("synth")) {
-		return true
 	}
 	return false
 }

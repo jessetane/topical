@@ -55,18 +55,26 @@ export class FinnhubSource extends BaseSource {
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) {
 			return []
 		}
-		let hasAnySubscribedTopic = false
+		let hasGeneralSubscribedTopic = false
+		let hasCompanySubscribedTopic = false
 		const targetTickers = []
 		for (const topic of leafTopics) {
 			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
-			let topicHasFinnhub = false
+			let topicHasGeneral = false
+			let topicHasCompany = false
 			for (const s of sources) {
-				if (typeof s === "string" && (s === "finnhub" || s.startsWith("finnhub:"))) {
-					hasAnySubscribedTopic = true
-					topicHasFinnhub = true
+				if (typeof s === "string") {
+					if (s === "finnhub_general" || s === "finnhub" || s.startsWith("finnhub_general:") || s.startsWith("finnhub:") || s.includes("news?category=")) {
+						hasGeneralSubscribedTopic = true
+						topicHasGeneral = true
+					}
+					if (s === "finnhub_company" || s === "finnhub" || s.startsWith("finnhub_company:") || s.startsWith("finnhub:") || s.includes("company-news")) {
+						hasCompanySubscribedTopic = true
+						topicHasCompany = true
+					}
 				}
 			}
-			if (topicHasFinnhub) {
+			if (topicHasGeneral || topicHasCompany) {
 				const tickers = extractTopicTickers(topic)
 				for (const t of tickers) {
 					const upper = t.toUpperCase()
@@ -74,7 +82,7 @@ export class FinnhubSource extends BaseSource {
 				}
 			}
 		}
-		if (!hasAnySubscribedTopic) {
+		if (!hasGeneralSubscribedTopic && !hasCompanySubscribedTopic) {
 			return []
 		}
 		const isBackfill = options.isBackfill === true || (options.lookbackMs && options.lookbackMs > 3600000)
@@ -86,7 +94,7 @@ export class FinnhubSource extends BaseSource {
 		const articles = []
 		const batch = this.createBatchContext()
 		// 1. General market news firehose (1 request per poll cycle)
-		if (hasAnySubscribedTopic) {
+		if (hasGeneralSubscribedTopic) {
 			await this.bucket.consume()
 			const explicitMinId = typeof options.minId === "number" ? options.minId : null
 			const effectiveMinId = isBackfill ? 0 : (explicitMinId !== null ? explicitMinId : (this.lastMinId || 0))
@@ -126,7 +134,9 @@ export class FinnhubSource extends BaseSource {
 								content: item.summary,
 								source: sourceName,
 								published_at: pubTime,
-								sources: ["finnhub"],
+								sources: ["finnhub_general", "finnhub"],
+								source_instance: "https://finnhub.io/api/v1/news?category=general",
+								source_template: "https://finnhub.io/api/v1/news?category=general",
 								raw: item
 							}
 							if (this.isDuplicate(art, store, batch)) continue
@@ -150,7 +160,7 @@ export class FinnhubSource extends BaseSource {
 			}
 		}
 		// 2. Targeted per-ticker historical company news (only on historical backfill with targetTickers)
-		if (isBackfill && lookbackMs > 0 && targetTickers.length > 0) {
+		if (hasCompanySubscribedTopic && isBackfill && lookbackMs > 0 && targetTickers.length > 0) {
 			const todayStr = new Date().toISOString().split("T")[0]
 			const defaultFromStr = new Date(Date.now() - lookbackMs).toISOString().split("T")[0]
 			const maxTickers = options.maxTickers || targetTickers.length
@@ -180,7 +190,9 @@ export class FinnhubSource extends BaseSource {
 									content: item.summary,
 									source: compSourceName,
 									published_at: pubTime,
-									sources: ["finnhub", `finnhub:${ticker.toLowerCase()}`],
+									sources: ["finnhub_company", "finnhub", `finnhub:${ticker.toLowerCase()}`],
+									source_instance: `https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(ticker.toUpperCase())}`,
+									source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
 									raw: item
 								}
 								if (this.isDuplicate(art, store, batch)) continue
