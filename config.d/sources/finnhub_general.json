@@ -1,0 +1,9 @@
+{
+	"id": "finnhub_general",
+	"name": "Finnhub General News",
+	"description": "Finnhub global market news firehose stream",
+	"mode": "push",
+	"url": "https://finnhub.io/api/v1/news?category=general",
+	"is_public": true,
+	"max_scorer_words": 600
+}

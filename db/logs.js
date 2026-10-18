@@ -426,21 +426,21 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 				if (s.startsWith("http://") || s.startsWith("https://")) {
 					const domains = extractDomainDescriptors(s)
 					for (const d of domains) {
-						sourceConditions.push("(LOWER(a.url) LIKE ? OR LOWER(a.source) LIKE ? OR LOWER(a.sources) LIKE ?)")
+						sourceConditions.push("(LOWER(a.url) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
 						const term = `%${d}%`
-						params.push(term, term, term)
+						params.push(term, term)
 					}
-					sourceConditions.push("(LOWER(a.sources) LIKE ? OR LOWER(a.url) LIKE ?)")
+					sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ? OR LOWER(a.url) LIKE ?)")
 					const term = `%${s}%`
-					params.push(term, term)
+					params.push(term, term, term)
 				} else {
-					sourceConditions.push("(LOWER(a.source) LIKE ? OR LOWER(a.sources) LIKE ?)")
+					sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
 					const term = `%${s}%`
 					params.push(term, term)
 				}
 			}
 			if (sourceConditions.length > 0) {
-				sourceClause = `AND (${sourceConditions.join(" OR ")} OR a.source IS NULL OR a.source = '' OR LOWER(a.source) = 'unknown' OR LOWER(a.source) = 'generic' OR LOWER(a.source) LIKE 'test%' OR LOWER(a.source) LIKE 'mock%' OR LOWER(a.source) LIKE 'synth%')`
+				sourceClause = `AND (${sourceConditions.join(" OR ")})`
 			}
 		}
 		params.push(maxArticles)

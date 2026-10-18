@@ -3,7 +3,7 @@
 	"name": "StockTwits Social Stream",
 	"description": "StockTwits social message stream",
 	"mode": "push",
-	"url": null,
+	"url": "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 	"is_public": true,
 	"concurrency": 6,
 	"symbols": ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "MSFT", "AMZN", "GOOGL", "META"],

@@ -20,6 +20,8 @@ export function init (db) {
 			content TEXT,
 			source TEXT,
 			sources TEXT,
+			source_instance TEXT,
+			source_template TEXT,
 			published_at INTEGER,
 			ingested_at INTEGER,
 			raw TEXT
@@ -27,6 +29,17 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
 		CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);
+	`)
+	const articleCols = db.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
+	if (!articleCols.includes("source_instance")) {
+		db.exec("ALTER TABLE articles ADD COLUMN source_instance TEXT;")
+	}
+	if (!articleCols.includes("source_template")) {
+		db.exec("ALTER TABLE articles ADD COLUMN source_template TEXT;")
+	}
+	db.exec(`
+		CREATE INDEX IF NOT EXISTS idx_articles_source_instance ON articles(source_instance);
+		CREATE INDEX IF NOT EXISTS idx_articles_source_template ON articles(source_template);
 	`)
 }
 
@@ -94,11 +107,14 @@ export function insert (db, article) {
 	}
 	const id = article.id || createHash("sha256").update(fingerprint + ":" + (article.published_at || Date.now())).digest("hex").slice(0, 16)
 	const now = Date.now()
-	const sourcesStr = JSON.stringify(article.sources || [])
+	const rawSources = Array.isArray(article.sources) ? article.sources : (article.sources ? [article.sources] : (article.source ? [article.source] : []))
+	const sourcesStr = JSON.stringify(rawSources)
 	const rawStr = typeof article.raw === "object" ? JSON.stringify(article.raw) : (article.raw || "{}")
+	const sourceInstance = article.source_instance || null
+	const sourceTemplate = article.source_template || null
 	const res = db.prepare(`
-		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, sources, published_at, ingested_at, raw)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, sources, source_instance, source_template, published_at, ingested_at, raw)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING
 	`).run(
 		id,
@@ -109,6 +125,8 @@ export function insert (db, article) {
 		article.content || "",
 		article.source || "unknown",
 		sourcesStr,
+		sourceInstance,
+		sourceTemplate,
 		article.published_at || now,
 		now,
 		rawStr
