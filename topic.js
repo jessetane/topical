@@ -183,48 +183,6 @@ export function validateTopicDefinition(topic, db = null) {
 			throw new Error("Composite topics cannot declare direct tickers; they aggregate constituents.")
 		}
 	}
-	if (topic.sources !== undefined && topic.sources !== null) {
-		let sourcesList = topic.sources
-		if (typeof sourcesList === "string") {
-			try { sourcesList = JSON.parse(sourcesList) } catch (e) {
-				throw new Error("Topic sources must be valid JSON array")
-			}
-		}
-		if (!Array.isArray(sourcesList)) {
-			throw new Error("Topic sources must be an array of strings")
-		}
-		for (const src of sourcesList) {
-			validateTopicSource(src)
-		}
-	}
-	if (topic.analysis !== undefined && topic.analysis !== null) {
-		const an = typeof topic.analysis === "string" ? (function() { try { return JSON.parse(topic.analysis) } catch (e) { return null } })() : topic.analysis
-		if (typeof an !== "object" || an === null) {
-			throw new Error("Topic 'analysis' stage must be an object")
-		}
-		if (an.score_formula && typeof an.score_formula === "string" && an.extract) {
-			const formulaVars = (an.score_formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []).filter(function(t) {
-				return !new Set(["min", "max", "abs", "round", "floor", "ceil", "log", "sqrt", "pow", "exp", "sin", "cos", "tan", "true", "false", "null"]).has(t.toLowerCase())
-			})
-			const extractedFields = new Set()
-			if (Array.isArray(an.extract)) {
-				for (const item of an.extract) {
-					if (typeof item === "string") extractedFields.add(item)
-					else if (item && typeof item === "object" && item.name) extractedFields.add(item.name)
-				}
-			} else if (typeof an.extract === "object") {
-				const props = an.extract.properties || an.extract
-				for (const key of Object.keys(props)) {
-					extractedFields.add(key)
-				}
-			}
-			for (const v of formulaVars) {
-				if (extractedFields.size > 0 && !extractedFields.has(v)) {
-					throw new Error(`Topic analysis.score_formula references variable "${v}" which is not defined in analysis.extract`)
-				}
-			}
-		}
-	}
 	const stages = ["routing", "analysis", "synthesis"]
 	for (const stage of stages) {
 		if (topic[stage] !== undefined && topic[stage] !== null) {
@@ -241,6 +199,28 @@ export function validateTopicDefinition(topic, db = null) {
 				}
 				if (st.score_formula !== undefined && typeof st.score_formula !== "string") {
 					throw new Error("Topic 'analysis.score_formula' must be a string")
+				}
+				if (st.score_formula && typeof st.score_formula === "string" && st.extract) {
+					const formulaVars = (st.score_formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []).filter(function(t) {
+						return !new Set(["min", "max", "abs", "round", "floor", "ceil", "log", "sqrt", "pow", "exp", "sin", "cos", "tan", "true", "false", "null"]).has(t.toLowerCase())
+					})
+					const extractedFields = new Set()
+					if (Array.isArray(st.extract)) {
+						for (const item of st.extract) {
+							if (typeof item === "string") extractedFields.add(item)
+							else if (item && typeof item === "object" && item.name) extractedFields.add(item.name)
+						}
+					} else if (typeof st.extract === "object") {
+						const props = st.extract.properties || st.extract
+						for (const key of Object.keys(props)) {
+							extractedFields.add(key)
+						}
+					}
+					for (const v of formulaVars) {
+						if (extractedFields.size > 0 && !extractedFields.has(v)) {
+							throw new Error(`Topic analysis.score_formula references variable "${v}" which is not defined in analysis.extract`)
+						}
+					}
 				}
 				if (st.decay !== undefined && st.decay !== null) {
 					if (typeof st.decay !== "string" && typeof st.decay !== "number") {
@@ -260,6 +240,30 @@ export function validateTopicDefinition(topic, db = null) {
 				}
 			}
 		}
+	}
+	let resolvedSources = topic.sources
+	if (resolvedSources !== undefined && resolvedSources !== null) {
+		if (typeof resolvedSources === "string") {
+			try { resolvedSources = JSON.parse(resolvedSources) } catch (e) {
+				throw new Error("Topic sources must be valid JSON array")
+			}
+		}
+		if (!Array.isArray(resolvedSources)) {
+			throw new Error("Topic sources must be an array of strings")
+		}
+		for (const src of resolvedSources) {
+			validateTopicSource(src)
+		}
+	}
+	if ((!resolvedSources || resolvedSources.length === 0) && topic.extends) {
+		const tpl = getTemplate(topic.extends, db)
+		if (tpl && tpl.sources) {
+			resolvedSources = tpl.sources
+		}
+	}
+	const isComposite = topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0
+	if (!topic.is_template && !isComposite && (!resolvedSources || resolvedSources.length === 0)) {
+		throw new Error(`Topic '${topic.id || ""}' must specify at least one source (or extend a template that provides sources)`)
 	}
 	return true
 }

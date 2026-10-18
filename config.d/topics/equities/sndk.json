@@ -11,7 +11,8 @@
 	},
 	"sources": [
 		"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
-		"finnhub",
+		"finnhub_general",
+		"finnhub_company",
 		"stocktwits",
 		"https://news.google.com/rss/search?q=%24{tickers}"
 	]
