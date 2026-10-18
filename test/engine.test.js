@@ -151,7 +151,9 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		url: "https://example.com/jasper-wu",
 		title: "Jasper Wu Seeks Rezoning For 214-Unit Astoria Project",
 		content: "Jasper Wu announced plans...",
-		source: "Test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=WU",
 		published_at: Date.now() - 1000
 	})
 
@@ -160,7 +162,9 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		url: "https://example.com/western-union",
 		title: "Western Union Reports Strong Earnings",
 		content: "The Western Union Company published earnings report.",
-		source: "Test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=WU",
 		published_at: Date.now()
 	})
 
@@ -435,8 +439,8 @@ test("getScorerMaxWords respects article suggestions, source-level JSON config, 
 	const stocktwitsArticle = { source: "stocktwits" }
 	assert.equal(getScorerMaxWords(stocktwitsArticle), 200)
 
-	// 4. Source-level config lookup: Finnhub (600 words from config.d/sources/finnhub.json)
-	const finnhubArticle = { source: "finnhub" }
+	// 4. Source-level config lookup: Finnhub General (600 words from config.d/sources/finnhub_general.json)
+	const finnhubArticle = { source: "finnhub_general" }
 	assert.equal(getScorerMaxWords(finnhubArticle), 600)
 
 	// 5. Unknown source falls back to engine default (600 words from engine.json)
@@ -527,7 +531,9 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 		id: "art_apple_1",
 		title: "Apple launches new product line",
 		content: "Apple Inc. announced updates",
-		source: "Reuters",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=AAPL",
 		published_at: Date.now()
 	})
 
@@ -690,7 +696,9 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 			url: `https://example.com/remote-tsla-${i}`,
 			title: `Tesla Quarterly Update ${i}`,
 			content: `Details regarding quarterly metric ${i} performance.`,
-			source: "MockFeed",
+			source: "finnhub_company",
+			source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+			source_instance: "https://finnhub.io/api/v1/company-news?symbol=TSLA",
 			published_at: Date.now() - (15 - i) * 60000
 		})
 	}

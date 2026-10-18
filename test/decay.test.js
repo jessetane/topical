@@ -27,30 +27,35 @@ test("validateTopicDefinition validates analysis.decay correctly", function() {
 	assert.doesNotThrow(function() {
 		validateTopicDefinition({
 			id: "TEST_DECAY",
+			sources: ["sec"],
 			analysis: { match: "Test", score_delta: "Score", decay: "14d" }
 		})
 	})
 	assert.doesNotThrow(function() {
 		validateTopicDefinition({
 			id: "TEST_DECAY_NUM",
+			sources: ["sec"],
 			analysis: { match: "Test", score_delta: "Score", decay: 86400000 }
 		})
 	})
 	assert.doesNotThrow(function() {
 		validateTopicDefinition({
 			id: "TEST_DECAY_NULL",
+			sources: ["sec"],
 			analysis: { match: "Test", score_delta: "Score", decay: null }
 		})
 	})
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "TEST_DECAY_INVALID",
+			sources: ["sec"],
 			analysis: { match: "Test", score_delta: "Score", decay: "invalid_time" }
 		})
 	}, /Topic 'analysis.decay' value "invalid_time" is not a valid positive duration/)
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "TEST_DECAY_TYPE",
+			sources: ["sec"],
 			analysis: { match: "Test", score_delta: "Score", decay: true }
 		})
 	}, /Topic 'analysis.decay' must be a duration string/)

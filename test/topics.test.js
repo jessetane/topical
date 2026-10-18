@@ -72,6 +72,7 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "BAD_STAGE",
+			sources: ["sec"],
 			routing: "not an object"
 		})
 	}, /routing' stage must be an object/)
@@ -79,6 +80,7 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "BAD_MATCH",
+			sources: ["sec"],
 			routing: { match: 12345 }
 		})
 	}, /routing.match' must be a string/)
@@ -86,6 +88,7 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "BAD_DELTA",
+			sources: ["sec"],
 			analysis: { score_delta: 12345 }
 		})
 	}, /analysis.score_delta' must be a string/)
@@ -93,6 +96,7 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "BAD_SYNTH_UNSCORED",
+			sources: ["sec"],
 			analysis: { extract: { name: "string" } },
 			synthesis: { prompt: "Synthesize findings" }
 		})
@@ -100,6 +104,7 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_SYNTH_SCORED",
+		sources: ["sec"],
 		analysis: { score_delta: "Score price pressure" },
 		synthesis: { prompt: "Synthesize findings" }
 	}))
@@ -448,12 +453,15 @@ test("Router: routes articles through provider across active leaf topics", async
 
 	const router = new Router(mockProvider)
 	const activeLeafTopics = [
-		{ id: "NVDA", owner_id: "", meta: { tickers: ["NVDA"] } },
-		{ id: "AMD", owner_id: "", meta: { tickers: ["AMD"] } }
+		{ id: "NVDA", owner_id: "", extends: "EQUITY", meta: { tickers: ["NVDA"] } },
+		{ id: "AMD", owner_id: "", extends: "EQUITY", meta: { tickers: ["AMD"] } }
 	]
 
 	const art = {
 		id: "art_cross",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=NVDA",
 		title: "Nvidia GPU Competition with AMD Heats Up",
 		content: "Both Nvidia and AMD launch new AI accelerators",
 		primary_topic_id: "NVDA"

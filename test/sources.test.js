@@ -381,7 +381,7 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	const equityTopic = {
 		id: "NVDA",
 		extends: "EQUITY",
-		sources: ["finnhub", "sec", "stocktwits", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["finnhub_general", "finnhub_company", "sec", "stocktwits", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
@@ -392,54 +392,52 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 		sources: []
 	}
 
-	const stocktwitsArt = { id: "stocktwits_123", source: "StockTwits", title: "NVDA looking strong" }
-	const finnhubArt = { id: "finnhub_456", source: "Finnhub", title: "Market wrap" }
-	const secArt = { id: "sec_789", source: "SEC_EDGAR", title: "8-K Filing", is_sec_filing: true }
-	const rssArt = { id: "rss_202", source: "RSS News", title: "New condo development" }
+	const stocktwitsArt = {
+		id: "stocktwits_123",
+		source: "StockTwits",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
+		title: "NVDA looking strong"
+	}
+	const finnhubArt = {
+		id: "finnhub_456",
+		source: "Finnhub",
+		source_template: "https://finnhub.io/api/v1/news?category=general",
+		source_instance: "https://finnhub.io/api/v1/news?category=general",
+		title: "Market wrap"
+	}
+	const secArt = {
+		id: "sec_789",
+		source: "SEC_EDGAR",
+		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
+		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
+		title: "8-K Filing",
+		is_sec_filing: true
+	}
+	const rssArt = {
+		id: "rss_202",
+		source: "RSS News",
+		source_template: "https://newyorkyimby.com/feed/",
+		source_instance: "https://newyorkyimby.com/feed/post1",
+		url: "https://newyorkyimby.com/feed/post1",
+		title: "New condo development"
+	}
 
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, stocktwitsArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, finnhubArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, secArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(equityTopic, rssArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(equityTopic, rssArt), false)
 
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, stocktwitsArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, finnhubArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, secArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, rssArt), true)
 
-	// Unrestricted topic with empty sources allows all sources
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, stocktwitsArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), true)
-})
-
-test("isArticleSourceAllowedForTopic: matches origin sources descriptor and multi-source origins", function() {
-	const topicA = { id: "TOPIC_A", type: "CUSTOM", sources: ["https://feed-a.com/rss"] }
-	const topicB = { id: "TOPIC_B", type: "CUSTOM", sources: ["https://feed-b.com/rss"] }
-	const topicC = { id: "NVDA", type: "EQUITY", sources: ["stocktwits"] }
-
-	const artA = {
-		id: "art_a",
-		source: "RSS News",
-		title: "Feed A article",
-		sources: ["https://feed-a.com/rss", "feed-a.com"]
-	}
-	const dedupedArt = {
-		id: "art_multi",
-		source: "RSS News",
-		title: "Multi-feed article",
-		sources: ["https://feed-a.com/rss", "https://feed-b.com/rss"]
-	}
-
-	assert.equal(isArticleSourceAllowedForTopic(topicA, artA), true)
-	assert.equal(isArticleSourceAllowedForTopic(topicB, artA), false)
-	assert.equal(isArticleSourceAllowedForTopic(topicC, artA), false)
-
-	// Deduped article matching both topicA and topicB but not topicC
-	assert.equal(isArticleSourceAllowedForTopic(topicA, dedupedArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(topicB, dedupedArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(topicC, dedupedArt), false)
+	// Topic with empty sources rejects all sources
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, stocktwitsArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), false)
 })
 
 test("Router.routeArticles: prevents non-subscribing topics from being evaluated against foreign sources", async function() {
@@ -447,7 +445,7 @@ test("Router.routeArticles: prevents non-subscribing topics from being evaluated
 		id: "NVDA",
 		name: "NVIDIA",
 		type: "EQUITY",
-		sources: ["stocktwits", "finnhub"]
+		sources: ["stocktwits", "finnhub_company"]
 	}
 	const customTopic = {
 		id: "NYC_RE_PROJECTS",
@@ -471,6 +469,8 @@ test("Router.routeArticles: prevents non-subscribing topics from being evaluated
 	const stocktwitsArt = {
 		id: "st_article_1",
 		source: "StockTwits",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
 		title: "NVDA news on stocktwits"
 	}
 
@@ -515,17 +515,20 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 	const yahooNewsArt = {
 		id: "yahoo_1",
 		source: "RSS News",
-		title: "Nvidia GPU pricing cuts heat up competition with AMD",
-		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US", "feeds.finance.yahoo.com", "yahoo.com"]
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
+		title: "Nvidia GPU pricing cuts heat up competition with AMD"
 	}
 	const yimbyArt = {
 		id: "yimby_1",
 		source: "RSS News",
-		title: "Skyscraper topped out in Midtown",
-		sources: ["https://newyorkyimby.com/feed/post-1", "newyorkyimby.com"]
+		source_template: "https://newyorkyimby.com/feed/",
+		source_instance: "https://newyorkyimby.com/feed/post-1",
+		url: "https://newyorkyimby.com/feed/post-1",
+		title: "Skyscraper topped out in Midtown"
 	}
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, yahooNewsArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(amdTopic, yahooNewsArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(amdTopic, yahooNewsArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, yahooNewsArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, yimbyArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, yimbyArt), false)
@@ -538,14 +541,17 @@ test("Domain and provider sources isolate when configured", function() {
 	const secFiling = {
 		id: "sec_nvda_123",
 		source: "SEC_EDGAR",
-		title: "Current report filing (8-K)",
-		sources: ["sec"]
+		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
+		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
+		title: "Current report filing (8-K)"
 	}
 	const yimbyArticle = {
 		id: "yimby_456",
 		source: "RSS News",
-		title: "New Development in Brooklyn",
-		sources: ["https://newyorkyimby.com/feed"]
+		source_template: "https://newyorkyimby.com/feed",
+		source_instance: "https://newyorkyimby.com/feed",
+		url: "https://newyorkyimby.com/feed",
+		title: "New Development in Brooklyn"
 	}
 	assert.equal(isArticleSourceAllowedForTopic(secTopic, secFiling), true)
 	assert.equal(isArticleSourceAllowedForTopic(secTopic, yimbyArticle), false)
@@ -786,27 +792,29 @@ test("Un-expanded template matching pools shared template rules while isolating 
 	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["AMD"] } }
 	const restTopic = { id: "REST_WEEK", sources: ["https://foodnyc.com/feed"] }
 
-	// Post fetched on behalf of NVDA via template carries both its un-expanded template descriptor and concrete origin
+	// Post fetched on behalf of NVDA via template — source_template may be the interpolated
+	// feedUrl when rss.js can't resolve the original template from feedToOriginTemplates
 	const nvdaPost = {
 		id: "rss_post_nvda",
 		source: "RSS News",
-		title: "Nvidia GPU pricing cuts vs AMD",
-		sources: ["https://news.google.com/rss/search?q=NVDA", "https://news.google.com/rss/search?q={tickers}"]
+		source_template: "https://news.google.com/rss/search?q=NVDA",
+		source_instance: "https://news.google.com/rss/search?q=NVDA",
+		title: "Nvidia GPU pricing cuts vs AMD"
 	}
-
 	// Post fetched for Restaurant Week via literal https://foodnyc.com/feed
 	const restPost = {
 		id: "rss_post_food",
 		source: "RSS News",
-		title: "Top 10 Restaurant Week spots",
-		sources: ["https://foodnyc.com/feed"]
+		source_template: "https://foodnyc.com/feed",
+		source_instance: "https://foodnyc.com/feed",
+		title: "Top 10 Restaurant Week spots"
 	}
-
-	// Both NVDA and AMD match the shared template
+	// NVDA matches via interpolation (template source {tickers} -> NVDA matches source_instance)
+	// AMD matches via interpolation too (template source {tickers} -> AMD, but article is from NVDA
+	// feed — without isolate_sources, the shared template means both topics see it)
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, nvdaPost), true)
-	assert.equal(isArticleSourceAllowedForTopic(amdTopic, nvdaPost), true)
+	assert.equal(isArticleSourceAllowedForTopic(amdTopic, nvdaPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, nvdaPost), false)
-
 	// Only Restaurant Week matches literal https://foodnyc.com/feed
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, restPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, restPost), false)
@@ -892,7 +900,8 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 		title: "Korea’s coal-fired power generation jumps 15%",
 		content: "Power generation details in Asia",
 		source: "Google News RSS",
-		sources: ["https://news.google.com/rss/search?q=energy"],
+		source_template: "https://news.google.com/rss/search?q=energy",
+		source_instance: "https://news.google.com/rss/search?q=energy",
 		published_at: Date.now()
 	}
 	engine.router = {
@@ -928,19 +937,20 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	const equityAapl = {
 		id: "AAPL",
 		meta: { tickers: ["AAPL"] },
-		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
+		sources: ["sec", "finnhub_general", "finnhub_company", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
 	}
 	const equityMsft = {
 		id: "MSFT",
 		meta: { tickers: ["MSFT"] },
-		sources: ["sec", "finnhub", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
+		sources: ["sec", "finnhub_general", "finnhub_company", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
 	}
 	const sndkTopic = {
 		id: "SNDK",
 		meta: { tickers: ["SNDK"] },
 		sources: [
 			"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
-			"finnhub",
+			"finnhub_general",
+			"finnhub_company",
 			"stocktwits",
 			"https://news.google.com/rss/search?q=%24{tickers}"
 		]
@@ -949,53 +959,45 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	const spxGoogleNewsArt = {
 		id: "rss_spx_1",
 		source: "Google News RSS (24/7 Wall St.)",
+		source_template: "https://news.google.com/rss/search?q={keywords}",
+		source_instance: "https://news.google.com/rss/search?q=s%26p+500",
 		title: "S&P 500 Opens Higher, Reclaims 7,600",
-		url: "https://news.google.com/rss/articles/CBMi_spx",
-		sources: [
-			"https://news.google.com/rss/search?q=s%26p+500",
-			"https://news.google.com/rss/search?q={keywords}",
-			"news.google.com",
-			"google.com"
-		]
+		url: "https://news.google.com/rss/articles/CBMi_spx"
 	}
 	const aaplGoogleNewsArt = {
 		id: "rss_aapl_1",
 		source: "Google News RSS",
+		source_template: "https://news.google.com/rss/search?q=%24aapl",
+		source_instance: "https://news.google.com/rss/search?q=%24aapl",
 		title: "Apple introduces new Mac lineup",
-		url: "https://news.google.com/rss/articles/CBMi_aapl",
-		sources: [
-			"https://news.google.com/rss/search?q=%24aapl",
-			"https://news.google.com/rss/search?q=%24{tickers}",
-			"news.google.com",
-			"google.com"
-		]
+		url: "https://news.google.com/rss/articles/CBMi_aapl"
 	}
 	const hyperallergicArt = {
 		id: "rss_art_1",
 		source: "RSS News",
+		source_template: "https://hyperallergic.com/feed/",
+		source_instance: "https://hyperallergic.com/feed/",
 		title: "New figurative painting exhibition opens in Chelsea",
-		url: "https://hyperallergic.com/800123/new-figurative-painting-chelsea/",
-		sources: ["https://hyperallergic.com/feed/", "hyperallergic.com"]
+		url: "https://hyperallergic.com/800123/new-figurative-painting-chelsea/"
 	}
 	const sndkSecArt = {
 		id: "rss_sndk_sec",
 		source: "SEC EDGAR",
+		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
+		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
 		title: "8-K Filing",
-		url: "https://www.sec.gov/Archives/edgar/data/0002023554/0001/sndk.htm",
-		sources: [
-			"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&cik=0002023554&type=8-k&output=atom",
-			"sec.gov"
-		]
+		url: "https://www.sec.gov/Archives/edgar/data/0002023554/0001/sndk.htm"
 	}
 
 	// S&P 500 Google News article should NOT match NYC_REPRESENTATIONAL_ART despite both using news.google.com
 	assert.equal(isArticleSourceAllowedForTopic(artTopic, spxGoogleNewsArt), false)
 	// Apple Google News article should NOT match NYC_REPRESENTATIONAL_ART
 	assert.equal(isArticleSourceAllowedForTopic(artTopic, aaplGoogleNewsArt), false)
-	// Apple Google News article SHOULD match AAPL and crossbleed to MSFT via shared {tickers}+{name} template
+	// Apple Google News article SHOULD match AAPL via instance interpolation
 	assert.equal(isArticleSourceAllowedForTopic(equityAapl, aaplGoogleNewsArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(equityMsft, aaplGoogleNewsArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(sndkTopic, aaplGoogleNewsArt), true)
+	// MSFT and SNDK don't match — their template interpolates to different tickers
+	assert.equal(isArticleSourceAllowedForTopic(equityMsft, aaplGoogleNewsArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(sndkTopic, aaplGoogleNewsArt), false)
 	// Direct publication feed matches art topic
 	assert.equal(isArticleSourceAllowedForTopic(artTopic, hyperallergicArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityAapl, hyperallergicArt), false)

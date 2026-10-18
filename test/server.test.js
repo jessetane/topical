@@ -315,7 +315,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				"content-type": "application/json",
 				"authorization": `Bearer ${authToken}`
 			},
-			body: JSON.stringify({ id: "IMPLICIT_PRIVATE", name: "Implicit Private Topic" })
+			body: JSON.stringify({ id: "IMPLICIT_PRIVATE", name: "Implicit Private Topic", sources: ["sec"] })
 		})
 		assert.equal(implicitPrivateRes.status, 201)
 		const implicitPrivateTopic = await implicitPrivateRes.json()
@@ -404,6 +404,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				id: "COMMUNITY_AI",
 				name: "Community AI Alpha",
 				type: "CUSTOM",
+				sources: ["sec"],
 				is_public: true
 			})
 		})

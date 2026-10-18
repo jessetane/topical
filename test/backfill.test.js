@@ -129,7 +129,9 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		url: "https://example.com/ancient-aci",
 		title: "Albertsons Historic Announcement",
 		content: "Old Albertsons news",
-		source: "Mock",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		published_at: Date.now() - (60 * 24 * 3600000) // 60 days old
 	}
 	const newArt = {
@@ -137,7 +139,9 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		url: "https://example.com/recent-aci",
 		title: "Albertsons Recent Update",
 		content: "Recent Albertsons news",
-		source: "Mock",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		published_at: Date.now() - (2 * 3600000) // 2 hours old
 	}
 
@@ -212,18 +216,27 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 	const now = Date.now()
 	const artOldest = {
 		id: "art_t_minus_3d",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		title: "Albertsons 3 Days Ago",
 		content: "Older event",
 		published_at: now - (3 * 86400000 - 1000)
 	}
 	const artMiddle = {
 		id: "art_t_minus_2d",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		title: "Albertsons 2 Days Ago",
 		content: "Middle event",
 		published_at: now - (2 * 86400000)
 	}
 	const artNewest = {
 		id: "art_t_minus_1h",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		title: "Albertsons 1 Hour Ago",
 		content: "Newest event",
 		published_at: now - (3600000)

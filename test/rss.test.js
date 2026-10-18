@@ -176,8 +176,8 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
 	const { resolveTopicSources } = await import("../resolver.js")
 	// Template inheritance
-	assert.ok(resolveTopicSources({ extends: "EQUITY" }).includes("finnhub"))
-	assert.ok(resolveTopicSources({ extends: "EQUITY" }).includes("sec"))
+	assert.ok(resolveTopicSources({ extends: "EQUITY" }).some(function(s) { return s.includes("finnhub") }))
+	assert.ok(resolveTopicSources({ extends: "EQUITY" }).some(function(s) { return s.includes("sec.gov") }))
 	assert.ok(resolveTopicSources({ extends: "MACRO" }).some(function(s) { return s.includes("google.com") }))
 	assert.equal(resolveTopicSources({ id: "CUSTOM" }).length, 0)
 
@@ -222,7 +222,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 	try {
 		// Google News RSS feed
 		const gnewsArticles = await source.fetchArticles({
-			leafTopics: [{ id: "ABNB", extends: "EQUITY", meta: { tickers: ["ABNB"] } }]
+			leafTopics: [{ id: "ABNB", sources: ["https://news.google.com/rss/search?q=%24{tickers}"], meta: { tickers: ["ABNB"] } }]
 		})
 		assert.equal(gnewsArticles.length, 1)
 		assert.equal(gnewsArticles[0].source, "Google News RSS (Pluang)")

@@ -571,6 +571,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					id: "COMMUNITY_AI",
 					name: "Community AI Alpha",
 					type: "CUSTOM",
+					sources: ["sec"],
 					is_public: true
 				}
 			}
@@ -587,6 +588,7 @@ test("MCP Server Suite (Streamable HTTP, JSON-RPC, Magic-Link Auth, Tools)", asy
 					id: "PRIVATE_VAULT",
 					name: "Private Strategy",
 					type: "CUSTOM",
+					sources: ["sec"],
 					is_public: false
 				}
 			}

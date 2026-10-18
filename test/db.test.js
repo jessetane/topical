@@ -288,7 +288,8 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	// Check sources table seeded
 	const seededSources = testDb.sources.list({ isPublic: true })
 	assert.ok(seededSources.find(function(s) { return s.id === "sec" }))
-	assert.ok(seededSources.find(function(s) { return s.id === "finnhub" }))
+	assert.ok(seededSources.find(function(s) { return s.id === "finnhub_general" }))
+	assert.ok(seededSources.find(function(s) { return s.id === "finnhub_company" }))
 
 	// Check shift_events table is dropped
 	const shiftTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='shift_events'").get()

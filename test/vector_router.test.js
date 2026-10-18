@@ -163,6 +163,7 @@ test("Vector Router - Router integration passes all articles to semantic router 
 			id: "NVDA",
 			owner_id: "",
 			name: "Nvidia Corporation",
+			extends: "EQUITY",
 			tickers: ["NVDA"],
 			routing: { threshold: 0.25 }
 		}
@@ -171,7 +172,9 @@ test("Vector Router - Router integration passes all articles to semantic router 
 	// 1. Authoritative SEC 8-K filing -> routes semantically through router
 	const secFiling = {
 		id: "nvda-sec-8k",
-		source: "SEC_EDGAR",
+		source: "sec",
+		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
+		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
 		primary_topic_id: "NVDA",
 		title: "NVIDIA Corp 8-K Filing",
 		content: "NVIDIA reported revenue growth for Q2."
@@ -183,7 +186,9 @@ test("Vector Router - Router integration passes all articles to semantic router 
 	// 2. Irrelevant noisy article -> rejected by semantic router
 	const noisyNews = {
 		id: "noisy-roundup",
-		source: "finnhub",
+		source: "finnhub_general",
+		source_template: "https://finnhub.io/api/v1/news?category=general",
+		source_instance: "https://finnhub.io/api/v1/news?category=general",
 		primary_topic_id: "NVDA",
 		title: "Global morning market roundup and commodity trends",
 		content: "Gold prices rose slightly as oil drifted lower in European trading sessions."
@@ -195,7 +200,9 @@ test("Vector Router - Router integration passes all articles to semantic router 
 	// 3. Relevant news article -> matched by semantic router
 	const relevantNews = {
 		id: "relevant-news",
-		source: "finnhub",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=NVDA",
 		primary_topic_id: "NVDA",
 		title: "Nvidia Blackwell datacenter demand ramps up",
 		content: "Hyperscalers expand Blackwell GPU cluster deployments."
@@ -213,6 +220,7 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 			owner_id: "",
 			name: "Apple Inc.",
 			description: "Consumer electronics manufacturer producing iPhone, MacBook, and Apple accessories.",
+			sources: ["https://example.com/news"],
 			routing: { threshold: 0.30 }
 		},
 		{
@@ -220,6 +228,7 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 			owner_id: "",
 			name: "Airbnb",
 			description: "Online marketplace for vacation rentals and short-term homestays.",
+			sources: ["https://example.com/news"],
 			routing: { threshold: 0.30 }
 		},
 		{
@@ -227,6 +236,7 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 			owner_id: "",
 			name: "Western Union",
 			description: "Financial services and cross-border money transfer remittance network.",
+			sources: ["https://example.com/news"],
 			routing: { threshold: 0.30 }
 		}
 	]
@@ -241,16 +251,25 @@ test("Vector Router - Disparate multi-article batch routing prevents cross-conta
 	const articles = [
 		{
 			id: "art-apple",
+			source: "news",
+			source_template: "https://example.com/news",
+			source_instance: "https://example.com/news",
 			title: "Apple’s AirTag 2 just dropped back to the best price ever",
 			content: "The latest tracker from Apple is on sale at Amazon for its lowest price yet."
 		},
 		{
 			id: "art-wu",
+			source: "news",
+			source_template: "https://example.com/news",
+			source_instance: "https://example.com/news",
 			title: "Total Wireless Expands Partnership with Western Union",
 			content: "Western Union announced a nationwide retail money transfer distribution partnership with Total Wireless."
 		},
 		{
 			id: "art-abnb",
+			source: "news",
+			source_template: "https://example.com/news",
+			source_instance: "https://example.com/news",
 			title: "Airbnb updates co-hosting features and cancellation policies for summer travel",
 			content: "Airbnb introduced new host tools to manage vacation rental property listings across major cities."
 		}
