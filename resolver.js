@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, normalizeFlatTopicFields, DEFAULT_OWNER } from "./topic.js"
 
 export function cleanCompanyName(rawName) {
 	if (!rawName) return ""
@@ -8,7 +8,6 @@ export function cleanCompanyName(rawName) {
 		.replace(/[\/,\.-]/g, " ")
 		.replace(/\s+/g, " ")
 		.trim()
-
 	return cleaned.split(" ").map(function(word) {
 		if (word.includes("&") || (word.length <= 1 && word !== "a" && word !== "A")) return word.toUpperCase()
 		return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
@@ -66,7 +65,6 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 			full_id: `${user.id}/${id}`
 		}
 	}
-
 	const slashIdx = raw.indexOf("/")
 	if (slashIdx !== -1) {
 		const prefix = raw.slice(0, slashIdx).trim()
@@ -89,7 +87,6 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 			full_id: `${prefix}/${id}`
 		}
 	}
-
 	const parsed = parseTopicId(topicRef)
 	if (parsed.owner_id === DEFAULT_OWNER) {
 		const topicsRepo = getTopicsRepo(db)
@@ -145,12 +142,24 @@ export function formatTopicDisplay(topicRef, db = null) {
 }
 
 export function resolveEffectiveTopic(topic, db = null, depth = 0) {
-	if (!topic || !topic.extends) return topic
-	if (depth >= 5) {
-		throw new Error(`Cyclic or excessive template inheritance detected for topic "${topic.id}" (extends: "${topic.extends}")`)
+	if (!topic) return topic
+	const cloned = { ...topic }
+	normalizeFlatTopicFields(cloned)
+	if (!cloned.extends) {
+		if (cloned.analysis) {
+			if (cloned.analysis.match && !cloned.match) cloned.match = cloned.analysis.match
+			if (cloned.analysis.score_delta && !cloned.score_delta) cloned.score_delta = cloned.analysis.score_delta
+			if (cloned.analysis.score_formula && !cloned.score_formula) cloned.score_formula = cloned.analysis.score_formula
+			if (cloned.analysis.extract && !cloned.extract) cloned.extract = cloned.analysis.extract
+			if (cloned.analysis.decay && !cloned.decay) cloned.decay = cloned.analysis.decay
+		}
+		return cloned
 	}
-	const parentRef = resolveTopicRef(topic.extends, null, db)
-	if (!parentRef) return topic
+	if (depth >= 5) {
+		throw new Error(`Cyclic or excessive template inheritance detected for topic "${cloned.id}" (extends: "${cloned.extends}")`)
+	}
+	const parentRef = resolveTopicRef(cloned.extends, null, db)
+	if (!parentRef) return cloned
 	const topicsRepo = getTopicsRepo(db)
 	let parent = (topicsRepo && typeof topicsRepo.get === "function") ? topicsRepo.get(parentRef.id, parentRef.owner_id) : null
 	const rawSqlite = getRawSqlite(db)
@@ -170,30 +179,35 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 			}
 		} catch (e) {}
 	}
-	if (!parent) return topic
+	if (!parent) return cloned
 	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
 	const stages = ["routing", "analysis", "synthesis"]
 	const mergedStages = {}
 	for (const stage of stages) {
 		const parentStage = resolvedParent[stage] || null
-		const childStage = topic[stage] || null
+		const childStage = cloned[stage] || null
 		if (parentStage && childStage) {
 			mergedStages[stage] = { ...parentStage, ...childStage }
 		} else {
 			mergedStages[stage] = childStage || parentStage || null
 		}
 	}
-	const childSources = Array.isArray(topic.sources) && topic.sources.length > 0 ? topic.sources : null
+	const childSources = Array.isArray(cloned.sources) && cloned.sources.length > 0 ? cloned.sources : null
 	const effectiveSources = childSources || resolvedParent.sources || null
-	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(topic.meta || {}) }
-
+	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(cloned.meta || {}) }
+	const effAnalysis = mergedStages.analysis || {}
 	return {
 		...resolvedParent,
-		...topic,
+		...cloned,
 		...mergedStages,
+		match: effAnalysis.match || mergedStages.routing?.match || cloned.match || resolvedParent.match,
+		score_delta: effAnalysis.score_delta !== undefined ? effAnalysis.score_delta : (cloned.score_delta ?? resolvedParent.score_delta),
+		score_formula: effAnalysis.score_formula !== undefined ? effAnalysis.score_formula : (cloned.score_formula ?? resolvedParent.score_formula),
+		extract: effAnalysis.extract !== undefined ? effAnalysis.extract : (cloned.extract ?? resolvedParent.extract),
+		decay: effAnalysis.decay !== undefined ? effAnalysis.decay : (cloned.decay ?? resolvedParent.decay),
 		meta: effectiveMeta,
 		sources: effectiveSources,
-		is_template: Boolean(topic.is_template)
+		is_template: Boolean(cloned.is_template)
 	}
 }
 
@@ -453,25 +467,20 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 	if (!topic || !article) return false
 	const topicSources = resolveTopicSources(topic, db)
 	if (topicSources.length === 0) return false
-
 	const sourceInstance = article.source_instance ? String(article.source_instance).toLowerCase().trim() : null
 	const sourceTemplate = article.source_template ? String(article.source_template).toLowerCase().trim() : null
 	const articleUrl = article.url ? String(article.url).toLowerCase().trim() : null
 	const articleSources = Array.isArray(article.sources)
 		? article.sources.map(function(s) { return String(s).toLowerCase().trim() }).filter(Boolean)
 		: []
-
 	if (!sourceInstance && !sourceTemplate && !articleUrl && articleSources.length === 0) return false
-
 	const domainDescriptors = []
 	if (sourceInstance) domainDescriptors.push(...extractDomainDescriptors(sourceInstance))
 	if (articleUrl) domainDescriptors.push(...extractDomainDescriptors(articleUrl))
-
 	for (const src of topicSources) {
 		if (typeof src !== "string") continue
 		const s = src.toLowerCase().trim()
 		if (!s) continue
-
 		if (s.includes("{")) {
 			if (sourceTemplate && sourceTemplate === s) return true
 			const interpolated = interpolateTopicTemplate(src, topic)
@@ -482,11 +491,9 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 			}
 			continue
 		}
-
 		if (sourceTemplate && sourceTemplate === s) return true
 		if (sourceInstance && sourceInstance === s) return true
 		if (articleSources.includes(s)) return true
-
 		if (s.startsWith("http://") || s.startsWith("https://")) {
 			try {
 				const u = new URL(s)
@@ -534,10 +541,8 @@ function escapeRegex(str) {
 export function isArticleRelevantToTopic(article, topic) {
 	if (!article || (!article.title && !article.content)) return false
 	if (!topic) return false
-
 	const text = `${article.title || ""} ${article.content || ""}`
 	const tickers = extractTopicTickers(topic).map(function(t) { return t.toUpperCase() })
-
 	if (topic.name && topic.name.trim()) {
 		const name = topic.name.trim()
 		const nameRegex = new RegExp(`\\b${escapeRegex(name)}\\b`, "i")
@@ -552,7 +557,6 @@ export function isArticleRelevantToTopic(article, topic) {
 			return true
 		}
 	}
-
 	return false
 }
 
@@ -569,4 +573,127 @@ export function isArticleRelevantToSymbol(article, symbol, store = null) {
 		}
 	}
 	return isArticleRelevantToTopic(article, topic)
+}
+
+export class SubscriptionIndex {
+	constructor() {
+		this.byInstance = new Map()
+		this.byTemplate = new Map()
+		this.byDomain = new Map()
+		this.topicsById = new Map()
+		this.db = null
+	}
+
+	_addMapEntry(map, key, val) {
+		if (!key) return
+		const k = String(key).toLowerCase().trim()
+		if (!k) return
+		if (!map.has(k)) map.set(k, new Set())
+		map.get(k).add(val)
+	}
+
+	rebuild(leafTopics = [], db = null) {
+		this.byInstance.clear()
+		this.byTemplate.clear()
+		this.byDomain.clear()
+		this.topicsById.clear()
+		this.db = db
+		const concreteRssUrls = new Set()
+		for (const rawTopic of (leafTopics || [])) {
+			if (!rawTopic) continue
+			const effective = resolveEffectiveTopic(rawTopic, db)
+			if (!effective || effective.is_template) continue
+			const qId = toQualifiedTopicId(effective)
+			this.topicsById.set(qId, effective)
+			const sources = resolveTopicSources(effective, db)
+			for (const src of sources) {
+				if (typeof src !== "string") continue
+				const s = src.trim()
+				if (!s) continue
+				const sLower = s.toLowerCase()
+				if (s.includes("{")) {
+					this._addMapEntry(this.byTemplate, sLower, qId)
+					const interpolated = interpolateTopicTemplate(s, effective)
+					for (const inter of interpolated) {
+						this._addMapEntry(this.byInstance, inter, qId)
+						if ((inter.startsWith("http://") || inter.startsWith("https://")) && !inter.includes("finnhub.io") && !inter.includes("stocktwits.com/api")) {
+							concreteRssUrls.add(inter)
+						}
+					}
+					continue
+				}
+				this._addMapEntry(this.byTemplate, sLower, qId)
+				this._addMapEntry(this.byInstance, sLower, qId)
+				if (sLower.startsWith("http://") || sLower.startsWith("https://")) {
+					if (!sLower.includes("finnhub.io") && !sLower.includes("stocktwits.com/api")) {
+						concreteRssUrls.add(s)
+					}
+					try {
+						const u = new URL(s)
+						if (!u.search) {
+							const domains = extractDomainDescriptors(s)
+							for (const d of domains) {
+								this._addMapEntry(this.byDomain, d, qId)
+							}
+						}
+					} catch (e) {}
+				}
+			}
+		}
+		return Array.from(concreteRssUrls)
+	}
+
+	matchArticle(article) {
+		if (!article || this.topicsById.size === 0) return []
+		if (Array.isArray(article.target_topic_ids) && article.target_topic_ids.length > 0) {
+			const matched = []
+			for (const ref of article.target_topic_ids) {
+				const qId = toQualifiedTopicId(ref)
+				const t = this.topicsById.get(qId)
+				if (t) matched.push(t)
+			}
+			return matched
+		}
+		const candidateIds = new Set()
+		const addFromSet = function(set) {
+			if (!set) return
+			for (const id of set) candidateIds.add(id)
+		}
+		if (article.source_instance) {
+			const inst = String(article.source_instance).toLowerCase().trim()
+			addFromSet(this.byInstance.get(inst))
+			for (const d of extractDomainDescriptors(inst)) {
+				addFromSet(this.byDomain.get(d))
+			}
+		}
+		if (article.source_template) {
+			const tpl = String(article.source_template).toLowerCase().trim()
+			addFromSet(this.byTemplate.get(tpl))
+			addFromSet(this.byInstance.get(tpl))
+		}
+		if (article.url) {
+			const u = String(article.url).toLowerCase().trim()
+			addFromSet(this.byInstance.get(u))
+			for (const d of extractDomainDescriptors(u)) {
+				addFromSet(this.byDomain.get(d))
+			}
+		}
+		if (Array.isArray(article.sources)) {
+			for (const s of article.sources) {
+				if (!s) continue
+				const sLower = String(s).toLowerCase().trim()
+				addFromSet(this.byInstance.get(sLower))
+				addFromSet(this.byTemplate.get(sLower))
+				addFromSet(this.byDomain.get(sLower))
+			}
+		}
+		const results = []
+		for (const qId of candidateIds) {
+			const topic = this.topicsById.get(qId)
+			if (topic && isArticleSourceAllowedForTopic(topic, article, this.db)) {
+				results.push(topic)
+			}
+		}
+		return results
+	}
 }

@@ -107,7 +107,7 @@ function get ({ db, actor, topic, topicRef, include } = {}) {
 	return formatTopic(foundTopic)
 }
 
-function getState ({ db, actor, topic, topicRef } = {}) {
+function getState ({ db, engine, actor, topic, topicRef } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
@@ -142,6 +142,9 @@ function getState ({ db, actor, topic, topicRef } = {}) {
 			last_article_id: null,
 			updated_at: foundTopic.updated_at || Date.now()
 		}
+	}
+	if (engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
+		return engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
 	}
 	if (!state) {
 		if (foundTopic && isCompositeTopic(foundTopic)) {
@@ -244,6 +247,12 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		routing: routing,
 		analysis: analysis,
 		synthesis: synthesis,
+		match: data.match,
+		score_delta: data.score_delta,
+		score_formula: data.score_formula,
+		extract: data.extract,
+		decay: data.decay,
+		max_words: data.max_words,
 		dependencies: dependencies,
 		config: config,
 		updated_at: Date.now()
@@ -318,6 +327,12 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		routing: data.routing !== undefined ? data.routing : existing.routing,
 		analysis: data.analysis !== undefined ? data.analysis : existing.analysis,
 		synthesis: data.synthesis !== undefined ? data.synthesis : existing.synthesis,
+		match: data.match,
+		score_delta: data.score_delta,
+		score_formula: data.score_formula,
+		extract: data.extract,
+		decay: data.decay,
+		max_words: data.max_words,
 		dependencies: dependencies,
 		config: data.config !== undefined ? data.config : existing.config,
 		updated_at: Date.now()

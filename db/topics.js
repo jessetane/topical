@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -71,6 +71,16 @@ export function hydrate (row) {
 	try { out.routing = row.routing ? JSON.parse(row.routing) : null } catch (e) { out.routing = null }
 	try { out.analysis = row.analysis ? JSON.parse(row.analysis) : null } catch (e) { out.analysis = null }
 	try { out.synthesis = row.synthesis ? JSON.parse(row.synthesis) : null } catch (e) { out.synthesis = null }
+	if (out.analysis && typeof out.analysis === "object") {
+		if (out.analysis.match) out.match = out.analysis.match
+		if (out.analysis.score_delta) out.score_delta = out.analysis.score_delta
+		if (out.analysis.score_formula) out.score_formula = out.analysis.score_formula
+		if (out.analysis.extract) out.extract = out.analysis.extract
+		if (out.analysis.decay) out.decay = out.analysis.decay
+		if (out.analysis.max_words !== undefined) out.max_words = out.analysis.max_words
+	} else if (out.routing && typeof out.routing === "object" && out.routing.match) {
+		out.match = out.routing.match
+	}
 	out.is_template = out.is_template === 1
 	out.is_public = out.is_public === 1
 	return out
@@ -91,6 +101,7 @@ export function createTopics (db) {
 }
 
 export function upsert (db, topic) {
+	normalizeFlatTopicFields(topic)
 	const parsed = normalizeKey(topic.id, topic.owner_id)
 	const isTemplate = topic.is_template ? 1 : 0
 	const extendsVal = topic.extends ? String(topic.extends).trim() : null
