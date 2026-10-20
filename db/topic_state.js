@@ -21,10 +21,15 @@ export function init (db) {
 			top_drivers TEXT,
 			factor_attribution TEXT,
 			last_article_id TEXT,
+			last_routed_seq INTEGER NOT NULL DEFAULT 0,
 			updated_at INTEGER NOT NULL,
 			PRIMARY KEY (owner_id, topic_id)
 		);
 	`)
+	const cols = db.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })
+	if (!cols.includes("last_routed_seq")) {
+		db.exec("ALTER TABLE topic_state ADD COLUMN last_routed_seq INTEGER NOT NULL DEFAULT 0;")
+	}
 }
 
 export function hydrate (row) {
@@ -32,6 +37,7 @@ export function hydrate (row) {
 	const out = { ...row }
 	try { out.top_drivers = JSON.parse(row.top_drivers || "[]") } catch (e) { out.top_drivers = [] }
 	try { out.factor_attribution = row.factor_attribution ? JSON.parse(row.factor_attribution) : null } catch (e) { out.factor_attribution = null }
+	out.last_routed_seq = Number(row.last_routed_seq || 0)
 	return out
 }
 
@@ -43,6 +49,8 @@ export function createTopicState (db) {
 		upsert: function(state) { return upsert(db, state) },
 		updateScoreAtLastSynthesis: function(topicId, ownerId, score) { return updateScoreAtLastSynthesis(db, topicId, ownerId, score) },
 		updateScoreAtLastShift: function(topicId, ownerId, score) { return updateScoreAtLastShift(db, topicId, ownerId, score) },
+		updateLastRoutedSeq: function(topicId, ownerId, seq) { return updateLastRoutedSeq(db, topicId, ownerId, seq) },
+		setLastRoutedSeq: function(topicId, ownerId, seq) { return setLastRoutedSeq(db, topicId, ownerId, seq) },
 		get: function(topicId, ownerId) { return get(db, topicId, ownerId) },
 		list: function() { return list(db) },
 		deleteState: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
@@ -55,9 +63,10 @@ export function upsert (db, state) {
 	const topDriversStr = Array.isArray(state.top_drivers) ? JSON.stringify(state.top_drivers) : (state.top_drivers || "[]")
 	const factorAttrStr = typeof state.factor_attribution === "object" ? JSON.stringify(state.factor_attribution) : (state.factor_attribution || null)
 	const now = state.updated_at || Date.now()
+	const lastRoutedSeq = state.last_routed_seq !== undefined && state.last_routed_seq !== null ? Number(state.last_routed_seq) : null
 	db.prepare(`
-		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis, top_drivers, factor_attribution, last_article_id, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis, top_drivers, factor_attribution, last_article_id, last_routed_seq, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, 0), ?)
 		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
 			score = excluded.score,
 			confidence = excluded.confidence,
@@ -67,6 +76,7 @@ export function upsert (db, state) {
 			top_drivers = excluded.top_drivers,
 			factor_attribution = excluded.factor_attribution,
 			last_article_id = excluded.last_article_id,
+			last_routed_seq = MAX(coalesce(?, 0), coalesce(topic_state.last_routed_seq, 0)),
 			updated_at = excluded.updated_at
 	`).run(
 		parsed.id,
@@ -79,8 +89,34 @@ export function upsert (db, state) {
 		topDriversStr,
 		factorAttrStr,
 		state.last_article_id || null,
-		now
+		lastRoutedSeq,
+		now,
+		lastRoutedSeq
 	)
+}
+
+export function updateLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq = 0) {
+	const parsed = normalizeKey(topicId, ownerId)
+	const numSeq = Number(seq) || 0
+	const now = Date.now()
+	db.prepare(`
+		INSERT INTO topic_state (topic_id, owner_id, score, confidence, thesis, top_drivers, last_routed_seq, updated_at)
+		VALUES (?, ?, 0.0, 0.0, '', '[]', ?, ?)
+		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
+			last_routed_seq = MAX(excluded.last_routed_seq, coalesce(topic_state.last_routed_seq, 0))
+	`).run(parsed.id, parsed.owner_id, numSeq, now)
+}
+
+export function setLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq = 0) {
+	const parsed = normalizeKey(topicId, ownerId)
+	const numSeq = Number(seq) || 0
+	const now = Date.now()
+	db.prepare(`
+		INSERT INTO topic_state (topic_id, owner_id, score, confidence, thesis, top_drivers, last_routed_seq, updated_at)
+		VALUES (?, ?, 0.0, 0.0, '', '[]', ?, ?)
+		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
+			last_routed_seq = excluded.last_routed_seq
+	`).run(parsed.id, parsed.owner_id, numSeq, now)
 }
 
 export function updateScoreAtLastSynthesis (db, topicId, ownerId = DEFAULT_OWNER, score) {

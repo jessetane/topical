@@ -1,0 +1,205 @@
+import { extractDomainDescriptors } from "../resolver.js"
+
+const MIN_INTERVAL_MS = 60000
+const MAX_INTERVAL_MS = 3600000
+const DEFAULT_INTERVAL_MS = 300000
+
+export function extractPrimaryDomain (url) {
+	if (!url || typeof url !== "string") return ""
+	const descs = extractDomainDescriptors(url)
+	return descs.length > 0 ? descs[0] : ""
+}
+
+export function init (db) {
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS feeds (
+			url TEXT PRIMARY KEY,
+			source_id TEXT NOT NULL DEFAULT 'RSS',
+			domain TEXT NOT NULL DEFAULT '',
+			etag TEXT,
+			last_modified TEXT,
+			avg_interval_ms INTEGER NOT NULL DEFAULT 300000,
+			next_fetch_at INTEGER NOT NULL DEFAULT 0,
+			last_fetched_at INTEGER,
+			last_status INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT,
+			error_count INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS idx_feeds_next_fetch ON feeds(next_fetch_at ASC);
+		CREATE INDEX IF NOT EXISTS idx_feeds_domain ON feeds(domain);
+	`)
+}
+
+export function createFeeds (db) {
+	init(db)
+	return {
+		upsert: function(feed) { return upsert(db, feed) },
+		syncUrls: function(urls, sourceId) { return syncUrls(db, urls, sourceId) },
+		getDue: function(now, limit) { return getDue(db, now, limit) },
+		recordFetchResult: function(url, result) { return recordFetchResult(db, url, result) },
+		get: function(url) { return get(db, url) },
+		list: function(filter) { return list(db, filter) }
+	}
+}
+
+export function upsert (db, feed) {
+	if (!feed || !feed.url) return null
+	const url = String(feed.url).trim()
+	const sourceId = feed.source_id || (/sec\.gov/i.test(url) ? "SEC" : "RSS")
+	const domain = feed.domain || extractPrimaryDomain(url)
+	const avgIntervalMs = feed.avg_interval_ms !== undefined ? Number(feed.avg_interval_ms) : DEFAULT_INTERVAL_MS
+	const nextFetchAt = feed.next_fetch_at !== undefined ? Number(feed.next_fetch_at) : 0
+	const lastFetchedAt = feed.last_fetched_at !== undefined ? feed.last_fetched_at : null
+	const lastStatus = feed.last_status !== undefined ? Number(feed.last_status) : 0
+	const lastError = feed.last_error !== undefined ? feed.last_error : null
+	const errorCount = feed.error_count !== undefined ? Number(feed.error_count) : 0
+	db.prepare(`
+		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, next_fetch_at, last_fetched_at, last_status, last_error, error_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(url) DO UPDATE SET
+			source_id = coalesce(excluded.source_id, feeds.source_id),
+			domain = coalesce(NULLIF(excluded.domain, ''), feeds.domain),
+			etag = coalesce(excluded.etag, feeds.etag),
+			last_modified = coalesce(excluded.last_modified, feeds.last_modified),
+			avg_interval_ms = coalesce(excluded.avg_interval_ms, feeds.avg_interval_ms),
+			next_fetch_at = coalesce(excluded.next_fetch_at, feeds.next_fetch_at),
+			last_fetched_at = coalesce(excluded.last_fetched_at, feeds.last_fetched_at),
+			last_status = CASE WHEN excluded.last_status != 0 THEN excluded.last_status ELSE feeds.last_status END,
+			last_error = coalesce(excluded.last_error, feeds.last_error),
+			error_count = CASE WHEN excluded.error_count != 0 THEN excluded.error_count ELSE feeds.error_count END
+	`).run(
+		url,
+		sourceId,
+		domain,
+		feed.etag || null,
+		feed.last_modified || null,
+		avgIntervalMs,
+		nextFetchAt,
+		lastFetchedAt,
+		lastStatus,
+		lastError,
+		errorCount
+	)
+	return get(db, url)
+}
+
+export function syncUrls (db, urls = [], defaultSourceId = "RSS") {
+	if (!Array.isArray(urls) || urls.length === 0) return 0
+	const stmt = db.prepare(`
+		INSERT OR IGNORE INTO feeds (url, source_id, domain, avg_interval_ms, next_fetch_at)
+		VALUES (?, ?, ?, ?, 0)
+	`)
+	let inserted = 0
+	db.exec("BEGIN")
+	try {
+		for (const rawUrl of urls) {
+			if (!rawUrl || typeof rawUrl !== "string") continue
+			const url = rawUrl.trim()
+			if (!url.startsWith("http://") && !url.startsWith("https://")) continue
+			const sourceId = /sec\.gov/i.test(url) ? "SEC" : defaultSourceId
+			const domain = extractPrimaryDomain(url)
+			const res = stmt.run(url, sourceId, domain, DEFAULT_INTERVAL_MS)
+			if (res.changes > 0) inserted++
+		}
+		db.exec("COMMIT")
+	} catch (err) {
+		db.exec("ROLLBACK")
+		throw err
+	}
+	return inserted
+}
+
+export function getDue (db, now = Date.now(), limit = 200) {
+	return db.prepare(`
+		SELECT * FROM feeds
+		WHERE next_fetch_at <= ?
+		ORDER BY next_fetch_at ASC
+		LIMIT ?
+	`).all(now, limit)
+}
+
+export function recordFetchResult (db, url, result = {}) {
+	if (!url) return null
+	const now = result.now || Date.now()
+	const existing = get(db, url)
+	const sourceId = result.source_id || existing?.source_id || (/sec\.gov/i.test(url) ? "SEC" : "RSS")
+	const domain = existing?.domain || extractPrimaryDomain(url)
+	const status = result.status !== undefined ? Number(result.status) : 200
+	const isError = Boolean(result.error) || (status !== 200 && status !== 304)
+	const currentAvg = existing ? Number(existing.avg_interval_ms || DEFAULT_INTERVAL_MS) : DEFAULT_INTERVAL_MS
+	let nextAvg = currentAvg
+	let nextFetchAt = now + currentAvg
+	let errorCount = existing ? Number(existing.error_count || 0) : 0
+	let lastError = null
+	if (isError) {
+		errorCount += 1
+		lastError = result.error ? String(result.error) : `HTTP ${status}`
+		const backoff = Math.min(MAX_INTERVAL_MS, currentAvg * Math.pow(2, Math.min(errorCount, 5)))
+		nextFetchAt = now + backoff
+	} else {
+		errorCount = 0
+		lastError = null
+		const newItems = Number(result.newItems ?? result.new_items ?? 0)
+		if (status === 304 || newItems === 0) {
+			nextAvg = Math.min(MAX_INTERVAL_MS, Math.round(currentAvg * 1.25))
+		} else {
+			nextAvg = Math.max(MIN_INTERVAL_MS, Math.round(currentAvg * 0.75))
+		}
+		nextFetchAt = now + nextAvg
+	}
+	const etag = result.etag !== undefined ? (result.etag || existing?.etag || null) : (existing?.etag || null)
+	const lastModified = result.last_modified !== undefined ? (result.last_modified || existing?.last_modified || null) : (existing?.last_modified || null)
+	db.prepare(`
+		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, next_fetch_at, last_fetched_at, last_status, last_error, error_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(url) DO UPDATE SET
+			source_id = excluded.source_id,
+			domain = excluded.domain,
+			etag = excluded.etag,
+			last_modified = excluded.last_modified,
+			avg_interval_ms = excluded.avg_interval_ms,
+			next_fetch_at = excluded.next_fetch_at,
+			last_fetched_at = excluded.last_fetched_at,
+			last_status = excluded.last_status,
+			last_error = excluded.last_error,
+			error_count = excluded.error_count
+	`).run(
+		url,
+		sourceId,
+		domain,
+		etag,
+		lastModified,
+		nextAvg,
+		nextFetchAt,
+		now,
+		status,
+		lastError,
+		errorCount
+	)
+	return get(db, url)
+}
+
+export function get (db, url) {
+	if (!url) return null
+	return db.prepare("SELECT * FROM feeds WHERE url = ?").get(String(url).trim()) || null
+}
+
+export function list (db, filter = {}) {
+	const conditions = []
+	const params = []
+	if (filter.source_id) {
+		conditions.push("source_id = ?")
+		params.push(filter.source_id)
+	}
+	if (filter.domain) {
+		conditions.push("domain = ?")
+		params.push(filter.domain)
+	}
+	if (filter.dueBefore !== undefined) {
+		conditions.push("next_fetch_at <= ?")
+		params.push(Number(filter.dueBefore))
+	}
+	const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
+	const limit = typeof filter.limit === "number" ? `LIMIT ${filter.limit}` : "LIMIT 500"
+	return db.prepare(`SELECT * FROM feeds ${where} ORDER BY next_fetch_at ASC ${limit}`).all(...params)
+}

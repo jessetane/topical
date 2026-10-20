@@ -61,6 +61,7 @@ export function computeUrlHash (url) {
 
 export function hydrateArticleRow (row) {
 	if (!row) return null
+	if (row.seq !== undefined) row.seq = Number(row.seq)
 	try {
 		row.sources = JSON.parse(row.sources || "[]")
 	} catch {
@@ -82,6 +83,7 @@ export function createArticles (db) {
 		computeUrlHash: computeUrlHash,
 		insert: function(article) { return insert(db, article) },
 		get: function(id) { return get(db, id) },
+		getMaxSeq: function() { return getMaxSeq(db) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
 		getArticlesForTopic: function(topicId, ownerId, limit, since, offset) { return getArticlesForTopic(db, topicId, ownerId, limit, since, offset) },
@@ -90,20 +92,25 @@ export function createArticles (db) {
 	}
 }
 
+export function getMaxSeq (db) {
+	const row = db.prepare("SELECT COALESCE(MAX(rowid), 0) AS max_seq FROM articles").get()
+	return row ? Number(row.max_seq) : 0
+}
+
 export function insert (db, article) {
 	if (article.id) {
-		const existingById = db.prepare("SELECT id FROM articles WHERE id = ?").get(article.id)
-		if (existingById) return { inserted: false, reason: "duplicate_id", id: existingById.id }
+		const existingById = db.prepare("SELECT rowid AS seq, id FROM articles WHERE id = ?").get(article.id)
+		if (existingById) return { inserted: false, reason: "duplicate_id", id: existingById.id, seq: Number(existingById.seq) }
 	}
 	const urlHash = computeUrlHash(article.url)
 	const fingerprint = computeFingerprint(article.title, article.content)
 	if (urlHash) {
-		const existingByUrl = db.prepare("SELECT id FROM articles WHERE url_hash = ?").get(urlHash)
-		if (existingByUrl) return { inserted: false, reason: "duplicate_url", id: existingByUrl.id }
+		const existingByUrl = db.prepare("SELECT rowid AS seq, id FROM articles WHERE url_hash = ?").get(urlHash)
+		if (existingByUrl) return { inserted: false, reason: "duplicate_url", id: existingByUrl.id, seq: Number(existingByUrl.seq) }
 	}
 	if (fingerprint) {
-		const existingByFp = db.prepare("SELECT id FROM articles WHERE fingerprint = ?").get(fingerprint)
-		if (existingByFp) return { inserted: false, reason: "duplicate_fingerprint", id: existingByFp.id }
+		const existingByFp = db.prepare("SELECT rowid AS seq, id FROM articles WHERE fingerprint = ?").get(fingerprint)
+		if (existingByFp) return { inserted: false, reason: "duplicate_fingerprint", id: existingByFp.id, seq: Number(existingByFp.seq) }
 	}
 	const id = article.id || createHash("sha256").update(fingerprint + ":" + (article.published_at || Date.now())).digest("hex").slice(0, 16)
 	const now = Date.now()
@@ -132,13 +139,13 @@ export function insert (db, article) {
 		rawStr
 	)
 	if (res.changes === 0) {
-		return { inserted: false, reason: "duplicate_conflict", id }
+		return { inserted: false, reason: "duplicate_conflict", id, seq: 0 }
 	}
-	return { inserted: true, id }
+	return { inserted: true, id, seq: Number(res.lastInsertRowid) }
 }
 
 export function get (db, id) {
-	const row = db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+	const row = db.prepare("SELECT rowid AS seq, * FROM articles WHERE id = ?").get(id)
 	return hydrateArticleRow(row)
 }
 
@@ -174,7 +181,7 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 		const rawTopic = opts.topicId || opts.topic
 		const parsed = normalizeKey(rawTopic, opts.ownerId)
 		let query = `
-			SELECT DISTINCT a.*
+			SELECT DISTINCT a.rowid AS seq, a.*
 			FROM articles a
 			JOIN logs l ON a.id = l.article_id AND l.owner_id = ? AND l.topic_id = ? AND ((l.event = 'routing' AND l.matched = 1) OR l.event = 'analysis')
 		`
@@ -189,7 +196,7 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 		return rows.map(hydrateArticleRow)
 	}
 	let query = `
-		SELECT a.*
+		SELECT a.rowid AS seq, a.*
 		FROM articles a
 	`
 	const params = []

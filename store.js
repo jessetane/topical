@@ -17,7 +17,7 @@ export class Store {
 		this.sessions = this.bundle.sessions
 		this.watchlists = this.bundle.watchlists
 		this.sourceHealth = this.bundle.sourceHealth
-
+		this.feeds = this.bundle.feeds
 		this.prepareStatements()
 	}
 
@@ -40,7 +40,6 @@ export class Store {
 	computeFingerprint(title, content) {
 		return this.articles.computeFingerprint(title, content)
 	}
-
 	// Article methods
 	insertArticle(article) {
 		return this.articles.insert(article)
@@ -69,7 +68,6 @@ export class Store {
 	getRecentArticles(limit = 50, options = {}) {
 		return this.articles.getArticles(limit, options)
 	}
-
 	// Topic methods
 	upsertTopic(topic) {
 		return this.topics.upsert(topic)
@@ -90,7 +88,6 @@ export class Store {
 	seedStandardTopics(topicsDir = undefined) {
 		return this.topics.seedStandardTopics(topicsDir)
 	}
-
 	// Topic State methods
 	upsertTopicState(state) {
 		return this.topicState.upsert(state)
@@ -104,6 +101,14 @@ export class Store {
 		return this.topicState.updateScoreAtLastShift(topicId, ownerId, score)
 	}
 
+	updateLastRoutedSeq(topicId, ownerId = DEFAULT_OWNER, seq = 0) {
+		return this.topicState.updateLastRoutedSeq(topicId, ownerId, seq)
+	}
+
+	setLastRoutedSeq(topicId, ownerId = DEFAULT_OWNER, seq = 0) {
+		return this.topicState.setLastRoutedSeq(topicId, ownerId, seq)
+	}
+
 	getTopicState(topicId, ownerId = DEFAULT_OWNER) {
 		return this.topicState.get(topicId, ownerId)
 	}
@@ -115,7 +120,6 @@ export class Store {
 	deleteTopicState(topicId, ownerId = DEFAULT_OWNER) {
 		return this.topicState.deleteState(topicId, ownerId)
 	}
-
 	// Logs methods
 	insertLog(log) {
 		return this.logs.insert(log)
@@ -208,7 +212,6 @@ export class Store {
 			state_deleted: stateRes.changes
 		}
 	}
-
 	// Sources methods
 	getSource(id, ownerId = "") {
 		return this.sources.get(id, ownerId)
@@ -229,7 +232,6 @@ export class Store {
 	deleteSource(id, ownerId = "") {
 		return this.sources.delete(id, ownerId)
 	}
-
 	// Cache / CIK methods
 	getCikForTicker(ticker) {
 		return this.cache.getCikForTicker(ticker)
@@ -250,7 +252,6 @@ export class Store {
 	upsertCikMappingsBatch(mappings) {
 		return this.cache.upsertCikMappingsBatch(mappings)
 	}
-
 	// KV methods
 	getKV(key, defaultValue = null) {
 		return this.kv.get(key, defaultValue)
@@ -259,7 +260,6 @@ export class Store {
 	setKV(key, value) {
 		return this.kv.set(key, value)
 	}
-
 	// Source health methods
 	recordSourceSuccess(url, source = "RSS") {
 		if (this.sourceHealth) return this.sourceHealth.recordSuccess(url, source)
@@ -277,6 +277,30 @@ export class Store {
 	listSourceHealth(filter = {}) {
 		if (this.sourceHealth) return this.sourceHealth.list(filter)
 		return []
+	}
+	// Feeds methods
+	upsertFeed(feed) {
+		return this.feeds.upsert(feed)
+	}
+
+	syncFeedUrls(urls, sourceId = "RSS") {
+		return this.feeds.syncUrls(urls, sourceId)
+	}
+
+	getDueFeeds(now = Date.now(), limit = 200) {
+		return this.feeds.getDue(now, limit)
+	}
+
+	recordFeedFetchResult(url, result) {
+		return this.feeds.recordFetchResult(url, result)
+	}
+
+	getFeed(url) {
+		return this.feeds.get(url)
+	}
+
+	listFeeds(filter = {}) {
+		return this.feeds.list(filter)
 	}
 
 	close() {

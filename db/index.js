@@ -13,6 +13,7 @@ import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
 import * as sourceHealthModule from "./source_health.js"
+import * as feedsModule from "./feeds.js"
 import { runMigrations } from "./migrate.js"
 
 export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
@@ -22,8 +23,10 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const sqlite = new DatabaseSync(dbPath)
 	sqlite.exec("PRAGMA busy_timeout = 5000;")
 	sqlite.exec("PRAGMA journal_mode = WAL;")
+	sqlite.exec("PRAGMA synchronous = NORMAL;")
+	sqlite.exec("PRAGMA cache_size = -64000;")
+	sqlite.exec("PRAGMA temp_store = MEMORY;")
 	sqlite.exec("PRAGMA foreign_keys = ON;")
-
 	const users = usersModule.createUsers(sqlite)
 	const sessions = sessionsModule.createSessions(sqlite)
 	const topics = topicsModule.createTopics(sqlite)
@@ -35,13 +38,11 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
 	const sourceHealth = sourceHealthModule.createSourceHealth(sqlite)
-
+	const feeds = feedsModule.createFeeds(sqlite)
 	topics.seedStandardTopics()
-
 	function close () {
 		sqlite.close()
 	}
-
 	return {
 		sqlite,
 		users,
@@ -55,6 +56,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		kv,
 		watchlists,
 		sourceHealth,
+		feeds,
 		close
 	}
 }
@@ -75,6 +77,7 @@ export const cache = defaultBundle.cache
 export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists
 export const sourceHealth = defaultBundle.sourceHealth
+export const feeds = defaultBundle.feeds
 export const close = defaultBundle.close
 export const openDb = createDb
 export { runMigrations }

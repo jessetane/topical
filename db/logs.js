@@ -100,7 +100,6 @@ export function insert (db, log) {
 		: (log.meta_json !== undefined && log.meta_json !== null ? (typeof log.meta_json === "string" ? log.meta_json : JSON.stringify(log.meta_json)) : null)
 	const event = log.event || (log.article_id ? "analysis" : "synthesis")
 	const matchedVal = log.matched !== undefined && log.matched !== null ? (log.matched ? 1 : 0) : null
-
 	const res = db.prepare(`
 		INSERT INTO logs (event, article_id, topic_id, owner_id, matched, old_score, new_score, score_delta, confidence, reason, entities, metadata_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -415,8 +414,10 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
 	let raw = []
 	if (stage === "routing") {
+		const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
+		const lastRoutedSeq = stateRow && stateRow.last_routed_seq ? Number(stateRow.last_routed_seq) : 0
 		const sources = resolveTopicSources(topic, db)
-		const params = [parsed.owner_id, parsed.id, lookbackCutoff]
+		const params = [parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff]
 		let sourceClause = ""
 		if (sources.length > 0) {
 			const sourceConditions = []
@@ -445,16 +446,16 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 		}
 		params.push(maxArticles)
 		raw = db.prepare(`
-			SELECT a.* FROM articles a
-			LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event = 'routing'
-			WHERE a.published_at >= ? AND r.id IS NULL
+			SELECT a.rowid AS seq, a.* FROM articles a
+			LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND (r.event = 'routing' OR r.event = 'analysis')
+			WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
 			${sourceClause}
 			ORDER BY a.published_at DESC
 			LIMIT ?
 		`).all(...params)
 	} else if (stage === "evaluation" || stage === "analysis") {
 		raw = db.prepare(`
-			SELECT a.* FROM articles a
+			SELECT a.rowid AS seq, a.* FROM articles a
 			JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event = 'routing' AND r.matched = 1
 			LEFT JOIN logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ? AND e.event = 'analysis'
 			LEFT JOIN logs err ON a.id = err.article_id AND err.owner_id = ? AND err.topic_id = ? AND err.event = 'error'
@@ -477,7 +478,7 @@ export function getMatchedArticlesForTopic (db, topic, options = {}) {
 	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 3 * 24 * 3600000)
 	const raw = db.prepare(`
-		SELECT a.* FROM articles a
+		SELECT a.rowid AS seq, a.* FROM articles a
 		JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event = 'routing' AND r.matched = 1
 		WHERE a.published_at >= ?
 		ORDER BY a.published_at DESC
@@ -493,7 +494,7 @@ export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 
 export function deleteSince (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0) {
 	const parsed = normalizeKey(topicId, ownerId)
-	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ?").run(parsed.owner_id, parsed.id, sinceMs)
+	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ? AND event != 'routing'").run(parsed.owner_id, parsed.id, sinceMs)
 }
 
 export function deleteForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = null) {
