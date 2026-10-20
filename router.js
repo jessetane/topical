@@ -1,7 +1,5 @@
-import { VectorRouter } from "./routers/vector.js"
+import { JevRouter } from "./routers/jev.js"
 import { GeminiRouter } from "./routers/gemini.js"
-import { NativeRouter } from "./routers/native.js"
-import { NativeHybridRouter } from "./routers/native_hybrid.js"
 import { MockRouter } from "./routers/mock.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
@@ -10,7 +8,7 @@ import { isArticleSourceAllowedForTopic } from "./resolver.js"
 export function createDefaultRouterProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.ROUTER_PROVIDER
-	let providerType = (envProvider || (cfg && cfg.router && cfg.router.provider) || "vector").toLowerCase().trim()
+	let providerType = (envProvider || (cfg && cfg.router && cfg.router.provider) || (process.env.TYPESAFE_API_KEY ? "jev" : "gemini")).toLowerCase().trim()
 	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !engineConfig) {
 		providerType = "mock"
 	}
@@ -20,13 +18,7 @@ export function createDefaultRouterProvider(engineConfig = null) {
 	if (providerType === "gemini") {
 		return new GeminiRouter()
 	}
-	if (providerType === "native-hybrid" || providerType === "native_hybrid" || providerType === "hybrid") {
-		return new NativeHybridRouter()
-	}
-	if (providerType === "native") {
-		return new NativeRouter()
-	}
-	return new VectorRouter()
+	return new JevRouter({ engineConfig: cfg })
 }
 
 export class Router {
@@ -54,8 +46,6 @@ export class Router {
 			}
 		}
 		const topicContext = (store && typeof store.getTopic === "function") ? store : leafTopicsMap
-
-		// Group articles by candidate topic scopes
 		const scopeGroups = new Map() // key: sorted comma-separated candidate topic refs -> { candidateRefs, articles }
 		for (const art of articles) {
 			let candidateRefs = leafTopicRefs
@@ -65,7 +55,7 @@ export class Router {
 			} else {
 				candidateRefs = leafTopicRefs.filter(function(ref) {
 					const topic = leafTopicsMap.get(ref)
-					return isArticleSourceAllowedForTopic(topic, art)
+					return isArticleSourceAllowedForTopic(topic, art, store)
 				})
 			}
 			const groupKey = candidateRefs.slice().sort().join(",")
@@ -74,7 +64,6 @@ export class Router {
 			}
 			scopeGroups.get(groupKey).articles.push(art)
 		}
-
 		const combinedResults = new Map()
 		for (const group of scopeGroups.values()) {
 			if (group.candidateRefs.length === 0 || group.articles.length === 0) {
@@ -89,8 +78,6 @@ export class Router {
 				combinedResults.set(key, value)
 			}
 		}
-
 		return combinedResults
 	}
 }
-
