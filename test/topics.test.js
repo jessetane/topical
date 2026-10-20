@@ -12,7 +12,7 @@ import { Router } from "../router.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { BaseScorer } from "../scorers/base.js"
-import { NativeScorer } from "../scorers/native.js"
+import { JevScorer } from "../scorers/jev.js"
 import { GeminiScorer } from "../scorers/gemini.js"
 import { createDb } from "../db/index.js"
 import { list, getState } from "../api/topics.js"
@@ -796,7 +796,7 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 test("Drop-in configurations: loads engine config, prompts, sources, and topic definitions from disk", function() {
 	const engine = loadEngineConfig()
 	assert.equal(engine.router.batch_size, 15)
-	assert.equal(engine.scorer.provider, "gemini")
+	assert.equal(engine.scorer.provider, "jev")
 	assert.equal(engine.synthesizer.provider, "gemini")
 
 	const routerPrompt = loadPromptTemplate("router")
@@ -933,15 +933,15 @@ test("createDefaultSynthesizer instantiates Synthesizer with configurable provid
 	assert.equal(nativeSynth.endpoint, "http://127.0.0.1:5347/v1/chat/completions")
 })
 
-test("Provider concurrency defaults: Native uses 1, Gemini uses 3, with override support", function() {
-	const nativeScorer = new NativeScorer(null, null, { engineConfig: { scorer: {} } })
-	assert.equal(nativeScorer.concurrency, 1)
+test("Provider concurrency defaults: Jev uses 10, Gemini uses 3, with override support", function() {
+	const jevScorer = new JevScorer(null, null, { engineConfig: { scorer: {} } })
+	assert.equal(jevScorer.concurrency, 10)
 
 	const geminiScorer = new GeminiScorer("dummy-key", null, { engineConfig: { scorer: {} } })
 	assert.equal(geminiScorer.concurrency, 3)
 
-	const customNative = new NativeScorer(null, null, { concurrency: 2, engineConfig: { scorer: {} } })
-	assert.equal(customNative.concurrency, 2)
+	const customJev = new JevScorer(null, null, { concurrency: 2, engineConfig: { scorer: {} } })
+	assert.equal(customJev.concurrency, 2)
 
 	const nativeSynth = new Synthesizer({ provider: "native" })
 	assert.equal(nativeSynth.concurrency, 1)
@@ -957,12 +957,12 @@ test("Engine configures scoring and synthesis queues from provider defaults", fu
 	const testDb = "tmp/test_engine_concurrency.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
-	const engineNative = new Engine({
+	const engineJev = new Engine({
 		dbPath: testDb,
-		scorer: new Scorer(new NativeScorer(null, null, { engineConfig: { scorer: {} } })),
-		synthesizer: new Synthesizer({ provider: "native" })
+		scorer: new Scorer(new JevScorer(null, null, { engineConfig: { scorer: {} } })),
+		synthesizer: new Synthesizer({ provider: "gemini" })
 	})
-	assert.equal(engineNative.scoringQueue.concurrency, 1)
+	assert.equal(engineJev.scoringQueue.concurrency, 10)
 
 	const engineGemini = new Engine({
 		dbPath: testDb,

@@ -1,0 +1,453 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { rmSync } from "node:fs"
+import { Store } from "../store.js"
+import { SubscriptionIndex, resolveEffectiveTopic } from "../resolver.js"
+import { JevRouter } from "../routers/jev.js"
+import { JevScorer } from "../scorers/jev.js"
+import { Engine } from "../index.js"
+import { Router } from "../router.js"
+import { Scorer } from "../scorer.js"
+import { RssSource } from "../sources/rss.js"
+import { getState } from "../api/topics.js"
+
+test("Database Migration 020: prunes matched=0 routing logs, backfills last_routed_seq, and seeds persistent feeds table", async function() {
+	const dbPath = "tmp/test_migration_020.db"
+	rmSync(dbPath, { force: true })
+	const store = new Store(dbPath)
+	store.upsertTopic({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		extends: "EQUITY",
+		meta: { tickers: ["NVDA"] }
+	})
+	store.upsertTopicState({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: 0.4,
+		confidence: 0.85,
+		updated_at: Date.now()
+	})
+	const art1 = store.insertArticle({
+		id: "art_m20_1",
+		url: "https://example.com/m20_1",
+		title: "Nvidia GPU demand surges",
+		content: "Datacenter demand rises",
+		source: "RSS",
+		published_at: Date.now() - 5000
+	})
+	const art2 = store.insertArticle({
+		id: "art_m20_2",
+		url: "https://example.com/m20_2",
+		title: "Unrelated local sports news",
+		content: "Local team wins championship",
+		source: "RSS",
+		published_at: Date.now() - 2000
+	})
+	assert.equal(art1.seq, 1)
+	assert.equal(art2.seq, 2)
+	store.insertLog({ event: "routing", article_id: "art_m20_1", topic_id: "NVDA", owner_id: "", matched: 1 })
+	store.insertLog({ event: "routing", article_id: "art_m20_2", topic_id: "NVDA", owner_id: "", matched: 0 })
+	store.recordSourceSuccess("https://news.google.com/rss/search?q=%24NVDA", "RSS")
+	store.db.prepare("UPDATE topic_state SET last_routed_seq = 0 WHERE topic_id = 'NVDA'").run()
+	await store.runMigrations()
+	const routingLogs = store.getLogs({ topicId: "NVDA", event: "routing", isAdmin: true })
+	assert.equal(routingLogs.length, 1, "matched=0 routing log must be pruned by migration 020")
+	assert.equal(routingLogs[0].article_id, "art_m20_1")
+	assert.equal(routingLogs[0].matched, true)
+	const nvdaState = store.getTopicState("NVDA", "")
+	assert.equal(nvdaState.last_routed_seq, 2, "last_routed_seq must be backfilled to max article rowid")
+	const feedRow = store.getFeed("https://news.google.com/rss/search?q=%24NVDA")
+	assert.ok(feedRow, "feeds table must be seeded with resolved topic RSS URLs")
+	assert.equal(feedRow.domain, "news.google.com")
+	assert.equal(feedRow.last_status, 200)
+	store.close()
+	rmSync(dbPath, { force: true })
+})
+
+test("Persistent feeds table: adaptive interval scheduling and exponential backoff", function() {
+	const store = new Store(":memory:")
+	const url = "https://feeds.example.com/tech.xml"
+	store.syncFeedUrls([url])
+	let feed = store.getFeed(url)
+	assert.ok(feed)
+	assert.equal(feed.avg_interval_ms, 300000)
+	assert.equal(feed.next_fetch_at, 0)
+	const t0 = 1700000000000
+	feed = store.recordFeedFetchResult(url, { now: t0, status: 200, newItems: 5, etag: "\"v1\"" })
+	assert.equal(feed.avg_interval_ms, 225000, "Active feed with new items should shorten interval by 0.75x")
+	assert.equal(feed.etag, "\"v1\"")
+	assert.equal(feed.next_fetch_at, t0 + 225000)
+	feed = store.recordFeedFetchResult(url, { now: t0 + 225000, status: 304, newItems: 0 })
+	assert.equal(feed.avg_interval_ms, 281250, "304 Not Modified should lengthen interval by 1.25x")
+	assert.equal(feed.etag, "\"v1\"")
+	feed = store.recordFeedFetchResult(url, { now: t0 + 500000, status: 503, error: "HTTP 503" })
+	assert.equal(feed.error_count, 1)
+	assert.equal(feed.last_status, 503)
+	assert.equal(feed.next_fetch_at, t0 + 500000 + 281250 * 2, "Error should apply exponential backoff")
+	store.close()
+})
+
+test("SubscriptionIndex: O(1) inverted lookup across instance, template, and domain", function() {
+	const store = new Store(":memory:")
+	const t1 = store.upsertTopic({
+		id: "AAPL",
+		owner_id: "",
+		name: "Apple",
+		extends: "EQUITY",
+		meta: { tickers: ["AAPL"] }
+	})
+	const t2 = store.upsertTopic({
+		id: "SEMI_NEWS",
+		owner_id: "",
+		name: "Semiconductor News",
+		sources: ["https://semianalysis.com/feed"],
+		match: "Semiconductor supply chain news",
+		score_delta: "Score chip supply"
+	})
+	const idx = new SubscriptionIndex()
+	const urls = idx.rebuild([t1, t2], store)
+	assert.ok(urls.includes("https://news.google.com/rss/search?q=%24AAPL"))
+	assert.ok(urls.includes("https://semianalysis.com/feed"))
+	const aaplArt = {
+		id: "art_aapl",
+		title: "Apple unveils M5 chip",
+		source_instance: "https://news.google.com/rss/search?q=%24AAPL",
+		source_template: "https://news.google.com/rss/search?q=%24{tickers}"
+	}
+	const matchedAapl = idx.matchArticle(aaplArt)
+	assert.equal(matchedAapl.length, 1)
+	assert.equal(matchedAapl[0].id, "AAPL")
+	const semiArt = {
+		id: "art_semi",
+		title: "TSMC CoWoS capacity expansion",
+		url: "https://semianalysis.com/2026/10/cowos-expansion",
+		source_instance: "https://semianalysis.com/feed"
+	}
+	const matchedSemi = idx.matchArticle(semiArt)
+	assert.equal(matchedSemi.length, 1)
+	assert.equal(matchedSemi[0].id, "SEMI_NEWS")
+	store.close()
+})
+
+test("Flattened Topic Ergonomics: top-level match, score_delta, extract, decay sync seamlessly with routing & analysis", function() {
+	const store = new Store(":memory:")
+	const created = store.upsertTopic({
+		id: "FLAT_TOPIC",
+		owner_id: "",
+		name: "Flat Ergonomic Topic",
+		sources: ["https://example.com/rss"],
+		match: "Match flat topic catalysts",
+		score_delta: "Score flat topic impact from -1 to +1",
+		decay: "7d",
+		extract: { company: "string" }
+	})
+	assert.equal(created.match, "Match flat topic catalysts")
+	assert.equal(created.score_delta, "Score flat topic impact from -1 to +1")
+	assert.equal(created.decay, "7d")
+	assert.deepEqual(created.extract, { company: "string" })
+	assert.equal(created.routing.match, "Match flat topic catalysts")
+	assert.equal(created.analysis.match, "Match flat topic catalysts")
+	assert.equal(created.analysis.score_delta, "Score flat topic impact from -1 to +1")
+	assert.equal(created.analysis.decay, "7d")
+	assert.deepEqual(created.analysis.extract, { company: "string" })
+	const effective = resolveEffectiveTopic(created, store)
+	assert.equal(effective.match, "Match flat topic catalysts")
+	assert.equal(effective.score_delta, "Score flat topic impact from -1 to +1")
+	store.close()
+})
+
+test("JevRouter & JevScorer: 1 Article : K Topics single-request System 1 evaluation + System 2 conditional extraction", async function() {
+	let systemOneCalls = 0
+	let geminiCalls = 0
+	const mockFetch = async function(url, opts) {
+		systemOneCalls++
+		const body = JSON.parse(opts.body)
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") {
+				answers[k] = { noul: k.includes("0") ? 0.91 : 0.12 }
+			} else if (q.type === "score") {
+				answers[k] = { score: 3.6, confidence: 0.89 }
+			}
+		}
+		return {
+			ok: true,
+			json: async function() { return { answers } }
+		}
+	}
+	const router = new JevRouter({ fetch: mockFetch })
+	const routeMap = await router.routeArticlesBatch(
+		[{ id: "art_jev_1", title: "Microsoft signs 2GW nuclear deal", content: "Constellation Energy to power Azure data centers." }],
+		["MSFT", "UNRELATED"],
+		new Map([
+			["MSFT", { id: "MSFT", name: "Microsoft", match: "Microsoft cloud and AI news" }],
+			["UNRELATED", { id: "UNRELATED", name: "Unrelated", match: "Retail apparel news" }]
+		])
+	)
+	assert.equal(systemOneCalls, 1)
+	assert.deepEqual(routeMap.get("art_jev_1"), ["MSFT"])
+	const mockGeminiScorer = {
+		apiKey: "mock-gemini-key",
+		evaluateAnalysis: async function() {
+			geminiCalls++
+			return {
+				match: true,
+				summary: "Microsoft signed a 20-year PPA with Constellation Energy for 2GW.",
+				entities: { partner: "Constellation Energy", capacity_mw: 2000 }
+			}
+		}
+	}
+	const scorer = new JevScorer("test-key", "jev-latest", {
+		fetch: mockFetch,
+		geminiScorer: mockGeminiScorer
+	})
+	const multiRes = await scorer.evaluateArticleMultiTopic(
+		{ id: "art_jev_1", title: "Microsoft signs 2GW nuclear deal", content: "Constellation Energy to power Azure data centers." },
+		[
+			{
+				topicRef: "MSFT",
+				topic: {
+					id: "MSFT",
+					name: "Microsoft",
+					match: "Microsoft cloud news",
+					score_delta: "Score AI infrastructure deals",
+					extract: { partner: "string", capacity_mw: "number" }
+				}
+			},
+			{
+				topicRef: "UNRELATED",
+				topic: {
+					id: "UNRELATED",
+					name: "Unrelated",
+					match: "Apparel news",
+					score_delta: "Score retail sales"
+				}
+			}
+		]
+	)
+	assert.equal(systemOneCalls, 2, "Multi-topic evaluation must execute in 1 single System 1 request for both topics")
+	assert.equal(geminiCalls, 1, "Gemini System 2 extraction must only be invoked for matched topic with extract schema")
+	const msftEval = multiRes.get("MSFT")
+	const unrelEval = multiRes.get("UNRELATED")
+	assert.equal(msftEval.match, true)
+	assert.equal(msftEval.score_delta, 0.8)
+	assert.deepEqual(msftEval.entities, { partner: "Constellation Energy", capacity_mw: 2000 })
+	assert.equal(unrelEval.match, false)
+	assert.equal(unrelEval.score_delta, 0.0)
+})
+
+test("Sparse routing logs & lazy on-read synthesis in Engine", async function() {
+	const dbPath = "tmp/test_sparse_lazy.db"
+	rmSync(dbPath, { force: true })
+	let synthCalls = 0
+	const engine = new Engine({
+		dbPath: dbPath,
+		engineConfig: {
+			lazy_synthesis: true,
+			synthesizer: { drift_threshold: 0.05, ttl_ms: 86400000 }
+		},
+		router: {
+			provider: { name: "MockRouter" },
+			routeArticles: async function(articles) {
+				const m = new Map()
+				for (const a of articles) m.set(a.id, ["AAPL"])
+				return m
+			}
+		},
+		scorer: {
+			provider: { name: "MockScorer" },
+			processArticlesBatch: async function(store, topicRef, articles) {
+				const out = []
+				for (const a of articles) {
+					const st = {
+						topic_id: "AAPL",
+						owner_id: "",
+						score: 0.5,
+						confidence: 0.9,
+						score_at_last_synthesis: null,
+						score_at_last_shift: 0.5,
+						thesis: "",
+						top_drivers: [],
+						updated_at: Date.now()
+					}
+					store.upsertTopicState(st)
+					store.insertLog({ event: "analysis", article_id: a.id, topic_id: "AAPL", owner_id: "", matched: 1, old_score: 0, new_score: 0.5, score_delta: 0.5, reason: "Catalyst" })
+					out.push({ article: a, state: st, thesis: st, analyzed: { reason: "Catalyst", confidence: 0.9 }, isShift: true, score_delta: 0.5, match: true })
+				}
+				return out
+			}
+		},
+		synthesizer: {
+			synthesizeLeafTopic: async function() {
+				synthCalls++
+				return { thesis: "Synthesized lazily on read", top_drivers: ["iPhone cycle"] }
+			}
+		}
+	})
+	const user = engine.store.users.findOrCreateByEmail("reader@example.com", { capabilities: ["admin", "paid"] })
+	engine.store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "EQUITY", meta: { tickers: ["AAPL"] } })
+	engine.store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "EQUITY", meta: { tickers: ["MSFT"] } })
+	engine.addWatchedTopic("AAPL")
+	engine.addWatchedTopic("MSFT")
+	await engine.ingestArticles([{
+		id: "art_sparse_1",
+		url: "https://example.com/sparse1",
+		title: "Apple record services revenue",
+		content: "App Store revenue grew 14%",
+		source: "finnhub_general",
+		source_instance: "https://finnhub.io/api/v1/news?category=general",
+		source_template: "https://finnhub.io/api/v1/news?category=general",
+		published_at: Date.now()
+	}])
+	const routingLogs = engine.store.getLogs({ event: "routing", isAdmin: true })
+	assert.equal(routingLogs.length, 1, "Only matched=1 routing logs should be inserted; matched=0 rows are never written")
+	assert.equal(routingLogs[0].topic_id, "AAPL")
+	assert.equal(routingLogs[0].matched, true)
+	const msftState = engine.store.getTopicState("MSFT", "")
+	assert.ok(msftState.last_routed_seq >= 1, "Unmatched candidate topic must still advance its last_routed_seq cursor")
+	assert.equal(engine.store.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "routing").length, 0, "Cursor prevents re-routing already evaluated articles")
+	assert.equal(synthCalls, 0, "With lazy_synthesis=true, synthesis is deferred during ingestion")
+	const readState = await getState({ db: engine.store, engine: engine, actor: user, topic: "AAPL" })
+	assert.equal(synthCalls, 1, "Reading topic state triggers on-demand synthesis when dirty")
+	assert.equal(readState.thesis, "Synthesized lazily on read")
+	engine.stop()
+	rmSync(dbPath, { force: true })
+})
+
+test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scoring in 1 single System 1 call", async function() {
+	let systemOneCalls = 0
+	const mockFetch = async function(url, opts) {
+		systemOneCalls++
+		const body = JSON.parse(opts.body)
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") {
+				answers[k] = { noul: q.instructions.includes("NVDA") ? 0.92 : 0.15 }
+			} else if (q.type === "score") {
+				answers[k] = { score: 3.4, confidence: 0.91 }
+			}
+		}
+		return {
+			ok: true,
+			json: async function() { return { answers } }
+		}
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		engineConfig: { lazy_synthesis: true },
+		router: new Router(new JevRouter({ fetch: mockFetch })),
+		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+	})
+	engine.store.upsertTopic({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "EQUITY", meta: { tickers: ["NVDA"] } })
+	engine.store.upsertTopic({ id: "AMD", owner_id: "", name: "AMD", extends: "EQUITY", meta: { tickers: ["AMD"] } })
+	engine.addWatchedTopic("NVDA")
+	engine.addWatchedTopic("AMD")
+	await engine.ingestArticles([{
+		id: "art_unified_1",
+		url: "https://example.com/unified1",
+		title: "NVIDIA Blackwell shipments accelerate",
+		content: "Hyperscaler deployments of Blackwell racks beat expectations.",
+		source: "finnhub_general",
+		source_instance: "https://finnhub.io/api/v1/news?category=general",
+		source_template: "https://finnhub.io/api/v1/news?category=general",
+		published_at: Date.now()
+	}])
+	assert.equal(systemOneCalls, 1, "Unified Jev path must make exactly 1 HTTP request for both routing and scoring across all K candidate topics")
+	const nvdaState = engine.store.getTopicState("NVDA", "")
+	const amdState = engine.store.getTopicState("AMD", "")
+	assert.equal(nvdaState.score, 0.7)
+	assert.equal( nvdaState.last_routed_seq, 1)
+	assert.equal(amdState.last_routed_seq, 1)
+	const rLogs = engine.store.getLogs({ event: "routing", isAdmin: true })
+	assert.equal(rLogs.length, 1)
+	assert.equal(rLogs[0].topic_id, "NVDA")
+	engine.stop()
+})
+
+test("JevScorer: custom threshold, >50 topics batch chunking, and score_formula fallback without Gemini key", async function() {
+	let fetchCalls = 0
+	const mockFetch = async function(url, opts) {
+		fetchCalls++
+		const body = JSON.parse(opts.body)
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") {
+				answers[k] = { noul: 0.65 }
+			} else if (q.type === "score") {
+				answers[k] = { score: 3.0, confidence: 0.85 }
+			}
+		}
+		return {
+			ok: true,
+			json: async function() { return { answers } }
+		}
+	}
+	const scorer = new JevScorer("test-key", "jev-latest", {
+		fetch: mockFetch,
+		maxTopicsPerCall: 50,
+		geminiScorer: { apiKey: "" }
+	})
+	const prevGemKey = process.env.GEMINI_API_KEY
+	const prevScorerKey = process.env.SCORER_API_KEY
+	delete process.env.GEMINI_API_KEY
+	delete process.env.SCORER_API_KEY
+	try {
+		const topicsList = []
+		for (let i = 0; i < 65; i++) {
+			topicsList.push({
+				topicRef: `TOPIC_${i}`,
+				topic: {
+					id: `TOPIC_${i}`,
+					name: `Topic ${i}`,
+					routing: { threshold: i === 0 ? 0.8 : 0.6 },
+					score_delta: "Score catalyst",
+					score_formula: i === 1 ? "val * 0.5" : null,
+					extract: i === 1 ? { val: "number" } : null
+				}
+			})
+		}
+		const resMap = await scorer.evaluateArticleMultiTopic(
+			{ id: "art_chunk_1", title: "Market update", content: "Broad catalyst across sectors" },
+			topicsList
+		)
+		assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
+		assert.equal(resMap.get("TOPIC_0").match, false, "Topic with threshold 0.8 must reject noul=0.65")
+		assert.equal(resMap.get("TOPIC_1").match, true, "Topic with threshold 0.6 must accept noul=0.65")
+		assert.equal(resMap.get("TOPIC_1").score_delta, 0.5, "Topic with score_formula must fall back to Jev rubric score when Gemini key is absent")
+		assert.equal(resMap.get("TOPIC_64").match, true)
+	} finally {
+		if (prevGemKey !== undefined) process.env.GEMINI_API_KEY = prevGemKey
+		if (prevScorerKey !== undefined) process.env.SCORER_API_KEY = prevScorerKey
+	}
+})
+
+test("RssSource respectSchedule & logs.deleteSince preserving routing logs", async function() {
+	const store = new Store(":memory:")
+	const feedUrl = "https://feeds.example.com/scheduled.xml"
+	store.syncFeedUrls([feedUrl])
+	const now = Date.now()
+	store.recordFeedFetchResult(feedUrl, { now: now, status: 200, newItems: 1, etag: "\"etag-123\"" })
+	const freshRss = new RssSource()
+	let networkCalled = false
+	freshRss.fetchWithConditionalCache = async function() {
+		networkCalled = true
+		return { notModified: true, status: 304, response: null }
+	}
+	const topic = { id: "SCHED_TEST", owner_id: "", sources: [feedUrl] }
+	await freshRss.fetchArticles({ store: store, leafTopics: [topic], respectSchedule: true })
+	assert.equal(networkCalled, false, "RssSource with respectSchedule=true must skip feeds whose next_fetch_at is in the future even with a cold httpCache")
+	assert.equal(freshRss.httpCache.get(feedUrl)?.etag, "\"etag-123\"", "Cold httpCache must be hydrated from persistent feeds row")
+	await freshRss.fetchArticles({ store: store, leafTopics: [topic], forceFetch: true })
+	assert.equal(networkCalled, true, "forceFetch=true must bypass next_fetch_at schedule")
+	store.insertArticle({ id: "art_del_1", url: "https://example.com/del1", title: "Test deleteSince", content: "Content", source: "RSS", published_at: now })
+	store.insertLog({ event: "routing", article_id: "art_del_1", topic_id: "SCHED_TEST", owner_id: "", matched: 1, created_at: now })
+	store.insertLog({ event: "analysis", article_id: "art_del_1", topic_id: "SCHED_TEST", owner_id: "", matched: 1, score_delta: 0.2, created_at: now })
+	store.logs.deleteSince("SCHED_TEST", "", now - 1000)
+	const remainingRouting = store.getLogs({ topicId: "SCHED_TEST", event: "routing", isAdmin: true })
+	const remainingAnalysis = store.getLogs({ topicId: "SCHED_TEST", event: "analysis", isAdmin: true })
+	assert.equal(remainingRouting.length, 1, "deleteSince must preserve event='routing' logs so backfill does not orphan matched articles")
+	assert.equal(remainingAnalysis.length, 0, "deleteSince must delete analysis logs since cutoff")
+	store.close()
+})

@@ -29,22 +29,18 @@ export async function backfillHistoricalArticles(options = {}) {
 	const rawTargetTopics = Array.isArray(options.targetTopics)
 		? options.targetTopics
 		: (options.targetTopics ? [options.targetTopics] : (options.topics ? (Array.isArray(options.topics) ? options.topics : [options.topics]) : []))
-
 	const targetTopicRefs = rawTargetTopics.flatMap(function(t) {
 		return typeof t === "string" ? t.split(",").map(function(s) { return s.trim() }).filter(Boolean) : [t]
 	})
-
 	if (targetTopicRefs.length === 0) {
 		throw new Error("backfillHistoricalArticles requires specifying target topic(s)")
 	}
-
 	const windowStr = options.windowStr || options.duration || options.window || "3d"
 	const lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
 	const shouldCloseStore = !options.store
 	const store = options.store || new Store(options.dbPath || process.env.DB_PATH || "var/data.db")
 	const dagResolver = options.dagResolver || new DAGResolver()
 	const onProgress = typeof options.onProgress === "function" ? options.onProgress : function() {}
-
 	try {
 		const leafRefs = await dagResolver.getActiveLeaves(targetTopicRefs, function(id, owner) {
 			return store.getTopic(id, owner)
@@ -58,31 +54,27 @@ export async function backfillHistoricalArticles(options = {}) {
 			}
 			if (topic) leafObjects.push(topic)
 		}
-
 		if (leafObjects.length === 0) {
 			throw new Error(`Could not resolve any valid leaf topics from [${targetTopicRefs.join(", ")}]`)
 		}
-
 		onProgress(`[Backfill] Resolved ${leafObjects.length} leaf topic(s) from [${targetTopicRefs.join(", ")}]`)
 		onProgress(`[Backfill] Lookback window: ${windowStr} (${Math.round(lookbackMs / 3600000)}h)`)
-
 		const sources = options.sources || [
 			new FinnhubSource(),
 			new StockTwitsSource(),
 			new RssSource()
 		]
-
 		let totalFetched = 0
 		let totalInserted = 0
 		let totalDuplicates = 0
 		const breakdown = {}
-
 		for (const source of sources) {
 			try {
 				const articles = await source.fetchArticles({
 					store: store,
 					leafTopics: leafObjects,
-					lookbackMs: lookbackMs
+					lookbackMs: lookbackMs,
+					forceFetch: true
 				})
 				let srcInserted = 0
 				let srcDups = 0
@@ -112,7 +104,6 @@ export async function backfillHistoricalArticles(options = {}) {
 				breakdown[source.name] = { error: err.message, fetched: 0, inserted: 0, duplicates: 0 }
 			}
 		}
-
 		return {
 			targetTopics: targetTopicRefs,
 			leafTopics: leafObjects.map(toQualifiedTopicId),

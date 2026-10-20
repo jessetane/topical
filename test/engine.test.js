@@ -8,8 +8,8 @@ import { StockTwitsSource } from "../sources/stocktwits.js"
 import { Engine } from "../index.js"
 import { Router } from "../router.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
-import { NativeScorer } from "../scorers/native.js"
-import { VectorRouter } from "../routers/vector.js"
+import { JevScorer } from "../scorers/jev.js"
+import { JevRouter } from "../routers/jev.js"
 import { getScorerMaxWords, getSourceConfig } from "../config.js"
 
 test("symbol_metadata lazily creates DB records and stores company names", async function() {
@@ -451,25 +451,38 @@ test("getScorerMaxWords respects article suggestions, source-level JSON config, 
 	assert.equal(getScorerMaxWords(unknownArticle, { default_scorer_max_words: 750 }), 750)
 })
 
-test("createDefaultScorerProvider instantiates NativeScorer when configured", function() {
-	const nativeCfg = { scorer: { provider: "native", endpoint: "http://127.0.0.1:9999/v1/chat/completions", model: "test-model" } }
-	const provider = createDefaultScorerProvider(nativeCfg)
-	assert.equal(provider.name, "NativeScorer")
-	assert.equal(provider.endpoint, "http://127.0.0.1:9999/v1/chat/completions")
-	assert.equal(provider.model, "test-model")
+test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when configured", function() {
+	const jevCfg = { scorer: { provider: "jev", endpoint: "https://api.typesafe.ai/v1/systemone", model: "jev-latest" } }
+	const provider = createDefaultScorerProvider(jevCfg)
+	assert.equal(provider.name, "JevScorer")
+	assert.equal(provider.endpoint, "https://api.typesafe.ai/v1/systemone")
+	assert.equal(provider.model, "jev-latest")
 
 	const geminiCfg = { scorer: { provider: "gemini" }, default_model: "gemini-3.1-flash-lite" }
 	const gemProvider = createDefaultScorerProvider(geminiCfg)
 	assert.equal(gemProvider.name, "GeminiScorer")
 })
 
-test("NativeScorer handles autoSpawn=false and availability check gracefully", async function() {
-	const scorer = new NativeScorer("http://127.0.0.1:19999/v1/chat/completions", "test-model", { autoSpawn: false })
-	const available = await scorer.isAvailable()
-	assert.equal(available, false)
-	// init should not throw when autoSpawn is false
-	await scorer.init()
-	scorer.shutdown()
+test("JevScorer maps Jev System 1 score rubric and deadband accurately", async function() {
+	const scorer = new JevScorer("test-key", "jev-latest", {
+		fetch: async function() {
+			return {
+				ok: true,
+				json: async function() {
+					return {
+						answers: {
+							t_0_match: { noul: 0.92 },
+							t_0_score: { score: 3.5, confidence: 0.88 }
+						}
+					}
+				}
+			}
+		}
+	})
+	const res = await scorer.evaluateAnalysis("AAPL", null, { id: "a1", title: "Apple beats Q3 earnings", content: "Revenue up 15%" }, { match: "Match AAPL", score_delta: "Score earnings" })
+	assert.equal(res.match, true)
+	assert.equal(res.score_delta, 0.75)
+	assert.equal(res.confidence, 0.88)
 })
 
 test("Scorer preserves immutable article titles and never updates them", async function() {
