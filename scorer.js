@@ -113,16 +113,26 @@ export class Scorer {
 		let analysisResults = []
 		if (typeof this.provider.evaluateAnalysisBatch === "function") {
 			const currentState = store.getTopicState(parsed.id, parsed.owner_id)
+			const recentLogs = typeof store.getMaterialLogsForTopic === "function"
+				? store.getMaterialLogsForTopic(parsed.id, parsed.owner_id, 7 * 86400000, 5)
+				: []
 			analysisResults = await this.provider.evaluateAnalysisBatch(topicRef, currentState, candidateArticles, analysisConfig, {
 				topic: topic,
-				metadata: { symbol: topic.id, name: topic.name }
+				metadata: { symbol: topic.id, name: topic.name },
+				recentLogs: recentLogs,
+				db: store
 			})
 		} else if (typeof this.provider.evaluateAnalysis === "function") {
 			for (const art of candidateArticles) {
 				const currentState = store.getTopicState(parsed.id, parsed.owner_id)
+				const recentLogs = typeof store.getMaterialLogsForTopic === "function"
+					? store.getMaterialLogsForTopic(parsed.id, parsed.owner_id, 7 * 86400000, 5)
+					: []
 				const res = await this.provider.evaluateAnalysis(topicRef, currentState, art, analysisConfig, {
 					topic: topic,
-					metadata: { symbol: topic.id, name: topic.name }
+					metadata: { symbol: topic.id, name: topic.name },
+					recentLogs: recentLogs,
+					db: store
 				})
 				analysisResults.push(res)
 			}
@@ -295,6 +305,9 @@ export class Scorer {
 				}
 			}
 			const currentState = store.getTopicState(parsed.id, parsed.owner_id)
+			const recentLogs = typeof store.getMaterialLogsForTopic === "function"
+				? store.getMaterialLogsForTopic(parsed.id, parsed.owner_id, 7 * 86400000, 5)
+				: []
 			const entry = {
 				parsed,
 				qTopic,
@@ -308,6 +321,7 @@ export class Scorer {
 				topicRef: qTopic,
 				topic: effective,
 				currentState: currentState,
+				recentLogs: recentLogs,
 				analysisConfig: effective.analysis || {},
 				db: store
 			})

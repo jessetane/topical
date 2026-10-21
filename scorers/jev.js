@@ -7,11 +7,11 @@ import { loadEngineConfig, getScorerMaxWords } from "../config.js"
 const engineConfig = loadEngineConfig()
 
 const JEV_SCORE_CRITERIA = [
-	"major negative catalyst (-1.0)",
-	"moderate negative catalyst (-0.5)",
-	"neutral, immaterial, or noise (0.0)",
-	"moderate positive catalyst (+0.5)",
-	"major positive catalyst (+1.0)"
+	"major net-new negative catalyst (-1.0)",
+	"moderate net-new negative catalyst (-0.5)",
+	"neutral, immaterial, or already reflected in prior catalysts (0.0)",
+	"moderate net-new positive catalyst (+0.5)",
+	"major net-new positive catalyst (+1.0)"
 ]
 
 export class JevScorer extends BaseScorer {
@@ -45,6 +45,42 @@ export class JevScorer extends BaseScorer {
 		return `Evaluated for ${topicLabel}: ${title}`
 	}
 
+	_buildPriorContextBlock(currentState, recentLogs = []) {
+		const lines = []
+		if (currentState && typeof currentState === "object") {
+			const hasPriorScore = typeof currentState.score === "number" && currentState.score !== 0
+			const drivers = Array.isArray(currentState.top_drivers) ? currentState.top_drivers.filter(Boolean).slice(0, 3) : []
+			const thesis = typeof currentState.thesis === "string" ? currentState.thesis.trim() : ""
+			if (hasPriorScore || drivers.length > 0 || thesis) {
+				const scoreStr = typeof currentState.score === "number" ? `${currentState.score >= 0 ? "+" : ""}${currentState.score.toFixed(2)}` : "0.00"
+				let stateLine = `Prior State: score=${scoreStr}`
+				if (drivers.length > 0) {
+					stateLine += ` | Active Drivers: ${drivers.join("; ")}`
+				} else if (thesis) {
+					const shortThesis = thesis.length > 200 ? `${thesis.slice(0, 197)}...` : thesis
+					stateLine += ` | Thesis: ${shortThesis}`
+				}
+				lines.push(stateLine)
+			}
+		}
+		if (Array.isArray(recentLogs) && recentLogs.length > 0) {
+			const shiftLines = []
+			for (const log of recentLogs.slice(0, 5)) {
+				if (!log) continue
+				const deltaNum = typeof log.score_delta === "number" ? log.score_delta : 0
+				const deltaStr = `${deltaNum >= 0 ? "+" : ""}${deltaNum.toFixed(2)}`
+				const title = (log.article_title || log.title || log.reason || "prior event").trim()
+				const reason = (log.reason && log.article_title && log.reason !== log.article_title) ? ` (${log.reason.trim()})` : ""
+				shiftLines.push(`- [${deltaStr}] "${title}"${reason}`)
+			}
+			if (shiftLines.length > 0) {
+				lines.push(`Recent Catalysts:\n${shiftLines.join("\n")}`)
+			}
+		}
+		if (lines.length === 0) return ""
+		return `\n${lines.join("\n")}\nDirective: Score ONLY net-new developments. If this article is follow-up commentary or rehashed coverage of an event already reflected in Prior State or Recent Catalysts, score it as neutral (0.0).`
+	}
+
 	async evaluateArticleMultiTopic(article, topicsContextList = []) {
 		if (!article || !Array.isArray(topicsContextList) || topicsContextList.length === 0) {
 			return new Map()
@@ -75,9 +111,14 @@ export class JevScorer extends BaseScorer {
 			}
 			if (hasScoring) {
 				const rubric = scoreDeltaRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+				let recentLogs = item.recentLogs || null
+				if (!recentLogs && item.db && typeof item.db.getMaterialLogsForTopic === "function") {
+					recentLogs = item.db.getMaterialLogsForTopic(parsed.id, parsed.owner_id, 7 * 86400000, 5)
+				}
+				const priorContext = this._buildPriorContextBlock(item.currentState || null, recentLogs || [])
 				allQuestions[scoreKey] = {
 					type: "score",
-					instructions: `${topicLabel} Scoring Rubric: ${rubric}`,
+					instructions: `${topicLabel} Scoring Rubric: ${rubric}${priorContext}`,
 					criteria: JEV_SCORE_CRITERIA
 				}
 			}
@@ -204,6 +245,7 @@ export class JevScorer extends BaseScorer {
 			topicRef: qualified,
 			topic: topic,
 			currentState: currentThesis,
+			recentLogs: context.recentLogs || null,
 			analysisConfig: analysisConfig,
 			db: context.db || null
 		}])
@@ -213,9 +255,21 @@ export class JevScorer extends BaseScorer {
 	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
 		if (!articles || articles.length === 0) return []
 		const results = []
+		let runningState = currentThesis ? { ...currentThesis } : null
+		const baseLogs = Array.isArray(context.recentLogs) ? [...context.recentLogs] : []
 		for (const article of articles) {
-			const res = await this.evaluateAnalysis(topicRef, currentThesis, article, analysisConfig, context)
+			const res = await this.evaluateAnalysis(topicRef, runningState, article, analysisConfig, { ...context, recentLogs: baseLogs.length > 0 ? baseLogs : context.recentLogs })
 			results.push(res)
+			if (res && res.match && typeof res.score_delta === "number" && res.score_delta !== 0) {
+				const prevScore = runningState && typeof runningState.score === "number" ? runningState.score : 0.0
+				const nextScore = Math.max(-1.0, Math.min(1.0, Math.round((prevScore + res.score_delta) * 10000) / 10000))
+				runningState = { ...(runningState || {}), score: nextScore }
+				baseLogs.unshift({
+					score_delta: res.score_delta,
+					article_title: article.title || "",
+					reason: res.summary || res.reason || ""
+				})
+			}
 		}
 		return results
 	}

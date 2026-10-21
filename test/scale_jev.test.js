@@ -451,3 +451,83 @@ test("RssSource respectSchedule & logs.deleteSince preserving routing logs", asy
 	assert.equal(remainingAnalysis.length, 0, "deleteSince must delete analysis logs since cutoff")
 	store.close()
 })
+
+test("JevScorer context-aware scoring: injects Prior State and Recent Catalysts into topic score instructions", async function() {
+	let capturedBody = null
+	const mockFetch = async function(url, opts) {
+		capturedBody = JSON.parse(opts.body)
+		return {
+			ok: true,
+			json: async function() {
+				return {
+					answers: {
+						t_0_match: { noul: 0.94 },
+						t_0_score: { score: 2.0, confidence: 0.99 }
+					}
+				}
+			}
+		}
+	}
+	const store = new Store(":memory:")
+	store.upsertTopic({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		extends: "EQUITY",
+		meta: { tickers: ["NVDA"] }
+	})
+	store.upsertTopicState({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: 0.72,
+		confidence: 0.91,
+		thesis: "Hyperscaler demand for Blackwell GPUs is accelerating.",
+		top_drivers: ["Microsoft 100k Blackwell GPU order", "CoWoS capacity expansion"],
+		updated_at: Date.now() - 3600000
+	})
+	store.insertArticle({
+		id: "art_prior_1",
+		url: "https://example.com/prior1",
+		title: "Microsoft signs $10B deal for 100,000 NVIDIA Blackwell GPUs",
+		content: "Microsoft Azure commits to 100,000 GB200 NVL72 GPUs.",
+		source: "RSS",
+		published_at: Date.now() - 3600000
+	})
+	store.insertLog({
+		event: "analysis",
+		article_id: "art_prior_1",
+		topic_id: "NVDA",
+		owner_id: "",
+		matched: 1,
+		old_score: 0.0,
+		new_score: 0.72,
+		score_delta: 0.72,
+		confidence: 0.95,
+		reason: "Major hyperscaler GPU order for Blackwell",
+		created_at: Date.now() - 3600000
+	})
+	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+	const evalRes = await scorer.evaluateArticleAcrossTopics(
+		store,
+		{
+			id: "art_followup_1",
+			url: "https://example.com/followup1",
+			title: "Wall Street equities rally as cloud capex outlook improves",
+			content: "Wall Street investment banks issued notes reacting to yesterday's cloud infrastructure commitments.",
+			source: "RSS",
+			published_at: Date.now()
+		},
+		["NVDA"]
+	)
+	assert.ok(capturedBody, "Jev request body should be captured")
+	const scoreQ = capturedBody.questions.t_0_score
+	assert.ok(scoreQ, "Score question must be generated for NVDA")
+	assert.ok(scoreQ.instructions.includes("Prior State: score=+0.72"), "Score instructions must include prior score")
+	assert.ok(scoreQ.instructions.includes("Microsoft 100k Blackwell GPU order"), "Score instructions must include active drivers")
+	assert.ok(scoreQ.instructions.includes("Recent Catalysts:"), "Score instructions must include recent catalysts section")
+	assert.ok(scoreQ.instructions.includes("[+0.72] \"Microsoft signs $10B deal for 100,000 NVIDIA Blackwell GPUs\""), "Score instructions must include recent material shift log")
+	assert.ok(scoreQ.instructions.includes("Score ONLY net-new developments"), "Score instructions must instruct Jev to discount rehashed coverage")
+	assert.equal(evalRes.length, 1)
+	assert.equal(evalRes[0].score_delta, 0.0, "Echo follow-up article evaluated as 2.0 maps to 0.0 delta")
+	store.close()
+})
