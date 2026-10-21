@@ -1,0 +1,174 @@
+# Topical Architecture & Technical Reference
+
+This document details the internal architecture, evaluation pipeline, database schema, and scaling mechanics of Topical. For a high-level overview and quickstart guide, see [`README.md`](./README.md).
+
+---
+
+## 1. Core Architectural Pillars
+
+* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics can be configured using concise top-level fields (`sources`, `match`, `score_delta`, `score_formula`, `decay`, `extract`, `max_words`, `synthesis`) or nested stage blocks (`routing`, `analysis`, `synthesis`).
+* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY` or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
+* **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and adaptive polling intervals (60s–3600s + exponential error backoff).
+* **$O(1)$ Inverted Subscription Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byTemplate`, `byDomain`) maps incoming articles to their subscribed leaf topics in $O(1)$ time with zero SQLite queries, paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
+* **Single-Pass System 1 Evaluation (`Jev`) + Context-Aware Delta Scoring + Conditional System 2 Extraction (`Gemini`):**
+  * **System 1 Gate & Context-Aware Rubric Scoring (`Jev`):** Evaluates each incoming article across all $K$ subscribed candidate topics in a single parallel `POST https://api.typesafe.ai/v1/systemone` request (chunked at 50 topics/call), simultaneously answering probabilistic relevance (`type: "noul"`) and 5-point catalyst rubrics (`type: "score"`).
+  * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), yielding continuous `score_delta` values (e.g. `+0.38`, `-0.64`) with a $\pm 0.08$ neutral deadband.
+  * **Per-Topic Prior State & Recent Catalyst Injection:** Each topic's `t_i_score.instructions` automatically includes its active `Prior State` (current score and active drivers/thesis) and up to 5 recent material shifts (`Recent Catalysts`) from the last 7 days, instructing `Jev` to score only net-new developments and discount follow-up echo coverage to `0.0`.
+  * **System 2 Structured Extraction (`Gemini`):** Only for the small fraction of articles confirmed as matches (`noul >= threshold`) on topics that define an `extract` schema, `GeminiScorer` (`gemini-3.1-flash-lite`) extracts structured JSON entity fields (`entities`) and evaluates deterministic `score_formula` expressions.
+* **Sparse Routing Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`matched = 1`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
+* **Two-Tiered Hybrid Composite Engine & Lazy Narrative Synthesis:**
+  * **Tier 1 (Instant Deterministic Math Rollup):** Applies exponential time-decay (`decay`) on leaf scores and recalculates composite scores $[-1.0 \dots +1.0]$, coverage-discounted confidence $[0.0 \dots 1.0]$, and factor attribution deterministically in a single bottom-up pass with 0 LLM token cost.
+  * **Tier 2 (Topological Wave & On-Read Narrative Synthesis):** Synthesizes qualitative narratives (`thesis`, `top_drivers`) across topological DAG ranks when score drift exceeds `drift_threshold` or TTL expires, with support for lazy on-read synthesis (`lazy_synthesis` / `ensureTopicSynthesized`) so unread topics consume zero synthesis tokens.
+
+---
+
+## 2. System Data Flow
+
+```mermaid
+flowchart TD
+	subgraph Ingestion ["1. Adaptive Feed Scheduler & Deduplication"]
+		FeedsTable[("feeds (next_fetch_at, etag, avg_interval_ms)")]
+		Sources["RssSource (Per-Domain Throttled), Push Webhooks, Built-in Adapters"]
+		Dedup["SHA-256 URL/Content + Shingle Semantic Deduplication"]
+		FeedsTable --> Sources
+		Sources --> Dedup
+	end
+
+	subgraph Subscription ["2. O(1) Inverted Subscription Index"]
+		DAG["DAG Resolver (Active Watchlists -> Active Leaf Set)"]
+		SubIndex["SubscriptionIndex (byInstance, byTemplate, byDomain)"]
+		DAG --> SubIndex
+	end
+
+	subgraph Evaluation ["3. System 1 + System 2 Evaluation"]
+		JevEval["Jev System 1 (1 Article : K Topics via /v1/systemone + Prior Catalysts)"]
+		Gate{"noul >= threshold?"}
+		CursorAdv["Advance topic_state.last_routed_seq (0 Log Writes)"]
+		GeminiExt["Conditional Gemini System 2 (Structured extract & score_formula)"]
+		JevEval --> Gate
+		Gate -->|"No"| CursorAdv
+		Gate -->|"Yes"| GeminiExt
+	end
+
+	subgraph Rollup ["4. Math Rollup & Narrative Synthesis"]
+		DecayMath["Leaf Time-Decay & Tier 1 Deterministic Composite Rollup"]
+		LazySynth["Tier 2 Topological Wave / Lazy On-Read Synthesis"]
+		DecayMath --> LazySynth
+	end
+
+	subgraph Storage ["5. SQLite Storage (var/data.db in Tuned WAL Mode)"]
+		DB_Articles[("articles (rowid AS seq, source_instance, source_template)")]
+		DB_Topics[("topics (owner_id, id)")]
+		DB_TopicState[("topic_state (score, confidence, last_routed_seq)")]
+		DB_Logs[("logs (sparse: matched=1 routing, analysis, synthesis, error)")]
+	end
+
+	subgraph Distribution ["6. Real-Time Distribution & Clients"]
+		WsServer["WebSocket Server (/ws)"]
+		HttpServer["REST & MCP Server (/api/*, /mcp)"]
+		NotifyService["Notifier (Email & HMAC Webhooks)"]
+		CLI["CLI (bin/cli)"]
+	end
+
+	Dedup --> DB_Articles
+	DB_Articles --> SubIndex
+	SubIndex -->|"K Candidate Topics"| JevEval
+	GeminiExt --> DecayMath
+	GeminiExt --> DB_Logs
+	DecayMath --> DB_TopicState
+	LazySynth --> DB_TopicState
+	LazySynth --> DB_Logs
+	DB_TopicState --> WsServer
+	DB_TopicState --> HttpServer
+	DB_TopicState --> NotifyService
+	DB_TopicState --> CLI
+```
+
+---
+
+## 3. SQLite Storage & Schema (`var/data.db`)
+
+Topical uses Node's built-in `node:sqlite` (`DatabaseSync`) configured in tuned Write-Ahead Logging (WAL) mode:
+
+```sql
+PRAGMA busy_timeout = 5000;
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA cache_size = -64000;
+PRAGMA temp_store = MEMORY;
+PRAGMA foreign_keys = ON;
+```
+
+### Tables
+
+* **`topics`**: Registry of unified topic definitions:
+  * `(owner_id, id)` Primary Key
+  * `extends`: Inherited template ID (e.g. `'TOPIC'`, `'MACRO'`, `'EQUITY'`, `'COMPOSITE'`)
+  * `is_template`: Blueprint flag (`1` for templates, `0` for active leaf/composite topics)
+  * `sources`: JSON array of concrete RSS/Atom URLs, parameterized URL templates (`{tickers}`, `{keywords}`), or registered source IDs
+  * `meta`: JSON object of template parameters and metadata
+  * `dependencies`: JSON weighted map for composite topics (`{"SUBTOPIC_A": 0.6, "SUBTOPIC_B": -0.4}`)
+  * `routing` / `analysis` / `synthesis`: Pipeline configuration JSON objects (synchronized automatically with top-level `match`, `score_delta`, `score_formula`, `decay`, `extract`, `max_words`)
+* **`topic_state`**: Current runtime state, cursor, narrative synthesis, and factor attribution:
+  * `(owner_id, topic_id)` Primary Key
+  * `score`: Normalized $[-1.0 \dots +1.0]$
+  * `confidence`: Coverage-discounted $[0.0 \dots 1.0]$
+  * `last_routed_seq`: Highest `articles.rowid` (`seq`) evaluated for this topic
+  * `score_at_last_synthesis`: Baseline score at previous LLM narrative synthesis
+  * `score_at_last_shift`: Baseline score at previous alert shift
+  * `thesis`: High-level qualitative narrative summary
+  * `top_drivers`: JSON array of active catalysts and key movers
+  * `factor_attribution`: JSON breakdown of constituent weights, scores, and contributions
+* **`feeds`**: Persistent adaptive feed scheduler state:
+  * `url` Primary Key, `source_id`, `domain`
+  * `etag`, `last_modified`: HTTP conditional cache headers
+  * `avg_interval_ms`, `next_fetch_at`, `last_fetched_at`: Adaptive poll scheduling state
+  * `last_status`, `last_error`, `error_count`: Per-feed health and exponential backoff telemetry
+* **`logs`**: Sparse ledger of positive matches, shifts, syntheses, and errors:
+  * `event`: `'routing'` (`matched = 1` only) | `'analysis'` | `'synthesis'` | `'error'`
+  * `topic_id`, `owner_id`, `article_id`
+  * `old_score`, `new_score`, `score_delta`, `confidence`, `reason`
+  * `entities`: JSON object of structured entity fields extracted during Stage 2
+  * `metadata_json`: Provider telemetry, latency, drift metrics, and error stack traces
+* **`articles`**: Immutable document stream with monotonic `rowid` (`seq`), `source_instance`, `source_template`, and SHA-256 URL/content fingerprinting.
+* **`sources`**: Registered push/pull source definitions.
+* **`watchlists`**: 4-section monitoring configurations (`topics`, `triggers`, `destinations`, `delivery`).
+
+---
+
+## 4. State Accumulation, Time Decay & Composite Math
+
+### Leaf Score Accumulation & Exponential Time Decay
+
+Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$. When a new article arrives at timestamp $t_{\text{new}}$ after the previous state update at $t_{\text{prev}}$:
+
+1. **Exponential Decay (`decay`):** If the topic defines a half-life $H$ (e.g. `"3d"`, `"14d"`), the prior score decays toward `0.0` before the new delta is applied:
+   $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$
+2. **Delta Accumulation:** The net-new `score_delta` ($\Delta \in [-1.0, +1.0]$) is added and clamped:
+   $$S_{\text{new}} = \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0)$$
+
+### Deterministic Composite Rollup (Tier 1)
+
+Composite topics define weighted dependencies $w_i \in [-1.0, +1.0]$ over child topics (which may themselves be leaf topics or nested composites):
+
+* **Normalized Weighted Score:**
+  $$S_{\text{comp}} = \frac{\sum_{i \in \text{active}} w_i \cdot S_i}{\sum_{i \in \text{active}} |w_i|}$$
+* **Coverage-Discounted Confidence:**
+  $$C_{\text{comp}} = \left(\frac{\sum_{i \in \text{active}} |w_i| \cdot C_i}{\sum_{i \in \text{active}} |w_i|}\right) \times \left(\frac{\sum_{i \in \text{active}} |w_i|}{\sum_{j \in \text{all}} |w_j|}\right)$$
+
+---
+
+## 5. Direct SQLite Access (`Store`)
+
+Local Node.js services with filesystem access can query `Store` directly with zero network overhead:
+
+```javascript
+import { Store } from "./store.js"
+
+const store = new Store()
+const state = store.getTopicState("CLEAN_ENERGY", "")
+
+console.log(`Score: ${state.score} (Confidence: ${state.confidence})`)
+console.log("Drivers:", state.top_drivers)
+console.log("Attribution:", state.factor_attribution)
+```

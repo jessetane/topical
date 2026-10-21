@@ -14,8 +14,8 @@ Base URL: {{APP_URL}}
 
 * **Source Provenance & $O(1)$ Subscription Matching**:
   Every non-template leaf topic declares its `sources` (RSS/Atom feed URLs, parameterized source templates like `sec`, `finnhub_company`, `stocktwits`, or global streams like `finnhub_general`). Incoming articles are matched in $O(1)$ time to subscribed topics via an inverted subscription index.
-* **System 1 Gate & Rubric Scoring (`match` & `score_delta`)**:
-  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score_delta`, -1.0 to +1.0, or deterministic `score_formula`) with optional exponential time-decay (`decay`, e.g. `"14d"`).
+* **System 1 Gate & Context-Aware Rubric Scoring (`match` & `score_delta`)**:
+  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score_delta`, -1.0 to +1.0, or deterministic `score_formula`) with optional exponential time-decay (`decay`, e.g. `"14d"`). Includes active prior state and recent material catalysts per topic so follow-up echo coverage is discounted to `0.0`.
 * **System 2 Structured Entity Extraction (`extract`)**:
   For matched articles on topics that define an `extract` schema, extracts structured key/value entity fields (supporting both scored topics and unscored entity-radar / lead-gen topics).
 * **Narrative Synthesis & Composite Rollups (`synthesis`)**:
