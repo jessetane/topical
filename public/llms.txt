@@ -9,16 +9,17 @@ Base URL: {{APP_URL}}
 
 ## System Guide & Operator Mental Model
 
-### 1. Core Purpose & 3-Stage Intelligence Pipeline
-{{APP_NAME}} is an event-driven quantitative intelligence and narrative monitoring engine. It evaluates incoming articles, data feeds, and document streams through three sequential stages to track quantitative scores, active catalysts, and evolving theses:
+### 1. Core Purpose & Intelligence Pipeline
+{{APP_NAME}} is an event-driven quantitative intelligence and narrative monitoring engine. It evaluates incoming articles, data feeds, and document streams across subscribed topics to track quantitative scores, structured entities, active catalysts, and evolving theses:
 
-* **Stage 1: Routing (Semantic Triage)**:
-  Casts an initial wider net (`routing.match`, `routing.threshold`) to rapidly filter high-volume incoming streams against candidate topics cost-effectively.
-* **Stage 2: Analysis (Precision Scoring & Extraction)**:
-  Applies rigorous matching criteria (`analysis.match`) to routed articles and evaluates quantitative score shifts and confidence via LLM scoring rubrics (`analysis.score_delta`, -1.0 to +1.0) or deterministic math formulas (`analysis.score_formula`).
-  *(Optional / Secondary)*: Can also extract structured entity fields (`analysis.extract`) when specific metadata attributes are required alongside scoring.
-* **Stage 3: Synthesis (Living Theses & Composite Rollups)**:
-  Maintains living, synthesized qualitative narratives, active catalysts, and multi-factor attribution (`synthesis.prompt`). Automatically triggers when a topic's score drifts beyond `drift_threshold` or when `ttl_ms` expires.
+* **Source Provenance & $O(1)$ Subscription Matching**:
+  Every non-template leaf topic declares its `sources` (RSS/Atom feed URLs, parameterized source templates like `sec`, `finnhub_company`, `stocktwits`, or global streams like `finnhub_general`). Incoming articles are matched in $O(1)$ time to subscribed topics via an inverted subscription index.
+* **System 1 Gate & Rubric Scoring (`match` & `score_delta`)**:
+  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score_delta`, -1.0 to +1.0, or deterministic `score_formula`) with optional exponential time-decay (`decay`, e.g. `"14d"`).
+* **System 2 Structured Entity Extraction (`extract`)**:
+  For matched articles on topics that define an `extract` schema, extracts structured key/value entity fields (supporting both scored topics and unscored entity-radar / lead-gen topics).
+* **Narrative Synthesis & Composite Rollups (`synthesis`)**:
+  Maintains living qualitative narratives (`thesis`), active catalysts (`top_drivers`), and multi-factor attribution (`factor_attribution`) across leaf and composite DAG topics when score drift exceeds `drift_threshold` or when `ttl_ms` expires.
 
 ### 2. Topic Architecture & Composite Intelligence
 * **Leaf (Stand-alone) Topics**:
@@ -186,7 +187,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `POST`  
 - **Path:** `/api/topics`  
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
-- **Body:**
+- **Body (Flat or Nested Pipeline Schema):**
   ```json
   {
     "id": "CLEAN_ENERGY_MARKETS",
@@ -197,19 +198,14 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
       "https://example.com/energy-finance/feed"
     ],
     "description": "Monitors market sentiment, quarterly earnings, and order backlogs across clean energy equities.",
-    "routing": {
-      "match": "Focus on clean technology market announcements, quarterly earnings, corporate capex guidance, and project financing.",
-      "threshold": 0.40
-    },
-    "analysis": {
-      "match": "Articles reporting quarterly financial results, revenue revisions, or major commercial project funding.",
-      "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance.",
-      "extract": {
-        "company": "Company ticker or name",
-        "revenue_growth": "Reported revenue growth percentage",
-        "guidance_stance": "Forward guidance outlook (Raised, Maintained, Lowered)",
-        "order_backlog_usd": "Total reported order backlog in millions"
-      }
+    "match": "Articles reporting quarterly financial results, revenue revisions, or major commercial project funding in clean energy.",
+    "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance (+1.0 for major beat/expansion, -1.0 for guidance cut/cancellation).",
+    "decay": "14d",
+    "extract": {
+      "company": "Company ticker or name",
+      "revenue_growth": "Reported revenue growth percentage",
+      "guidance_stance": "Forward guidance outlook (Raised, Maintained, Lowered)",
+      "order_backlog_usd": "Total reported order backlog in millions"
     },
     "synthesis": {
       "prompt": "Synthesize weekly clean energy market sentiment, valuation trends, and sector earnings momentum."

@@ -506,7 +506,7 @@ const toolDefinitions = [
 	},
 	{
 		name: "create_topic",
-		description: "Create a custom topic. Fields: 'id', 'name', 'description', optional 'extends' (blueprint template), optional 'sources' (RSS URLs), and 3-stage pipeline configs ('routing', 'analysis', 'synthesis').",
+		description: "Create a custom topic. Supports concise top-level fields ('id', 'name', 'description', 'extends', 'sources', 'match', 'score_delta', 'score_formula', 'decay', 'extract', 'max_words', 'synthesis', 'dependencies') as well as nested stage configs ('routing', 'analysis', 'synthesis').",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -533,7 +533,31 @@ const toolDefinitions = [
 				sources: {
 					type: "array",
 					items: { type: "string" },
-					description: "Array of news/data sources. Can include raw HTTP/HTTPS RSS/Atom feed URLs (e.g. 'https://news.google.com/rss/search?q=...') or registered source IDs (e.g. 'sec', 'finnhub', 'stocktwits')."
+					description: "Array of news/data sources. Required for non-template leaf topics (unless inherited via 'extends'). Can include raw HTTP/HTTPS RSS/Atom feed URLs or registered source IDs ('sec', 'finnhub_general', 'finnhub_company', 'stocktwits')."
+				},
+				match: {
+					type: "string",
+					description: "Top-level relevancy matching criteria describing articles that match this topic."
+				},
+				score_delta: {
+					type: "string",
+					description: "Top-level qualitative scoring rubric explaining how to calculate numeric score delta (-1.0 to +1.0). Omit for unscored entity-extraction topics."
+				},
+				score_formula: {
+					type: "string",
+					description: "Optional deterministic math formula using extracted variables (e.g. '(funding_amount > 10000000 ? 0.3 : 0.1)')."
+				},
+				decay: {
+					type: ["string", "number"],
+					description: "Optional score half-life decay duration (e.g. '14d', '24h') or milliseconds."
+				},
+				extract: {
+					type: "object",
+					description: "Optional structured schema describing key/value entity fields to extract from matching articles (e.g. { 'project_name': 'string', 'address': 'string' })."
+				},
+				max_words: {
+					type: "number",
+					description: "Optional maximum word limit for article content evaluated by the model."
 				},
 				routing: {
 					type: "object",
@@ -665,7 +689,31 @@ const toolDefinitions = [
 				sources: {
 					type: "array",
 					items: { type: "string" },
-					description: "Optional updated array of sources (raw feed URLs or registered source IDs like 'sec', 'finnhub', 'stocktwits')."
+					description: "Optional updated array of sources (raw feed URLs or registered source IDs like 'sec', 'finnhub_general', 'finnhub_company', 'stocktwits')."
+				},
+				match: {
+					type: "string",
+					description: "Optional updated top-level relevancy matching criteria."
+				},
+				score_delta: {
+					type: "string",
+					description: "Optional updated top-level sentiment scoring rubric guidelines."
+				},
+				score_formula: {
+					type: "string",
+					description: "Optional updated deterministic calculation formula."
+				},
+				decay: {
+					type: ["string", "number"],
+					description: "Optional updated score half-life decay duration (e.g. '14d', '24h')."
+				},
+				extract: {
+					type: "object",
+					description: "Optional updated entity extraction JSON schema."
+				},
+				max_words: {
+					type: "number",
+					description: "Optional updated max word boundary."
 				},
 				routing: {
 					type: "object",
