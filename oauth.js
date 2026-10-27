@@ -1,273 +1,327 @@
-import { readFileSync, existsSync } from "node:fs"
-import { join, dirname } from "node:path"
-import { fileURLToPath } from "node:url"
-import { createHash, randomUUID, randomBytes } from "node:crypto"
+import * as defaultDb from "./db/index.js"
+import { resolveActorFromRequest } from "./api/auth.js"
+import { parseJsonBody } from "./util.js"
+import crypto from "node:crypto"
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const publicDir = join(__dirname, "public")
+function getDb (ctx = {}) {
+	return ctx.db || defaultDb
+}
 
-export function createOAuthHandler (options = {}) {
-	const db = options.db
-	const appName = options.appName || process.env.APP_NAME || ""
-	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
-	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
+function getBaseUrl (req, options = {}) {
+	if (options.appUrl) return options.appUrl.replace(/\/$/, "")
+	if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "")
+	const proto = (req && req.headers && req.headers["x-forwarded-proto"]) || "http"
+	const host = (req && req.headers && (req.headers["x-forwarded-host"] || req.headers.host)) || "localhost:3000"
+	return `${proto}://${host}`
+}
 
-	// Fallback in-memory map if db is not provided
-	const authCodes = new Map()
-
-	function base64UrlEncode (buffer) {
-		return buffer.toString("base64")
-			.replace(/\+/g, "-")
-			.replace(/\//g, "_")
-			.replace(/=+$/, "")
-	}
-
-	function verifyPkce (codeVerifier, codeChallenge, method = "S256") {
-		if (!codeChallenge) return true
-		if (!codeVerifier) return false
-		if (method === "plain") {
-			return codeVerifier === codeChallenge
-		}
-		if (method === "S256") {
-			const hash = createHash("sha256").update(codeVerifier).digest()
-			const computed = base64UrlEncode(hash)
-			return computed === codeChallenge
-		}
-		return false
-	}
-
-	function renderAuthorizeHtml (reqUrl) {
-		const parsed = new URL(reqUrl, appUrl)
-		const clientId = parsed.searchParams.get("client_id") || "Claude"
-		const redirectUri = parsed.searchParams.get("redirect_uri") || ""
-		const state = parsed.searchParams.get("state") || ""
-		const codeChallenge = parsed.searchParams.get("code_challenge") || ""
-		const codeChallengeMethod = parsed.searchParams.get("code_challenge_method") || "S256"
-
-		const filePath = join(publicDir, "authorize.html")
-		let template = ""
-		if (existsSync(filePath)) {
-			template = readFileSync(filePath, "utf8")
-		} else {
-			template = `<!DOCTYPE html><html><body><h1>{{APP_NAME}}</h1></body></html>`
-		}
-
-		return template
-			.replaceAll("{{APP_NAME}}", appName)
-			.replaceAll("{{APP_URL}}", appUrl)
-			.replaceAll("{{CLIENT_ID}}", JSON.stringify(clientId))
-			.replaceAll("{{REDIRECT_URI}}", JSON.stringify(redirectUri))
-			.replaceAll("{{STATE}}", JSON.stringify(state))
-			.replaceAll("{{CODE_CHALLENGE}}", JSON.stringify(codeChallenge))
-			.replaceAll("{{CODE_CHALLENGE_METHOD}}", JSON.stringify(codeChallengeMethod))
-	}
-
+export function getProtectedResourceMetadata (baseUrl) {
+	const base = (baseUrl || process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "")
 	return {
-		getMetadata (req, res) {
-			const metadata = {
-				issuer: appUrl,
-				authorization_endpoint: `${appUrl}/oauth/authorize`,
-				token_endpoint: `${appUrl}/oauth/token`,
-				registration_endpoint: `${appUrl}/oauth/register`,
-				revocation_endpoint: `${appUrl}/oauth/revoke`,
-				response_types_supported: ["code"],
-				grant_types_supported: ["authorization_code", "refresh_token"],
-				code_challenge_methods_supported: ["S256", "plain"],
-				token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
-				scopes_supported: ["mcp", "read", "write"]
-			}
-			res.statusCode = 200
-			res.setHeader("content-type", "application/json; charset=utf-8")
-			res.setHeader("cache-control", "public, max-age=3600")
-			res.end(JSON.stringify(metadata, null, "\t"))
-		},
+		resource: `${base}/mcp`,
+		authorization_servers: [base],
+		bearer_methods_supported: ["header"],
+		scopes_supported: ["mcp"]
+	}
+}
 
-		handleRegister (req, res, bodyStr) {
-			try {
-				const str = typeof bodyStr === "string" ? bodyStr : (bodyStr ? bodyStr.toString("utf8") : "")
-				let body = {}
-				try { body = JSON.parse(str) } catch (e) {}
-				const clientId = body.client_name ? `${appSlugLower}-${randomUUID().slice(0, 8)}` : randomUUID()
-				res.statusCode = 201
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({
-					client_id: clientId,
-					client_name: body.client_name || "Claude",
-					redirect_uris: body.redirect_uris || [],
-					grant_types: ["authorization_code"],
-					response_types: ["code"],
-					token_endpoint_auth_method: "none"
-				}))
-			} catch (err) {
-				res.statusCode = 500
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ error: "server_error", error_description: err.message }))
-			}
-		},
+export function getServerMetadata (baseUrl) {
+	const base = (baseUrl || process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "")
+	return {
+		issuer: base,
+		authorization_endpoint: `${base}/oauth/authorize`,
+		token_endpoint: `${base}/oauth/token`,
+		registration_endpoint: `${base}/oauth/register`,
+		revocation_endpoint: `${base}/oauth/revoke`,
+		response_types_supported: ["code"],
+		grant_types_supported: ["authorization_code"],
+		token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
+		code_challenge_methods_supported: ["S256", "plain"],
+		scopes_supported: ["mcp", "openid", "profile", "email"]
+	}
+}
 
-		handleAuthorize (req, res) {
-			try {
-				const html = renderAuthorizeHtml(req.url)
-				res.statusCode = 200
-				res.setHeader("content-type", "text/html; charset=utf-8")
-				res.setHeader("cache-control", "no-cache")
-				res.end(html)
-			} catch (err) {
-				res.statusCode = 500
-				res.setHeader("content-type", "text/plain; charset=utf-8")
-				res.end("Internal Server Error")
-			}
-		},
+export function verifyPkce (codeVerifier, codeChallenge, method = "S256") {
+	if (!codeChallenge) return true
+	if (!codeVerifier) return false
+	if (method === "plain") {
+		return codeVerifier === codeChallenge
+	}
+	if (method === "S256") {
+		const hash = crypto.createHash("sha256").update(codeVerifier).digest("base64url")
+		return hash === codeChallenge
+	}
+	return false
+}
 
-		async handleAuthorizePoll (req, res, bodyStr) {
-			try {
-				const str = typeof bodyStr === "string" ? bodyStr : (bodyStr ? bodyStr.toString("utf8") : "")
-				let body = {}
-				try { body = JSON.parse(str) } catch (e) {
-					res.statusCode = 400
-					res.setHeader("content-type", "application/json")
-					res.end(JSON.stringify({ error: "invalid_request", error_description: "Invalid JSON" }))
-					return
-				}
-				const { sessionId, redirect_uri, state, code_challenge, code_challenge_method, client_id } = body
-				const session = db?.sessions?.get ? db.sessions.get(sessionId) : null
-				if (session && session.verified) {
-					const authCode = randomBytes(24).toString("hex")
-					if (db?.sessions?.createAuthCode) {
-						db.sessions.createAuthCode({
-							code: authCode,
-							sessionToken: session.token,
-							userId: session.userId,
-							clientId: client_id,
-							redirectUri: redirect_uri,
-							codeChallenge: code_challenge,
-							codeChallengeMethod: code_challenge_method || "S256",
-							ttlMs: 5 * 60 * 1000
-						})
-						if (db.sessions.pruneExpiredAuthCodes) {
-							db.sessions.pruneExpiredAuthCodes()
-						}
-					} else {
-						authCodes.set(authCode, {
-							sessionToken: session.token,
-							userId: session.userId,
-							clientId: client_id,
-							redirectUri: redirect_uri,
-							codeChallenge: code_challenge,
-							codeChallengeMethod: code_challenge_method || "S256",
-							expiresAt: Date.now() + 5 * 60 * 1000
-						})
-					}
+export function registerClient (ctx, body = {}) {
+	const db = getDb(ctx)
+	const redirectUris = body.redirect_uris
+	if (!redirectUris || (Array.isArray(redirectUris) && redirectUris.length === 0)) {
+		const err = new Error("invalid_client_metadata: redirect_uris is required")
+		err.status = 400
+		err.oauthError = "invalid_client_metadata"
+		throw err
+	}
+	const clientName = body.client_name || "MCP Client"
+	const client = db.sessions.registerOAuthClient({
+		client_id: body.client_id || null,
+		client_secret: body.client_secret || null,
+		client_name: clientName,
+		redirect_uris: Array.isArray(redirectUris) ? redirectUris : [redirectUris],
+		grant_types: body.grant_types || ["authorization_code"],
+		response_types: body.response_types || ["code"],
+		token_endpoint_auth_method: body.token_endpoint_auth_method || "none"
+	})
+	return {
+		client_id: client.client_id,
+		client_secret: client.client_secret || undefined,
+		client_name: client.client_name,
+		redirect_uris: client.redirect_uris,
+		grant_types: client.grant_types,
+		response_types: client.response_types,
+		token_endpoint_auth_method: client.token_endpoint_auth_method,
+		client_id_issued_at: Math.floor(Date.now() / 1000)
+	}
+}
 
-					const targetUrl = new URL(redirect_uri)
-					targetUrl.searchParams.set("code", authCode)
-					if (state) targetUrl.searchParams.set("state", state)
-
-					res.statusCode = 200
-					res.setHeader("content-type", "application/json")
-					res.end(JSON.stringify({ redirect_to: targetUrl.toString() }))
-					return
-				}
-
-				res.statusCode = 202
-				res.setHeader("content-type", "application/json")
-				res.end(JSON.stringify({ status: "pending" }))
-			} catch (err) {
-				res.statusCode = 500
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ error: "server_error", error_description: err.message }))
-			}
-		},
-
-		async handleToken (req, res, bodyStr) {
-			try {
-				const str = typeof bodyStr === "string" ? bodyStr : (bodyStr ? bodyStr.toString("utf8") : "")
-				let params = {}
-				if (req.headers["content-type"]?.includes("application/x-www-form-urlencoded")) {
-					const q = new URLSearchParams(str)
-					for (const [k, v] of q.entries()) params[k] = v
-				} else {
-					try { params = JSON.parse(str) } catch (e) {}
-				}
-
-				const grantType = params.grant_type
-				const code = params.code
-				const codeVerifier = params.code_verifier
-
-				if (grantType !== "authorization_code") {
-					res.statusCode = 400
-					res.setHeader("content-type", "application/json")
-					res.end(JSON.stringify({ error: "unsupported_grant_type" }))
-					return
-				}
-
-				let auth = null
-				if (db?.sessions?.getAndConsumeAuthCode) {
-					auth = db.sessions.getAndConsumeAuthCode(code)
-				} else if (authCodes.has(code)) {
-					const candidate = authCodes.get(code)
-					authCodes.delete(code)
-					if (candidate.expiresAt > Date.now()) {
-						auth = candidate
-					}
-				}
-
-				if (!auth) {
-					res.statusCode = 400
-					res.setHeader("content-type", "application/json")
-					res.end(JSON.stringify({ error: "invalid_grant", error_description: "Invalid or expired authorization code" }))
-					return
-				}
-
-				// Validate PKCE
-				if (auth.codeChallenge) {
-					const isValid = verifyPkce(codeVerifier, auth.codeChallenge, auth.codeChallengeMethod)
-					if (!isValid) {
-						res.statusCode = 400
-						res.setHeader("content-type", "application/json")
-						res.end(JSON.stringify({ error: "invalid_grant", error_description: "PKCE verification failed" }))
-						return
-					}
-				}
-
-				res.statusCode = 200
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.setHeader("cache-control", "no-store")
-				res.end(JSON.stringify({
-					access_token: auth.sessionToken,
-					token_type: "Bearer",
-					expires_in: 30 * 24 * 60 * 60,
-					scope: "mcp"
-				}))
-			} catch (err) {
-				res.statusCode = 500
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ error: "server_error", error_description: err.message }))
-			}
-		},
-
-		async handleRevoke (req, res, bodyStr) {
-			try {
-				const str = typeof bodyStr === "string" ? bodyStr : (bodyStr ? bodyStr.toString("utf8") : "")
-				let params = {}
-				if (req.headers["content-type"]?.includes("application/x-www-form-urlencoded")) {
-					const q = new URLSearchParams(str)
-					for (const [k, v] of q.entries()) params[k] = v
-				} else {
-					try { params = JSON.parse(str) } catch (e) {}
-				}
-				const token = params.token
-				if (token && db?.sessions?.deleteByToken) {
-					db.sessions.deleteByToken(token)
-				}
-				res.statusCode = 200
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ ok: true }))
-			} catch (err) {
-				res.statusCode = 500
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ error: "server_error", error_description: err.message }))
-			}
+export function getAuthorizeDetails (ctx, params = {}) {
+	const db = getDb(ctx)
+	const actor = ctx.actor || null
+	const clientId = params.client_id || "mcp-client"
+	const redirectUri = params.redirect_uri
+	const responseType = params.response_type || "code"
+	const scope = params.scope || "mcp"
+	const state = params.state || null
+	const codeChallenge = params.code_challenge || null
+	const codeChallengeMethod = params.code_challenge_method || "S256"
+	if (!redirectUri) {
+		const err = new Error("invalid_request: redirect_uri is required")
+		err.status = 400
+		err.oauthError = "invalid_request"
+		throw err
+	}
+	if (responseType !== "code") {
+		const err = new Error("unsupported_response_type: only 'code' is supported")
+		err.status = 400
+		err.oauthError = "unsupported_response_type"
+		throw err
+	}
+	let client = db.sessions.getOAuthClient(clientId)
+	if (!client) {
+		client = {
+			client_id: clientId,
+			client_name: params.client_name || clientId,
+			redirect_uris: [redirectUri]
 		}
 	}
+	if (!actor || (!actor.userId && !actor.isAdmin)) {
+		const err = new Error("Authentication required")
+		err.status = 401
+		throw err
+	}
+	return {
+		client: {
+			client_id: client.client_id,
+			client_name: client.client_name,
+			redirect_uris: client.redirect_uris
+		},
+		redirect_uri: redirectUri,
+		scope,
+		state,
+		code_challenge: codeChallenge,
+		code_challenge_method: codeChallengeMethod,
+		user: actor.userId ? db.users.get(actor.userId) : { id: "admin", username: "admin", email: null }
+	}
+}
+
+export function submitAuthorizeConsent (ctx, body = {}) {
+	const db = getDb(ctx)
+	const actor = ctx.actor || null
+	if (!actor || (!actor.userId && !actor.isAdmin)) {
+		const err = new Error("Authentication required")
+		err.status = 401
+		throw err
+	}
+	const clientId = body.client_id || "mcp-client"
+	const redirectUri = body.redirect_uri
+	const state = body.state || null
+	const scope = body.scope || "mcp"
+	const codeChallenge = body.code_challenge || null
+	const codeChallengeMethod = body.code_challenge_method || "S256"
+	const approve = body.approve !== false && body.decision !== "deny"
+	if (!redirectUri) {
+		const err = new Error("redirect_uri is required")
+		err.status = 400
+		throw err
+	}
+	const redirectUrl = new URL(redirectUri)
+	if (!approve) {
+		redirectUrl.searchParams.set("error", "access_denied")
+		if (state) redirectUrl.searchParams.set("state", state)
+		return {
+			approved: false,
+			redirect_uri: redirectUrl.toString()
+		}
+	}
+	let userId = actor.userId
+	if (!userId && actor.isAdmin) {
+		const adminUser = db.users.getByUsername("admin") || db.users.create({ username: "admin", capabilities: ["admin", "paid"] })
+		userId = adminUser.id
+	}
+	const code = db.sessions.createAuthCode({
+		client_id: clientId,
+		user_id: userId,
+		redirect_uri: redirectUri,
+		code_challenge: codeChallenge,
+		code_challenge_method: codeChallengeMethod,
+		scope
+	})
+	redirectUrl.searchParams.set("code", code)
+	if (state) redirectUrl.searchParams.set("state", state)
+	return {
+		approved: true,
+		code,
+		state,
+		redirect_uri: redirectUrl.toString()
+	}
+}
+
+export function exchangeToken (ctx, body = {}) {
+	const db = getDb(ctx)
+	const grantType = body.grant_type
+	if (grantType !== "authorization_code") {
+		const err = new Error("unsupported_grant_type")
+		err.status = 400
+		err.oauthError = "unsupported_grant_type"
+		throw err
+	}
+	const code = body.code
+	if (!code) {
+		const err = new Error("invalid_request: code is required")
+		err.status = 400
+		err.oauthError = "invalid_request"
+		throw err
+	}
+	const authCode = db.sessions.consumeAuthCode(code)
+	if (!authCode) {
+		const err = new Error("invalid_grant: authorization code is invalid or expired")
+		err.status = 400
+		err.oauthError = "invalid_grant"
+		throw err
+	}
+	if (body.redirect_uri && authCode.redirect_uri && body.redirect_uri !== authCode.redirect_uri) {
+		const err = new Error("invalid_grant: redirect_uri mismatch")
+		err.status = 400
+		err.oauthError = "invalid_grant"
+		throw err
+	}
+	if (authCode.code_challenge) {
+		const ok = verifyPkce(body.code_verifier, authCode.code_challenge, authCode.code_challenge_method || "S256")
+		if (!ok) {
+			const err = new Error("invalid_grant: PKCE verification failed")
+			err.status = 400
+			err.oauthError = "invalid_grant"
+			throw err
+		}
+	}
+	const clientId = body.client_id || authCode.client_id || "oauth"
+	const tokenObj = db.sessions.createToken(
+		authCode.user_id,
+		`OAuth (${clientId})`,
+		clientId,
+		ctx.userAgent || null,
+		ctx.ip || null
+	)
+	return {
+		access_token: tokenObj.token,
+		token_type: "Bearer",
+		expires_in: 90 * 86400,
+		scope: authCode.scope || "mcp"
+	}
+}
+
+export function revokeOAuthToken (ctx, body = {}) {
+	const db = getDb(ctx)
+	const token = body.token
+	if (token) {
+		db.sessions.revokeToken(token)
+	}
+	return { ok: true }
+}
+
+export async function handleOAuthRequest (req, res, url, options = {}) {
+	const pathname = url.pathname
+	const method = req.method
+	const baseUrl = getBaseUrl(req, options)
+	const db = options.db || defaultDb
+	const actor = resolveActorFromRequest(req, options)
+	const ctx = {
+		req,
+		res,
+		db,
+		actor,
+		appName: options.appName || process.env.APP_NAME || "Topical",
+		appUrl: baseUrl,
+		userAgent: req.headers && req.headers["user-agent"],
+		ip: (req.headers && req.headers["x-forwarded-for"]) || (req.socket && req.socket.remoteAddress) || null
+	}
+	function sendJson (status, data) {
+		res.statusCode = status
+		res.setHeader("Content-Type", "application/json; charset=utf-8")
+		res.end(JSON.stringify(data))
+	}
+	try {
+		if (method === "GET" && pathname === "/.well-known/oauth-protected-resource") {
+			sendJson(200, getProtectedResourceMetadata(baseUrl))
+			return true
+		}
+		if (method === "GET" && (pathname === "/.well-known/oauth-authorization-server" || pathname === "/.well-known/openid-configuration")) {
+			sendJson(200, getServerMetadata(baseUrl))
+			return true
+		}
+		if (method === "POST" && pathname === "/oauth/register") {
+			const body = await parseJsonBody(req)
+			const result = registerClient(ctx, body)
+			sendJson(201, result)
+			return true
+		}
+		if (method === "GET" && pathname === "/oauth/authorize") {
+			const accept = (req.headers && req.headers.accept) || ""
+			if (accept.includes("text/html") && !accept.includes("application/json")) {
+				return false
+			}
+			const params = Object.fromEntries(url.searchParams.entries())
+			const details = getAuthorizeDetails(ctx, params)
+			sendJson(200, details)
+			return true
+		}
+		if (method === "POST" && (pathname === "/oauth/authorize" || pathname === "/oauth/authorize/consent")) {
+			const body = await parseJsonBody(req)
+			const result = submitAuthorizeConsent(ctx, body)
+			sendJson(200, result)
+			return true
+		}
+		if (method === "POST" && pathname === "/oauth/token") {
+			const body = await parseJsonBody(req)
+			const result = exchangeToken(ctx, body)
+			sendJson(200, result)
+			return true
+		}
+		if (method === "POST" && pathname === "/oauth/revoke") {
+			const body = await parseJsonBody(req)
+			const result = revokeOAuthToken(ctx, body)
+			sendJson(200, result)
+			return true
+		}
+	} catch (err) {
+		const status = err.status || 400
+		if (err.oauthError) {
+			sendJson(status, { error: err.oauthError, error_description: err.message })
+		} else {
+			sendJson(status, { error: err.message || "Bad Request" })
+		}
+		return true
+	}
+	return false
 }

@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws"
 import * as dbModule from "./db/index.js"
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { getCookies } from "./util.js"
 
 export function createWsServer (options = {}) {
 	const db = options.db || dbModule
@@ -17,10 +18,10 @@ export function createWsServer (options = {}) {
 		if (adminKey && token === adminKey) {
 			return { id: "admin", email: `admin@${appSlugLower || "app"}.local`, capabilities: ["admin"] }
 		}
-		const session = db.sessions.getByToken(token)
-		if (session && session.verified) {
+		const session = db.sessions.getSession ? db.sessions.getSession(token) : db.sessions.getByToken(token)
+		if (session && (session.user_id || session.userId)) {
 			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
-			return { id: session.userId, email: session.email, capabilities: capabilities }
+			return { id: session.user_id || session.userId, email: session.email, capabilities: capabilities }
 		}
 		return null
 	}
@@ -34,9 +35,17 @@ export function createWsServer (options = {}) {
 		}
 		clients.set(ws, clientState)
 
-		// Check auth via query param or header if present
+		// Check auth via query param, Authorization header, or session cookie if present
 		const parsedUrl = new URL(req.url, "http://localhost")
-		const tokenParam = parsedUrl.searchParams.get("token") || parsedUrl.searchParams.get("authorization")
+		const cookies = getCookies(req)
+		let tokenParam = parsedUrl.searchParams.get("token") || parsedUrl.searchParams.get("authorization")
+		if (!tokenParam && req.headers && req.headers.authorization) {
+			const m = String(req.headers.authorization).match(/^Bearer\s+(.+)$/i)
+			tokenParam = m ? m[1].trim() : String(req.headers.authorization).trim()
+		}
+		if (!tokenParam && (cookies.session_id || cookies.topical_session)) {
+			tokenParam = cookies.session_id || cookies.topical_session
+		}
 		if (tokenParam) {
 			const user = authenticateToken(tokenParam)
 			if (user) {
