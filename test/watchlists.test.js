@@ -13,7 +13,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		db.close()
 	})
 	const user = db.users.findOrCreateByEmail("analyst@example.com")
-
 	await t.test("Watchlist CRUD and topic normalization", function () {
 		const list = db.watchlists.create({
 			user_id: user.id,
@@ -34,26 +33,21 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(list.name, "Core Tech & Macro")
 		assert.equal(list.topics.length, 3)
 		assert.equal(list.triggers.min_delta, 0.05)
-
 		// Verify listForUser
 		const userLists = db.watchlists.listForUser(user.id)
 		assert.equal(userLists.length, 1)
 		assert.equal(userLists[0].id, list.id)
-
 		// Verify listActive normalization
 		const active = db.watchlists.listActive()
 		assert.equal(active.length, 1)
 		const normTopics = active[0].normalized_topics
 		assert.equal(normTopics.length, 3)
-
 		const spxNorm = normTopics.find(function(t) { return t.id === "SPX" })
 		assert.ok(spxNorm)
 		assert.equal(spxNorm.triggers.min_delta, 0.05) // Inherited list default
-
 		const nvdaNorm = normTopics.find(function(t) { return t.id === "NVDA" })
 		assert.ok(nvdaNorm)
 		assert.equal(nvdaNorm.triggers.min_delta, 0.20) // Topic override
-
 		// Update watchlist
 		const updated = db.watchlists.update(list.id, {
 			name: "Updated Core Tech",
@@ -63,7 +57,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		assert.equal(updated.name, "Updated Core Tech")
 		assert.equal(updated.triggers.min_delta, 0.10)
-
 		// Test removeTopicFromAll
 		const modified = db.watchlists.removeTopicFromAll("NVDA")
 		assert.equal(modified.length, 1)
@@ -71,7 +64,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(refreshed.topics.length, 2)
 		assert.equal(refreshed.topics.some(function(t) { return (typeof t === "object" ? t.topic : t) === "NVDA" }), false)
 	})
-
 	await t.test("Notifier dynamic evaluation with per-topic threshold overrides", async function () {
 		const userB = db.users.findOrCreateByEmail("alex@example.com")
 		db.watchlists.create({
@@ -105,7 +97,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			content: "Grocery sales rose across regional stores.",
 			source: "MarketNews"
 		})
-
 		// Eval 1: NVDA delta = +0.15 (should be SKIPPED for Alex because Alex's NVDA min_delta is 0.25)
 		notifier.handleAnalyzed({
 			topic_id: "NVDA",
@@ -116,7 +107,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			significance: "MODERATE",
 			reason: "Minor chip upgrade"
 		})
-
 		// Eval 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
 		notifier.handleAnalyzed({
 			topic_id: "ACI",
@@ -133,7 +123,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Triggering Article:"))
 		assert.ok(dispatched[0].text.includes("https://example.com/news/aci-q3-results"))
 		assert.ok(dispatched[0].text.includes("Albertsons Reports Strong Q3 Sales"))
-
 		// Eval 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25)
 		notifier.handleAnalyzed({
 			topic_id: "NVDA",
@@ -147,7 +136,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 		assert.equal(dispatched.length, 2)
 	})
-
 	await t.test("Notifier formats constituent drivers for composite topic shifts", async function () {
 		const testDb = createDb(":memory:")
 		const userC = testDb.users.findOrCreateByEmail("macro@example.com")
@@ -244,13 +232,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Weight: 40.0%"))
 		testDb.close()
 	})
-
 	await t.test("HTTP Watchlists Endpoints (GET, POST, PUT, DELETE)", async function () {
-		const session = db.sessions.create({ identifier: "analyst@example.com" })
-		db.sessions.verify({ id: session.id, userId: user.id })
+		const session = db.sessions.createSession(user.id, { type: "bearer" })
 		const authToken = session.token
 		const handler = createHttpHandler({ db: db })
-
 		async function makeReq(method, path, body = null) {
 			return new Promise(function(resolve) {
 				const req = {
@@ -282,7 +267,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				handler(req, res)
 			})
 		}
-
 		// 1. Unentitled user attempts POST /api/watchlists -> 403 Forbidden
 		const forbiddenRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
@@ -290,10 +274,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		assert.equal(forbiddenRes.status, 403)
 		assert.equal(forbiddenRes.json().code, "FORBIDDEN")
-
 		// 2. Grant 'paid' capability to user -> write access enabled
 		db.users.grantCapability(user.id, "paid")
-
 		// 3. Paid user can create their own watchlist -> 201 Created
 		const createRes = await makeReq("POST", "/api/watchlists", {
 			name: "Tech Giants",
@@ -305,11 +287,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(createdData.name, "Tech Giants")
 		assert.equal(createdData.user_id, user.id)
 		const listId = createdData.id
-
 		// 4. Another user cannot access or modify user's watchlist
 		const otherUser = db.users.findOrCreateByEmail("other@example.com")
-		const otherSession = db.sessions.create({ identifier: otherUser.email })
-		db.sessions.verify({ id: otherSession.id, userId: otherUser.id })
+		const otherSession = db.sessions.createSession(otherUser.id, { type: "bearer" })
 		const makeOtherReq = async function(method, path, body = null) {
 			return new Promise(function(resolve) {
 				const req = {
@@ -346,7 +326,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(otherGet.status, 404)
 		const otherPatch = await makeOtherReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" })
 		assert.equal(otherPatch.status, 404)
-
 		// 5. GET /api/watchlists (enriched)
 		const listRes = await makeReq("GET", "/api/watchlists")
 		assert.equal(listRes.status, 200)
@@ -354,7 +333,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const found = listData.find(function(l) { return l.id === listId })
 		assert.ok(found)
 		assert.equal(found.topics.length, 3)
-
 		// 6. PUT /api/watchlists/:id
 		const updateRes = await makeReq("PUT", `/api/watchlists/${listId}`, {
 			name: "Tech Giants & Chips",
@@ -369,13 +347,11 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(updatedData.name, "Tech Giants & Chips")
 		assert.deepEqual(updatedData.destinations.webhooks, ["https://example.com/webhook"])
 		assert.equal(updatedData.triggers.min_delta, 0.15)
-
 		// 7. DELETE /api/watchlists/:id
 		const deleteRes = await makeReq("DELETE", `/api/watchlists/${listId}`)
 		assert.equal(deleteRes.status, 200)
 		assert.equal(deleteRes.json().ok, true)
 	})
-
 	await t.test("Engine dynamically updates and recomputes watched topics when watchlists change", async function () {
 		const { Engine } = await import("../index.js")
 		const testDb = createDb(":memory:")
@@ -389,7 +365,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		engine.loadActiveWatchlistTopics()
 		assert.ok(engine.watchedTopics.has("SPX"))
 		assert.equal(engine.watchedTopics.size, 1)
-
 		const list = testDb.watchlists.create({
 			user_id: testUser.id,
 			name: "Growth",
@@ -401,14 +376,12 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(engine.watchedTopics.has("NVDA"))
 		assert.ok(engine.watchedTopics.has("AAPL"))
 		assert.equal(engine.watchedTopics.size, 3)
-
 		testDb.watchlists.update(list.id, { topics: ["AAPL"] })
 		await engine.reloadWatchlists()
 		assert.ok(engine.watchedTopics.has("SPX"))
 		assert.ok(engine.watchedTopics.has("AAPL"))
 		assert.ok(!engine.watchedTopics.has("NVDA"))
 		assert.equal(engine.watchedTopics.size, 2)
-
 		testDb.watchlists.delete(list.id)
 		await engine.getActiveLeafTopics()
 		assert.ok(engine.watchedTopics.has("SPX"))
@@ -416,7 +389,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(engine.watchedTopics.size, 1)
 		engine.stop()
 	})
-
 	await t.test("Notifier handles routed/analyzed evaluation events and watchlist name in subject header", async function () {
 		const signalUser = db.users.findOrCreateByEmail("signals@example.com")
 		db.watchlists.create({
@@ -435,7 +407,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-
 		// 1. Positive Signal Match -> triggers notification with watchlist name in subject
 		notifier.handleAnalyzed({
 			topic: "alex/nyc_commercial_leads",
@@ -454,7 +425,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				url: "https://example.com/gowanus-topout"
 			}
 		})
-
 		// 2. Negative Signal Match (match = false) -> should NOT trigger notification
 		notifier.handleAnalyzed({
 			topic: "alex/nyc_commercial_leads",
@@ -475,7 +445,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Triggering Article:"))
 		assert.ok(dispatched[0].text.includes("Major Gowanus Project Reaches Topping Out"))
 	})
-
 	await t.test("Admin can create watchlist using unqualified ID for another user's private topic", async function () {
 		const testDb = createDb(":memory:")
 		const alex = testDb.users.findOrCreateByEmail("alex@example.com")
@@ -493,7 +462,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			validateAndQualifyWatchlistTopics(["NYC_RE_PROJECTS"], regularUser, testDb)
 		}, /Topic not found/)
 	})
-
 	await t.test("Watchlists support min_confidence and nullable min_delta at list and topic levels", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("signals@example.com", { capabilities: ["paid"] })
@@ -527,7 +495,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(spxNorm.triggers.min_confidence, 0.85)
 		const bostonNorm = normTopics.find(function(t) { return t.id === "boston_leads" })
 		assert.equal(bostonNorm.triggers.min_confidence, 0.95)
-
 		const dispatched = []
 		const notifier = createNotifier({
 			db: testDb,
@@ -568,7 +535,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("boston_leads") }))
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("SPX") }))
 	})
-
 	await t.test("Webhook delivery dispatches HMAC-SHA256 signature in X-Signature", async function () {
 		const webhookSecret = "whsec_test_secret_123"
 		let receivedReq = null
@@ -586,7 +552,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve) })
 		const webhookUrl = `http://127.0.0.1:${server.address().port}/webhook`
-
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("wh@example.com")
 		testDb.watchlists.create({
@@ -621,7 +586,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		server.close()
 		testDb.close()
 	})
-
 	await t.test("Watchlist rejects non-realtime cadence and notifier skips non-realtime", function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("cadence@example.com")
@@ -635,7 +599,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		}, /Only "realtime" cadence is supported/)
 		testDb.close()
 	})
-
 	await t.test("Notifier coalesces analyzed and synthesized events within debounce window into single unified email", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("coalesce@example.com")
@@ -663,7 +626,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-
 		// 1. Article evaluated
 		notifier.handleAnalyzed({
 			topic_id: "ABNB",
@@ -677,7 +639,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				url: "https://example.com/news/abnb-policy"
 			}
 		})
-
 		// 2. Synthesis runs immediately after
 		notifier.handleSynthesized({
 			topic_id: "ABNB",
@@ -688,10 +649,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				thesis: "Airbnb faces mild margin compression headwinds following policy adjustments, though core demand remains stable."
 			}
 		})
-
 		// Wait for debounce window
 		await new Promise(function(resolve) { setTimeout(resolve, 60) })
-
 		// Assert: exactly 1 email sent, containing both catalysts and updated thesis
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].subject.includes("[Core Tech] ABNB - Analysis & Narrative Update (-0.05)"))
@@ -704,7 +663,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Airbnb faces mild margin compression headwinds"))
 		testDb.close()
 	})
-
 	await t.test("Watchlist creation with no topics sends notification channel confirmation email", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("empty@example.com")
@@ -734,7 +692,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Your notification channel has been configured for this watchlist."))
 		testDb.close()
 	})
-
 	await t.test("Watchlist creation with active topics sends welcome and initial state digest", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("digest@example.com")
@@ -787,7 +744,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Score:        Pending initial evaluation"))
 		testDb.close()
 	})
-
 	await t.test("Watchlist destination email updates trigger onboarding digest for added email addresses", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("primary@example.com")
@@ -827,7 +783,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Score:        +0.60"))
 		testDb.close()
 	})
-
 	await t.test("Watchlist topic additions trigger state digest to existing destination emails", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("team@example.com")
@@ -866,11 +821,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("New hardware cycle launch."))
 		testDb.close()
 	})
-
 	await t.test("Watchlist rejects invalid or unknown events with an explicit error", function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("events@example.com", { capabilities: ["paid"] })
-
 		// Reject at watchlist trigger level on create
 		assert.throws(function () {
 			testDb.watchlists.create({
@@ -882,7 +835,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				}
 			})
 		}, /Invalid watchlist event: "analysis"/)
-
 		// Reject at item trigger level on create
 		assert.throws(function () {
 			testDb.watchlists.create({
@@ -891,7 +843,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				topics: [{ topic: "NVDA", triggers: { events: ["unknown_event"] } }]
 			})
 		}, /Invalid watchlist event: "unknown_event"/)
-
 		// Valid creation
 		const validList = testDb.watchlists.create({
 			user_id: testUser.id,
@@ -902,7 +853,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			}
 		})
 		assert.ok(validList)
-
 		// Reject at update
 		assert.throws(function () {
 			testDb.watchlists.update(validList.id, {
@@ -911,14 +861,11 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				}
 			})
 		}, /Invalid watchlist event: "routing"/)
-
 		testDb.close()
 	})
-
 	await t.test("Watchlist strips invalid events gracefully on read from legacy database records", function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("legacy@example.com", { capabilities: ["paid"] })
-
 		// Insert directly into sqlite to simulate legacy records
 		testDb.sqlite.prepare(`
 			INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, created_at, updated_at)
@@ -935,18 +882,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			Date.now(),
 			Date.now()
 		)
-
 		const fetched = testDb.watchlists.get("legacy-wl-1")
 		assert.ok(fetched)
 		assert.deepEqual(fetched.triggers.events, ["analyzed", "synthesized"])
-
 		const normalized = testDb.watchlists.normalizeTopicItem(fetched.topics[0], fetched.triggers)
 		assert.deepEqual(normalized.triggers.events, ["analyzed"])
-
 		const active = testDb.watchlists.listActive()
 		assert.equal(active.length, 1)
 		assert.deepEqual(active[0].normalized_topics[0].triggers.events, ["analyzed"])
-
 		testDb.close()
 	})
 })

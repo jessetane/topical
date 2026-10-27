@@ -3,55 +3,39 @@ import assert from "node:assert/strict"
 import { openDb, users, sessions, topics, topicState, articles, logs, sources, cache, kv, runMigrations } from "../db/index.js"
 import { init as initCache } from "../db/cache.js"
 
-test("db/users and db/sessions - user creation, username derivation, and magic link session flow", function () {
+test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
 	const testDb = openDb(":memory:")
 	const user = testDb.users.findOrCreateByEmail("trader@example.com")
 	assert.ok(user.id)
 	assert.equal(user.email, "trader@example.com")
 	assert.equal(user.username, "trader")
 	assert.deepEqual(user.capabilities, [])
-
 	const byName = testDb.users.getByUsername("trader")
 	assert.ok(byName)
 	assert.equal(byName.id, user.id)
-
 	const renamed = testDb.users.updateUsername(user.id, "pro_trader")
 	assert.equal(renamed.username, "pro_trader")
-
-	const updatedUser = testDb.users.grantCapability(user.id, "admin")
+	const updatedUser = testDb.users.grantCapability("trader@example.com", "admin")
 	assert.deepEqual(updatedUser.capabilities, ["admin"])
-
-	const session = testDb.sessions.create({
-		identifier: user.email,
-		channel: "email",
+	const session = testDb.sessions.createSession(user.id, {
+		type: "bearer",
 		ip: "127.0.0.1",
-		ua: "test-agent"
+		user_agent: "test-agent"
 	})
 	assert.ok(session.id)
 	assert.ok(session.token)
-	assert.equal(session.verified, null)
-
-	const fetchedBefore = testDb.sessions.getByToken(session.token)
-	assert.equal(fetchedBefore.identifier, "trader@example.com")
-	assert.equal(fetchedBefore.userId, null)
-	assert.deepEqual(fetchedBefore.capabilities, [])
-
-	const verified = testDb.sessions.verify({ id: session.id, userId: user.id })
-	assert.ok(verified.verified)
-
-	const fetchedAfter = testDb.sessions.getByToken(session.token)
-	assert.equal(fetchedAfter.userId, user.id)
-	assert.equal(fetchedAfter.email, "trader@example.com")
-	assert.deepEqual(fetchedAfter.capabilities, ["admin"])
-
-	const activeSessions = testDb.sessions.listVerifiedByUserId(user.id)
+	const fetched = testDb.sessions.getSession(session.token)
+	assert.equal(fetched.userId, user.id)
+	assert.equal(fetched.email, "trader@example.com")
+	assert.deepEqual(fetched.capabilities, ["admin"])
+	const activeSessions = testDb.sessions.listSessions(user.id)
 	assert.equal(activeSessions.length, 1)
-
-	const revokedUser = testDb.users.revokeCapability(user.id, "admin")
+	const revokedUser = testDb.users.revokeCapability("pro_trader", "admin")
 	assert.deepEqual(revokedUser.capabilities, [])
-
-	testDb.sessions.deleteByToken(session.token)
-	assert.equal(testDb.sessions.getByToken(session.token), undefined)
+	const setByEmail = testDb.users.setCapabilities("trader@example.com", ["paid"])
+	assert.deepEqual(setByEmail.capabilities, ["paid"])
+	testDb.sessions.deleteSession(session.token)
+	assert.equal(testDb.sessions.getSession(session.token), null)
 	testDb.close()
 })
 
@@ -64,7 +48,6 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 	})
 	assert.equal(topic.id, "BRAND_ACME")
 	assert.equal(topic.name, "Acme Corp Brand Sentiment")
-
 	topicState.upsert({
 		topic_id: "BRAND_ACME",
 		owner_id: "",
@@ -73,7 +56,6 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 		thesis: "Strong brand momentum following product launch.",
 		top_drivers: ["Viral social launch", "Strong review reception"]
 	})
-
 	const state = topicState.get("BRAND_ACME", "")
 	assert.equal(state.score, 0.75)
 	assert.equal(state.confidence, 0.90)
@@ -94,21 +76,17 @@ test("db/sources - source registration and CRUD operations", function () {
 	assert.equal(src.mode, "pull")
 	assert.equal(src.is_public, true)
 	assert.deepEqual(src.parameters, { forms: ["8-K"] })
-
 	const fetched = sources.get("sec_filings_custom", "")
 	assert.ok(fetched)
 	assert.equal(fetched.name, "Custom SEC Filings")
-
 	const updated = sources.update("sec_filings_custom", "", {
 		name: "Updated SEC Filings",
 		mode: "push"
 	})
 	assert.equal(updated.name, "Updated SEC Filings")
 	assert.equal(updated.mode, "push")
-
 	const list = sources.list({ isPublic: true })
 	assert.ok(list.length >= 1)
-
 	const deleted = sources.delete("sec_filings_custom", "")
 	assert.equal(deleted, true)
 	assert.equal(sources.get("sec_filings_custom", ""), null)
@@ -127,7 +105,6 @@ test("db/logs - unified logs, shifts, entities, and baseline score", function ()
 		reason: "Record earnings",
 		entities: [{ ticker: "NVDA", revenue: 30000 }]
 	})
-
 	// Composite rollup has null article_id
 	testDb.logs.insert({
 		event: "synthesis",
@@ -139,19 +116,15 @@ test("db/logs - unified logs, shifts, entities, and baseline score", function ()
 		score_delta: 0.1,
 		reason: "Composite DAG rollup"
 	})
-
 	const shifts = testDb.logs.getShifts("NVDA", "", 10)
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].score_delta, 0.5)
-
 	const spxShifts = testDb.logs.getShifts("SPX", "", 10)
 	assert.equal(spxShifts.length, 1)
 	assert.equal(spxShifts[0].article_id, null)
-
 	const entities = testDb.logs.getEntitiesForTopic("NVDA", "", { limit: 10 })
 	assert.equal(entities.length, 1)
 	assert.equal(entities[0].entities[0].ticker, "NVDA")
-
 	const baseline = testDb.logs.getBaselineScore("NVDA", "", 0)
 	assert.equal(baseline, 0.0)
 	testDb.close()
@@ -162,7 +135,6 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 	cache.upsertCikMapping("0001652044", "GOOGL", "Alphabet Inc.")
 	assert.equal(cache.getCikForTicker("GOOG"), "0001652044")
 	assert.equal(cache.getCikForTicker("GOOGL"), "0001652044")
-
 	cache.upsertCikMappingsBatch([
 		{ cik: "0001111111", ticker: "TEST_DUP", title: "Old Entity" },
 		{ cik: "0002222222", ticker: "TEST_DUP", title: "New Entity" },
@@ -172,7 +144,6 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 	assert.equal(dupRow.cik, "0002222222")
 	assert.equal(dupRow.title, "New Entity")
 	assert.equal(cache.getCikForTicker("TEST_OTHER"), "0003333333")
-
 	const testDb = openDb(":memory:")
 	testDb.sqlite.exec("DROP TABLE sec_cik_map;")
 	testDb.sqlite.exec(`
@@ -200,7 +171,6 @@ test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and l
 
 test("db/migrations - migration system runs migrations in sequence and tracks applied state", async function () {
 	const testDb = openDb(":memory:")
-
 	// Insert state before running migrations
 	testDb.topicState.upsert({
 		topic_id: "HTGC",
@@ -210,7 +180,6 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		thesis: "Recent update from bug period",
 		top_drivers: ["Driver 1"]
 	})
-
 	testDb.topicState.upsert({
 		topic_id: "HTGC",
 		owner_id: "",
@@ -219,7 +188,6 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		thesis: "Older baseline",
 		top_drivers: []
 	})
-
 	testDb.logs.insert({
 		event: "routing",
 		article_id: "art-1",
@@ -227,7 +195,6 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		owner_id: "3",
 		matched: 1
 	})
-
 	testDb.logs.insert({
 		event: "analysis",
 		article_id: "art-1",
@@ -238,14 +205,12 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		score_delta: 0.45,
 		reason: "Critical rally"
 	})
-
 	const user = testDb.users.create({ email: "user1@example.com" })
 	const list = testDb.watchlists.create({
 		user_id: user.id,
 		name: "Tech List",
 		topics: ["3/HTGC", { topic: "3/NVDA", owner_id: "3" }, "/AAPL"]
 	})
-
 	testDb.topicState.upsert({
 		topic_id: "/AAPL",
 		owner_id: "",
@@ -253,10 +218,8 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		confidence: 0.90,
 		thesis: "Leading slash thesis"
 	})
-
 	// Run migration system
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
-
 	// Verify migrations table has migration 014
 	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
 	const appliedIds = applied.map(function(r) { return r.id })
@@ -268,40 +231,31 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.ok(appliedIds.includes("014_unify_logs_and_topic_state.js"))
 	assert.ok(appliedIds.includes("015_migrate_topics_to_3_stage.js"))
 	assert.ok(appliedIds.includes("016_clean_legacy_signal_scoring_rules.js"))
-
 	// Check that topicState for HTGC is accessible
 	const canonicalState = testDb.topicState.get("HTGC", "")
 	assert.ok(canonicalState)
-
 	// Check shifts retrieved from logs
 	const shiftRows = testDb.logs.getShifts("HTGC", "", 10)
 	assert.ok(shiftRows.length >= 1)
-
 	// Check logs reconciled
 	const recentRows = testDb.logs.getRecentForTopic("HTGC", "", 10)
 	assert.ok(recentRows.length >= 1)
-
 	// Check watchlist topics cleaned
 	const updatedList = testDb.watchlists.get(list.id)
 	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }, "AAPL"])
-
 	// Check sources table seeded
 	const seededSources = testDb.sources.list({ isPublic: true })
 	assert.ok(seededSources.find(function(s) { return s.id === "sec" }))
 	assert.ok(seededSources.find(function(s) { return s.id === "finnhub_general" }))
 	assert.ok(seededSources.find(function(s) { return s.id === "finnhub_company" }))
-
 	// Check shift_events table is dropped
 	const shiftTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='shift_events'").get()
 	assert.equal(shiftTable, undefined)
-
 	// Check users table has username column
 	const user1 = testDb.users.getByEmail("user1@example.com")
 	assert.ok(user1.username)
-
 	// Run migrations again to verify idempotency (no-op)
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
-
 	testDb.close()
 })
 
@@ -310,25 +264,20 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	const alice = testDb.users.ensureUserAndIdentity("email", "alice@example.com")
 	const bob = testDb.users.ensureUserAndIdentity("email", "bob@example.com")
 	testDb.users.grantCapability(bob.id, "paid")
-
 	// Link a second email to Alice and test MFA required_factors
 	testDb.users.ensureUserAndIdentity("email", "alice.work@example.com", alice.id)
 	const aliceIdentities = testDb.users.listIdentities(alice.id)
 	assert.equal(aliceIdentities.length, 2)
-
 	const updatedAlice = testDb.users.updateSecuritySettings(alice.id, { required_factors: 2 })
 	assert.equal(updatedAlice.required_factors, 2)
-
 	// Cannot unlink when identities.length <= required_factors
 	assert.throws(function () {
 		testDb.users.unlinkIdentity(alice.id, aliceIdentities[1].id)
 	}, /requires at least 2/)
-
 	// Lower required_factors back to 1, then unlink succeeds
 	testDb.users.updateSecuritySettings(alice.id, { required_factors: 1 })
 	assert.equal(testDb.users.unlinkIdentity(alice.id, aliceIdentities[1].id), true)
 	assert.equal(testDb.users.listIdentities(alice.id).length, 1)
-
 	// Seed domain objects for Bob (topics, topic_state, logs, sources, watchlists, sessions)
 	testDb.topics.upsert({ id: "BOB_PRIVATE", owner_id: bob.id, name: "Bob Topic", is_public: 0 })
 	testDb.topicState.upsert({ topic_id: "BOB_PRIVATE", owner_id: bob.id, score: 0.55, confidence: 0.9, thesis: "Bob thesis" })
@@ -336,21 +285,66 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	testDb.sources.create({ id: "bob_push", owner_id: bob.id, name: "Bob Push", mode: "push" })
 	const bobWl = testDb.watchlists.create({ user_id: bob.id, name: "Bob WL", topics: [] })
 	const bobSess = testDb.sessions.createSession(bob.id, { type: "bearer", name: "Bob CLI" })
-
 	// Merge Bob (source) into Alice (target)
 	const merged = testDb.users.mergeUsers(bob.id, alice.id)
 	assert.equal(merged.id, alice.id)
 	assert.ok(merged.capabilities.includes("paid"))
 	assert.equal(testDb.users.get(bob.id), null)
 	assert.equal(testDb.users.listIdentities(alice.id).length, 2)
-
 	// Verify domain objects migrated to Alice
 	assert.ok(testDb.topics.get("BOB_PRIVATE", alice.id))
 	assert.ok(testDb.topicState.get("BOB_PRIVATE", alice.id))
 	assert.ok(testDb.sources.get("bob_push", alice.id))
 	assert.equal(testDb.watchlists.get(bobWl.id).user_id, alice.id)
 	assert.equal(testDb.sessions.getSession(bobSess.token).user_id, alice.id)
-
 	testDb.close()
+})
+
+test("db/users and 021 migration - upgrades pre-013 legacy users table (without username) and deletes unverified legacy sessions", async function () {
+	const { DatabaseSync } = await import("node:sqlite")
+	const { createUsers } = await import("../db/users.js")
+	const { createSessions } = await import("../db/sessions.js")
+	const rawSqlite = new DatabaseSync(":memory:")
+	rawSqlite.exec(`
+		CREATE TABLE users (
+			id TEXT PRIMARY KEY,
+			email TEXT UNIQUE NOT NULL,
+			created TEXT NOT NULL,
+			capabilities TEXT NOT NULL DEFAULT '[]'
+		);
+		INSERT INTO users (id, email, created, capabilities)
+		VALUES ('legacy_u1', 'legacy@example.com', '2025-01-01T00:00:00.000Z', '["paid"]');
+		CREATE TABLE sessions (
+			id TEXT PRIMARY KEY,
+			user_id TEXT,
+			token TEXT UNIQUE NOT NULL,
+			channel TEXT NOT NULL,
+			identifier TEXT NOT NULL,
+			ua TEXT,
+			ip TEXT,
+			created TEXT NOT NULL,
+			verified TEXT
+		);
+		INSERT INTO sessions (id, user_id, token, channel, identifier, created, verified)
+		VALUES ('sess_verified', 'legacy_u1', 'tok_verified', 'email', 'legacy@example.com', '2025-01-01T00:00:00.000Z', '2025-01-01T00:01:00.000Z');
+		INSERT INTO sessions (id, user_id, token, channel, identifier, created, verified)
+		VALUES ('sess_unverified', NULL, 'tok_unverified', 'email', 'legacy@example.com', '2025-01-01T00:00:00.000Z', NULL);
+	`)
+	const usersMod = createUsers(rawSqlite)
+	const sessionsMod = createSessions(rawSqlite)
+	const migratedUser = usersMod.get("legacy_u1")
+	assert.ok(migratedUser)
+	assert.equal(migratedUser.username, "legacy")
+	const { up: up021 } = await import("../db/migrations/021_upgrade_auth_and_sessions.js")
+	await up021({ sqlite: rawSqlite })
+	const verifiedSess = sessionsMod.getSession("tok_verified")
+	assert.ok(verifiedSess)
+	assert.equal(verifiedSess.user_id, "legacy_u1")
+	assert.equal(verifiedSess.type, "bearer")
+	const unverifiedSess = sessionsMod.getSession("tok_unverified")
+	assert.equal(unverifiedSess, null)
+	const rawUnverified = rawSqlite.prepare("SELECT * FROM sessions WHERE id = 'sess_unverified'").get()
+	assert.equal(rawUnverified, undefined)
+	rawSqlite.close()
 })
 

@@ -13,16 +13,13 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		port: 8999,
 		host: "127.0.0.1"
 	})
-
 	const listenInfo = await server.listen(0, "127.0.0.1")
 	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
 	const wsUrl = `ws://127.0.0.1:${listenInfo.port}/ws`
-
 	t.after(async function () {
 		await server.close()
 		testDb.close()
 	})
-
 	await t.test("GET /api/health returns ok", async function () {
 		const res = await fetch(`${baseUrl}/api/health`)
 		assert.equal(res.status, 200)
@@ -30,25 +27,21 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(data.status, "ok")
 		assert.equal(data.service, "test-app")
 	})
-
 	await t.test("GET /skill and /llms.txt renders with app variables", async function () {
 		const res = await fetch(`${baseUrl}/skill`)
 		assert.equal(res.status, 200)
 		const text = await res.text()
 		assert.ok(text.includes("Test App API Reference"))
 		assert.ok(text.includes("/api/auth"))
-
 		const llmsRes = await fetch(`${baseUrl}/llms.txt`)
 		assert.equal(llmsRes.status, 200)
 		const llmsText = await llmsRes.text()
 		assert.ok(llmsText.includes("Test App"))
-
 		const llmsAliasRes = await fetch(`${baseUrl}/llms`)
 		assert.equal(llmsAliasRes.status, 200)
 		const llmsAliasText = await llmsAliasRes.text()
 		assert.ok(llmsAliasText.includes("Test App"))
 	})
-
 	await t.test("GET /api/auth/status returns unauthenticated / authenticated user details", async function () {
 		const unauthRes = await fetch(`${baseUrl}/api/auth/status`)
 		assert.equal(unauthRes.status, 200)
@@ -56,10 +49,8 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(unauthData.authenticated, false)
 		assert.equal(unauthData.mode, "public")
 	})
-
 	let authToken = null
 	let sessionId = null
-
 	await t.test("Challenge auth flow: POST /api/auth, GET /api/auth, and PATCH /api/auth", async function () {
 		const signinRes = await fetch(`${baseUrl}/api/auth`, {
 			method: "POST",
@@ -71,7 +62,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(signinData.status, "pending")
 		assert.ok(signinData.id)
 		assert.ok(signinData.dev_code)
-
 		sessionId = signinData.id
 		// GET /api/auth?id=... inspects the challenge without verifying
 		const getChallengeRes = await fetch(`${baseUrl}/api/auth?id=${encodeURIComponent(sessionId)}`)
@@ -79,7 +69,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const challengeInfo = await getChallengeRes.json()
 		assert.equal(challengeInfo.status, "pending")
 		assert.equal(challengeInfo.verified, false)
-
 		// PATCH /api/auth verifies the 6-digit OTP code
 		const verifyRes = await fetch(`${baseUrl}/api/auth`, {
 			method: "PATCH",
@@ -93,7 +82,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(verifyData.user.email, "analyst@example.com")
 		authToken = verifyData.token
 	})
-
 	await t.test("GET /api/auth/status returns authenticated info when token provided", async function () {
 		const authRes = await fetch(`${baseUrl}/api/auth/status`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -103,7 +91,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(authData.authenticated, true)
 		assert.equal(authData.user.email, "analyst@example.com")
 	})
-
 	await t.test("GET /api/sessions and DELETE /api/sessions/:id and DELETE /api/sessions", async function () {
 		const res = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -112,18 +99,14 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const data = await res.json()
 		assert.equal(data.user.email, "analyst@example.com")
 		assert.equal(data.sessions.length, 1)
-
 		// Create a second session for the same user to test session deletion by ID
 		const userObj = testDb.users.getByEmail("analyst@example.com")
-		const secondSession = testDb.sessions.create({ identifier: "analyst@example.com" })
-		testDb.sessions.verify({ id: secondSession.id, userId: userObj.id })
-
+		const secondSession = testDb.sessions.createSession(userObj.id, { type: "bearer" })
 		const afterAddRes = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		const afterAddData = await afterAddRes.json()
 		assert.equal(afterAddData.sessions.length, 2)
-
 		// Delete second session by ID
 		const delIdRes = await fetch(`${baseUrl}/api/sessions/${secondSession.id}`, {
 			method: "DELETE",
@@ -133,14 +116,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const delIdData = await delIdRes.json()
 		assert.equal(delIdData.ok, true)
 		assert.equal(delIdData.deleted, secondSession.id)
-
 		const afterDelRes = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		const afterDelData = await afterDelRes.json()
 		assert.equal(afterDelData.sessions.length, 1)
 	})
-
 	await t.test("PATCH /api/user updates username", async function () {
 		const patchRes = await fetch(`${baseUrl}/api/user`, {
 			method: "PATCH",
@@ -154,7 +135,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const updated = await patchRes.json()
 		assert.equal(updated.username, "senior_analyst")
 	})
-
 	await t.test("GET /api/topics and /api/topics/:id", async function () {
 		testDb.topics.upsert({
 			id: "SPY",
@@ -167,14 +147,11 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			confidence: 0.85,
 			thesis: "Bullish trend supported by earnings."
 		})
-
 		// Unauthenticated requests MUST return 401
 		const unauthList = await fetch(`${baseUrl}/api/topics`)
 		assert.equal(unauthList.status, 401)
-
 		const unauthDetail = await fetch(`${baseUrl}/api/topics/SPY`)
 		assert.equal(unauthDetail.status, 401)
-
 		// Authenticated requests return 200
 		const listRes = await fetch(`${baseUrl}/api/topics`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -184,21 +161,18 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const spyTopic = listData.find(function(t) { return t.id === "SPY" })
 		assert.ok(spyTopic)
 		assert.equal(spyTopic.score, 0.35)
-
 		const detailRes = await fetch(`${baseUrl}/api/topics/SPY`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(detailRes.status, 200)
 		const detailData = await detailRes.json()
 		assert.equal(detailData.id, "SPY")
-
 		const stateRes = await fetch(`${baseUrl}/api/topics/SPY/state`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(stateRes.status, 200)
 		const stateData = await stateRes.json()
 		assert.equal(stateData.score, 0.35)
-
 		const fullRes = await fetch(`${baseUrl}/api/topics/SPY?include=state`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -207,7 +181,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(fullData.topic.id, "SPY")
 		assert.equal(fullData.state.score, 0.35)
 	})
-
 	await t.test("HTTP Custom Topic CRUD and Tenant Isolation (POST, PUT, GET, DELETE)", async function () {
 		// 0. Unentitled user cannot create topic -> 403
 		const unauthCreate = await fetch(`${baseUrl}/api/topics`, {
@@ -221,11 +194,9 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(unauthCreate.status, 403)
 		const failJson = await unauthCreate.json()
 		assert.match(failJson.error, /paid account/)
-
 		// Grant paid capability to analyst user
 		const analystUser = testDb.users.getByEmail("analyst@example.com")
 		testDb.users.grantCapability(analystUser.id, "paid")
-
 		// 1. Create a custom private topic
 		const createRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -253,7 +224,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 		assert.equal(createdTopic.description, "Tracks NYC residential developments for interior design art curation leads.")
 		assert.equal(createdTopic.analysis.match, "Extract interior design art curation leads")
-
 		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)
 		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -262,7 +232,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const getData = await getRes.json()
 		assert.equal(getData.id, "NYC_CONSTRUCTION")
 		assert.equal(getData.name, "NYC Construction Leads")
-
 		// 3. Update topic (using unprefixed path)
 		const updateRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			method: "PUT",
@@ -279,19 +248,15 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const updatedTopic = await updateRes.json()
 		assert.equal(updatedTopic.name, "NYC Construction & Design Leads (Updated)")
 		assert.equal(updatedTopic.description, "Updated description for NYC residential developments.")
-
 		// 4. Create second user and verify isolation
 		const secondUser = testDb.users.findOrCreateByEmail("other_analyst@example.com")
-		const secondSession = testDb.sessions.create({ identifier: secondUser.email, channel: "email" })
-		testDb.sessions.verify({ id: secondSession.id, userId: secondUser.id })
+		const secondSession = testDb.sessions.createSession(secondUser.id, { type: "bearer" })
 		const otherToken = secondSession.token
-
 		// Other user cannot read private topic
 		const otherGetRes = await fetch(`${baseUrl}/api/topics/${createdTopic.owner_id}/NYC_CONSTRUCTION`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
 		})
 		assert.equal(otherGetRes.status, 403)
-
 		// Other user cannot update private topic
 		const otherPutRes = await fetch(`${baseUrl}/api/topics/${createdTopic.owner_id}/NYC_CONSTRUCTION`, {
 			method: "PUT",
@@ -302,7 +267,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ name: "Hacked Name" })
 		})
 		assert.equal(otherPutRes.status, 403)
-
 		// 5. Create a topic without specifying is_public (should default to 0)
 		const implicitPrivateRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -315,7 +279,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(implicitPrivateRes.status, 201)
 		const implicitPrivateTopic = await implicitPrivateRes.json()
 		assert.equal(implicitPrivateTopic.is_public, false)
-
 		// 5b. Invalid topic template or stage returns 400
 		const invalidTypeRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -326,7 +289,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ id: "INVALID_TOPIC", extends: "INVALID_TEMPLATE" })
 		})
 		assert.equal(invalidTypeRes.status, 400)
-
 		const invalidEvalRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
 			headers: {
@@ -336,14 +298,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ id: "INVALID_STAGE", extends: "EQUITY", routing: "not-an-object" })
 		})
 		assert.equal(invalidEvalRes.status, 400)
-
 		// 5c. GET /api/templates returns blueprint templates
 		const listTemplatesRes = await fetch(`${baseUrl}/api/templates`)
 		assert.equal(listTemplatesRes.status, 200)
 		const listTemplatesData = await listTemplatesRes.json()
 		assert.ok(Array.isArray(listTemplatesData.templates))
 		assert.ok(listTemplatesData.templates.length >= 2)
-
 		const equityTemplateRes = await fetch(`${baseUrl}/api/templates/EQUITY`)
 		assert.equal(equityTemplateRes.status, 200)
 		const equityTemplateData = await equityTemplateRes.json()
@@ -351,16 +311,13 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.deepEqual(equityTemplateData.meta, { tickers: ["{ticker}"] })
 		assert.ok(equityTemplateData.routing.match.includes("Focus on corporate developments"))
 		assert.ok(equityTemplateData.analysis.score_delta.includes("Score expected price pressure"))
-
 		const macroTemplateRes = await fetch(`${baseUrl}/api/templates/MACRO`)
 		assert.equal(macroTemplateRes.status, 200)
 		const macroTemplateData = await macroTemplateRes.json()
 		assert.equal(macroTemplateData.id, "MACRO")
 		assert.ok(macroTemplateData.routing.match.includes("macroeconomic data releases"))
-
 		const invalidTemplateParamRes = await fetch(`${baseUrl}/api/templates/INVALID_TYPE`)
 		assert.equal(invalidTemplateParamRes.status, 400)
-
 		// 5d. Creating topic extending template without expected meta parameters returns 400
 		const missingMetaRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -376,7 +333,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(missingMetaRes.status, 400)
 		const missingMetaData = await missingMetaRes.json()
 		assert.ok(missingMetaData.error.includes("which expects meta parameters"))
-
 		// 5e. Creating under another namespace without admin returns 403
 		const foreignNamespaceRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -387,7 +343,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ id: "alice/STOLEN_TOPIC", type: "CUSTOM" })
 		})
 		assert.equal(foreignNamespaceRes.status, 403)
-
 		// 6. Create a public custom topic as user 1
 		const publicCreateRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -406,7 +361,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(publicCreateRes.status, 201)
 		const publicTopic = await publicCreateRes.json()
 		assert.equal(publicTopic.is_public, true)
-
 		// User 2 lists topics -> should see COMMUNITY_AI but NOT NYC_CONSTRUCTION
 		const user2ListRes = await fetch(`${baseUrl}/api/topics`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
@@ -415,7 +369,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const user2Topics = await user2ListRes.json()
 		assert.ok(user2Topics.some(function(t) { return t.id === "COMMUNITY_AI" }))
 		assert.ok(!user2Topics.some(function(t) { return t.id === "NYC_CONSTRUCTION" }))
-
 		// User 2 reads public topic by ID (both qualified and unprefixed) -> 200 OK
 		const user2GetPublicRes = await fetch(`${baseUrl}/api/topics/${publicTopic.owner_id}/COMMUNITY_AI`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
@@ -423,14 +376,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(user2GetPublicRes.status, 200)
 		const user2GetData = await user2GetPublicRes.json()
 		assert.equal(user2GetData.name, "Community AI Alpha")
-
 		const user2GetUnprefixedPublicRes = await fetch(`${baseUrl}/api/topics/COMMUNITY_AI`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
 		})
 		assert.equal(user2GetUnprefixedPublicRes.status, 200)
 		const user2GetUnprefixedData = await user2GetUnprefixedPublicRes.json()
 		assert.equal(user2GetUnprefixedData.name, "Community AI Alpha")
-
 		// Insert private shift event for user 1 topic
 		testDb.logs.insert({
 			event: "analysis",
@@ -441,7 +392,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			score_delta: 0.4,
 			reason: "Exclusive private construction lead shift"
 		})
-
 		// User 1 sees their private shift in global /api/shifts feed
 		const user1ShiftsRes = await fetch(`${baseUrl}/api/shifts`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -449,7 +399,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(user1ShiftsRes.status, 200)
 		const user1Shifts = await user1ShiftsRes.json()
 		assert.ok(user1Shifts.some(function(s) { return s.topic_id === "NYC_CONSTRUCTION" }))
-
 		// User 2 does NOT see user 1's private shift in global /api/shifts feed
 		const user2ShiftsRes = await fetch(`${baseUrl}/api/shifts`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
@@ -457,7 +406,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(user2ShiftsRes.status, 200)
 		const user2Shifts = await user2ShiftsRes.json()
 		assert.ok(!user2Shifts.some(function(s) { return s.topic_id === "NYC_CONSTRUCTION" }))
-
 		// 7. Non-admin cannot update or delete default topics
 		const hackedDefaultPut = await fetch(`${baseUrl}/api/topics/SPY`, {
 			method: "PUT",
@@ -468,13 +416,11 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ name: "Hacked Default SPY" })
 		})
 		assert.equal(hackedDefaultPut.status, 403)
-
 		const hackedDefaultDelete = await fetch(`${baseUrl}/api/topics/SPY`, {
 			method: "DELETE",
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(hackedDefaultDelete.status, 403)
-
 		// 8. Delete topic as owner (using unprefixed path /api/topics/NYC_CONSTRUCTION)
 		const deleteRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			method: "DELETE",
@@ -483,7 +429,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(deleteRes.status, 200)
 		const deleteData = await deleteRes.json()
 		assert.equal(deleteData.ok, true)
-
 		// 8b. Access via tilde alias (~/ and ~)
 		const tildeGetRes = await fetch(`${baseUrl}/api/topics/~/IMPLICIT_PRIVATE`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -491,7 +436,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(tildeGetRes.status, 200)
 		const tildeGetData = await tildeGetRes.json()
 		assert.equal(tildeGetData.name, "Implicit Private Topic")
-
 		const tildePutRes = await fetch(`${baseUrl}/api/topics/~/IMPLICIT_PRIVATE`, {
 			method: "PUT",
 			headers: {
@@ -503,7 +447,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(tildePutRes.status, 200)
 		const tildePutData = await tildePutRes.json()
 		assert.equal(tildePutData.name, "Updated via Tilde")
-
 		// 10. Composite topic dependency resolution & qualification
 		const leaf1Res = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -511,14 +454,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ id: "LEAF_ALPHA", name: "Leaf Alpha", sources: ["https://example.com/feed1"] })
 		})
 		assert.equal(leaf1Res.status, 201)
-
 		const leaf2Res = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${authToken}` },
 			body: JSON.stringify({ id: "LEAF_BETA", name: "Leaf Beta", sources: ["https://example.com/feed2"] })
 		})
 		assert.equal(leaf2Res.status, 201)
-
 		// Creating composite with non-existent dependency -> 400
 		const badCompRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -531,7 +472,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(badCompRes.status, 400)
 		const badCompData = await badCompRes.json()
 		assert.ok(badCompData.error.includes("does not exist"))
-
 		// Creating composite with bare local dependency names -> successfully qualifies keys to user ID
 		const goodCompRes = await fetch(`${baseUrl}/api/topics`, {
 			method: "POST",
@@ -551,31 +491,24 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(goodComp.dependencies[`${analystUser.id}/LEAF_ALPHA`], 0.6)
 		assert.equal(goodComp.dependencies[`${analystUser.id}/LEAF_BETA`], 0.4)
 	})
-
 	await t.test("Admin User & Capability Management REST API Suite (GET, POST grant/revoke, PUT capabilities)", async function () {
 		// Create an admin user and session
 		const adminUser = testDb.users.findOrCreateByEmail("superadmin@example.com", { capabilities: ["admin"] })
 		testDb.users.grantCapability(adminUser.id, "admin")
-		const adminSession = testDb.sessions.create({ identifier: adminUser.email, channel: "email" })
-		testDb.sessions.verify({ id: adminSession.id, userId: adminUser.id })
+		const adminSession = testDb.sessions.createSession(adminUser.id, { type: "bearer" })
 		const adminToken = adminSession.token
-
 		// Create a regular user
 		const regularUser = testDb.users.findOrCreateByEmail("regular@example.com")
-		const regSession = testDb.sessions.create({ identifier: regularUser.email, channel: "email" })
-		testDb.sessions.verify({ id: regSession.id, userId: regularUser.id })
+		const regSession = testDb.sessions.createSession(regularUser.id, { type: "bearer" })
 		const regToken = regSession.token
-
 		// 1. Unauthenticated request to GET /api/users returns 401
 		const unauthUsers = await fetch(`${baseUrl}/api/users`)
 		assert.equal(unauthUsers.status, 401)
-
 		// 2. Non-admin request to GET /api/users returns 403
 		const nonAdminUsers = await fetch(`${baseUrl}/api/users`, {
 			headers: { "authorization": `Bearer ${regToken}` }
 		})
 		assert.equal(nonAdminUsers.status, 403)
-
 		// 3. Admin request to GET /api/users returns 200 list
 		const listRes = await fetch(`${baseUrl}/api/users`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
@@ -584,7 +517,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const listData = await listRes.json()
 		assert.ok(Array.isArray(listData))
 		assert.ok(listData.some(function(u) { return u.email === "regular@example.com" }))
-
 		// 4. Admin GET /api/users/:id and /api/users/:email
 		const getUserRes = await fetch(`${baseUrl}/api/users/${regularUser.id}`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
@@ -594,14 +526,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(userData.id, regularUser.id)
 		assert.equal(userData.email, "regular@example.com")
 		assert.deepEqual(userData.capabilities, [])
-
 		const getUserByEmailRes = await fetch(`${baseUrl}/api/users/regular@example.com`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
 		})
 		assert.equal(getUserByEmailRes.status, 200)
 		const userByEmailData = await getUserByEmailRes.json()
 		assert.equal(userByEmailData.id, regularUser.id)
-
 		// 5. Non-admin cannot grant capabilities (403)
 		const hackedGrant = await fetch(`${baseUrl}/api/users/${regularUser.id}/grant`, {
 			method: "POST",
@@ -612,7 +542,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ capability: "admin" })
 		})
 		assert.equal(hackedGrant.status, 403)
-
 		// 6. Admin grants capability via POST /api/users/:id/grant
 		const grantRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/grant`, {
 			method: "POST",
@@ -625,7 +554,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(grantRes.status, 200)
 		const grantedUser = await grantRes.json()
 		assert.ok(grantedUser.capabilities.includes("admin"))
-
 		// 7. Admin revokes capability via POST /api/users/:id/revoke
 		const revokeRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/revoke`, {
 			method: "POST",
@@ -638,7 +566,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(revokeRes.status, 200)
 		const revokedUser = await revokeRes.json()
 		assert.ok(!revokedUser.capabilities.includes("admin"))
-
 		// 8. Admin sets capabilities via PUT /api/users/:id/capabilities
 		const setCapsRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/capabilities`, {
 			method: "PUT",
@@ -652,19 +579,16 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const setCapsUser = await setCapsRes.json()
 		assert.ok(setCapsUser.capabilities.includes("admin"))
 		assert.ok(setCapsUser.capabilities.includes("analyst"))
-
 		// 9. Unknown user returns 404
 		const notFoundRes = await fetch(`${baseUrl}/api/users/nonexistent-user-id`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
 		})
 		assert.equal(notFoundRes.status, 404)
 	})
-
 	await t.test("HTTP Pipeline Execution Logs, Error Quarantine & Retry Suite", async function () {
 		const adminUser = testDb.users.getByEmail("superadmin@example.com")
-		const adminSession = testDb.sessions.listVerifiedByUserId(adminUser.id)[0]
+		const adminSession = testDb.sessions.listSessions(adminUser.id)[0]
 		const adminToken = adminSession.token
-
 		// 1. Insert test evaluation log and error log
 		testDb.logs.insert({
 			event: "analysis",
@@ -688,7 +612,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			reason: "LLM rate limit exceeded",
 			created_at: Date.now()
 		})
-
 		// 2. Query logs via GET /api/logs
 		const logsRes = await fetch(`${baseUrl}/api/logs?topic=SPY`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
@@ -697,7 +620,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const logsData = await logsRes.json()
 		assert.ok(Array.isArray(logsData))
 		assert.ok(logsData.some(function(l) { return l.article_id === "art_test_log_1" }))
-
 		// 3. Query errors via GET /api/errors
 		const errorsRes = await fetch(`${baseUrl}/api/errors?topic=SPY`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
@@ -706,7 +628,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const errorsData = await errorsRes.json()
 		assert.ok(Array.isArray(errorsData))
 		assert.ok(errorsData.some(function(e) { return e.article_id === "art_test_err_1" }))
-
 		// 4. Backfill topic endpoint check (returns 503 when engine is not mounted in standalone test)
 		const backfillRes = await fetch(`${baseUrl}/api/topics/SPY/backfill`, {
 			method: "POST",
@@ -720,25 +641,19 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const backfillData = await backfillRes.json()
 		assert.match(backfillData.error, /unavailable in standalone mode/)
 	})
-
 	await t.test("WebSocket connection, authentication, subscription and shift broadcasting", async function () {
 		const ws = new WebSocket(wsUrl)
-
 		await new Promise(function(resolve, reject) {
 			ws.on("open", resolve)
 			ws.on("error", reject)
 		})
-
 		const messages = []
 		ws.on("message", function(data) {
 			messages.push(JSON.parse(data.toString()))
 		})
-
 		ws.send(JSON.stringify({ action: "auth", token: authToken }))
 		ws.send(JSON.stringify({ action: "subscribe", topics: ["NVDA", "SPY"] }))
-
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
-
 		server.wsServer.broadcast("NVDA", {
 			event: "analyzed",
 			topic: "NVDA",
@@ -746,16 +661,12 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			significance: "HIGH",
 			reason: "Data center revenue beats expectations."
 		})
-
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
-
 		const analyzedMsg = messages.find(function(m) { return m.event === "analyzed" && m.topic === "NVDA" })
 		assert.ok(analyzedMsg)
 		assert.equal(analyzedMsg.score_delta, 0.40)
-
 		ws.close()
 	})
-
 	await t.test("server.close() terminates active WebSocket connections immediately", async function () {
 		const tempServer = createServer({
 			db: testDb,
@@ -776,7 +687,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		])
 		assert.equal(timedOut, false, "server.close() should resolve immediately without hanging on active WebSockets")
 	})
-
 	await t.test("Account identity linking, MFA challenge verification, and 409 account merge HTTP flow", async function () {
 		// 1. User A signs in
 		const initA = await fetch(`${baseUrl}/api/auth`, {
@@ -791,7 +701,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ id: dataA.id, code: dataA.dev_code })
 		})
 		const tokenA = (await verA.json()).token
-
 		// 2. User A links a second email identity
 		const reqLink = await fetch(`${baseUrl}/api/account/identities/request`, {
 			method: "POST",
@@ -803,7 +712,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(reqLink.status, 200)
 		const linkCh = await reqLink.json()
-
 		const verLink = await fetch(`${baseUrl}/api/account/identities/verify`, {
 			method: "POST",
 			headers: {
@@ -816,7 +724,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const verLinkData = await verLink.json()
 		assert.equal(verLinkData.status, "linked")
 		assert.equal(verLinkData.identities.length, 2)
-
 		// 3. Enable 2-factor MFA on User A
 		const secRes = await fetch(`${baseUrl}/api/account/security`, {
 			method: "PATCH",
@@ -828,7 +735,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(secRes.status, 200)
 		assert.equal((await secRes.json()).required_factors, 2)
-
 		// 4. Test 2-factor MFA challenge login
 		const mfaLoginInit = await fetch(`${baseUrl}/api/auth`, {
 			method: "POST",
@@ -845,7 +751,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(step1Data.status, "mfa_required")
 		assert.equal(step1Data.verified, false)
 		assert.equal(step1Data.available_factors.length, 1)
-
 		// Trigger factor 2 code
 		const factor2Id = step1Data.available_factors[0].id
 		const mfaSelect = await fetch(`${baseUrl}/api/auth`, {
@@ -855,7 +760,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		const selectData = await mfaSelect.json()
 		assert.ok(selectData.dev_code)
-
 		const mfaStep2 = await fetch(`${baseUrl}/api/auth`, {
 			method: "PATCH",
 			headers: { "content-type": "application/json" },
@@ -865,7 +769,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(step2Data.status, "authenticated")
 		assert.equal(step2Data.verified, true)
 		assert.ok(step2Data.token)
-
 		// 5. Create standalone User B, then link User B's email into User A (testing 409 conflict -> merge: true)
 		testDb.users.findOrCreateByEmail("standalone_b@example.com", { capabilities: ["paid"] })
 		const reqMerge = await fetch(`${baseUrl}/api/account/identities/request`, {
@@ -877,7 +780,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({ identifier: "standalone_b@example.com" })
 		})
 		const mergeCh = await reqMerge.json()
-
 		const conflictRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
 			method: "POST",
 			headers: {
@@ -889,7 +791,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(conflictRes.status, 409)
 		const conflictJson = await conflictRes.json()
 		assert.equal(conflictJson.conflict, true)
-
 		const confirmMergeRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
 			method: "POST",
 			headers: {
@@ -903,5 +804,42 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(mergedJson.status, "merged")
 		assert.equal(mergedJson.identities.length, 3)
 		assert.ok(mergedJson.user.capabilities.includes("paid"))
+		// 6. Verify identity link ownership check (403 when another user tries to claim challenge) and MFA-protected merge check
+		const victimUser = testDb.users.ensureUserAndIdentity("email", "victim1@example.com")
+		testDb.users.ensureUserAndIdentity("email", "victim2@example.com", victimUser.id)
+		testDb.users.updateSecuritySettings(victimUser.id, { required_factors: 2 })
+		const attackerUser = testDb.users.ensureUserAndIdentity("email", "attacker@example.com")
+		const attackerSession = testDb.sessions.createSession(attackerUser.id, { type: "bearer" })
+		const attackerToken = attackerSession.token
+		// Challenge belonging to User A cannot be verified by Attacker (403)
+		const reqForA = await fetch(`${baseUrl}/api/account/identities/request`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${tokenA}` },
+			body: JSON.stringify({ identifier: "extra_a@example.com" })
+		})
+		const chForA = await reqForA.json()
+		const hijackRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
+			body: JSON.stringify({ id: chForA.id, code: chForA.dev_code })
+		})
+		assert.equal(hijackRes.status, 403)
+		// Merging a 2FA victim account with only 1 factor verified is blocked with 403 MFA_REQUIRED
+		const reqMergeMfa = await fetch(`${baseUrl}/api/account/identities/request`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
+			body: JSON.stringify({ identifier: "victim1@example.com" })
+		})
+		const mfaMergeCh = await reqMergeMfa.json()
+		const mfaMergeBlocked = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
+			body: JSON.stringify({ id: mfaMergeCh.id, code: mfaMergeCh.dev_code, merge: true })
+		})
+		assert.equal(mfaMergeBlocked.status, 403)
+		const mfaBlockedJson = await mfaMergeBlocked.json()
+		assert.equal(mfaBlockedJson.code, "MFA_REQUIRED")
+		assert.equal(mfaBlockedJson.required_factors, 2)
+		assert.equal(mfaBlockedJson.available_factors.length, 1)
 	})
 })

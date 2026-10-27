@@ -26,7 +26,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 			return { routedCount: articles.length }
 		}
 	}
-
 	const server = createServer({
 		db: testDb,
 		engine: mockEngine,
@@ -36,27 +35,21 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		port: 9195,
 		host: "127.0.0.1"
 	})
-
 	const listenInfo = await server.listen(0, "127.0.0.1")
 	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-
 	t.after(async function () {
 		await server.close()
 		testDb.close()
 	})
-
 	const analystUser = testDb.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
 	const analystSession = testDb.sessions.createSession(analystUser.id, { type: "bearer", name: "Analyst Token" })
 	const analystToken = analystSession.token
-
 	const freeUser = testDb.users.findOrCreateByEmail("free@example.com")
 	const freeSession = testDb.sessions.createSession(freeUser.id, { type: "bearer", name: "Free Token" })
 	const freeToken = freeSession.token
-
 	const adminUser = testDb.users.findOrCreateByEmail("admin@example.com", { capabilities: ["admin", "paid"] })
 	const adminSession = testDb.sessions.createSession(adminUser.id, { type: "bearer", name: "Admin Token" })
 	const adminToken = adminSession.token
-
 	const handler = createMcpHandler({
 		db: testDb,
 		engine: mockEngine,
@@ -64,11 +57,9 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		appUrl: baseUrl,
 		adminKey: "secret-mcp-admin-key"
 	})
-
 	await t.test("POST /mcp enforces RFC 9728 401 when unauthenticated and 405 on GET /mcp", async function () {
 		const getRes = await fetch(`${baseUrl}/mcp`)
 		assert.equal(getRes.status, 405)
-
 		const unauthPost = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -78,7 +69,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		const wwwAuth = unauthPost.headers.get("www-authenticate")
 		assert.ok(wwwAuth.includes("resource_metadata="))
 		assert.ok(wwwAuth.includes("authorization_uri="))
-
 		const authInit = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",
 			headers: {
@@ -93,7 +83,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.ok(initJson.result.capabilities.tools)
 		assert.ok(initJson.result.capabilities.resources)
 	})
-
 	await t.test("MCP tools/list exposes the 8 domain tool bags + api_http and resources/read serves mcp://api/spec", async function () {
 		const listRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -105,7 +94,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 			assert.ok(toolNames.includes(expected), `Expected tool '${expected}' in tools/list`)
 		}
 		assert.equal(toolNames.length, 9)
-
 		const resList = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 3,
@@ -114,7 +102,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		const uris = resList.result.resources.map(function (r) { return r.uri })
 		assert.ok(uris.includes("mcp://api/spec"))
 		assert.ok(uris.includes("mcp://api/openapi.json"))
-
 		const resRead = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 4,
@@ -127,7 +114,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.ok(spec.paths["/api/topics/{topic}/state"])
 		assert.ok(spec.paths["/api/account"])
 	})
-
 	await t.test("MCP 'topics' tool bag: list_templates, get_template, create, get, get_state, update, backfill, delete", async function () {
 		// 1. list_templates & get_template
 		const tmplRes = await handler.handleRpcMessage({
@@ -140,7 +126,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		const templates = JSON.parse(tmplRes.result.content[0].text)
 		assert.ok(Array.isArray(templates))
 		assert.ok(templates.some(function (t) { return t.id === "EQUITY" }))
-
 		const singleTmpl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 11,
@@ -148,7 +133,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 			params: { name: "topics", arguments: { action: "get_template", template: "EQUITY" } }
 		}, analystToken)
 		assert.equal(JSON.parse(singleTmpl.result.content[0].text).id, "EQUITY")
-
 		// 2. Unentitled (free) user cannot create topic -> isError: true
 		const freeCreate = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -166,7 +150,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, freeToken)
 		assert.equal(freeCreate.result.isError, true)
 		assert.match(freeCreate.result.content[0].text, /paid account/)
-
 		// 3. Paid analyst creates a custom topic
 		const createRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -189,7 +172,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		const created = JSON.parse(createRes.result.content[0].text)
 		assert.equal(created.id, "AI_DATACENTERS")
 		assert.equal(created.owner_id, analystUser.id)
-
 		// 4. Get topic via ~/AI_DATACENTERS and bare AI_DATACENTERS
 		const getRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -199,7 +181,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(getRes.result.isError, false)
 		assert.equal(JSON.parse(getRes.result.content[0].text).id, "AI_DATACENTERS")
-
 		// 5. Update topic
 		const updRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -216,7 +197,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(updRes.result.isError, false)
 		assert.equal(JSON.parse(updRes.result.content[0].text).description, "Updated datacenter tracker")
-
 		// 6. Get topic state
 		const stateRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -226,7 +206,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(stateRes.result.isError, false)
 		assert.equal(JSON.parse(stateRes.result.content[0].text).topic_id, "AI_DATACENTERS")
-
 		// 7. Backfill topic
 		const bfRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -238,7 +217,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		const bfData = JSON.parse(bfRes.result.content[0].text)
 		assert.equal(bfData.ok, true)
 		assert.equal(bfData.window, "24h")
-
 		// 8. Delete topic
 		const delRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -249,7 +227,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.equal(delRes.result.isError, false)
 		assert.equal(JSON.parse(delRes.result.content[0].text).ok, true)
 	})
-
 	await t.test("MCP 'sources', 'articles', 'watchlists', and 'logs' tool bags", async function () {
 		// 1. Create a push source
 		const srcCreate = await handler.handleRpcMessage({
@@ -268,7 +245,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(srcCreate.result.isError, false)
 		assert.equal(JSON.parse(srcCreate.result.content[0].text).id, "custom_wire")
-
 		// 2. Ingest article into push source
 		const ingestRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -287,7 +263,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(ingestRes.result.isError, false)
 		assert.equal(JSON.parse(ingestRes.result.content[0].text).count, 1)
-
 		// 3. List articles
 		const artList = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -298,7 +273,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.equal(artList.result.isError, false)
 		const arts = JSON.parse(artList.result.content[0].text)
 		assert.ok(arts.some(function (a) { return a.title.includes("Rubin Ultra") }))
-
 		// 4. Create, get, update, list, delete watchlist
 		testDb.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", is_public: 1, meta: { tickers: ["NVDA"] } })
 		const wlCreate = await handler.handleRpcMessage({
@@ -318,7 +292,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.equal(wlCreate.result.isError, false)
 		const wl = JSON.parse(wlCreate.result.content[0].text)
 		assert.equal(wl.name, "Semiconductor Alerts")
-
 		const wlDel = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 24,
@@ -326,7 +299,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 			params: { name: "watchlists", arguments: { action: "delete", id: wl.id } }
 		}, analystToken)
 		assert.equal(JSON.parse(wlDel.result.content[0].text).ok, true)
-
 		// 5. Logs, shifts, entities, errors
 		testDb.logs.insert({
 			event: "analysis",
@@ -345,7 +317,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(shiftsRes.result.isError, false)
 		assert.equal(JSON.parse(shiftsRes.result.content[0].text).length, 1)
-
 		const entRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 26,
@@ -355,7 +326,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.equal(entRes.result.isError, false)
 		assert.equal(JSON.parse(entRes.result.content[0].text).length, 1)
 	})
-
 	await t.test("MCP 'account', 'sessions', 'users', and 'api_http' tools", async function () {
 		// 1. Account get & update_profile
 		const accGet = await handler.handleRpcMessage({
@@ -366,7 +336,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(accGet.result.isError, false)
 		assert.equal(JSON.parse(accGet.result.content[0].text).email, "analyst@example.com")
-
 		const accUpd = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 31,
@@ -378,7 +347,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(accUpd.result.isError, false)
 		assert.equal(JSON.parse(accUpd.result.content[0].text).username, "lead_analyst")
-
 		// 2. Sessions list
 		const sessList = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -388,7 +356,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, analystToken)
 		assert.equal(sessList.result.isError, false)
 		assert.ok(JSON.parse(sessList.result.content[0].text).sessions.length >= 1)
-
 		// 3. Users admin capability management
 		const grantRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
@@ -401,7 +368,6 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		}, adminToken)
 		assert.equal(grantRes.result.isError, false)
 		assert.ok(JSON.parse(grantRes.result.content[0].text).capabilities.includes("paid"))
-
 		// 4. Direct REST call via api_http tool
 		const httpCall = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
