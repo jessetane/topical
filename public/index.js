@@ -67,11 +67,9 @@ class XNav extends HTMLElement {
 		listeners.add(this.renderBound)
 		this.render()
 	}
-
 	disconnectedCallback () {
 		if (this.unsubscribe) this.unsubscribe()
 	}
-
 	render () {
 		if (state.authenticated && state.user) {
 			const label = escapeHtml(state.user.username || state.user.email || state.user.id)
@@ -108,7 +106,6 @@ class XHome extends HTMLElement {
 	connectedCallback () {
 		this.render()
 	}
-
 	render () {
 		const origin = window.location.origin
 		this.innerHTML = `
@@ -139,8 +136,8 @@ class XLogin extends HTMLElement {
 		this.error = null
 		this.render()
 	}
-
 	render () {
+		const self = this
 		const url = new URL(window.location.href)
 		const returnTo = url.searchParams.get("return_to") || "/account"
 		const allowPhone = state.providers.includes("phone")
@@ -160,19 +157,19 @@ class XLogin extends HTMLElement {
 			</section>
 		`
 		const form = this.querySelector("#login-form")
-		form.addEventListener("submit", async (e) => {
+		form.addEventListener("submit", async function (e) {
 			e.preventDefault()
 			const identifier = form.identifier.value.trim()
 			try {
 				const res = await apiFetch("/api/auth", {
 					method: "POST",
-					body: { identifier }
+					body: { identifier, return_to: returnTo }
 				})
 				const nextUrl = `/login/verify?id=${encodeURIComponent(res.id)}&return_to=${encodeURIComponent(returnTo)}`
 				navigate(nextUrl)
 			} catch (err) {
-				this.error = err.message
-				this.render()
+				self.error = err.message
+				self.render()
 			}
 		})
 	}
@@ -184,7 +181,6 @@ class XLoginVerify extends HTMLElement {
 		this.challenge = null
 		this.loadChallenge()
 	}
-
 	async loadChallenge () {
 		const url = new URL(window.location.href)
 		const id = url.searchParams.get("id")
@@ -196,7 +192,7 @@ class XLoginVerify extends HTMLElement {
 			this.challenge = await apiFetch(`/api/auth?id=${encodeURIComponent(id)}`)
 			if (this.challenge.status === "authenticated" || this.challenge.verified) {
 				await refreshAuth()
-				navigate(url.searchParams.get("return_to") || "/account")
+				navigate(url.searchParams.get("return_to") || this.challenge.return_to || "/account")
 				return
 			}
 		} catch (err) {
@@ -204,12 +200,12 @@ class XLoginVerify extends HTMLElement {
 		}
 		this.render()
 	}
-
 	render () {
+		const self = this
 		const url = new URL(window.location.href)
 		const id = url.searchParams.get("id") || ""
-		const returnTo = url.searchParams.get("return_to") || "/account"
 		const ch = this.challenge
+		const returnTo = url.searchParams.get("return_to") || (ch && ch.return_to) || "/account"
 		const availableFactors = (ch && Array.isArray(ch.available_factors)) ? ch.available_factors : []
 		const needsFactorSelection = ch && ch.status === "mfa_required" && availableFactors.length > 0 && !this.factorSelected
 		this.innerHTML = `
@@ -241,25 +237,25 @@ class XLoginVerify extends HTMLElement {
 			</section>
 		`
 		for (const btn of this.querySelectorAll(".factor-btn")) {
-			btn.addEventListener("click", async () => {
+			btn.addEventListener("click", async function () {
 				const factorId = btn.getAttribute("data-factor-id")
 				try {
-					this.challenge = await apiFetch("/api/auth", {
+					self.challenge = await apiFetch("/api/auth", {
 						method: "PATCH",
 						body: { id, factor_id: factorId }
 					})
-					this.factorSelected = true
-					this.error = null
-					this.render()
+					self.factorSelected = true
+					self.error = null
+					self.render()
 				} catch (err) {
-					this.error = err.message
-					this.render()
+					self.error = err.message
+					self.render()
 				}
 			})
 		}
 		const form = this.querySelector("#verify-form")
 		if (form) {
-			form.addEventListener("submit", async (e) => {
+			form.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				const code = form.code.value.trim()
 				try {
@@ -269,22 +265,22 @@ class XLoginVerify extends HTMLElement {
 					})
 					if (res.status === "authenticated" || res.verified) {
 						await refreshAuth()
-						navigate(returnTo)
+						navigate(res.return_to || returnTo)
 					} else {
-						this.challenge = res
-						this.factorSelected = false
-						this.error = null
-						this.render()
+						self.challenge = res
+						self.factorSelected = false
+						self.error = null
+						self.render()
 					}
 				} catch (err) {
-					this.error = err.message
-					this.render()
+					self.error = err.message
+					self.render()
 				}
 			})
 		}
 		const cancelBtn = this.querySelector("#cancel-btn")
 		if (cancelBtn) {
-			cancelBtn.addEventListener("click", async () => {
+			cancelBtn.addEventListener("click", async function () {
 				await apiFetch(`/api/auth?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(function () {})
 				navigate("/login")
 			})
@@ -296,11 +292,11 @@ class XAuth extends HTMLElement {
 	connectedCallback () {
 		this.verifyMagicLink()
 	}
-
 	async verifyMagicLink () {
 		const url = new URL(window.location.href)
 		const id = url.searchParams.get("id")
 		const code = url.searchParams.get("code")
+		const queryReturnTo = url.searchParams.get("return_to")
 		if (!id || !code) {
 			this.innerHTML = `<section class="panel"><div class="error-msg">Missing challenge id or verification code.</div></section>`
 			return
@@ -311,11 +307,12 @@ class XAuth extends HTMLElement {
 				method: "PATCH",
 				body: { id, code }
 			})
+			const finalReturnTo = queryReturnTo || res.return_to || "/account"
 			if (res.status === "authenticated" || res.verified) {
 				await refreshAuth()
-				navigate("/account")
+				navigate(finalReturnTo)
 			} else {
-				navigate(`/login/verify?id=${encodeURIComponent(id)}`)
+				navigate(`/login/verify?id=${encodeURIComponent(id)}&return_to=${encodeURIComponent(finalReturnTo)}`)
 			}
 		} catch (err) {
 			this.innerHTML = `<section class="panel"><div class="error-msg">${escapeHtml(err.message)}</div><a href="/login" data-nav>Return to Sign In</a></section>`
@@ -329,7 +326,6 @@ class XOAuthAuthorize extends HTMLElement {
 		this.error = null
 		this.loadDetails()
 	}
-
 	async loadDetails () {
 		if (!state.authenticated) {
 			const returnTo = window.location.pathname + window.location.search
@@ -348,8 +344,8 @@ class XOAuthAuthorize extends HTMLElement {
 		}
 		this.render()
 	}
-
 	render () {
+		const self = this
 		if (this.error) {
 			this.innerHTML = `<section class="panel"><h2>OAuth Authorization Error</h2><div class="error-msg">${escapeHtml(this.error)}</div></section>`
 			return
@@ -373,7 +369,7 @@ class XOAuthAuthorize extends HTMLElement {
 				</div>
 			</section>
 		`
-		const submitDecision = async (approve) => {
+		async function submitDecision (approve) {
 			try {
 				const url = new URL(window.location.href)
 				const payload = Object.fromEntries(url.searchParams.entries())
@@ -386,12 +382,12 @@ class XOAuthAuthorize extends HTMLElement {
 					window.location.href = res.redirect_uri
 				}
 			} catch (err) {
-				this.error = err.message
-				this.render()
+				self.error = err.message
+				self.render()
 			}
 		}
-		this.querySelector("#oauth-approve-btn").addEventListener("click", () => submitDecision(true))
-		this.querySelector("#oauth-deny-btn").addEventListener("click", () => submitDecision(false))
+		this.querySelector("#oauth-approve-btn").addEventListener("click", function () { submitDecision(true) })
+		this.querySelector("#oauth-deny-btn").addEventListener("click", function () { submitDecision(false) })
 	}
 }
 
@@ -405,7 +401,6 @@ class XAccount extends HTMLElement {
 		this.error = null
 		this.loadData()
 	}
-
 	async loadData () {
 		if (!state.authenticated) {
 			navigate("/login?return_to=%2Faccount")
@@ -423,7 +418,6 @@ class XAccount extends HTMLElement {
 		}
 		this.render()
 	}
-
 	render () {
 		if (!this.account) {
 			this.innerHTML = `<section class="panel"><p>${this.error ? escapeHtml(this.error) : "Loading account..."}</p></section>`
@@ -461,7 +455,6 @@ class XAccount extends HTMLElement {
 					<button type="submit">Save Profile</button>
 				</form>
 			</section>
-
 			<section class="panel">
 				<h2>Linked Identities &amp; MFA Security</h2>
 				<table>
@@ -483,7 +476,9 @@ class XAccount extends HTMLElement {
 										${ident.is_profile ? `<span class="badge">profile</span>` : ""}
 										${ident.is_contact ? `<span class="badge">contact</span>` : ""}
 									</td>
-									<td>
+									<td class="row">
+										<button type="button" class="secondary toggle-profile-btn" data-id="${escapeHtml(ident.id)}" data-val="${ident.is_profile ? "1" : "0"}">${ident.is_profile ? "Unset Profile" : "Set Profile"}</button>
+										<button type="button" class="secondary toggle-contact-btn" data-id="${escapeHtml(ident.id)}" data-val="${ident.is_contact ? "1" : "0"}">${ident.is_contact ? "Unset Contact" : "Set Contact"}</button>
 										<button type="button" class="danger unlink-btn" data-id="${escapeHtml(ident.id)}">Unlink</button>
 									</td>
 								</tr>
@@ -491,7 +486,6 @@ class XAccount extends HTMLElement {
 						}).join("")}
 					</tbody>
 				</table>
-
 				<form id="mfa-form" style="margin-top: 1rem;">
 					<div class="field">
 						<label for="req-factors">Required Authentication Factors (MFA)</label>
@@ -501,7 +495,6 @@ class XAccount extends HTMLElement {
 						</div>
 					</div>
 				</form>
-
 				<hr style="border: 0; border-top: 1px solid var(--border); margin: 1rem 0;">
 				<h3>Link New Identity</h3>
 				${!this.linkChallenge ? `
@@ -520,7 +513,6 @@ class XAccount extends HTMLElement {
 					</form>
 				`}
 			</section>
-
 			<section class="panel">
 				<div class="row" style="justify-content: space-between; margin-bottom: 0.75rem;">
 					<h2 style="margin: 0;">Active Sessions (${this.sessions.length})</h2>
@@ -552,133 +544,170 @@ class XAccount extends HTMLElement {
 		`
 		this.bindEvents()
 	}
-
 	bindEvents () {
+		const self = this
 		const profileForm = this.querySelector("#profile-form")
 		if (profileForm) {
-			profileForm.addEventListener("submit", async (e) => {
+			profileForm.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				try {
-					this.account = await apiFetch("/api/account", {
+					self.account = await apiFetch("/api/account", {
 						method: "PATCH",
 						body: {
 							username: profileForm.username.value.trim(),
 							display_name: profileForm.display_name.value.trim()
 						}
 					})
-					this.message = "Profile updated."
-					this.error = null
+					self.message = "Profile updated."
+					self.error = null
 					await refreshAuth()
-					this.render()
+					self.render()
 				} catch (err) {
-					this.error = err.message
-					this.render()
+					self.error = err.message
+					self.render()
 				}
 			})
 		}
 		const mfaForm = this.querySelector("#mfa-form")
 		if (mfaForm) {
-			mfaForm.addEventListener("submit", async (e) => {
+			mfaForm.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				try {
-					this.account = await apiFetch("/api/account/security", {
+					self.account = await apiFetch("/api/account/security", {
 						method: "PATCH",
 						body: { required_factors: Number(mfaForm.required_factors.value) }
 					})
-					this.message = "Security settings updated."
-					this.error = null
-					this.render()
+					self.message = "Security settings updated."
+					self.error = null
+					self.render()
 				} catch (err) {
-					this.error = err.message
-					this.render()
+					self.error = err.message
+					self.render()
+				}
+			})
+		}
+		for (const btn of this.querySelectorAll(".toggle-profile-btn")) {
+			btn.addEventListener("click", async function () {
+				const id = btn.getAttribute("data-id")
+				const cur = btn.getAttribute("data-val") === "1"
+				try {
+					await apiFetch(`/api/account/identities/${encodeURIComponent(id)}`, {
+						method: "PATCH",
+						body: { is_profile: !cur }
+					})
+					self.message = "Identity profile preference updated."
+					self.error = null
+					await refreshAuth()
+					await self.loadData()
+				} catch (err) {
+					self.error = err.message
+					self.render()
+				}
+			})
+		}
+		for (const btn of this.querySelectorAll(".toggle-contact-btn")) {
+			btn.addEventListener("click", async function () {
+				const id = btn.getAttribute("data-id")
+				const cur = btn.getAttribute("data-val") === "1"
+				try {
+					await apiFetch(`/api/account/identities/${encodeURIComponent(id)}`, {
+						method: "PATCH",
+						body: { is_contact: !cur }
+					})
+					self.message = "Identity contact preference updated."
+					self.error = null
+					await self.loadData()
+				} catch (err) {
+					self.error = err.message
+					self.render()
 				}
 			})
 		}
 		for (const btn of this.querySelectorAll(".unlink-btn")) {
-			btn.addEventListener("click", async () => {
+			btn.addEventListener("click", async function () {
 				const id = btn.getAttribute("data-id")
 				try {
 					await apiFetch(`/api/account/identities/${encodeURIComponent(id)}`, { method: "DELETE" })
-					this.message = "Identity unlinked."
-					this.error = null
-					await this.loadData()
+					self.message = "Identity unlinked."
+					self.error = null
+					await self.loadData()
 				} catch (err) {
-					this.error = err.message
-					this.render()
+					self.error = err.message
+					self.render()
 				}
 			})
 		}
 		const linkReqForm = this.querySelector("#link-req-form")
 		if (linkReqForm) {
-			linkReqForm.addEventListener("submit", async (e) => {
+			linkReqForm.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				try {
-					this.linkChallenge = await apiFetch("/api/account/identities/request", {
+					self.linkChallenge = await apiFetch("/api/account/identities/request", {
 						method: "POST",
 						body: { identifier: linkReqForm.identifier.value.trim() }
 					})
-					this.conflictState = null
-					this.error = null
-					this.render()
+					self.conflictState = null
+					self.error = null
+					self.render()
 				} catch (err) {
-					this.error = err.message
-					this.render()
+					self.error = err.message
+					self.render()
 				}
 			})
 		}
 		const linkVerifyForm = this.querySelector("#link-verify-form")
 		if (linkVerifyForm) {
-			linkVerifyForm.addEventListener("submit", async (e) => {
+			linkVerifyForm.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				const code = linkVerifyForm.code.value.trim()
 				try {
 					await apiFetch("/api/account/identities/verify", {
 						method: "POST",
 						body: {
-							id: this.linkChallenge.id,
+							id: self.linkChallenge.id,
 							code,
-							merge: Boolean(this.conflictState)
+							merge: Boolean(self.conflictState)
 						}
 					})
-					this.linkChallenge = null
-					this.conflictState = null
-					this.message = "Identity linked."
-					this.error = null
-					await this.loadData()
+					self.linkChallenge = null
+					self.conflictState = null
+					self.message = "Identity linked."
+					self.error = null
+					await self.loadData()
 				} catch (err) {
 					if (err.status === 409 && err.data && err.data.conflict) {
-						this.conflictState = err.data
-						this.error = "This identity belongs to another account. Submit again to merge that account into yours."
+						self.conflictState = err.data
+						self.error = "This identity belongs to another account. Submit again to merge that account into yours."
 					} else {
-						this.error = err.message
+						self.error = err.message
 					}
-					this.render()
+					self.render()
 				}
 			})
 		}
 		const cancelLinkBtn = this.querySelector("#cancel-link-btn")
 		if (cancelLinkBtn) {
-			cancelLinkBtn.addEventListener("click", () => {
-				this.linkChallenge = null
-				this.conflictState = null
-				this.error = null
-				this.render()
+			cancelLinkBtn.addEventListener("click", function () {
+				self.linkChallenge = null
+				self.conflictState = null
+				self.error = null
+				self.render()
 			})
 		}
 		const revokeOthersBtn = this.querySelector("#revoke-others-btn")
 		if (revokeOthersBtn) {
-			revokeOthersBtn.addEventListener("click", async () => {
+			revokeOthersBtn.addEventListener("click", async function () {
 				await apiFetch("/api/sessions/others", { method: "DELETE" })
-				this.message = "Other sessions revoked."
-				await this.loadData()
+				self.message = "Other sessions revoked."
+				await self.loadData()
 			})
 		}
 		for (const btn of this.querySelectorAll(".revoke-sess-btn")) {
-			btn.addEventListener("click", async () => {
+			btn.addEventListener("click", async function () {
 				const id = btn.getAttribute("data-id")
 				await apiFetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })
 				await refreshAuth()
-				await this.loadData()
+				await self.loadData()
 			})
 		}
 	}
@@ -691,7 +720,6 @@ class XTopics extends HTMLElement {
 		this.error = null
 		this.loadTopics()
 	}
-
 	async loadTopics () {
 		if (!state.authenticated) {
 			navigate("/login?return_to=%2Ftopics")
@@ -709,7 +737,6 @@ class XTopics extends HTMLElement {
 		}
 		this.render()
 	}
-
 	render () {
 		this.innerHTML = `
 			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
