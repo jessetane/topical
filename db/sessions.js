@@ -23,7 +23,6 @@ export function init (db) {
 			expires_at TEXT,
 			created_at TEXT NOT NULL DEFAULT (datetime('now'))
 		);
-
 		CREATE TABLE IF NOT EXISTS oauth_clients (
 			client_id TEXT PRIMARY KEY,
 			client_secret TEXT,
@@ -62,24 +61,27 @@ export function init (db) {
 	`)
 }
 
-function hydrateSessionUser (db, row) {
+function hydrateSessionUser (db, row, preloadedIdentities = null) {
 	if (!row) return null
 	let primaryEmail = row.email || null
 	let primaryIdentifier = row.email || row.identifier || null
-	if (db && row.user_id) {
+	let identities = preloadedIdentities
+	if (!identities && db && row.user_id) {
 		try {
-			const identities = db.prepare(`
+			identities = db.prepare(`
 				SELECT provider, identifier
 				FROM user_identities
 				WHERE user_id = ?
 				ORDER BY is_profile DESC, is_contact DESC, created_at ASC
 			`).all(row.user_id)
-			if (identities.length > 0) {
-				primaryIdentifier = identities[0].identifier
-				const emailIdent = identities.find(function (i) { return i.provider === "email" })
-				if (emailIdent) primaryEmail = emailIdent.identifier
-			}
-		} catch (e) {}
+		} catch (e) {
+			identities = []
+		}
+	}
+	if (Array.isArray(identities) && identities.length > 0) {
+		primaryIdentifier = identities[0].identifier
+		const emailIdent = identities.find(function (i) { return i.provider === "email" })
+		if (emailIdent) primaryEmail = emailIdent.identifier
 	}
 	return {
 		...row,
@@ -104,7 +106,7 @@ export function getSession (db, sessionId) {
 		FROM sessions s
 		JOIN users u ON s.user_id = u.id
 		WHERE (s.id = ? OR s.token = ?)
-		  AND (s.type IN ('cookie', 'bearer') OR s.verified IS NOT NULL)
+		  AND s.type IN ('cookie', 'bearer')
 		  AND (s.expires_at IS NULL OR s.expires_at > ?)
 	`).get(sessionId, sessionId, nowIso)
 	return hydrateSessionUser(db, row)
@@ -133,20 +135,60 @@ export function createSession (db, userId, { type = "cookie", name = null, clien
 	}
 }
 
-export function listSessions (db, userId) {
+export function touchSession (db, id) {
+	if (!id) return
 	const nowIso = new Date().toISOString()
-	const rows = db.prepare(`
-		SELECT s.id, s.user_id, s.token, s.type, s.name, s.client_id, s.channel, s.identifier, s.user_agent, s.ua, s.ip, s.created_at, s.created, s.verified, s.last_active_at, s.expires_at,
-		       u.username, u.email, u.display_name, u.required_factors, u.capabilities
-		FROM sessions s
-		LEFT JOIN users u ON s.user_id = u.id
-		WHERE s.user_id = ?
-		  AND (s.type IN ('cookie', 'bearer') OR s.verified IS NOT NULL)
-		  AND (s.expires_at IS NULL OR s.expires_at > ?)
-		ORDER BY COALESCE(s.created_at, s.created) DESC
-	`).all(userId, nowIso)
+	db.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ? OR token = ?").run(nowIso, id, id)
+}
+
+export function listSessions (db, userId = null, { all = false } = {}) {
+	const nowIso = new Date().toISOString()
+	let rows
+	if (all || !userId) {
+		rows = db.prepare(`
+			SELECT s.id, s.user_id, s.token, s.type, s.name, s.client_id, s.channel, s.identifier, s.user_agent, s.ua, s.ip, s.created_at, s.created, s.verified, s.last_active_at, s.expires_at,
+			       u.username, u.email, u.display_name, u.required_factors, u.capabilities
+			FROM sessions s
+			LEFT JOIN users u ON s.user_id = u.id
+			WHERE s.type IN ('cookie', 'bearer')
+			  AND (s.expires_at IS NULL OR s.expires_at > ?)
+			ORDER BY COALESCE(s.created_at, s.created) DESC
+		`).all(nowIso)
+	} else {
+		rows = db.prepare(`
+			SELECT s.id, s.user_id, s.token, s.type, s.name, s.client_id, s.channel, s.identifier, s.user_agent, s.ua, s.ip, s.created_at, s.created, s.verified, s.last_active_at, s.expires_at,
+			       u.username, u.email, u.display_name, u.required_factors, u.capabilities
+			FROM sessions s
+			LEFT JOIN users u ON s.user_id = u.id
+			WHERE s.user_id = ?
+			  AND s.type IN ('cookie', 'bearer')
+			  AND (s.expires_at IS NULL OR s.expires_at > ?)
+			ORDER BY COALESCE(s.created_at, s.created) DESC
+		`).all(userId, nowIso)
+	}
+	const identityMap = new Map()
+	try {
+		const identRows = (all || !userId)
+			? db.prepare(`
+				SELECT user_id, provider, identifier
+				FROM user_identities
+				ORDER BY is_profile DESC, is_contact DESC, created_at ASC
+			`).all()
+			: db.prepare(`
+				SELECT user_id, provider, identifier
+				FROM user_identities
+				WHERE user_id = ?
+				ORDER BY is_profile DESC, is_contact DESC, created_at ASC
+			`).all(userId)
+		for (const ident of identRows) {
+			if (!identityMap.has(ident.user_id)) {
+				identityMap.set(ident.user_id, [])
+			}
+			identityMap.get(ident.user_id).push(ident)
+		}
+	} catch (e) {}
 	return rows.map(function (r) {
-		const hydrated = hydrateSessionUser(db, r)
+		const hydrated = hydrateSessionUser(db, r, identityMap.get(r.user_id) || [])
 		return {
 			...hydrated,
 			type: r.type || "cookie",
@@ -175,38 +217,9 @@ export function deleteOtherSessions (db, userId, currentSessionId) {
 	return db.prepare("DELETE FROM sessions WHERE user_id = ? AND type IN ('cookie', 'bearer')").run(userId)
 }
 
-export function logout (db, sessionId) {
-	if (!sessionId) return { changes: 0 }
-	return db.prepare("DELETE FROM sessions WHERE id = ? OR token = ?").run(sessionId, sessionId)
-}
-
-export function createConsentSession (db, userId, clientId, { redirect_uri, scope = "mcp", state = null, code_challenge = null, code_challenge_method = "S256" } = {}) {
-	const id = crypto.randomBytes(24).toString("hex")
-	const now = new Date()
-	const nowIso = now.toISOString()
-	const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString()
-	const meta = JSON.stringify({ redirect_uri, scope, state, code_challenge, code_challenge_method })
-	db.prepare(`
-		INSERT INTO sessions (id, user_id, type, client_id, meta, expires_at, created_at, created)
-		VALUES (?, ?, 'oauth_consent', ?, ?, ?, ?, ?)
-	`).run(id, userId, clientId, meta, expiresAt, nowIso, nowIso)
-	return id
-}
-
-export function getConsentSession (db, id) {
-	if (!id) return null
-	const nowIso = new Date().toISOString()
-	const row = db.prepare(`
-		SELECT * FROM sessions
-		WHERE id = ? AND type = 'oauth_consent' AND (expires_at IS NULL OR expires_at > ?)
-	`).get(id, nowIso)
-	if (!row) return null
-	let meta = {}
-	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
-	return {
-		...row,
-		...meta
-	}
+export function deleteAllForUser (db, userId) {
+	if (!userId) return { changes: 0 }
+	return db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId)
 }
 
 export function createAuthCode (db, { code = null, client_id, user_id, redirect_uri, code_challenge = null, code_challenge_method = "S256", scope = "mcp", expires_at = null } = {}) {
@@ -259,29 +272,16 @@ export function createToken (db, userId, name = "API Token", clientId = "cli", u
 	return { token: rawToken, id: rawToken, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
 }
 
-export function getToken (db, rawToken) {
-	if (!rawToken) return null
-	return getSession(db, rawToken)
-}
-
 export function touchToken (db, id) {
-	if (!id) return
-	const nowIso = new Date().toISOString()
-	db.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ? OR token = ?").run(nowIso, id, id)
+	return touchSession(db, id)
 }
 
-export function revokeToken (db, id, userId = null) {
-	return deleteSession(db, id, userId)
-}
-
-export function listTokensByUser (db, userId) {
-	return listSessions(db, userId).filter(function (s) { return s.type === "bearer" })
-}
-
-export function cleanExpiredSessions (db) {
+export function cleanExpired (db) {
 	const nowIso = new Date().toISOString()
 	return db.prepare("DELETE FROM sessions WHERE expires_at IS NOT NULL AND expires_at <= ?").run(nowIso)
 }
+
+export const cleanExpiredSessions = cleanExpired
 
 export function registerOAuthClient (db, { client_id = null, client_secret = null, client_name, redirect_uris, grant_types = ["authorization_code"], response_types = ["code"], token_endpoint_auth_method = "none" }) {
 	const id = client_id || ("client_" + crypto.randomBytes(16).toString("hex"))
@@ -319,111 +319,23 @@ export function getOAuthClient (db, clientId) {
 	}
 }
 
-export function create (db, { id, channel = "email", identifier, ua, ip, token: customToken = null, type = "challenge" }) {
-	const sessionId = id || crypto.randomUUID()
-	const token = customToken || crypto.randomBytes(24).toString("hex")
-	const now = new Date()
-	const nowIso = now.toISOString()
-	const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString()
-	db.prepare(`
-		INSERT INTO sessions (id, token, type, channel, identifier, user_agent, ua, ip, created, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(sessionId, token, type, channel, identifier, ua || null, ua || null, ip || null, nowIso, nowIso, expiresAt)
-	return get(db, sessionId)
-}
-
-export function get (db, id) {
-	if (!id) return null
-	const row = db.prepare(`
-		SELECT s.*, u.username, u.email, u.display_name, u.required_factors, u.capabilities
-		FROM sessions s
-		LEFT JOIN users u ON s.user_id = u.id
-		WHERE s.id = ?
-	`).get(id)
-	if (!row) return null
-	return hydrateSessionUser(db, row)
-}
-
-export function getByToken (db, token) {
-	if (!token) return undefined
-	const nowIso = new Date().toISOString()
-	const row = db.prepare(`
-		SELECT s.*, u.username, u.email, u.display_name, u.required_factors, u.capabilities
-		FROM sessions s
-		LEFT JOIN users u ON s.user_id = u.id
-		WHERE (s.token = ? OR s.id = ?)
-		  AND (s.expires_at IS NULL OR s.expires_at > ?)
-	`).get(token, token, nowIso)
-	if (!row) return undefined
-	return hydrateSessionUser(db, row)
-}
-
-export function verify (db, { id, userId, token }) {
-	const existing = get(db, id)
-	const verifiedAt = new Date().toISOString()
-	const finalToken = token || (existing && existing.token) || id
-	db.prepare(`
-		UPDATE sessions
-		SET user_id = ?, token = ?, type = 'bearer', verified = ?, last_active_at = ?, expires_at = NULL
-		WHERE id = ?
-	`).run(userId, finalToken, verifiedAt, verifiedAt, id)
-	return get(db, id)
-}
-
-export function listVerifiedByUserId (db, userId) {
-	return listSessions(db, userId)
-}
-
-export function listAllVerified (db) {
-	const nowIso = new Date().toISOString()
-	const rows = db.prepare(`
-		SELECT s.*, u.username, u.email, u.display_name, u.required_factors, u.capabilities
-		FROM sessions s
-		LEFT JOIN users u ON s.user_id = u.id
-		WHERE (s.type IN ('cookie', 'bearer') OR s.verified IS NOT NULL)
-		  AND (s.expires_at IS NULL OR s.expires_at > ?)
-		ORDER BY COALESCE(s.verified, s.created_at, s.created) DESC
-	`).all(nowIso)
-	return rows.map(function (r) { return hydrateSessionUser(db, r) })
-}
-
-export function deleteByToken (db, token) {
-	return deleteSession(db, token)
-}
-
-export function deleteById (db, id, userId = null) {
-	return deleteSession(db, id, userId)
-}
-
 export function createSessions (db) {
 	init(db)
 	return {
+		cleanExpired: function () { return cleanExpired(db) },
+		cleanExpiredSessions: function () { return cleanExpired(db) },
 		getSession: function (sessionId) { return getSession(db, sessionId) },
 		createSession: function (userId, opts) { return createSession(db, userId, opts) },
-		listSessions: function (userId) { return listSessions(db, userId) },
+		touchSession: function (id) { return touchSession(db, id) },
+		listSessions: function (userId, opts) { return listSessions(db, userId, opts) },
 		deleteSession: function (sessionId, userId) { return deleteSession(db, sessionId, userId) },
 		deleteOtherSessions: function (userId, currentSessionId) { return deleteOtherSessions(db, userId, currentSessionId) },
-		logout: function (sessionId) { return logout(db, sessionId) },
-		createConsentSession: function (userId, clientId, opts) { return createConsentSession(db, userId, clientId, opts) },
-		getConsentSession: function (id) { return getConsentSession(db, id) },
+		deleteAllForUser: function (userId) { return deleteAllForUser(db, userId) },
 		createAuthCode: function (data) { return createAuthCode(db, data) },
 		consumeAuthCode: function (code) { return consumeAuthCode(db, code) },
 		createToken: function (userId, name, clientId, ua, ip) { return createToken(db, userId, name, clientId, ua, ip) },
-		getToken: function (rawToken) { return getToken(db, rawToken) },
 		touchToken: function (id) { return touchToken(db, id) },
-		revokeToken: function (id, userId) { return revokeToken(db, id, userId) },
-		listTokensByUser: function (userId) { return listTokensByUser(db, userId) },
-		cleanExpiredSessions: function () { return cleanExpiredSessions(db) },
 		registerOAuthClient: function (data) { return registerOAuthClient(db, data) },
-		getOAuthClient: function (clientId) { return getOAuthClient(db, clientId) },
-		create: function (data) { return create(db, data) },
-		get: function (id) { return get(db, id) },
-		getByToken: function (token) { return getByToken(db, token) },
-		verify: function (data) { return verify(db, data) },
-		listVerifiedByUserId: function (userId) { return listVerifiedByUserId(db, userId) },
-		listAllVerified: function () { return listAllVerified(db) },
-		deleteByToken: function (token) { return deleteByToken(db, token) },
-		deleteById: function (id, userId) { return deleteById(db, id, userId) }
+		getOAuthClient: function (clientId) { return getOAuthClient(db, clientId) }
 	}
 }
-

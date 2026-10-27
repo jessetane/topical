@@ -599,7 +599,8 @@ if (flags.users) {
 		console.log("-".repeat(100))
 		for (const u of allUsers) {
 			const caps = (u.capabilities && u.capabilities.length > 0) ? u.capabilities.join(", ") : "-"
-			console.log(`${u.id.padEnd(38)} ${u.email.padEnd(31)} ${caps.padEnd(21)} ${u.created.slice(0, 19)}`)
+			const emailCol = (u.email || u.identifier || "-").padEnd(31)
+			console.log(`${u.id.padEnd(38)} ${emailCol} ${caps.padEnd(21)} ${u.created.slice(0, 19)}`)
 		}
 		console.log("")
 	}

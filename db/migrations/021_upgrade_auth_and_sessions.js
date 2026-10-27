@@ -97,6 +97,10 @@ export async function up ({ sqlite }) {
 			}
 		}
 		sqlite.exec(`
+			DELETE FROM sessions
+			WHERE verified IS NULL AND (type IS NULL OR type = 'cookie');
+		`)
+		sqlite.exec(`
 			UPDATE sessions
 			SET type = 'bearer',
 				created_at = COALESCE(NULLIF(created_at, ''), created, datetime('now')),
