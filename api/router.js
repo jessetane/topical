@@ -435,13 +435,13 @@ addRoute("PATCH", "/api/account", {
 	domain: "account",
 	action: "update_profile",
 	public: false,
-	description: "Update the current user's username or display_name.",
+	description: "Update the current user's username.",
 	schema: {
 		type: "object",
 		properties: {
-			username: { type: "string", description: "New unique username (2-32 chars)" },
-			display_name: { type: "string", description: "Human-readable display name" }
-		}
+			username: { type: "string", description: "New unique username (2-32 chars)" }
+		},
+		required: ["username"]
 	},
 	handler: function (params, ctx) {
 		return account.updateProfile(ctx, params)
@@ -641,14 +641,14 @@ addRoute("PATCH", "/api/user", {
 	domain: "users",
 	action: "update",
 	public: false,
-	description: "Update user profile fields (username, display_name).",
+	description: "Update user profile fields (username).",
 	schema: {
 		type: "object",
 		properties: {
 			id: { type: "string", description: "Optional target user ID (admin only)" },
-			username: { type: "string", description: "New username" },
-			display_name: { type: "string", description: "New display name" }
-		}
+			username: { type: "string", description: "New username" }
+		},
+		required: ["username"]
 	},
 	handler: function (params, ctx) {
 		return users.update({ db: ctx.db, actor: ctx.actor, data: params, ...params })

@@ -57,6 +57,14 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 	for (const st of allStates) {
 		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 	}
+	const ownerUsernameMap = new Map()
+	if (db.users && typeof db.users.list === "function") {
+		for (const u of db.users.list()) {
+			if (u && u.id && u.username) {
+				ownerUsernameMap.set(u.id, u.username)
+			}
+		}
+	}
 	const results = allTopics.map(function (t) {
 		const st = stateMap.get(toQualifiedTopicId(t))
 		let score = st ? st.score : 0.0
@@ -75,7 +83,14 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 			updated_at: st ? st.updated_at : t.updated_at
 		}
 	})
-	return results.map(function (t) { return formatTopic(t) })
+	return results.map(function (t) {
+		const formatted = formatTopic(t)
+		if (formatted && formatted.owner_id) {
+			const uname = ownerUsernameMap.get(formatted.owner_id) || (db.users && typeof db.users.get === "function" ? db.users.get(formatted.owner_id)?.username : null)
+			if (uname) formatted.owner_username = uname
+		}
+		return formatted
+	})
 }
 
 function get ({ db, actor, topic, topicRef, include } = {}) {
@@ -101,9 +116,19 @@ function get ({ db, actor, topic, topicRef, include } = {}) {
 	if (include === "state") {
 		const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
 		const finalState = (state && !isScoredTopic(foundTopic)) ? null : state
-		return { topic: formatTopic(foundTopic), ...(finalState ? { state: finalState } : {}) }
+		const formatted = formatTopic(foundTopic)
+		if (formatted && formatted.owner_id && db.users && typeof db.users.get === "function") {
+			const ownerUser = db.users.get(formatted.owner_id)
+			if (ownerUser && ownerUser.username) formatted.owner_username = ownerUser.username
+		}
+		return { topic: formatted, ...(finalState ? { state: finalState } : {}) }
 	}
-	return formatTopic(foundTopic)
+	const formatted = formatTopic(foundTopic)
+	if (formatted && formatted.owner_id && db.users && typeof db.users.get === "function") {
+		const ownerUser = db.users.get(formatted.owner_id)
+		if (ownerUser && ownerUser.username) formatted.owner_username = ownerUser.username
+	}
+	return formatted
 }
 
 function getState ({ db, engine, actor, topic, topicRef } = {}) {
@@ -203,11 +228,15 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		topicId = rawId.startsWith("~/") ? rawId.slice(2).trim() : rawId.slice(1).trim()
 		targetOwner = actor.id
 	} else if (rawId.includes("/")) {
-		const parsed = parseTopicId(rawId)
-		topicId = parsed.id
-		targetOwner = parsed.owner_id
-	} else if (data.owner_id !== undefined) {
-		targetOwner = data.owner_id
+		const resolved = resolveTopicRef(rawId, actor, db)
+		topicId = resolved ? resolved.id : parseTopicId(rawId).id
+		targetOwner = resolved ? resolved.owner_id : parseTopicId(rawId).owner_id
+	} else if (data.owner_id !== undefined && data.owner_id !== null && String(data.owner_id).trim() !== "") {
+		const rawOwner = String(data.owner_id).trim()
+		const ownerUser = db.users ? (db.users.getByUsername(rawOwner) || db.users.get(rawOwner)) : null
+		targetOwner = ownerUser ? ownerUser.id : rawOwner
+	} else if (data.owner_id === "") {
+		targetOwner = ""
 	}
 	if (targetOwner !== actor.id && !hasCapability(actor, "admin")) {
 		throw createError(`Forbidden: Cannot create topic under namespace '${targetOwner}'.`, 403)
@@ -271,7 +300,12 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
-	return formatTopic(resultTopic)
+	const createdFormatted = formatTopic(resultTopic)
+	if (createdFormatted && createdFormatted.owner_id && db.users && typeof db.users.get === "function") {
+		const ownerUser = db.users.get(createdFormatted.owner_id)
+		if (ownerUser && ownerUser.username) createdFormatted.owner_username = ownerUser.username
+	}
+	return createdFormatted
 }
 
 async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
@@ -351,7 +385,12 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
-	return formatTopic(resultTopic)
+	const createdFormatted = formatTopic(resultTopic)
+	if (createdFormatted && createdFormatted.owner_id && db.users && typeof db.users.get === "function") {
+		const ownerUser = db.users.get(createdFormatted.owner_id)
+		if (ownerUser && ownerUser.username) createdFormatted.owner_username = ownerUser.username
+	}
+	return createdFormatted
 }
 
 async function deleteTopic ({ db, engine, actor, topic, topicRef, force } = {}) {

@@ -59,7 +59,6 @@ export function get (arg1 = {}, arg2 = {}) {
 				id: "admin",
 				username: "admin",
 				email: null,
-				display_name: "Administrator",
 				required_factors: 1,
 				capabilities: ["admin", "paid"],
 				created: null
@@ -118,15 +117,14 @@ export function update (arg1 = {}, arg2 = {}) {
 		err.status = 403
 		throw err
 	}
-	if (params.username === undefined && params.display_name === undefined) {
-		const err = new Error("Missing 'username' or 'display_name' field to update")
+	if (params.username === undefined) {
+		const err = new Error("Missing 'username' field to update")
 		err.status = 400
 		throw err
 	}
 	try {
 		return db.users.updateProfile(user.id, {
-			username: params.username,
-			display_name: params.display_name
+			username: params.username
 		})
 	} catch (e) {
 		const err = new Error(e.message)

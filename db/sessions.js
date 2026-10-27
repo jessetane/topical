@@ -102,7 +102,7 @@ export function getSession (db, sessionId) {
 	if (!sessionId) return null
 	const nowIso = new Date().toISOString()
 	const row = db.prepare(`
-		SELECT s.*, u.username, u.email, u.display_name, u.required_factors, u.capabilities
+		SELECT s.*, u.username, u.email, u.required_factors, u.capabilities
 		FROM sessions s
 		JOIN users u ON s.user_id = u.id
 		WHERE (s.id = ? OR s.token = ?)
@@ -147,7 +147,7 @@ export function listSessions (db, userId = null, { all = false } = {}) {
 	if (all || !userId) {
 		rows = db.prepare(`
 			SELECT s.id, s.user_id, s.token, s.type, s.name, s.client_id, s.channel, s.identifier, s.user_agent, s.ua, s.ip, s.created_at, s.created, s.verified, s.last_active_at, s.expires_at,
-			       u.username, u.email, u.display_name, u.required_factors, u.capabilities
+			       u.username, u.email, u.required_factors, u.capabilities
 			FROM sessions s
 			LEFT JOIN users u ON s.user_id = u.id
 			WHERE s.type IN ('cookie', 'bearer')
@@ -157,7 +157,7 @@ export function listSessions (db, userId = null, { all = false } = {}) {
 	} else {
 		rows = db.prepare(`
 			SELECT s.id, s.user_id, s.token, s.type, s.name, s.client_id, s.channel, s.identifier, s.user_agent, s.ua, s.ip, s.created_at, s.created, s.verified, s.last_active_at, s.expires_at,
-			       u.username, u.email, u.display_name, u.required_factors, u.capabilities
+			       u.username, u.email, u.required_factors, u.capabilities
 			FROM sessions s
 			LEFT JOIN users u ON s.user_id = u.id
 			WHERE s.user_id = ?

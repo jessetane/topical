@@ -65,7 +65,6 @@ export function init (db) {
 			id TEXT PRIMARY KEY,
 			username TEXT UNIQUE NOT NULL,
 			email TEXT,
-			display_name TEXT NOT NULL DEFAULT '',
 			required_factors INTEGER NOT NULL DEFAULT 1,
 			capabilities TEXT NOT NULL DEFAULT '[]',
 			created TEXT NOT NULL,
@@ -103,9 +102,6 @@ export function init (db) {
 			seenUsernames.add(candidate)
 			updateUsernameStmt.run(candidate, u.id)
 		}
-	}
-	if (!userCols.includes("display_name")) {
-		db.exec("ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
 	}
 	if (!userCols.includes("required_factors")) {
 		db.exec("ALTER TABLE users ADD COLUMN required_factors INTEGER NOT NULL DEFAULT 1")
@@ -146,11 +142,11 @@ export function normalizeUser (db, row, preloadedIdentities = null) {
 	}
 	const createdVal = row.created || row.created_at || new Date().toISOString()
 	const createdAtVal = row.created_at || row.created || createdVal
+	const { display_name: _omit, ...cleanRow } = row
 	return {
-		...row,
+		...cleanRow,
 		email: primaryEmail,
 		identifier: primaryIdentifier,
-		display_name: row.display_name || "",
 		required_factors: Number(row.required_factors || 1),
 		capabilities: normalizeCapabilities(row.capabilities),
 		created: createdVal,
@@ -217,7 +213,7 @@ export function updateIdentity (db, userId, identityId, { is_contact, is_profile
 	return listIdentities(db, userId).find(function (i) { return i.id === identityId }) || null
 }
 
-export function create (db, { id, email, username, display_name = "", required_factors = 1, capabilities = [] }) {
+export function create (db, { id, email, username, required_factors = 1, capabilities = [] }) {
 	const userId = id || generateUserId()
 	const normalizedEmail = email ? String(email).trim().toLowerCase() : null
 	let finalUsername = username ? validateUsername(username) : generateDefaultUsername(userId, normalizedEmail)
@@ -233,9 +229,9 @@ export function create (db, { id, email, username, display_name = "", required_f
 	const now = new Date().toISOString()
 	const reqFactors = Math.max(1, Number(required_factors) || 1)
 	db.prepare(`
-		INSERT INTO users (id, username, email, display_name, required_factors, capabilities, created, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(userId, finalUsername, normalizedEmail, String(display_name || ""), reqFactors, capsJson, now, now)
+		INSERT INTO users (id, username, email, required_factors, capabilities, created, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`).run(userId, finalUsername, normalizedEmail, reqFactors, capsJson, now, now)
 	if (normalizedEmail) {
 		const identId = crypto.randomUUID()
 		db.prepare(`
@@ -391,9 +387,8 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 	try {
 		const mergedCaps = normalizeCapabilities([...(targetUser.capabilities || []), ...(sourceUser.capabilities || [])])
 		const mergedFactors = Math.max(Number(targetUser.required_factors || 1), Number(sourceUser.required_factors || 1))
-		const mergedDisplayName = targetUser.display_name || sourceUser.display_name || ""
-		db.prepare("UPDATE users SET capabilities = ?, required_factors = ?, display_name = ? WHERE id = ?")
-			.run(JSON.stringify(mergedCaps), mergedFactors, mergedDisplayName, targetUserId)
+		db.prepare("UPDATE users SET capabilities = ?, required_factors = ? WHERE id = ?")
+			.run(JSON.stringify(mergedCaps), mergedFactors, targetUserId)
 		db.prepare(`
 			DELETE FROM user_identities
 			WHERE user_id = ? AND (provider, identifier) IN (
@@ -478,7 +473,7 @@ export function findOrCreateByEmail (db, email, options = {}) {
 	return user
 }
 
-export function updateProfile (db, userId, { username, display_name }) {
+export function updateProfile (db, userId, { username }) {
 	const existing = get(db, userId)
 	if (!existing) throw new Error(`User '${userId}' not found`)
 	let nextUsername = existing.username
@@ -489,8 +484,7 @@ export function updateProfile (db, userId, { username, display_name }) {
 			throw new Error(`Username '${nextUsername}' is already taken`)
 		}
 	}
-	const nextDisplayName = display_name !== undefined ? String(display_name).trim() : existing.display_name
-	db.prepare("UPDATE users SET username = ?, display_name = ? WHERE id = ?").run(nextUsername, nextDisplayName, userId)
+	db.prepare("UPDATE users SET username = ? WHERE id = ?").run(nextUsername, userId)
 	return get(db, userId)
 }
 

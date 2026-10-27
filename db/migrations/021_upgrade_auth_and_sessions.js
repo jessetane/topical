@@ -4,9 +4,6 @@ export async function up ({ sqlite }) {
 	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function (t) { return t.name })
 	if (tables.includes("users")) {
 		const userCols = sqlite.prepare("PRAGMA table_info(users)").all().map(function (c) { return c.name })
-		if (!userCols.includes("display_name")) {
-			sqlite.exec("ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
-		}
 		if (!userCols.includes("required_factors")) {
 			sqlite.exec("ALTER TABLE users ADD COLUMN required_factors INTEGER NOT NULL DEFAULT 1")
 		}
@@ -24,14 +21,13 @@ export async function up ({ sqlite }) {
 						id TEXT PRIMARY KEY,
 						username TEXT UNIQUE NOT NULL,
 						email TEXT,
-						display_name TEXT NOT NULL DEFAULT '',
 						required_factors INTEGER NOT NULL DEFAULT 1,
 						capabilities TEXT NOT NULL DEFAULT '[]',
 						created TEXT NOT NULL,
 						created_at TEXT NOT NULL DEFAULT (datetime('now'))
 					);
-					INSERT INTO users_new (id, username, email, display_name, required_factors, capabilities, created, created_at)
-					SELECT id, username, email, COALESCE(display_name, ''), COALESCE(required_factors, 1), COALESCE(capabilities, '[]'), COALESCE(created, datetime('now')), COALESCE(NULLIF(created_at, ''), created, datetime('now'))
+					INSERT INTO users_new (id, username, email, required_factors, capabilities, created, created_at)
+					SELECT id, username, email, COALESCE(required_factors, 1), COALESCE(capabilities, '[]'), COALESCE(created, datetime('now')), COALESCE(NULLIF(created_at, ''), created, datetime('now'))
 					FROM users;
 					DROP TABLE users;
 					ALTER TABLE users_new RENAME TO users;

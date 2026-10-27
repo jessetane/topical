@@ -28,7 +28,6 @@ export function getAccount (ctx) {
 			id: "admin",
 			username: "admin",
 			email: null,
-			display_name: "Administrator",
 			required_factors: 1,
 			capabilities: ["admin", "paid"],
 			identities: []
@@ -47,7 +46,7 @@ export function getAccount (ctx) {
 	}
 }
 
-export function updateProfile (ctx, { username, display_name }) {
+export function updateProfile (ctx, { username }) {
 	const actor = requireAuthActor(ctx)
 	const db = getDb(ctx)
 	if (!actor.userId) {
@@ -56,7 +55,7 @@ export function updateProfile (ctx, { username, display_name }) {
 		throw err
 	}
 	try {
-		const updated = db.users.updateProfile(actor.userId, { username, display_name })
+		const updated = db.users.updateProfile(actor.userId, { username })
 		return {
 			...updated,
 			identities: db.users.listIdentities(actor.userId)
