@@ -186,12 +186,12 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			api.topics.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
 		}, /Forbidden/)
 
-		// 6. MCP list_topics tool
+		// 6. MCP topics tool bag (action: "list")
 		const mcpAdminDefault = await mcpHandler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 1,
 			method: "tools/call",
-			params: { name: "list_topics", arguments: {} }
+			params: { name: "topics", arguments: { action: "list" } }
 		}, "admin-sess-token")
 		const mcpAdminDefTopics = JSON.parse(mcpAdminDefault.result.content[0].text)
 		assert.ok(!mcpAdminDefTopics.some(function (t) { return t.id === "BOB_ALPHA" }))
@@ -200,7 +200,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/call",
-			params: { name: "list_topics", arguments: { all: true } }
+			params: { name: "topics", arguments: { action: "list", all: true } }
 		}, "admin-sess-token")
 		const mcpAdminAllTopics = JSON.parse(mcpAdminAll.result.content[0].text)
 		assert.ok(mcpAdminAllTopics.some(function (t) { return t.id === "BOB_ALPHA" }))
@@ -307,12 +307,12 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			api.watchlists.get({ db: testDb, actor: bobUser, id: aliceWatchlist.id })
 		}, /not found/i)
 
-		// 8. MCP list_watchlists & get_watchlist tools
+		// 8. MCP watchlists tool bag (action: "list" & action: "get")
 		const mcpAdminAllWl = await mcpHandler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 3,
 			method: "tools/call",
-			params: { name: "list_watchlists", arguments: { all: true } }
+			params: { name: "watchlists", arguments: { action: "list", all: true } }
 		}, "admin-sess-token")
 		const mcpWlData = JSON.parse(mcpAdminAllWl.result.content[0].text)
 		assert.equal(mcpWlData.length, 3)
@@ -321,7 +321,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			jsonrpc: "2.0",
 			id: 4,
 			method: "tools/call",
-			params: { name: "get_watchlist", arguments: { id: aliceWatchlist.id } }
+			params: { name: "watchlists", arguments: { action: "get", id: aliceWatchlist.id } }
 		}, "admin-sess-token")
 		const mcpAliceWl = JSON.parse(mcpAdminGetAliceWl.result.content[0].text)
 		assert.equal(mcpAliceWl.id, aliceWatchlist.id)
@@ -329,30 +329,30 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 
 	await t.test("Sessions listing scoping (API & MCP & HTTP)", async function () {
 		// 1. Normal user default list -> own session
-		const aliceSess = api.auth.listSessions({ db: testDb, actor: aliceUser })
+		const aliceSess = api.sessions.list({ db: testDb, actor: aliceUser }).sessions
 		assert.equal(aliceSess.length, 1)
 		assert.equal(aliceSess[0].id, aliceSession.id)
 
 		// 2. Admin default list -> own session
-		const adminSess = api.auth.listSessions({ db: testDb, actor: adminUser })
+		const adminSess = api.sessions.list({ db: testDb, actor: adminUser }).sessions
 		assert.equal(adminSess.length, 1)
 		assert.equal(adminSess[0].id, adminSession.id)
 
 		// 3. Admin list with all: true -> all sessions
-		const adminAllSess = api.auth.listSessions({ db: testDb, actor: adminUser, all: true })
+		const adminAllSess = api.sessions.list({ db: testDb, actor: adminUser, all: true }).sessions
 		assert.equal(adminAllSess.length, 3)
 
 		// 4. Admin list with user_id filter
-		const adminBobSess = api.auth.listSessions({ db: testDb, actor: adminUser, user_id: bobUser.id })
+		const adminBobSess = api.sessions.list({ db: testDb, actor: adminUser, user_id: bobUser.id }).sessions
 		assert.equal(adminBobSess.length, 1)
 		assert.equal(adminBobSess[0].id, bobSession.id)
 
 		// 5. Non-admin forbidden from all / other user_id
 		assert.throws(function () {
-			api.auth.listSessions({ db: testDb, actor: aliceUser, all: true })
+			api.sessions.list({ db: testDb, actor: aliceUser, all: true })
 		}, /Forbidden/)
 		assert.throws(function () {
-			api.auth.listSessions({ db: testDb, actor: aliceUser, user_id: bobUser.id })
+			api.sessions.list({ db: testDb, actor: aliceUser, user_id: bobUser.id })
 		}, /Forbidden/)
 	})
 

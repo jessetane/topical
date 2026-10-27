@@ -36,7 +36,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(res.status, 200)
 		const text = await res.text()
 		assert.ok(text.includes("Test App API Reference"))
-		assert.ok(text.includes("/api/signin"))
+		assert.ok(text.includes("/api/auth"))
 
 		const llmsRes = await fetch(`${baseUrl}/llms.txt`)
 		assert.equal(llmsRes.status, 200)
@@ -60,43 +60,38 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	let authToken = null
 	let sessionId = null
 
-	await t.test("Magic link flow: POST /api/signin, GET /api/verify/:id (form), and POST /api/verify/:id", async function () {
-		const signinRes = await fetch(`${baseUrl}/api/signin`, {
+	await t.test("Challenge auth flow: POST /api/auth, GET /api/auth, and PATCH /api/auth", async function () {
+		const signinRes = await fetch(`${baseUrl}/api/auth`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ email: "analyst@example.com" })
+			body: JSON.stringify({ identifier: "analyst@example.com" })
 		})
 		assert.equal(signinRes.status, 200)
 		const signinData = await signinRes.json()
 		assert.equal(signinData.status, "pending")
-		assert.ok(signinData.pollUrl)
-		assert.equal(signinData.verifyUrl, undefined)
+		assert.ok(signinData.id)
+		assert.ok(signinData.dev_code)
 
-		sessionId = signinData.pollUrl.split("/api/signin/")[1]
-		// GET should return the confirmation HTML form without verifying
-		const getVerifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`)
-		assert.equal(getVerifyRes.status, 200)
-		const getVerifyHtml = await getVerifyRes.text()
-		assert.ok(getVerifyHtml.includes("<form method=\"POST\">"))
-		assert.ok(getVerifyHtml.includes("Verify &amp; Sign In"))
-		assert.ok(getVerifyHtml.includes("analyst@example.com"))
-		// Start long-poll concurrently before verification
-		const pollPromise = fetch(`${baseUrl}/api/signin/${sessionId}`)
-		// POST should execute the verification and wake the concurrent waiter
-		const verifyRes = await fetch(`${baseUrl}/api/verify/${sessionId}`, {
-			method: "POST",
-			headers: { "accept": "application/json" }
+		sessionId = signinData.id
+		// GET /api/auth?id=... inspects the challenge without verifying
+		const getChallengeRes = await fetch(`${baseUrl}/api/auth?id=${encodeURIComponent(sessionId)}`)
+		assert.equal(getChallengeRes.status, 200)
+		const challengeInfo = await getChallengeRes.json()
+		assert.equal(challengeInfo.status, "pending")
+		assert.equal(challengeInfo.verified, false)
+
+		// PATCH /api/auth verifies the 6-digit OTP code
+		const verifyRes = await fetch(`${baseUrl}/api/auth`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json", "accept": "application/json" },
+			body: JSON.stringify({ id: sessionId, code: signinData.dev_code })
 		})
 		assert.equal(verifyRes.status, 200)
 		const verifyData = await verifyRes.json()
 		assert.ok(verifyData.token)
+		assert.equal(verifyData.verified, true)
 		assert.equal(verifyData.user.email, "analyst@example.com")
 		authToken = verifyData.token
-		const pollRes = await pollPromise
-		assert.equal(pollRes.status, 200)
-		const pollData = await pollRes.json()
-		assert.equal(pollData.token, authToken)
-		assert.equal(pollData.email, "analyst@example.com")
 	})
 
 	await t.test("GET /api/auth/status returns authenticated info when token provided", async function () {
@@ -780,5 +775,133 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			new Promise(function(resolve) { setTimeout(function() { resolve(true) }, 1000) })
 		])
 		assert.equal(timedOut, false, "server.close() should resolve immediately without hanging on active WebSockets")
+	})
+
+	await t.test("Account identity linking, MFA challenge verification, and 409 account merge HTTP flow", async function () {
+		// 1. User A signs in
+		const initA = await fetch(`${baseUrl}/api/auth`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ identifier: "mfa_primary@example.com" })
+		})
+		const dataA = await initA.json()
+		const verA = await fetch(`${baseUrl}/api/auth`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: dataA.id, code: dataA.dev_code })
+		})
+		const tokenA = (await verA.json()).token
+
+		// 2. User A links a second email identity
+		const reqLink = await fetch(`${baseUrl}/api/account/identities/request`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ identifier: "mfa_secondary@example.com" })
+		})
+		assert.equal(reqLink.status, 200)
+		const linkCh = await reqLink.json()
+
+		const verLink = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ id: linkCh.id, code: linkCh.dev_code })
+		})
+		assert.equal(verLink.status, 200)
+		const verLinkData = await verLink.json()
+		assert.equal(verLinkData.status, "linked")
+		assert.equal(verLinkData.identities.length, 2)
+
+		// 3. Enable 2-factor MFA on User A
+		const secRes = await fetch(`${baseUrl}/api/account/security`, {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ required_factors: 2 })
+		})
+		assert.equal(secRes.status, 200)
+		assert.equal((await secRes.json()).required_factors, 2)
+
+		// 4. Test 2-factor MFA challenge login
+		const mfaLoginInit = await fetch(`${baseUrl}/api/auth`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ identifier: "mfa_primary@example.com" })
+		})
+		const mfaCh1 = await mfaLoginInit.json()
+		const mfaStep1 = await fetch(`${baseUrl}/api/auth`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: mfaCh1.id, code: mfaCh1.dev_code })
+		})
+		const step1Data = await mfaStep1.json()
+		assert.equal(step1Data.status, "mfa_required")
+		assert.equal(step1Data.verified, false)
+		assert.equal(step1Data.available_factors.length, 1)
+
+		// Trigger factor 2 code
+		const factor2Id = step1Data.available_factors[0].id
+		const mfaSelect = await fetch(`${baseUrl}/api/auth`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: mfaCh1.id, factor_id: factor2Id })
+		})
+		const selectData = await mfaSelect.json()
+		assert.ok(selectData.dev_code)
+
+		const mfaStep2 = await fetch(`${baseUrl}/api/auth`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: mfaCh1.id, code: selectData.dev_code })
+		})
+		const step2Data = await mfaStep2.json()
+		assert.equal(step2Data.status, "authenticated")
+		assert.equal(step2Data.verified, true)
+		assert.ok(step2Data.token)
+
+		// 5. Create standalone User B, then link User B's email into User A (testing 409 conflict -> merge: true)
+		testDb.users.findOrCreateByEmail("standalone_b@example.com", { capabilities: ["paid"] })
+		const reqMerge = await fetch(`${baseUrl}/api/account/identities/request`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ identifier: "standalone_b@example.com" })
+		})
+		const mergeCh = await reqMerge.json()
+
+		const conflictRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ id: mergeCh.id, code: mergeCh.dev_code, merge: false })
+		})
+		assert.equal(conflictRes.status, 409)
+		const conflictJson = await conflictRes.json()
+		assert.equal(conflictJson.conflict, true)
+
+		const confirmMergeRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ id: mergeCh.id, code: mergeCh.dev_code, merge: true })
+		})
+		assert.equal(confirmMergeRes.status, 200)
+		const mergedJson = await confirmMergeRes.json()
+		assert.equal(mergedJson.status, "merged")
+		assert.equal(mergedJson.identities.length, 3)
+		assert.ok(mergedJson.user.capabilities.includes("paid"))
 	})
 })

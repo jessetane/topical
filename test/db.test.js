@@ -304,3 +304,53 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 
 	testDb.close()
 })
+
+test("db/users multi-identity, MFA required_factors, and mergeUsers domain migration", function () {
+	const testDb = openDb(":memory:")
+	const alice = testDb.users.ensureUserAndIdentity("email", "alice@example.com")
+	const bob = testDb.users.ensureUserAndIdentity("email", "bob@example.com")
+	testDb.users.grantCapability(bob.id, "paid")
+
+	// Link a second email to Alice and test MFA required_factors
+	testDb.users.ensureUserAndIdentity("email", "alice.work@example.com", alice.id)
+	const aliceIdentities = testDb.users.listIdentities(alice.id)
+	assert.equal(aliceIdentities.length, 2)
+
+	const updatedAlice = testDb.users.updateSecuritySettings(alice.id, { required_factors: 2 })
+	assert.equal(updatedAlice.required_factors, 2)
+
+	// Cannot unlink when identities.length <= required_factors
+	assert.throws(function () {
+		testDb.users.unlinkIdentity(alice.id, aliceIdentities[1].id)
+	}, /requires at least 2/)
+
+	// Lower required_factors back to 1, then unlink succeeds
+	testDb.users.updateSecuritySettings(alice.id, { required_factors: 1 })
+	assert.equal(testDb.users.unlinkIdentity(alice.id, aliceIdentities[1].id), true)
+	assert.equal(testDb.users.listIdentities(alice.id).length, 1)
+
+	// Seed domain objects for Bob (topics, topic_state, logs, sources, watchlists, sessions)
+	testDb.topics.upsert({ id: "BOB_PRIVATE", owner_id: bob.id, name: "Bob Topic", is_public: 0 })
+	testDb.topicState.upsert({ topic_id: "BOB_PRIVATE", owner_id: bob.id, score: 0.55, confidence: 0.9, thesis: "Bob thesis" })
+	testDb.logs.insert({ event: "analysis", article_id: "art_bob_1", topic_id: "BOB_PRIVATE", owner_id: bob.id, score_delta: 0.55 })
+	testDb.sources.create({ id: "bob_push", owner_id: bob.id, name: "Bob Push", mode: "push" })
+	const bobWl = testDb.watchlists.create({ user_id: bob.id, name: "Bob WL", topics: [] })
+	const bobSess = testDb.sessions.createSession(bob.id, { type: "bearer", name: "Bob CLI" })
+
+	// Merge Bob (source) into Alice (target)
+	const merged = testDb.users.mergeUsers(bob.id, alice.id)
+	assert.equal(merged.id, alice.id)
+	assert.ok(merged.capabilities.includes("paid"))
+	assert.equal(testDb.users.get(bob.id), null)
+	assert.equal(testDb.users.listIdentities(alice.id).length, 2)
+
+	// Verify domain objects migrated to Alice
+	assert.ok(testDb.topics.get("BOB_PRIVATE", alice.id))
+	assert.ok(testDb.topicState.get("BOB_PRIVATE", alice.id))
+	assert.ok(testDb.sources.get("bob_push", alice.id))
+	assert.equal(testDb.watchlists.get(bobWl.id).user_id, alice.id)
+	assert.equal(testDb.sessions.getSession(bobSess.token).user_id, alice.id)
+
+	testDb.close()
+})
+

@@ -110,14 +110,22 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 		adminKey: "admin-secret-key"
 	})
 
-	// Query via MCP
-	const listRes = await mcp.executeTool("get_logs", {
-		token: "admin-secret-key",
-		topic: "AAPL",
-		event: "error"
-	})
-	assert.equal(listRes.isError, undefined)
-	const parsedLogs = JSON.parse(listRes.content[0].text)
+	// Query via MCP logs tool bag
+	const listRes = await mcp.handleRpcMessage({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "tools/call",
+		params: {
+			name: "logs",
+			arguments: {
+				action: "list",
+				topic: "AAPL",
+				event: "error"
+			}
+		}
+	}, "admin-secret-key")
+	assert.equal(listRes.result.isError, false)
+	const parsedLogs = JSON.parse(listRes.result.content[0].text)
 	assert.equal(parsedLogs.length, 1)
 	assert.equal(parsedLogs[0].article_id, "poison_art")
 
