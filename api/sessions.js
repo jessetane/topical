@@ -45,7 +45,7 @@ export function list (ctxOrArg = {}, opts = {}) {
 	}
 	let rawSessions
 	if (isAdmin && (isAll || !actor.userId)) {
-		rawSessions = db.sessions.listAllVerified()
+		rawSessions = db.sessions.listSessions(null, { all: true })
 	} else if (isAdmin && targetOwner) {
 		rawSessions = db.sessions.listSessions(targetOwner)
 	} else {

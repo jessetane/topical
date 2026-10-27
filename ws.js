@@ -10,22 +10,19 @@ export function createWsServer (options = {}) {
 	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
 	const adminKey = options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
 	const wss = new WebSocketServer({ noServer: true })
-
 	const clients = new Map()
-
 	function authenticateToken (token) {
 		if (!token) return null
 		if (adminKey && token === adminKey) {
 			return { id: "admin", email: `admin@${appSlugLower || "app"}.local`, capabilities: ["admin"] }
 		}
-		const session = db.sessions.getSession ? db.sessions.getSession(token) : db.sessions.getByToken(token)
+		const session = db.sessions.getSession(token)
 		if (session && (session.user_id || session.userId)) {
 			const capabilities = Array.isArray(session.capabilities) ? session.capabilities : []
 			return { id: session.user_id || session.userId, email: session.email, capabilities: capabilities }
 		}
 		return null
 	}
-
 	wss.on("connection", function(ws, req) {
 		const clientState = {
 			ws: ws,
@@ -34,8 +31,6 @@ export function createWsServer (options = {}) {
 			connectedAt: Date.now()
 		}
 		clients.set(ws, clientState)
-
-		// Check auth via query param, Authorization header, or session cookie if present
 		const parsedUrl = new URL(req.url, "http://localhost")
 		const cookies = getCookies(req)
 		let tokenParam = parsedUrl.searchParams.get("token") || parsedUrl.searchParams.get("authorization")
@@ -43,8 +38,8 @@ export function createWsServer (options = {}) {
 			const m = String(req.headers.authorization).match(/^Bearer\s+(.+)$/i)
 			tokenParam = m ? m[1].trim() : String(req.headers.authorization).trim()
 		}
-		if (!tokenParam && (cookies.session_id || cookies.topical_session)) {
-			tokenParam = cookies.session_id || cookies.topical_session
+		if (!tokenParam && cookies.session_id) {
+			tokenParam = cookies.session_id
 		}
 		if (tokenParam) {
 			const user = authenticateToken(tokenParam)
@@ -53,9 +48,7 @@ export function createWsServer (options = {}) {
 				send(ws, { event: "authenticated", user: user })
 			}
 		}
-
 		send(ws, { event: "connected", message: appName ? `Connected to ${appName} WebSocket stream` : "Connected to WebSocket stream", time: Date.now() })
-
 		ws.on("message", function(messageData) {
 			let data
 			try {
@@ -64,9 +57,7 @@ export function createWsServer (options = {}) {
 				send(ws, { event: "error", message: "Invalid JSON frame" })
 				return
 			}
-
 			const action = data.action || data.type || ""
-
 			if (action === "auth") {
 				const user = authenticateToken(data.token)
 				if (user) {
@@ -77,7 +68,6 @@ export function createWsServer (options = {}) {
 				}
 				return
 			}
-
 			if (action === "subscribe") {
 				const list = Array.isArray(data.topics) ? data.topics : (data.topic ? [data.topic] : [])
 				for (const t of list) {
@@ -92,7 +82,6 @@ export function createWsServer (options = {}) {
 				send(ws, { event: "subscribed", topics: Array.from(clientState.subscriptions) })
 				return
 			}
-
 			if (action === "unsubscribe") {
 				const list = Array.isArray(data.topics) ? data.topics : (data.topic ? [data.topic] : [])
 				for (const t of list) {
@@ -104,40 +93,33 @@ export function createWsServer (options = {}) {
 				send(ws, { event: "unsubscribed", topics: Array.from(clientState.subscriptions) })
 				return
 			}
-
 			if (action === "ping") {
 				send(ws, { event: "pong", time: Date.now() })
 				return
 			}
 		})
-
 		ws.on("close", function() {
 			clients.delete(ws)
 		})
-
 		ws.on("error", function() {
 			clients.delete(ws)
 		})
 	})
-
 	function send (ws, payload) {
 		if (ws.readyState === WebSocket.OPEN) {
 			ws.send(JSON.stringify(payload))
 		}
 	}
-
 	function broadcast (topicRef, payload) {
 		const parsed = topicRef ? parseTopicId(topicRef) : null
 		const qualified = parsed ? toQualifiedTopicId(parsed) : null
 		const bare = parsed ? parsed.id : null
-
 		for (const [ws, state] of clients.entries()) {
 			if (state.subscriptions.has("*") || (qualified && state.subscriptions.has(qualified)) || (bare && state.subscriptions.has(bare)) || !topicRef) {
 				send(ws, payload)
 			}
 		}
 	}
-
 	function handleUpgrade (req, socket, head) {
 		const parsedUrl = new URL(req.url, "http://localhost")
 		if (parsedUrl.pathname === "/ws" || parsedUrl.pathname === "/events") {
@@ -148,7 +130,6 @@ export function createWsServer (options = {}) {
 		}
 		return false
 	}
-
 	function attachToEngine (engine) {
 		if (!engine || typeof engine.addEventListener !== "function") return
 		function subscribe (event, handler) {
@@ -156,7 +137,6 @@ export function createWsServer (options = {}) {
 				handler(ev.detail || ev)
 			})
 		}
-
 		subscribe("routed", function(d) {
 			const topicRef = d.topic || (d.topic_id ? (d.owner_id ? `${d.owner_id}/${d.topic_id}` : d.topic_id) : null)
 			const art = d.article || null
@@ -178,7 +158,6 @@ export function createWsServer (options = {}) {
 			}
 			broadcast(topicRef, msg)
 		})
-
 		subscribe("analyzed", function(d) {
 			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
 			const res = d.result || d
@@ -204,7 +183,6 @@ export function createWsServer (options = {}) {
 			}
 			broadcast(topicRef, msg)
 		})
-
 		subscribe("synthesized", function(d) {
 			const topicRef = (d.owner_id && !String(d.topic_id).includes("/")) ? `${d.owner_id}/${d.topic_id}` : (d.topic_id || d.topic)
 			const st = d.state || d.thesis || {}
@@ -221,7 +199,6 @@ export function createWsServer (options = {}) {
 			broadcast(topicRef, msg)
 		})
 	}
-
 	function close () {
 		for (const client of wss.clients) {
 			try {
@@ -235,7 +212,6 @@ export function createWsServer (options = {}) {
 			})
 		})
 	}
-
 	return {
 		wss,
 		handleUpgrade,

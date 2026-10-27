@@ -11,6 +11,7 @@ import * as auth from "./auth.js"
 import * as oauth from "../oauth.js"
 
 const routes = []
+let cachedToolBags = null
 
 function compilePathRegex (path) {
 	const paramNames = []
@@ -39,6 +40,7 @@ export function addRoute (method, path, config) {
 		...config
 	}
 	routes.push(route)
+	cachedToolBags = null
 	return route
 }
 
@@ -91,6 +93,7 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 		const openApiPath = r.path.replace(/:([a-zA-Z0-9_]+)/g, "{$1}")
 		if (!paths[openApiPath]) paths[openApiPath] = {}
 		const methodLower = r.method.toLowerCase()
+		const pathParamSet = new Set(r.paramNames)
 		const parameters = r.paramNames.map(function (p) {
 			return {
 				name: p,
@@ -99,6 +102,19 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 				schema: { type: "string" }
 			}
 		})
+		if ((r.method === "GET" || r.method === "DELETE") && r.schema && r.schema.properties) {
+			const reqSet = new Set(Array.isArray(r.schema.required) ? r.schema.required : [])
+			for (const [propName, propSchema] of Object.entries(r.schema.properties)) {
+				if (pathParamSet.has(propName)) continue
+				parameters.push({
+					name: propName,
+					in: "query",
+					required: reqSet.has(propName),
+					description: propSchema.description,
+					schema: propSchema
+				})
+			}
+		}
 		const op = {
 			summary: r.description || `${r.method} ${r.path}`,
 			tags: r.domain ? [r.domain] : ["system"],
@@ -152,12 +168,16 @@ const DOMAIN_DESCRIPTIONS = {
 }
 
 export function getMcpToolBags () {
+	if (cachedToolBags) return cachedToolBags
 	const domainMap = new Map()
+	const domainRoutesMap = new Map()
 	for (const r of routes) {
 		if (!r.domain || !r.action) continue
 		if (!domainMap.has(r.domain)) {
 			domainMap.set(r.domain, new Map())
+			domainRoutesMap.set(r.domain, [])
 		}
+		domainRoutesMap.get(r.domain).push(r)
 		const actions = domainMap.get(r.domain)
 		if (!actions.has(r.action)) {
 			actions.set(r.action, r)
@@ -176,6 +196,8 @@ export function getMcpToolBags () {
 		const actionHelp = []
 		for (const [actionName, r] of actions.entries()) {
 			actionHelp.push(`- ${actionName}: ${r.description || `${r.method} ${r.path}`}`)
+		}
+		for (const r of domainRoutesMap.get(domain)) {
 			for (const p of r.paramNames) {
 				if (!mergedProperties[p]) {
 					mergedProperties[p] = { type: "string", description: `Path parameter '${p}'` }
@@ -200,6 +222,7 @@ export function getMcpToolBags () {
 			actions
 		})
 	}
+	cachedToolBags = bags
 	return bags
 }
 
@@ -255,13 +278,15 @@ addRoute("POST", "/api/auth", {
 		properties: {
 			identifier: { type: "string", description: "Email address or E.164 phone number" },
 			email: { type: "string", description: "Alias for identifier" },
-			channel: { type: "string", enum: ["email", "phone"] }
+			channel: { type: "string", enum: ["email", "phone"] },
+			return_to: { type: "string", description: "Relative path to redirect after magic link authentication" }
 		}
 	},
 	handler: async function (params, ctx) {
 		return await auth.initiateChallenge(ctx, {
 			identifier: params.identifier || params.email || params.phone,
-			channel: params.channel || params.provider
+			channel: params.channel || params.provider,
+			return_to: params.return_to
 		})
 	}
 })
@@ -355,7 +380,7 @@ addRoute("POST", "/oauth/register", {
 })
 
 addRoute("GET", "/oauth/authorize", {
-	public: false,
+	public: true,
 	description: "Inspect OAuth 2.1 authorization request details for the consent screen.",
 	handler: function (params, ctx) {
 		return oauth.getAuthorizeDetails(ctx, params)
@@ -363,7 +388,7 @@ addRoute("GET", "/oauth/authorize", {
 })
 
 addRoute("POST", "/oauth/authorize/consent", {
-	public: false,
+	public: true,
 	description: "Approve or deny an OAuth 2.1 authorization request and issue an authorization code.",
 	handler: function (params, ctx) {
 		return oauth.submitAuthorizeConsent(ctx, params)
@@ -371,7 +396,7 @@ addRoute("POST", "/oauth/authorize/consent", {
 })
 
 addRoute("POST", "/oauth/authorize", {
-	public: false,
+	public: true,
 	description: "Approve or deny an OAuth 2.1 authorization request.",
 	handler: function (params, ctx) {
 		return oauth.submitAuthorizeConsent(ctx, params)
@@ -479,12 +504,13 @@ addRoute("POST", "/api/account/identities/verify", {
 		properties: {
 			id: { type: "string", description: "Challenge session ID" },
 			code: { type: "string", description: "6-digit verification code" },
+			factor_id: { type: "string", description: "Secondary factor ID when target account requires MFA before merging" },
 			merge: { type: "boolean", description: "Set true to merge the existing account owning this identity into the current account" }
 		},
-		required: ["id", "code"]
+		required: ["id"]
 	},
-	handler: function (params, ctx) {
-		return account.verifyIdentityLink(ctx, params)
+	handler: async function (params, ctx) {
+		return await account.verifyIdentityLink(ctx, params)
 	}
 })
 

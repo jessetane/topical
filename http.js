@@ -6,7 +6,6 @@ import { parseJsonBody } from "./util.js"
 import { resolveActorFromRequest } from "./api/auth.js"
 import { matchRoute, executeRoute, getApiSpec } from "./api/router.js"
 import { createMcpHandler } from "./mcp.js"
-import { handleOAuthRequest } from "./oauth.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PUBLIC_DIR = path.join(__dirname, "public")
@@ -164,12 +163,7 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 		}
-		// 5. OAuth 2.1 & Well-Known endpoints
-		if (pathname.startsWith("/.well-known/") || pathname.startsWith("/oauth/")) {
-			const handled = await handleOAuthRequest(req, res, url, { db, appName, appUrl: baseUrl, adminKey })
-			if (handled) return
-		}
-		// 6. Declarative API Router
+		// 5. Declarative API Router
 		const matched = matchRoute(method, pathname)
 		if (matched) {
 			const actor = resolveActorFromRequest(req, { db, adminKey })
@@ -225,6 +219,9 @@ export function createHttpHandler (options = {}) {
 					else if (status === 404) payload.code = "NOT_FOUND"
 					if (err.conflict) payload.conflict = err.conflict
 					if (err.existing_user_id) payload.existing_user_id = err.existing_user_id
+					if (err.required_factors !== undefined) payload.required_factors = err.required_factors
+					if (err.verified_count !== undefined) payload.verified_count = err.verified_count
+					if (err.available_factors) payload.available_factors = err.available_factors
 					sendJson(status, payload)
 				}
 			}

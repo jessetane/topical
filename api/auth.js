@@ -2,8 +2,6 @@ import crypto from "node:crypto"
 import * as defaultDb from "../db/index.js"
 import { normalizeEmail, normalizePhone, sendMail, sendSms, setCookie, getCookies } from "../util.js"
 
-const TOPIC_SUB_SUFFIXES = ["/state", "/backfill", "/shifts", "/entities"]
-
 export function getConfiguredAuthProviders (ctx = {}) {
 	if (Array.isArray(ctx.authProviders) && ctx.authProviders.length > 0) {
 		return ctx.authProviders.map(function (p) { return String(p).trim().toLowerCase() }).filter(Boolean)
@@ -44,20 +42,40 @@ export function maskIdentifier (provider, identifier) {
 	return identifier
 }
 
-function generateOtp () {
+export function generateOtp () {
 	return String(crypto.randomInt(100000, 1000000))
 }
 
-async function dispatchChallengeNotification (ctx, { provider, identifier, code, sessionId, isLink = false }) {
+export function timingSafeEqualOtp (submittedCode, expectedCode) {
+	if (!submittedCode || !expectedCode) return false
+	const strA = String(submittedCode).trim()
+	const strB = String(expectedCode).trim()
+	const bufA = Buffer.from(strA)
+	const bufB = Buffer.from(strB)
+	if (bufA.byteLength !== bufB.byteLength) return false
+	return crypto.timingSafeEqual(bufA, bufB)
+}
+
+export function sanitizeReturnTo (returnTo) {
+	if (!returnTo || typeof returnTo !== "string") return null
+	const trimmed = returnTo.trim()
+	if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null
+	return trimmed
+}
+
+export async function dispatchChallengeNotification (ctx, { provider, identifier, code, sessionId, returnTo = null, isLink = false }) {
 	const appName = ctx.appName || process.env.APP_NAME || "Topical"
 	const appUrl = (ctx.appUrl || process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "")
-	const magicUrl = `${appUrl}/auth?id=${encodeURIComponent(sessionId)}&code=${encodeURIComponent(code)}`
+	let magicUrl = `${appUrl}/auth?id=${encodeURIComponent(sessionId)}&code=${encodeURIComponent(code)}`
+	if (returnTo) {
+		magicUrl += `&return_to=${encodeURIComponent(returnTo)}`
+	}
 	if (ctx.notifier && typeof ctx.notifier.sendChallenge === "function") {
-		await ctx.notifier.sendChallenge({ provider, identifier, code, sessionId, magicUrl, isLink, appName, appUrl })
+		await ctx.notifier.sendChallenge({ provider, identifier, code, sessionId, magicUrl, returnTo, isLink, appName, appUrl })
 		return
 	}
 	if (ctx.notifier && typeof ctx.notifier.sendMagicLink === "function" && provider === "email") {
-		await ctx.notifier.sendMagicLink({ to: identifier, email: identifier, code, sessionId, url: magicUrl, verifyUrl: magicUrl, appName, appUrl })
+		await ctx.notifier.sendMagicLink({ to: identifier, email: identifier, code, sessionId, url: magicUrl, verifyUrl: magicUrl, returnTo, appName, appUrl })
 		return
 	}
 	if (provider === "email") {
@@ -85,7 +103,7 @@ function getSqlite (ctx) {
 	return db.sqlite || defaultDb.sqlite
 }
 
-export async function initiateChallenge (ctx, { identifier, channel, userIdToLink = null }) {
+export async function initiateChallenge (ctx, { identifier, channel, return_to = null, userIdToLink = null }) {
 	const sqlite = getSqlite(ctx)
 	const db = getDb(ctx)
 	const enabledProviders = getConfiguredAuthProviders(ctx)
@@ -108,11 +126,13 @@ export async function initiateChallenge (ctx, { identifier, channel, userIdToLin
 	const nowIso = now.toISOString()
 	const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString()
 	const existingUser = db.users.getUserByIdentifier(provider, normId)
+	const safeReturnTo = sanitizeReturnTo(return_to)
 	const meta = {
 		code,
 		attempts: 0,
 		active_factor: { provider, identifier: normId },
-		user_id_to_link: userIdToLink || null
+		user_id_to_link: userIdToLink || null,
+		return_to: safeReturnTo
 	}
 	sqlite.prepare(`
 		INSERT INTO sessions (id, user_id, token, type, channel, identifier, verified_identities, meta, user_agent, ua, ip, created, created_at, expires_at)
@@ -131,13 +151,14 @@ export async function initiateChallenge (ctx, { identifier, channel, userIdToLin
 		nowIso,
 		expiresAt
 	)
-	await dispatchChallengeNotification(ctx, { provider, identifier: normId, code, sessionId, isLink: Boolean(userIdToLink) })
+	await dispatchChallengeNotification(ctx, { provider, identifier: normId, code, sessionId, returnTo: safeReturnTo, isLink: Boolean(userIdToLink) })
 	return {
 		id: sessionId,
 		session_id: sessionId,
 		status: "pending",
 		provider,
 		identifier: maskIdentifier(provider, normId),
+		return_to: safeReturnTo || undefined,
 		expires_at: expiresAt,
 		dev_code: process.env.NODE_ENV === "test" || !process.env.MAILGUN_API_KEY ? code : undefined
 	}
@@ -158,6 +179,8 @@ export function inspectChallenge (ctx, { id }) {
 		err.status = 404
 		throw err
 	}
+	let meta = {}
+	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
 	if (row.type !== "challenge") {
 		const user = row.user_id ? db.users.get(row.user_id) : null
 		return {
@@ -165,6 +188,7 @@ export function inspectChallenge (ctx, { id }) {
 			status: "authenticated",
 			verified: true,
 			token: row.token || row.id,
+			return_to: meta.return_to || undefined,
 			user
 		}
 	}
@@ -174,9 +198,7 @@ export function inspectChallenge (ctx, { id }) {
 		err.status = 404
 		throw err
 	}
-	let meta = {}
 	let verifiedIdentities = []
-	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
 	try { verifiedIdentities = row.verified_identities ? JSON.parse(row.verified_identities) : [] } catch (e) { verifiedIdentities = [] }
 	const user = row.user_id ? db.users.get(row.user_id) : null
 	const requiredFactors = user ? Math.max(1, Number(user.required_factors) || 1) : 1
@@ -204,6 +226,7 @@ export function inspectChallenge (ctx, { id }) {
 		verified_count: verifiedIdentities.length,
 		required_factors: requiredFactors,
 		available_factors: availableFactors,
+		return_to: meta.return_to || undefined,
 		expires_at: row.expires_at
 	}
 }
@@ -224,6 +247,8 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 		err.status = 404
 		throw err
 	}
+	let meta = {}
+	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
 	if (row.type !== "challenge") {
 		const user = row.user_id ? db.users.get(row.user_id) : null
 		return {
@@ -231,12 +256,11 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 			verified: true,
 			token: row.token || row.id,
 			session_id: row.id,
+			return_to: meta.return_to || undefined,
 			user
 		}
 	}
-	let meta = {}
 	let verifiedIdentities = []
-	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
 	try { verifiedIdentities = row.verified_identities ? JSON.parse(row.verified_identities) : [] } catch (e) { verifiedIdentities = [] }
 	if (factor_id && !code) {
 		if (!row.user_id) {
@@ -261,13 +285,15 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 			provider: target.provider,
 			identifier: target.identifier,
 			code: newCode,
-			sessionId: id
+			sessionId: id,
+			returnTo: meta.return_to || null
 		})
 		return {
 			id,
 			status: "mfa_required",
 			provider: target.provider,
 			identifier: maskIdentifier(target.provider, target.identifier),
+			return_to: meta.return_to || undefined,
 			dev_code: process.env.NODE_ENV === "test" || !process.env.MAILGUN_API_KEY ? newCode : undefined
 		}
 	}
@@ -276,8 +302,7 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 		err.status = 400
 		throw err
 	}
-	const cleanCode = String(code).trim()
-	if (!meta.code || cleanCode !== String(meta.code).trim()) {
+	if (!timingSafeEqualOtp(code, meta.code)) {
 		meta.attempts = (meta.attempts || 0) + 1
 		if (meta.attempts >= 5) {
 			sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(id)
@@ -320,6 +345,7 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 				verified: false,
 				verified_count: verifiedIdentities.length,
 				required_factors: requiredFactors,
+				return_to: meta.return_to || undefined,
 				available_factors: remaining.map(function (i) {
 					return {
 						id: i.id,
@@ -332,6 +358,7 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 	}
 	const sessionExpiresAt = new Date(Date.now() + 30 * 86400 * 1000).toISOString()
 	const token = row.token || id
+	const returnTo = meta.return_to || undefined
 	sqlite.prepare(`
 		UPDATE sessions
 		SET user_id = ?, token = ?, type = 'cookie', verified = ?, last_active_at = ?, expires_at = ?, verified_identities = ?, meta = '{}'
@@ -346,6 +373,7 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 		token,
 		status: "authenticated",
 		verified: true,
+		return_to: returnTo,
 		user: db.users.get(user.id)
 	}
 }
@@ -412,8 +440,6 @@ export function resolveActorFromRequest (req, options = {}) {
 	const cookies = getCookies(req)
 	if (cookies.session_id) {
 		sessionCookieId = cookies.session_id
-	} else if (cookies.topical_session) {
-		sessionCookieId = cookies.topical_session
 	}
 	if (!rawToken && headers["x-api-key"]) {
 		rawToken = String(headers["x-api-key"]).trim()
@@ -434,7 +460,7 @@ export function resolveActorFromRequest (req, options = {}) {
 	if (!lookupToken) return null
 	const session = db.sessions.getSession(lookupToken)
 	if (!session || !session.user_id) return null
-	db.sessions.touchToken(session.id)
+	db.sessions.touchSession(session.id)
 	const caps = Array.isArray(session.capabilities) ? session.capabilities : []
 	const isAdmin = caps.includes("admin")
 	return {

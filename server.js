@@ -10,26 +10,21 @@ export function createServer (options = {}) {
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const host = options.host || process.env.HOST || "::"
 	const port = options.port || parseInt(process.env.PORT || "8080", 10)
-
 	const httpServer = http.createServer()
 	const notifier = createNotifier(Object.assign({ db, appName, appUrl }, options.notifier))
 	const httpHandler = createHttpHandler({ db, appName, appUrl, engine: options.engine, notifier, adminKey: options.adminKey, authProviders: options.authProviders })
 	const wsServer = createWsServer({ db, appName, adminKey: options.adminKey })
-
 	httpServer.on("request", httpHandler)
-
 	httpServer.on("upgrade", function(req, socket, head) {
 		const handled = wsServer.handleUpgrade(req, socket, head)
 		if (!handled) {
 			socket.destroy()
 		}
 	})
-
 	if (options.engine) {
 		wsServer.attachToEngine(options.engine)
 		notifier.attachToEngine(options.engine)
 	}
-
 	function listen (overridePort = null, overrideHost = null) {
 		const p = overridePort || port
 		const h = overrideHost || host
@@ -45,7 +40,6 @@ export function createServer (options = {}) {
 			})
 		})
 	}
-
 	async function close () {
 		if (notifier && typeof notifier.clear === "function") {
 			notifier.clear()
@@ -62,7 +56,6 @@ export function createServer (options = {}) {
 			})
 		})
 	}
-
 	return {
 		httpServer,
 		wsServer,

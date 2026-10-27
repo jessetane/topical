@@ -146,7 +146,6 @@ function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
 	if (data.min_confidence !== undefined) updateData.min_confidence = data.min_confidence
 	if (data.debounce_ms !== undefined) updateData.debounce_ms = data.debounce_ms
 	if (data.is_active !== undefined) updateData.is_active = data.is_active
-
 	let updated
 	try {
 		updated = db.watchlists.update(id, updateData)
