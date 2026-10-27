@@ -30,7 +30,8 @@ const SPA_ROUTES = new Set([
 	"/auth",
 	"/oauth/authorize",
 	"/account",
-	"/topics"
+	"/topics",
+	"/watchlists"
 ])
 
 function interpolateTemplate (content, { appName, appUrl }) {
@@ -240,7 +241,7 @@ export function createHttpHandler (options = {}) {
 		}
 		// 8. Static Assets & SPA History Fallback
 		if (method === "GET") {
-			if (SPA_ROUTES.has(pathname) || pathname.startsWith("/topics/")) {
+			if (SPA_ROUTES.has(pathname)) {
 				const indexPath = path.join(PUBLIC_DIR, "index.html")
 				if (fs.existsSync(indexPath)) {
 					const html = interpolateTemplate(fs.readFileSync(indexPath, "utf8"), { appName, appUrl: baseUrl })

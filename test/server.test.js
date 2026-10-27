@@ -45,11 +45,17 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(homeRes.status, 200)
 		const homeHtml = await homeRes.text()
 		assert.ok(homeHtml.includes("<h1>Test App</h1>"))
+		assert.ok(homeHtml.includes("<body class=\"home-route\">"))
 		assert.ok(!homeHtml.includes("Quantitative Intelligence"))
 		assert.ok(!homeHtml.includes("/skill"))
+		const watchlistsSpaRes = await fetch(`${baseUrl}/watchlists`, { headers: { "accept": "text/html" } })
+		assert.equal(watchlistsSpaRes.status, 200)
+		const watchlistsHtml = await watchlistsSpaRes.text()
+		assert.ok(watchlistsHtml.includes("<h1>Test App</h1>"))
 		const cssRes = await fetch(`${baseUrl}/index.css`)
 		assert.equal(cssRes.status, 200)
 		const cssText = await cssRes.text()
+		assert.ok(cssText.includes("body.home-route .site-header"))
 		assert.ok(cssText.includes("font-size: 16px"))
 		assert.ok(cssText.includes("@media (min-width: 640px)"))
 		assert.ok(!cssText.includes("@media (max-width"))
@@ -63,6 +69,8 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(!jsText.includes("id=\"home-logout\""))
 		assert.ok(!jsText.includes("display_name"))
 		assert.ok(jsText.includes("Add email address"))
+		assert.ok(jsText.includes("x-watchlists"))
+		assert.ok(jsText.includes("href=\"/watchlists\""))
 		assert.ok(!jsText.includes("/skill"))
 		assert.ok(!jsText.includes("/api/spec"))
 	})
@@ -114,6 +122,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const authData = await authRes.json()
 		assert.equal(authData.authenticated, true)
 		assert.equal(authData.user.email, "analyst@example.com")
+		assert.equal(authData.user.display_name, undefined)
 	})
 	await t.test("GET /api/sessions and DELETE /api/sessions/:id and DELETE /api/sessions", async function () {
 		const res = await fetch(`${baseUrl}/api/sessions`, {
@@ -274,7 +283,25 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(getByHandleRes.status, 200)
-		// Rename username and verify owned topic is immediately accessible under new username and reflects new owner_username
+		// Create watchlist tracking user-owned topic (by username) and verify owner_username enrichment
+		const wlCreateRes = await fetch(`${baseUrl}/api/watchlists`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({
+				name: "NYC Leads Watchlist",
+				topics: ["senior_analyst/NYC_CONSTRUCTION", "SPY"]
+			})
+		})
+		assert.equal(wlCreateRes.status, 201)
+		const wlCreated = await wlCreateRes.json()
+		assert.equal(wlCreated.owner_username, "senior_analyst")
+		const nycItemBefore = wlCreated.topics.find(function (item) { return item.id === "NYC_CONSTRUCTION" })
+		assert.ok(nycItemBefore)
+		assert.equal(nycItemBefore.owner_username, "senior_analyst")
+		// Rename username and verify owned topic is immediately accessible under new username and reflects new owner_username in both /api/topics and /api/watchlists
 		const renameAccRes = await fetch(`${baseUrl}/api/account`, {
 			method: "PATCH",
 			headers: {
@@ -290,6 +317,22 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(getByNewHandleRes.status, 200)
 		const renamedTopicData = await getByNewHandleRes.json()
 		assert.equal(renamedTopicData.owner_username, "chief_analyst")
+		const wlListRes = await fetch(`${baseUrl}/api/watchlists`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(wlListRes.status, 200)
+		const wlList = await wlListRes.json()
+		const renamedWl = wlList.find(function (w) { return w.id === wlCreated.id })
+		assert.ok(renamedWl)
+		assert.equal(renamedWl.owner_username, "chief_analyst")
+		const nycItemAfter = renamedWl.topics.find(function (item) { return item.id === "NYC_CONSTRUCTION" })
+		assert.ok(nycItemAfter)
+		assert.equal(nycItemAfter.owner_username, "chief_analyst")
+		const wlDeleteRes = await fetch(`${baseUrl}/api/watchlists/${wlCreated.id}`, {
+			method: "DELETE",
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(wlDeleteRes.status, 200)
 		// 3. Update topic (using unprefixed path)
 		const updateRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			method: "PUT",

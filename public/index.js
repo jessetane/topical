@@ -1,4 +1,5 @@
 const state = {
+	ready: false,
 	authenticated: false,
 	user: null,
 	providers: ["email"]
@@ -43,6 +44,7 @@ export async function refreshAuth () {
 		state.authenticated = false
 		state.user = null
 	}
+	state.ready = true
 	notify()
 	return state
 }
@@ -60,6 +62,14 @@ function escapeHtml (str) {
 		.replace(/"/g, "&quot;")
 }
 
+function formatTopicKey (item) {
+	if (typeof item === "string") return item
+	if (!item) return ""
+	const isSelf = state.user && item.owner_id === state.user.id
+	const ownerHandle = item.owner_username || (isSelf && state.user.username ? state.user.username : item.owner_id)
+	return item.owner_id ? `${ownerHandle}/${item.id}` : (item.id || item.topic || "")
+}
+
 class XNav extends HTMLElement {
 	connectedCallback () {
 		this.unsubscribe = function () { listeners.delete(this.renderBound) }.bind(this)
@@ -71,10 +81,15 @@ class XNav extends HTMLElement {
 		if (this.unsubscribe) this.unsubscribe()
 	}
 	render () {
+		if (!state.ready) {
+			this.innerHTML = ""
+			return
+		}
 		if (state.authenticated && state.user) {
 			this.innerHTML = `
 				<nav>
 					<a href="/topics" data-nav>Topics</a>
+					<a href="/watchlists" data-nav>Watchlists</a>
 					<a href="/account" data-nav>Account</a>
 				</nav>
 			`
@@ -112,7 +127,7 @@ class XHome extends HTMLElement {
 			<h1>${escapeHtml(appName)}</h1>
 			<h2><code id="mcp-url">${escapeHtml(this.copyUrlValue)}</code></h2>
 			${state.authenticated
-				? `<p><a href="/topics" data-nav>Topics</a> &middot; <a href="/account" data-nav>Account</a></p>`
+				? `<p><a href="/topics" data-nav>Topics</a> &middot; <a href="/watchlists" data-nav>Watchlists</a> &middot; <a href="/account" data-nav>Account</a></p>`
 				: `<p><a href="/login" data-nav>Sign in</a></p>`
 			}
 		`
@@ -817,15 +832,99 @@ class XTopics extends HTMLElement {
 							const scoreText = hasScore ? `${sign}${s.toFixed(2)}` : "-"
 							const confText = hasScore ? Number(t.confidence || 0).toFixed(2) : "-"
 							const confCls = hasScore ? "" : "muted"
-							const isSelf = state.user && t.owner_id === state.user.id
-							const ownerHandle = t.owner_username || (isSelf && state.user.username ? state.user.username : t.owner_id)
-							const topicKey = t.owner_id ? `${ownerHandle}/${t.id}` : t.id
+							const topicKey = formatTopicKey(t)
 							return `
 								<tr>
 									<td data-label="Topic"><code>${escapeHtml(topicKey)}</code></td>
 									<td data-label="Name">${escapeHtml(t.name || t.id)}</td>
 									<td data-label="Score" class="${cls}">${scoreText}</td>
 									<td data-label="Confidence"${confCls ? ` class="${confCls}"` : ""}>${confText}</td>
+								</tr>
+							`
+						}).join("")}
+					</tbody>
+				</table>
+			</section>
+		`
+	}
+}
+
+class XWatchlists extends HTMLElement {
+	connectedCallback () {
+		this.watchlists = []
+		this.error = null
+		this.loadWatchlists()
+	}
+	async loadWatchlists () {
+		if (!state.authenticated) {
+			navigate("/login?return_to=%2Fwatchlists")
+			return
+		}
+		try {
+			const list = await apiFetch("/api/watchlists")
+			this.watchlists = Array.isArray(list) ? list : []
+		} catch (err) {
+			this.error = err.message
+		}
+		this.render()
+	}
+	render () {
+		this.innerHTML = `
+			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
+			<section class="panel">
+				<h2>Watchlists (${this.watchlists.length})</h2>
+				<table>
+					<thead>
+						<tr>
+							<th>Name</th>
+							<th>Status</th>
+							<th>Topics</th>
+							<th>Triggers</th>
+							<th>Destinations</th>
+						</tr>
+					</thead>
+					<tbody>
+						${this.watchlists.map(function (w) {
+							const trig = w.triggers || {}
+							const listEvents = Array.isArray(trig.events) && trig.events.length > 0 ? trig.events.join(", ") : "analyzed, synthesized"
+							const listDelta = Number(trig.min_delta || 0)
+							const listConf = Number(trig.min_confidence || 0)
+							const topicsArr = Array.isArray(w.topics) ? w.topics : []
+							const topicsHtml = topicsArr.length > 0
+								? topicsArr.map(function (item) {
+									const topicKey = formatTopicKey(item)
+									if (!item || typeof item !== "object" || !item.triggers) {
+										return `<code>${escapeHtml(topicKey)}</code>`
+									}
+									const itemTrig = item.triggers
+									const itemEvents = Array.isArray(itemTrig.events) && itemTrig.events.length > 0 ? itemTrig.events.join(", ") : listEvents
+									const itemDelta = Number(itemTrig.min_delta || 0)
+									const itemConf = Number(itemTrig.min_confidence || 0)
+									const overrideParts = []
+									if (itemEvents !== listEvents) overrideParts.push(escapeHtml(itemEvents))
+									if (itemDelta !== listDelta) overrideParts.push(`&Delta;&ge;${itemDelta.toFixed(2)}`)
+									if (itemConf !== listConf) overrideParts.push(`conf&ge;${itemConf.toFixed(2)}`)
+									const suffix = overrideParts.length > 0 ? ` (${overrideParts.join(", ")})` : ""
+									return `<code>${escapeHtml(topicKey)}${suffix}</code>`
+								}).join(" ")
+								: `<span class="muted">-</span>`
+							const trigParts = [escapeHtml(listEvents)]
+							if (listDelta > 0) trigParts.push(`&Delta;&ge;${listDelta.toFixed(2)}`)
+							if (listConf > 0) trigParts.push(`conf&ge;${listConf.toFixed(2)}`)
+							const dest = w.destinations || {}
+							const emails = Array.isArray(dest.emails) ? dest.emails : []
+							const webhooks = Array.isArray(dest.webhooks) ? dest.webhooks.map(function (wh) { return typeof wh === "object" && wh ? wh.url : wh }).filter(Boolean) : []
+							const allDest = [...emails, ...webhooks]
+							const destHtml = allDest.length > 0
+								? allDest.map(function (d) { return `<code>${escapeHtml(d)}</code>` }).join(" ")
+								: `<span class="muted">-</span>`
+							return `
+								<tr>
+									<td data-label="Name">${escapeHtml(w.name || w.id)}</td>
+									<td data-label="Status"><span class="badge">${w.is_active ? "active" : "paused"}</span></td>
+									<td data-label="Topics">${topicsHtml}</td>
+									<td data-label="Triggers">${trigParts.join(" &middot; ")}</td>
+									<td data-label="Destinations">${destHtml}</td>
 								</tr>
 							`
 						}).join("")}
@@ -844,6 +943,7 @@ customElements.define("x-auth", XAuth)
 customElements.define("x-oauth-authorize", XOAuthAuthorize)
 customElements.define("x-account", XAccount)
 customElements.define("x-topics", XTopics)
+customElements.define("x-watchlists", XWatchlists)
 
 export function renderRoute () {
 	const root = document.getElementById("app-root")
@@ -855,7 +955,8 @@ export function renderRoute () {
 	else if (pathname === "/auth") tag = "x-auth"
 	else if (pathname === "/oauth/authorize") tag = "x-oauth-authorize"
 	else if (pathname === "/account") tag = "x-account"
-	else if (pathname === "/topics" || pathname.startsWith("/topics/")) tag = "x-topics"
+	else if (pathname === "/topics") tag = "x-topics"
+	else if (pathname === "/watchlists") tag = "x-watchlists"
 	document.body.classList.toggle("home-route", tag === "x-home")
 	root.innerHTML = `<${tag}></${tag}>`
 }
