@@ -73,38 +73,36 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 
 1. **Check Auth Status**:
    - For CLI/terminal agents: check environment variable `{{APP_SLUG_UPPER}}_TOKEN` or local config file `~/.config/{{APP_SLUG_LOWER}}/token` (or platform equivalent, e.g. `%USERPROFILE%\.config\{{APP_SLUG_LOWER}}\token` on Windows).  
-   - For web/chat agents: use configured Bearer authentication or call tool `auth_status`.
+   - For web/chat agents: use configured OAuth 2.1 Bearer authentication or call tool `account` (`action: "get"`).
 2. **If Authenticated (Token exists)**:
-   - Call `GET /api/sessions` (or MCP tool `auth_status`) with `Authorization: Bearer <token>` to verify connectivity and identify the user. Do **not** proactively query topics, shifts, or watchlists.  
+   - Call `GET /api/account` (or MCP tool `account` with `action: "get"`) with `Authorization: Bearer <token>` to verify connectivity and identify the user. Do **not** proactively query topics, shifts, or watchlists.  
    - When invoking shell/curl tools, avoid printing or inlining the raw token in command logs (e.g., read from the file or use an environment variable: `Authorization: Bearer $TOKEN`).  
    - Greet the user with a crisp connection confirmation (e.g., *"Connected to **{{APP_NAME}}** as `<email>`"*).  
    - Briefly state available capabilities (e.g. topic intelligence, watchlists, shifts, or narrative theses) and ask how you can help.
 3. **If Unauthenticated (No token found or token expired)**:
-   - Greet the user and state that you are connected to {{APP_NAME}} in public mode. Do **not** proactively fetch topics or shifts.  
-   - Offer to sign in (by providing their email for a magic link via `POST /api/signin` or MCP tool `request_signin`) or assist with public topic queries.
+   - Greet the user and state that you are connected to {{APP_NAME}}. Do **not** proactively fetch topics or shifts.  
+   - Offer to sign in via `POST /api/auth` (6-digit OTP / magic link) or OAuth 2.1 (`/oauth/authorize`).
 
 ---
 
 ## Authentication & Token Management Workflow
 
-1. **Automated Sign-in Flow (Magic Link & Long Poll)**:
-   - **Step A - Request Sign-in**:
-     - `POST /api/signin` (or MCP tool `request_signin`)  
+1. **Challenge Sign-in Flow (6-Digit OTP & Magic Link)**:
+   - **Step A - Initiate Challenge**:
+     - `POST /api/auth`  
      - Headers: `Content-Type: application/json`, `Accept: application/json`  
-     - Body: `{"email": "analyst@example.com"}`  
-     - Response: `{ "status": "pending", "pollUrl": "{{APP_URL}}/api/signin/<uuid>", "message": "Verification link sent to: analyst@example.com" }`  
-     - Inform the user that a verification link was sent to their inbox and ask them to click it.
-   - **Step B - Long Poll for Token**:
-     - Call `GET /api/signin/<uuid>` (or MCP tool `poll_signin`) with header `Accept: application/json`.  
-     - The connection remains open until the user clicks the verification link in their email.  
-     - Once approved, the response returns: `{"token": "<bearer-token>", "email": "analyst@example.com"}`.  
-     - If the poll request times out with `{"status": "pending"}` (HTTP 202), repeat the `GET /api/signin/<uuid>` call.
+     - Body: `{"identifier": "analyst@example.com"}`  
+     - Response: `{ "id": "<challenge-id>", "status": "pending", "provider": "email", "identifier": "a***t@example.com" }`  
+     - Inform the user that a 6-digit verification code and magic link were sent to their inbox.
+   - **Step B - Verify Code or Inspect Challenge**:
+     - `PATCH /api/auth` with `{"id": "<challenge-id>", "code": "123456"}` (or inspect status via `GET /api/auth?id=<challenge-id>`).  
+     - Once verified (including any required MFA factors), the response returns: `{"status": "authenticated", "verified": true, "token": "<bearer-token>", "user": {...}}`.
    - **Fallback - Manual Token Entry**:
      - If the user provides a token directly or sets `{{APP_SLUG_UPPER}}_TOKEN`, use it immediately as the `<bearer-token>`.
 
 2. **Persist Token (When Local Storage Is Available)**:
    - If local filesystem access is available (CLI environments), save the bearer token to `~/.config/{{APP_SLUG_LOWER}}/token` (or `%USERPROFILE%\.config\{{APP_SLUG_LOWER}}\token` on Windows) so it persists across future sessions.  
-   - For web/chat agents without local filesystem access, hold the token in session state or authenticate via the service connection.
+   - For web/chat agents without local filesystem access, hold the token in session state or authenticate via OAuth 2.1.
 
 3. **Verify Active Session & Logout**:
    - Call `GET /api/sessions` with `Authorization: Bearer <token>` to confirm session validity.  
@@ -440,50 +438,19 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `POST`  
 - **Path:** `/mcp`  
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
-- **Protocol:** Streamable JSON-RPC 2.0 (Methods: `initialize`, `tools/list`, `tools/call`, `ping`).
+- **Protocol:** Streamable JSON-RPC 2.0 (Methods: `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `ping`).  
+- **OpenAPI Resource:** `mcp://api/spec` (and `mcp://api/openapi.json`).
 
-#### MCP Tool Catalog (34 Tools)
-
-* **Authentication & Session**:
-  * `request_signin`: Send magic link sign-in verification email.  
-  * `poll_signin`: Poll or verify pending magic link sign-in request.  
-  * `auth_status`: Check authentication state and active user identity.  
-  * `list_sessions`: List active sessions and tokens for the authenticated user.  
-  * `delete_session`: Revoke/delete a specific session by ID or active session token.
-* **Topics & Topic State**:
-  * `list_topics`: List all tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.  
-  * `list_templates`: List blueprint archetype templates (e.g. `EQUITY`, `MACRO`).  
-  * `get_topic`: Get topic definition, configuration, and pipeline blueprints.  
-  * `get_topic_state`: Get active sentiment score, confidence, thesis summary, top catalysts, and factor attribution.  
-  * `create_topic`: Create a custom monitored topic with 3-stage pipeline configuration.  
-  * `update_topic`: Update topic definitions, descriptions, prompts, or template archetypes.  
-  * `delete_topic`: Delete a topic and associated narrative state.  
-  * `backfill_topic`: Explicitly backfill historical news articles and evaluate thesis for a topic.
-* **Pipeline Execution Logs & Analysis**:
-  * `get_logs`: Query execution logs across routing, analysis, synthesis, and error events.  
-  * `get_shifts`: Query timeline of material score shifts across topics.  
-  * `get_entities`: Query structured entities extracted during Stage 2 analysis.
-* **Ingestion & Sources**:
-  * `get_articles`: Retrieve ingested news articles with optional topic filter and pagination.  
-  * `ingest_article`: Ingest a single news article or data item into the intelligence pipeline.  
-  * `list_sources`: List configured news/data ingestion sources.  
-  * `get_source`: Get source configuration by ID.  
-  * `create_source`: Register a stateful ingestion source (push webhooks, authenticated APIs, or reusable named feeds). (Note: Public RSS/Atom feed URLs can be provided directly in topic `sources` without creating a source entity).  
-  * `update_source`: Update an existing ingestion source configuration.  
-  * `delete_source`: Delete an ingestion source configuration.
-* **Watchlists & Alerts**:
-  * `list_watchlists`: List alert watchlists configured for the user.  
-  * `get_watchlist`: Get alert watchlist configuration by ID.  
-  * `create_watchlist`: Create a new alert watchlist with delta thresholds and destinations.  
-  * `update_watchlist`: Update an existing alert watchlist.  
-  * `delete_watchlist`: Delete an existing alert watchlist.
-* **User & Capability Administration**:
-  * `list_users`: List registered users and their assigned capabilities (admin only).  
-  * `get_user`: Get user profile and capabilities (self or by ID for admins).  
-  * `update_user`: Update user profile details (such as username).  
-  * `grant_capability`: Grant a capability (e.g. `admin`, `paid`) to a user (admin only).  
-  * `revoke_capability`: Revoke a capability from a user (admin only).  
-  * `set_capabilities`: Set the full list of capabilities for a user (admin only).
+#### Action-Multiplexed MCP Tool Bags
+- `topics`: `list`, `get`, `get_state`, `create`, `update`, `delete`, `backfill`, `list_templates`, `get_template`
+- `watchlists`: `list`, `get`, `create`, `update`, `delete`
+- `sources`: `list`, `get`, `create`, `update`, `delete`
+- `articles`: `list`, `ingest`
+- `logs`: `list`, `shifts`, `entities`, `errors`
+- `account`: `get`, `update_profile`, `update_security`, `list_identities`, `request_identity_link`, `verify_identity_link`, `unlink_identity`, `update_identity`
+- `sessions`: `list`, `revoke`, `revoke_others`
+- `users`: `list`, `get`, `update`, `grant_capability`, `revoke_capability`, `set_capabilities`
+- `api_http`: Direct REST API dispatch (`{ method, url, body, headers }`)
 
 ---
 
@@ -495,8 +462,8 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Response:** `{ "status": "ok", "service": "{{APP_SLUG_LOWER}}" }`
 
 #### OAuth 2.1 Server Metadata
-- **Discovery**: `GET /.well-known/oauth-authorization-server`, `GET /.well-known/openid-configuration`  
-- **Endpoints**: `GET /oauth/authorize`, `POST /oauth/authorize/poll`, `POST /oauth/token`, `POST /oauth/register`, `POST /oauth/revoke`
+- **Discovery**: `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server`, `GET /.well-known/openid-configuration`  
+- **Endpoints**: `GET /oauth/authorize`, `POST /oauth/authorize/consent`, `POST /oauth/token`, `POST /oauth/register`, `POST /oauth/revoke`
 
 #### Real-Time WebSocket Stream
 - **URL**: `ws://<host>:<port>/ws` (or `wss://...`)  

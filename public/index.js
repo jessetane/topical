@@ -1,0 +1,810 @@
+const state = {
+	authenticated: false,
+	user: null,
+	providers: ["email"]
+}
+
+const listeners = new Set()
+
+function notify () {
+	for (const fn of listeners) {
+		fn(state)
+	}
+}
+
+export async function apiFetch (path, options = {}) {
+	const headers = Object.assign({ "Accept": "application/json" }, options.headers || {})
+	if (options.body && typeof options.body === "object") {
+		headers["Content-Type"] = "application/json"
+		options.body = JSON.stringify(options.body)
+	}
+	const res = await fetch(path, {
+		...options,
+		headers,
+		credentials: "same-origin"
+	})
+	const data = await res.json().catch(function () { return {} })
+	if (!res.ok) {
+		const err = new Error(data.error_description || data.error || `HTTP ${res.status}`)
+		err.status = res.status
+		err.data = data
+		throw err
+	}
+	return data
+}
+
+export async function refreshAuth () {
+	try {
+		const status = await apiFetch("/api/auth/status")
+		state.authenticated = Boolean(status.authenticated)
+		state.user = status.user || null
+		state.providers = Array.isArray(status.providers) ? status.providers : ["email"]
+	} catch (e) {
+		state.authenticated = false
+		state.user = null
+	}
+	notify()
+	return state
+}
+
+export function navigate (url) {
+	window.history.pushState({}, "", url)
+	renderRoute()
+}
+
+function escapeHtml (str) {
+	return String(str ?? "")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+}
+
+class XNav extends HTMLElement {
+	connectedCallback () {
+		this.unsubscribe = function () { listeners.delete(this.renderBound) }.bind(this)
+		this.renderBound = this.render.bind(this)
+		listeners.add(this.renderBound)
+		this.render()
+	}
+
+	disconnectedCallback () {
+		if (this.unsubscribe) this.unsubscribe()
+	}
+
+	render () {
+		if (state.authenticated && state.user) {
+			const label = escapeHtml(state.user.username || state.user.email || state.user.id)
+			this.innerHTML = `
+				<nav>
+					<a href="/" data-nav>Home</a>
+					<a href="/topics" data-nav>Topics</a>
+					<a href="/account" data-nav>Account (${label})</a>
+					<a href="/skill" target="_blank">Skill</a>
+					<button type="button" class="secondary" id="nav-logout-btn">Logout</button>
+				</nav>
+			`
+			const btn = this.querySelector("#nav-logout-btn")
+			if (btn) {
+				btn.addEventListener("click", async function () {
+					await apiFetch("/api/sessions", { method: "DELETE" }).catch(function () {})
+					await refreshAuth()
+					navigate("/")
+				})
+			}
+		} else {
+			this.innerHTML = `
+				<nav>
+					<a href="/" data-nav>Home</a>
+					<a href="/skill" target="_blank">Skill</a>
+					<a href="/login" data-nav>Sign In</a>
+				</nav>
+			`
+		}
+	}
+}
+
+class XHome extends HTMLElement {
+	connectedCallback () {
+		this.render()
+	}
+
+	render () {
+		const origin = window.location.origin
+		this.innerHTML = `
+			<section class="panel">
+				<h2>Agentic &amp; MCP Connection</h2>
+				<p>Connect your AI assistant or CLI client via Model Context Protocol (MCP) or read the system skill guide:</p>
+				<pre>MCP Endpoint: ${escapeHtml(origin)}/mcp
+Skill Guide:  ${escapeHtml(origin)}/skill
+OpenAPI Spec: ${escapeHtml(origin)}/api/spec</pre>
+				<div class="row">
+					${state.authenticated
+						? `<a href="/topics" data-nav><button type="button">Explore Topics</button></a>
+						   <a href="/account" data-nav><button type="button" class="secondary">Manage Account</button></a>`
+						: `<a href="/login" data-nav><button type="button">Sign In / Register</button></a>`
+					}
+				</div>
+			</section>
+			<section class="panel">
+				<h2>Architecture</h2>
+				<p class="muted">3-Stage Intelligence Pipeline: Stage 1 Semantic Routing &rarr; Stage 2 Rubric Scoring &amp; Entity Extraction &rarr; Stage 3 Narrative Synthesis &amp; Composite DAG Rollups.</p>
+			</section>
+		`
+	}
+}
+
+class XLogin extends HTMLElement {
+	connectedCallback () {
+		this.error = null
+		this.render()
+	}
+
+	render () {
+		const url = new URL(window.location.href)
+		const returnTo = url.searchParams.get("return_to") || "/account"
+		const allowPhone = state.providers.includes("phone")
+		const placeholder = allowPhone ? "you@example.com or +15551234567" : "you@example.com"
+		const labelText = allowPhone ? "Email Address or Phone Number" : "Email Address"
+		this.innerHTML = `
+			<section class="panel">
+				<h2>Sign In</h2>
+				${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
+				<form id="login-form">
+					<div class="field">
+						<label for="login-identifier">${labelText}</label>
+						<input id="login-identifier" name="identifier" type="text" required placeholder="${placeholder}" autocomplete="username">
+					</div>
+					<button type="submit">Send Verification Code</button>
+				</form>
+			</section>
+		`
+		const form = this.querySelector("#login-form")
+		form.addEventListener("submit", async (e) => {
+			e.preventDefault()
+			const identifier = form.identifier.value.trim()
+			try {
+				const res = await apiFetch("/api/auth", {
+					method: "POST",
+					body: { identifier }
+				})
+				const nextUrl = `/login/verify?id=${encodeURIComponent(res.id)}&return_to=${encodeURIComponent(returnTo)}`
+				navigate(nextUrl)
+			} catch (err) {
+				this.error = err.message
+				this.render()
+			}
+		})
+	}
+}
+
+class XLoginVerify extends HTMLElement {
+	connectedCallback () {
+		this.error = null
+		this.challenge = null
+		this.loadChallenge()
+	}
+
+	async loadChallenge () {
+		const url = new URL(window.location.href)
+		const id = url.searchParams.get("id")
+		if (!id) {
+			navigate("/login")
+			return
+		}
+		try {
+			this.challenge = await apiFetch(`/api/auth?id=${encodeURIComponent(id)}`)
+			if (this.challenge.status === "authenticated" || this.challenge.verified) {
+				await refreshAuth()
+				navigate(url.searchParams.get("return_to") || "/account")
+				return
+			}
+		} catch (err) {
+			this.error = err.message
+		}
+		this.render()
+	}
+
+	render () {
+		const url = new URL(window.location.href)
+		const id = url.searchParams.get("id") || ""
+		const returnTo = url.searchParams.get("return_to") || "/account"
+		const ch = this.challenge
+		const availableFactors = (ch && Array.isArray(ch.available_factors)) ? ch.available_factors : []
+		const needsFactorSelection = ch && ch.status === "mfa_required" && availableFactors.length > 0 && !this.factorSelected
+		this.innerHTML = `
+			<section class="panel">
+				<h2>Verify Sign In</h2>
+				${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
+				${ch ? `<p class="muted">Target: ${escapeHtml(ch.identifier || "")} (${escapeHtml(ch.status)})</p>` : ""}
+				${needsFactorSelection ? `
+					<div class="field">
+						<label>Select Secondary MFA Factor (${ch.verified_count}/${ch.required_factors} verified)</label>
+						<div class="row">
+							${availableFactors.map(function (f) {
+								return `<button type="button" class="factor-btn" data-factor-id="${escapeHtml(f.id)}">${escapeHtml(f.provider)}: ${escapeHtml(f.masked)}</button>`
+							}).join("")}
+						</div>
+					</div>
+				` : `
+					<form id="verify-form">
+						<div class="field">
+							<label for="verify-code">6-Digit Verification Code</label>
+							<input id="verify-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="123456" autocomplete="one-time-code">
+						</div>
+						<div class="row">
+							<button type="submit">Verify Code</button>
+							<button type="button" class="secondary" id="cancel-btn">Cancel</button>
+						</div>
+					</form>
+				`}
+			</section>
+		`
+		for (const btn of this.querySelectorAll(".factor-btn")) {
+			btn.addEventListener("click", async () => {
+				const factorId = btn.getAttribute("data-factor-id")
+				try {
+					this.challenge = await apiFetch("/api/auth", {
+						method: "PATCH",
+						body: { id, factor_id: factorId }
+					})
+					this.factorSelected = true
+					this.error = null
+					this.render()
+				} catch (err) {
+					this.error = err.message
+					this.render()
+				}
+			})
+		}
+		const form = this.querySelector("#verify-form")
+		if (form) {
+			form.addEventListener("submit", async (e) => {
+				e.preventDefault()
+				const code = form.code.value.trim()
+				try {
+					const res = await apiFetch("/api/auth", {
+						method: "PATCH",
+						body: { id, code }
+					})
+					if (res.status === "authenticated" || res.verified) {
+						await refreshAuth()
+						navigate(returnTo)
+					} else {
+						this.challenge = res
+						this.factorSelected = false
+						this.error = null
+						this.render()
+					}
+				} catch (err) {
+					this.error = err.message
+					this.render()
+				}
+			})
+		}
+		const cancelBtn = this.querySelector("#cancel-btn")
+		if (cancelBtn) {
+			cancelBtn.addEventListener("click", async () => {
+				await apiFetch(`/api/auth?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(function () {})
+				navigate("/login")
+			})
+		}
+	}
+}
+
+class XAuth extends HTMLElement {
+	connectedCallback () {
+		this.verifyMagicLink()
+	}
+
+	async verifyMagicLink () {
+		const url = new URL(window.location.href)
+		const id = url.searchParams.get("id")
+		const code = url.searchParams.get("code")
+		if (!id || !code) {
+			this.innerHTML = `<section class="panel"><div class="error-msg">Missing challenge id or verification code.</div></section>`
+			return
+		}
+		this.innerHTML = `<section class="panel"><p>Verifying authentication link...</p></section>`
+		try {
+			const res = await apiFetch("/api/auth", {
+				method: "PATCH",
+				body: { id, code }
+			})
+			if (res.status === "authenticated" || res.verified) {
+				await refreshAuth()
+				navigate("/account")
+			} else {
+				navigate(`/login/verify?id=${encodeURIComponent(id)}`)
+			}
+		} catch (err) {
+			this.innerHTML = `<section class="panel"><div class="error-msg">${escapeHtml(err.message)}</div><a href="/login" data-nav>Return to Sign In</a></section>`
+		}
+	}
+}
+
+class XOAuthAuthorize extends HTMLElement {
+	connectedCallback () {
+		this.details = null
+		this.error = null
+		this.loadDetails()
+	}
+
+	async loadDetails () {
+		if (!state.authenticated) {
+			const returnTo = window.location.pathname + window.location.search
+			navigate(`/login?return_to=${encodeURIComponent(returnTo)}`)
+			return
+		}
+		try {
+			this.details = await apiFetch(`/oauth/authorize${window.location.search}`)
+		} catch (err) {
+			if (err.status === 401) {
+				const returnTo = window.location.pathname + window.location.search
+				navigate(`/login?return_to=${encodeURIComponent(returnTo)}`)
+				return
+			}
+			this.error = err.message
+		}
+		this.render()
+	}
+
+	render () {
+		if (this.error) {
+			this.innerHTML = `<section class="panel"><h2>OAuth Authorization Error</h2><div class="error-msg">${escapeHtml(this.error)}</div></section>`
+			return
+		}
+		if (!this.details) {
+			this.innerHTML = `<section class="panel"><p>Loading authorization request...</p></section>`
+			return
+		}
+		const d = this.details
+		const clientName = escapeHtml(d.client && (d.client.client_name || d.client.client_id))
+		const userLabel = escapeHtml(d.user && (d.user.username || d.user.email || d.user.id))
+		this.innerHTML = `
+			<section class="panel">
+				<h2>Authorize Application</h2>
+				<p><strong>${clientName}</strong> is requesting access to your account (<strong>${userLabel}</strong>).</p>
+				<p class="muted">Requested Scope: <code>${escapeHtml(d.scope || "mcp")}</code></p>
+				<p class="muted">Redirect URI: <code>${escapeHtml(d.redirect_uri)}</code></p>
+				<div class="row">
+					<button type="button" id="oauth-approve-btn">Approve Access</button>
+					<button type="button" class="secondary" id="oauth-deny-btn">Deny</button>
+				</div>
+			</section>
+		`
+		const submitDecision = async (approve) => {
+			try {
+				const url = new URL(window.location.href)
+				const payload = Object.fromEntries(url.searchParams.entries())
+				payload.approve = approve
+				const res = await apiFetch("/oauth/authorize/consent", {
+					method: "POST",
+					body: payload
+				})
+				if (res.redirect_uri) {
+					window.location.href = res.redirect_uri
+				}
+			} catch (err) {
+				this.error = err.message
+				this.render()
+			}
+		}
+		this.querySelector("#oauth-approve-btn").addEventListener("click", () => submitDecision(true))
+		this.querySelector("#oauth-deny-btn").addEventListener("click", () => submitDecision(false))
+	}
+}
+
+class XAccount extends HTMLElement {
+	connectedCallback () {
+		this.account = null
+		this.sessions = []
+		this.linkChallenge = null
+		this.conflictState = null
+		this.message = null
+		this.error = null
+		this.loadData()
+	}
+
+	async loadData () {
+		if (!state.authenticated) {
+			navigate("/login?return_to=%2Faccount")
+			return
+		}
+		try {
+			const [acc, sessRes] = await Promise.all([
+				apiFetch("/api/account"),
+				apiFetch("/api/sessions")
+			])
+			this.account = acc
+			this.sessions = sessRes.sessions || []
+		} catch (err) {
+			this.error = err.message
+		}
+		this.render()
+	}
+
+	render () {
+		if (!this.account) {
+			this.innerHTML = `<section class="panel"><p>${this.error ? escapeHtml(this.error) : "Loading account..."}</p></section>`
+			return
+		}
+		const acc = this.account
+		const identities = Array.isArray(acc.identities) ? acc.identities : []
+		this.innerHTML = `
+			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
+			${this.message ? `<div class="ok-msg">${escapeHtml(this.message)}</div>` : ""}
+			<section class="panel">
+				<h2>Profile</h2>
+				<form id="profile-form">
+					<div class="field">
+						<label>User ID</label>
+						<input type="text" value="${escapeHtml(acc.id)}" disabled>
+					</div>
+					<div class="field">
+						<label for="acc-username">Username</label>
+						<input id="acc-username" name="username" type="text" value="${escapeHtml(acc.username)}" required>
+					</div>
+					<div class="field">
+						<label for="acc-display">Display Name</label>
+						<input id="acc-display" name="display_name" type="text" value="${escapeHtml(acc.display_name || "")}">
+					</div>
+					<div class="field">
+						<label>Capabilities</label>
+						<div class="row">
+							${(acc.capabilities && acc.capabilities.length > 0)
+								? acc.capabilities.map(function (c) { return `<span class="badge">${escapeHtml(c)}</span>` }).join("")
+								: `<span class="muted">standard</span>`
+							}
+						</div>
+					</div>
+					<button type="submit">Save Profile</button>
+				</form>
+			</section>
+
+			<section class="panel">
+				<h2>Linked Identities &amp; MFA Security</h2>
+				<table>
+					<thead>
+						<tr>
+							<th>Provider</th>
+							<th>Identifier</th>
+							<th>Flags</th>
+							<th>Actions</th>
+						</tr>
+					</thead>
+					<tbody>
+						${identities.map(function (ident) {
+							return `
+								<tr>
+									<td>${escapeHtml(ident.provider)}</td>
+									<td>${escapeHtml(ident.identifier)}</td>
+									<td>
+										${ident.is_profile ? `<span class="badge">profile</span>` : ""}
+										${ident.is_contact ? `<span class="badge">contact</span>` : ""}
+									</td>
+									<td>
+										<button type="button" class="danger unlink-btn" data-id="${escapeHtml(ident.id)}">Unlink</button>
+									</td>
+								</tr>
+							`
+						}).join("")}
+					</tbody>
+				</table>
+
+				<form id="mfa-form" style="margin-top: 1rem;">
+					<div class="field">
+						<label for="req-factors">Required Authentication Factors (MFA)</label>
+						<div class="row">
+							<input id="req-factors" name="required_factors" type="number" min="1" max="${Math.max(1, identities.length)}" value="${acc.required_factors || 1}" style="width: 5rem;">
+							<button type="submit" class="secondary">Update MFA</button>
+						</div>
+					</div>
+				</form>
+
+				<hr style="border: 0; border-top: 1px solid var(--border); margin: 1rem 0;">
+				<h3>Link New Identity</h3>
+				${!this.linkChallenge ? `
+					<form id="link-req-form" class="row">
+						<input name="identifier" type="text" required placeholder="Add email or phone" style="flex: 1;">
+						<button type="submit">Send Code</button>
+					</form>
+				` : `
+					<form id="link-verify-form">
+						<p class="muted">Enter code sent to ${escapeHtml(this.linkChallenge.identifier)}</p>
+						<div class="row">
+							<input name="code" type="text" required placeholder="6-digit code" maxlength="6">
+							<button type="submit">${this.conflictState ? "Confirm Account Merge" : "Verify & Link"}</button>
+							<button type="button" class="secondary" id="cancel-link-btn">Cancel</button>
+						</div>
+					</form>
+				`}
+			</section>
+
+			<section class="panel">
+				<div class="row" style="justify-content: space-between; margin-bottom: 0.75rem;">
+					<h2 style="margin: 0;">Active Sessions (${this.sessions.length})</h2>
+					<button type="button" class="secondary" id="revoke-others-btn">Revoke Other Sessions</button>
+				</div>
+				<table>
+					<thead>
+						<tr>
+							<th>Type</th>
+							<th>Client / Agent</th>
+							<th>Created</th>
+							<th>Action</th>
+						</tr>
+					</thead>
+					<tbody>
+						${this.sessions.map(function (s) {
+							return `
+								<tr>
+									<td><span class="badge">${escapeHtml(s.type || "cookie")}</span> ${s.current ? `<span class="badge">current</span>` : ""}</td>
+									<td>${escapeHtml(s.name || s.client_id || s.user_agent || "-")}</td>
+									<td>${escapeHtml(s.created_at || "")}</td>
+									<td><button type="button" class="danger revoke-sess-btn" data-id="${escapeHtml(s.id)}">Revoke</button></td>
+								</tr>
+							`
+						}).join("")}
+					</tbody>
+				</table>
+			</section>
+		`
+		this.bindEvents()
+	}
+
+	bindEvents () {
+		const profileForm = this.querySelector("#profile-form")
+		if (profileForm) {
+			profileForm.addEventListener("submit", async (e) => {
+				e.preventDefault()
+				try {
+					this.account = await apiFetch("/api/account", {
+						method: "PATCH",
+						body: {
+							username: profileForm.username.value.trim(),
+							display_name: profileForm.display_name.value.trim()
+						}
+					})
+					this.message = "Profile updated."
+					this.error = null
+					await refreshAuth()
+					this.render()
+				} catch (err) {
+					this.error = err.message
+					this.render()
+				}
+			})
+		}
+		const mfaForm = this.querySelector("#mfa-form")
+		if (mfaForm) {
+			mfaForm.addEventListener("submit", async (e) => {
+				e.preventDefault()
+				try {
+					this.account = await apiFetch("/api/account/security", {
+						method: "PATCH",
+						body: { required_factors: Number(mfaForm.required_factors.value) }
+					})
+					this.message = "Security settings updated."
+					this.error = null
+					this.render()
+				} catch (err) {
+					this.error = err.message
+					this.render()
+				}
+			})
+		}
+		for (const btn of this.querySelectorAll(".unlink-btn")) {
+			btn.addEventListener("click", async () => {
+				const id = btn.getAttribute("data-id")
+				try {
+					await apiFetch(`/api/account/identities/${encodeURIComponent(id)}`, { method: "DELETE" })
+					this.message = "Identity unlinked."
+					this.error = null
+					await this.loadData()
+				} catch (err) {
+					this.error = err.message
+					this.render()
+				}
+			})
+		}
+		const linkReqForm = this.querySelector("#link-req-form")
+		if (linkReqForm) {
+			linkReqForm.addEventListener("submit", async (e) => {
+				e.preventDefault()
+				try {
+					this.linkChallenge = await apiFetch("/api/account/identities/request", {
+						method: "POST",
+						body: { identifier: linkReqForm.identifier.value.trim() }
+					})
+					this.conflictState = null
+					this.error = null
+					this.render()
+				} catch (err) {
+					this.error = err.message
+					this.render()
+				}
+			})
+		}
+		const linkVerifyForm = this.querySelector("#link-verify-form")
+		if (linkVerifyForm) {
+			linkVerifyForm.addEventListener("submit", async (e) => {
+				e.preventDefault()
+				const code = linkVerifyForm.code.value.trim()
+				try {
+					await apiFetch("/api/account/identities/verify", {
+						method: "POST",
+						body: {
+							id: this.linkChallenge.id,
+							code,
+							merge: Boolean(this.conflictState)
+						}
+					})
+					this.linkChallenge = null
+					this.conflictState = null
+					this.message = "Identity linked."
+					this.error = null
+					await this.loadData()
+				} catch (err) {
+					if (err.status === 409 && err.data && err.data.conflict) {
+						this.conflictState = err.data
+						this.error = "This identity belongs to another account. Submit again to merge that account into yours."
+					} else {
+						this.error = err.message
+					}
+					this.render()
+				}
+			})
+		}
+		const cancelLinkBtn = this.querySelector("#cancel-link-btn")
+		if (cancelLinkBtn) {
+			cancelLinkBtn.addEventListener("click", () => {
+				this.linkChallenge = null
+				this.conflictState = null
+				this.error = null
+				this.render()
+			})
+		}
+		const revokeOthersBtn = this.querySelector("#revoke-others-btn")
+		if (revokeOthersBtn) {
+			revokeOthersBtn.addEventListener("click", async () => {
+				await apiFetch("/api/sessions/others", { method: "DELETE" })
+				this.message = "Other sessions revoked."
+				await this.loadData()
+			})
+		}
+		for (const btn of this.querySelectorAll(".revoke-sess-btn")) {
+			btn.addEventListener("click", async () => {
+				const id = btn.getAttribute("data-id")
+				await apiFetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })
+				await refreshAuth()
+				await this.loadData()
+			})
+		}
+	}
+}
+
+class XTopics extends HTMLElement {
+	connectedCallback () {
+		this.topics = []
+		this.watchlists = []
+		this.error = null
+		this.loadTopics()
+	}
+
+	async loadTopics () {
+		if (!state.authenticated) {
+			navigate("/login?return_to=%2Ftopics")
+			return
+		}
+		try {
+			const [topicsList, watchlistsList] = await Promise.all([
+				apiFetch("/api/topics"),
+				apiFetch("/api/watchlists")
+			])
+			this.topics = Array.isArray(topicsList) ? topicsList : []
+			this.watchlists = Array.isArray(watchlistsList) ? watchlistsList : []
+		} catch (err) {
+			this.error = err.message
+		}
+		this.render()
+	}
+
+	render () {
+		this.innerHTML = `
+			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
+			<section class="panel">
+				<h2>Tracked Topics (${this.topics.length})</h2>
+				<table>
+					<thead>
+						<tr>
+							<th>Topic</th>
+							<th>Name</th>
+							<th>Score</th>
+							<th>Confidence</th>
+						</tr>
+					</thead>
+					<tbody>
+						${this.topics.map(function (t) {
+							const s = Number(t.score || 0)
+							const cls = s > 0.05 ? "score-pos" : (s < -0.05 ? "score-neg" : "")
+							const sign = s > 0 ? "+" : ""
+							return `
+								<tr>
+									<td><code>${escapeHtml(t.owner_id ? `${t.owner_id}/${t.id}` : t.id)}</code></td>
+									<td>${escapeHtml(t.name || t.id)}</td>
+									<td class="${cls}">${sign}${s.toFixed(2)}</td>
+									<td>${Number(t.confidence || 0).toFixed(2)}</td>
+								</tr>
+							`
+						}).join("")}
+					</tbody>
+				</table>
+			</section>
+			<section class="panel">
+				<h2>Watchlists (${this.watchlists.length})</h2>
+				${this.watchlists.length === 0
+					? `<p class="muted">No active watchlists configured.</p>`
+					: `<table>
+						<thead>
+							<tr>
+								<th>Name</th>
+								<th>Topics</th>
+								<th>Status</th>
+							</tr>
+						</thead>
+						<tbody>
+							${this.watchlists.map(function (w) {
+								return `
+									<tr>
+										<td>${escapeHtml(w.name)}</td>
+										<td>${escapeHtml((w.topics || []).map(function (i) { return i.topic || i }).join(", "))}</td>
+										<td><span class="badge">${w.is_active ? "active" : "paused"}</span></td>
+									</tr>
+								`
+							}).join("")}
+						</tbody>
+					</table>`
+				}
+			</section>
+		`
+	}
+}
+
+customElements.define("x-nav", XNav)
+customElements.define("x-home", XHome)
+customElements.define("x-login", XLogin)
+customElements.define("x-login-verify", XLoginVerify)
+customElements.define("x-auth", XAuth)
+customElements.define("x-oauth-authorize", XOAuthAuthorize)
+customElements.define("x-account", XAccount)
+customElements.define("x-topics", XTopics)
+
+export function renderRoute () {
+	const root = document.getElementById("app-root")
+	if (!root) return
+	const pathname = window.location.pathname
+	let tag = "x-home"
+	if (pathname === "/login") tag = "x-login"
+	else if (pathname === "/login/verify") tag = "x-login-verify"
+	else if (pathname === "/auth") tag = "x-auth"
+	else if (pathname === "/oauth/authorize") tag = "x-oauth-authorize"
+	else if (pathname === "/account") tag = "x-account"
+	else if (pathname === "/topics" || pathname.startsWith("/topics/")) tag = "x-topics"
+	root.innerHTML = `<${tag}></${tag}>`
+}
+
+document.addEventListener("click", function (e) {
+	const link = e.target.closest("a[data-nav]")
+	if (link && link.href && link.origin === window.location.origin) {
+		e.preventDefault()
+		navigate(link.pathname + link.search)
+	}
+})
+
+window.addEventListener("popstate", function () {
+	renderRoute()
+})
+
+await refreshAuth()
+renderRoute()
