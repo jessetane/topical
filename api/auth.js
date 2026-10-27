@@ -409,7 +409,6 @@ export function status (ctx) {
 				id: "admin",
 				username: "admin",
 				email: null,
-				display_name: "Administrator",
 				required_factors: 1,
 				capabilities: ["admin", "paid"]
 			},
@@ -468,7 +467,6 @@ export function resolveActorFromRequest (req, options = {}) {
 		userId: session.user_id,
 		username: session.username || "",
 		email: session.email || session.identifier || null,
-		display_name: session.display_name || "",
 		isAdmin,
 		capabilities: caps,
 		token: rawToken || session.token || session.id,

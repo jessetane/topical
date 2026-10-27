@@ -125,18 +125,54 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 	return parsed
 }
 
-export function formatTopicDisplay(topicRef, db = null) {
+export function resolveTargetUserId(rawUser, db = null) {
+	if (!rawUser) return undefined
+	const trimmed = String(rawUser).trim()
+	if (!trimmed) return undefined
+	const usersRepo = getUsersRepo(db)
+	if (usersRepo) {
+		const u = (typeof usersRepo.getByUsername === "function" ? usersRepo.getByUsername(trimmed) : null) ||
+			(typeof usersRepo.get === "function" ? usersRepo.get(trimmed) : null)
+		if (u && u.id) return u.id
+	}
+	return trimmed
+}
+
+export function buildOwnerUsernameMap(db = null) {
+	const map = new Map()
+	const usersRepo = getUsersRepo(db)
+	if (usersRepo && typeof usersRepo.list === "function") {
+		for (const u of usersRepo.list()) {
+			if (u && u.id && u.username) {
+				map.set(u.id, u.username)
+			}
+		}
+	}
+	return map
+}
+
+export function resolveOwnerUsername(ownerId, db = null, ownerUsernameMap = null) {
+	if (!ownerId) return null
+	if (ownerUsernameMap && ownerUsernameMap.has(ownerId)) {
+		return ownerUsernameMap.get(ownerId)
+	}
+	const usersRepo = getUsersRepo(db)
+	if (usersRepo && typeof usersRepo.get === "function") {
+		const u = usersRepo.get(ownerId)
+		if (u && u.username) return u.username
+	}
+	return null
+}
+
+export function formatTopicDisplay(topicRef, db = null, ownerUsernameMap = null) {
 	if (!topicRef) return ""
 	const parsed = parseTopicId(topicRef)
 	if (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) {
 		return parsed.id
 	}
-	const usersRepo = getUsersRepo(db)
-	if (usersRepo && typeof usersRepo.get === "function") {
-		const u = usersRepo.get(parsed.owner_id)
-		if (u && u.username) {
-			return `${u.username}/${parsed.id}`
-		}
+	const uname = resolveOwnerUsername(parsed.owner_id, db, ownerUsernameMap)
+	if (uname) {
+		return `${uname}/${parsed.id}`
 	}
 	return `${parsed.owner_id}/${parsed.id}`
 }

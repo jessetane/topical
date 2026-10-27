@@ -1,6 +1,6 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
-import { resolveTopicRef, validateAndQualifyDependencies } from "../resolver.js"
+import { resolveTopicRef, validateAndQualifyDependencies, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
 import { isCompositeTopic, calculateTier1Rollup } from "../composite.js"
 
 export {
@@ -31,13 +31,23 @@ function getTemplate ({ db, template, type } = {}) {
 	return listTemplates({ db, template, type })
 }
 
+function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
+	const formatted = formatTopic(topic)
+	if (formatted && formatted.owner_id) {
+		const uname = resolveOwnerUsername(formatted.owner_id, db, ownerUsernameMap)
+		if (uname) formatted.owner_username = uname
+	}
+	return formatted
+}
+
 function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
 	const isAdmin = hasCapability(actor, "admin")
 	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
@@ -57,14 +67,7 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 	for (const st of allStates) {
 		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 	}
-	const ownerUsernameMap = new Map()
-	if (db.users && typeof db.users.list === "function") {
-		for (const u of db.users.list()) {
-			if (u && u.id && u.username) {
-				ownerUsernameMap.set(u.id, u.username)
-			}
-		}
-	}
+	const ownerUsernameMap = buildOwnerUsernameMap(db)
 	const results = allTopics.map(function (t) {
 		const st = stateMap.get(toQualifiedTopicId(t))
 		let score = st ? st.score : 0.0
@@ -84,12 +87,7 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 		}
 	})
 	return results.map(function (t) {
-		const formatted = formatTopic(t)
-		if (formatted && formatted.owner_id) {
-			const uname = ownerUsernameMap.get(formatted.owner_id) || (db.users && typeof db.users.get === "function" ? db.users.get(formatted.owner_id)?.username : null)
-			if (uname) formatted.owner_username = uname
-		}
-		return formatted
+		return formatTopicWithOwner(t, db, ownerUsernameMap)
 	})
 }
 
@@ -109,24 +107,15 @@ function get ({ db, actor, topic, topicRef, include } = {}) {
 	if (!foundTopic) {
 		throw createError(`Topic not found: ${targetRef}`, 404)
 	}
-	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+	const isAllowed = Boolean(foundTopic && foundTopic.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
 	if (!isAllowed) {
 		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
 	}
+	const formatted = formatTopicWithOwner(foundTopic, db)
 	if (include === "state") {
 		const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
 		const finalState = (state && !isScoredTopic(foundTopic)) ? null : state
-		const formatted = formatTopic(foundTopic)
-		if (formatted && formatted.owner_id && db.users && typeof db.users.get === "function") {
-			const ownerUser = db.users.get(formatted.owner_id)
-			if (ownerUser && ownerUser.username) formatted.owner_username = ownerUser.username
-		}
 		return { topic: formatted, ...(finalState ? { state: finalState } : {}) }
-	}
-	const formatted = formatTopic(foundTopic)
-	if (formatted && formatted.owner_id && db.users && typeof db.users.get === "function") {
-		const ownerUser = db.users.get(formatted.owner_id)
-		if (ownerUser && ownerUser.username) formatted.owner_username = ownerUser.username
 	}
 	return formatted
 }
@@ -232,9 +221,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		topicId = resolved ? resolved.id : parseTopicId(rawId).id
 		targetOwner = resolved ? resolved.owner_id : parseTopicId(rawId).owner_id
 	} else if (data.owner_id !== undefined && data.owner_id !== null && String(data.owner_id).trim() !== "") {
-		const rawOwner = String(data.owner_id).trim()
-		const ownerUser = db.users ? (db.users.getByUsername(rawOwner) || db.users.get(rawOwner)) : null
-		targetOwner = ownerUser ? ownerUser.id : rawOwner
+		targetOwner = resolveTargetUserId(data.owner_id, db)
 	} else if (data.owner_id === "") {
 		targetOwner = ""
 	}
@@ -300,12 +287,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
-	const createdFormatted = formatTopic(resultTopic)
-	if (createdFormatted && createdFormatted.owner_id && db.users && typeof db.users.get === "function") {
-		const ownerUser = db.users.get(createdFormatted.owner_id)
-		if (ownerUser && ownerUser.username) createdFormatted.owner_username = ownerUser.username
-	}
-	return createdFormatted
+	return formatTopicWithOwner(resultTopic, db)
 }
 
 async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
@@ -385,12 +367,7 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
-	const createdFormatted = formatTopic(resultTopic)
-	if (createdFormatted && createdFormatted.owner_id && db.users && typeof db.users.get === "function") {
-		const ownerUser = db.users.get(createdFormatted.owner_id)
-		if (ownerUser && ownerUser.username) createdFormatted.owner_username = ownerUser.username
-	}
-	return createdFormatted
+	return formatTopicWithOwner(resultTopic, db)
 }
 
 async function deleteTopic ({ db, engine, actor, topic, topicRef, force } = {}) {

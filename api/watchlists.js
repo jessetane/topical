@@ -1,5 +1,5 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
-import { validateAndQualifyWatchlistTopics } from "../resolver.js"
+import { validateAndQualifyWatchlistTopics, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
 import { toQualifiedTopicId, isScoredTopic } from "../topic.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
@@ -11,13 +11,39 @@ export {
 	deleteWatchlist
 }
 
+function enrichWatchlist (listObj, db, { stateMap = null, topicMap = null, ownerUsernameMap = null } = {}) {
+	if (!listObj) return listObj
+	const listOwnerUsername = resolveOwnerUsername(listObj.user_id, db, ownerUsernameMap)
+	const enrichedTopics = (listObj.topics || []).map(function (item) {
+		const normalized = db.watchlists.normalizeTopicItem(item, listObj.triggers)
+		if (!normalized) return item
+		const itemOwnerUsername = resolveOwnerUsername(normalized.owner_id, db, ownerUsernameMap)
+		const baseItem = itemOwnerUsername ? { ...normalized, owner_username: itemOwnerUsername } : normalized
+		const top = topicMap ? topicMap.get(normalized.topic) : (db.topics && typeof db.topics.get === "function" ? db.topics.get(normalized.id, normalized.owner_id) : null)
+		if (top && !isScoredTopic(top)) {
+			return baseItem
+		}
+		const st = stateMap ? stateMap.get(normalized.topic) : (db.topicState && typeof db.topicState.get === "function" ? db.topicState.get(normalized.id, normalized.owner_id) : null)
+		return {
+			...baseItem,
+			score: st ? st.score : 0.0,
+			confidence: st ? st.confidence : 0.0,
+			thesis: st ? st.thesis : null
+		}
+	})
+	const out = { ...listObj, topics: enrichedTopics }
+	if (listOwnerUsername) out.owner_username = listOwnerUsername
+	return out
+}
+
 function list ({ db, actor, all, all_users, allUsers, user, user_id, userId, owner, owner_id, ownerId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
 	const isAdmin = hasCapability(actor, "admin")
 	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const targetUser = (user || user_id || userId || owner || owner_id || ownerId) || undefined
+	const rawTargetUser = (user || user_id || userId || owner || owner_id || ownerId) || undefined
+	const targetUser = resolveTargetUserId(rawTargetUser, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
@@ -43,23 +69,9 @@ function list ({ db, actor, all, all_users, allUsers, user, user_id, userId, own
 		topicMap.set(toQualifiedTopicId(t), t)
 		topicMap.set(t.id, t)
 	}
+	const ownerUsernameMap = buildOwnerUsernameMap(db)
 	return lists.map(function (listObj) {
-		const enrichedTopics = (listObj.topics || []).map(function (item) {
-			const normalized = db.watchlists.normalizeTopicItem(item, listObj.triggers)
-			if (!normalized) return item
-			const top = topicMap.get(normalized.topic)
-			if (top && !isScoredTopic(top)) {
-				return normalized
-			}
-			const st = stateMap.get(normalized.topic)
-			return {
-				...normalized,
-				score: st ? st.score : 0.0,
-				confidence: st ? st.confidence : 0.0,
-				thesis: st ? st.thesis : null
-			}
-		})
-		return { ...listObj, topics: enrichedTopics }
+		return enrichWatchlist(listObj, db, { stateMap, topicMap, ownerUsernameMap })
 	})
 }
 
@@ -74,7 +86,7 @@ function get ({ db, actor, id } = {}) {
 	if (!item || (item.user_id !== actor.id && !hasCapability(actor, "admin"))) {
 		throw createError("Watchlist not found.", 404)
 	}
-	return item
+	return enrichWatchlist(item, db)
 }
 
 function create ({ db, engine, actor, data = {}, appName = "" } = {}) {
@@ -113,7 +125,7 @@ function create ({ db, engine, actor, data = {}, appName = "" } = {}) {
 	handleWatchlistCreate(created, { db, appName }).catch(function (err) {
 		console.error("[Watchlist] Welcome email error:", err.message)
 	})
-	return created
+	return enrichWatchlist(created, db)
 }
 
 function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
@@ -160,7 +172,7 @@ function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
 	handleWatchlistUpdate(existing, updated, { db, appName }).catch(function (err) {
 		console.error("[Watchlist] Update email error:", err.message)
 	})
-	return updated
+	return enrichWatchlist(updated, db)
 }
 
 function deleteWatchlist ({ db, engine, actor, id } = {}) {

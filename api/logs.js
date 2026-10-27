@@ -1,5 +1,5 @@
 import { createError, hasCapability } from "./errors.js"
-import { resolveTopicRef } from "../resolver.js"
+import { resolveTopicRef, resolveTargetUserId } from "../resolver.js"
 import { DEFAULT_OWNER } from "../topic.js"
 
 export {
@@ -14,7 +14,8 @@ function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId
 	}
 	const isAdmin = hasCapability(actor, "admin")
 	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
@@ -83,7 +84,8 @@ function getShifts ({ db, actor, topic, topicRef, limit = 20, all, all_users, al
 	}
 	const isAdmin = hasCapability(actor, "admin")
 	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing shifts for all users is restricted to admin users.", 403)
 	}

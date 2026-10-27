@@ -1,4 +1,5 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
+import { resolveTargetUserId } from "../resolver.js"
 
 export {
 	list,
@@ -11,7 +12,8 @@ export {
 function list ({ db, actor, mode, type, is_public, isPublic, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	const isAdmin = actor && hasCapability(actor, "admin")
 	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const targetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
@@ -39,9 +41,10 @@ function get ({ db, actor, id, ownerId, owner, owner_id } = {}) {
 	if (!id) {
 		throw createError("Source ID is required.", 400)
 	}
-	const targetOwner = (hasCapability(actor, "admin") && (ownerId !== undefined || owner !== undefined || owner_id !== undefined))
+	const rawTargetOwner = (hasCapability(actor, "admin") && (ownerId !== undefined || owner !== undefined || owner_id !== undefined))
 		? (ownerId !== undefined ? ownerId : (owner_id !== undefined ? owner_id : owner))
 		: (actor ? actor.id : "")
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db) || ""
 	let existing = db.sources ? (db.sources.get(id, targetOwner) || (hasCapability(actor, "admin") ? db.sources.get(id, "") : null)) : null
 	if (!existing && hasCapability(actor, "admin") && db.sources && typeof db.sources.list === "function") {
 		const allSources = db.sources.list()

@@ -1,5 +1,6 @@
 import * as defaultDb from "../db/index.js"
 import { setCookie } from "../util.js"
+import { resolveTargetUserId } from "../resolver.js"
 
 function getDb (ctx) {
 	return (ctx && ctx.db) ? ctx.db : defaultDb
@@ -36,7 +37,8 @@ export function list (ctxOrArg = {}, opts = {}) {
 	const actor = requireAuthActor(ctx)
 	const db = getDb(ctx)
 	const isAll = Boolean(params.scope === "all" || params.all === true || params.all === "true" || params.all_users === true || params.allUsers === true)
-	const targetOwner = params.owner || params.owner_id || params.ownerId || params.user || params.user_id || params.userId
+	const rawTargetOwner = params.owner || params.owner_id || params.ownerId || params.user || params.user_id || params.userId
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
 	const isAdmin = Boolean(actor.isAdmin || (Array.isArray(actor.capabilities) && actor.capabilities.includes("admin")))
 	if ((isAll || (targetOwner && targetOwner !== actor.userId)) && !isAdmin) {
 		const err = new Error("Forbidden: Listing sessions for other users is restricted to admin users.")
