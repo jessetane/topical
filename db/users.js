@@ -1,156 +1,541 @@
-import { randomUUID } from "node:crypto"
+import crypto from "node:crypto"
+
+export const VALID_CAPABILITIES = ["admin", "paid"]
+
+export function generateUserId () {
+	return crypto.randomBytes(12).toString("base64url")
+}
+
+export function generateDefaultUsername (id, email = null) {
+	if (email && typeof email === "string") {
+		const prefix = email.split("@")[0].replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase()
+		if (prefix.length >= 2) {
+			return prefix.slice(0, 24)
+		}
+	}
+	return "user_" + String(id).replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toLowerCase()
+}
+
+export function validateUsername (username) {
+	if (!username || typeof username !== "string") {
+		throw new Error("Username is required")
+	}
+	const trimmed = username.trim()
+	if (!/^[a-zA-Z0-9_-]{2,32}$/.test(trimmed)) {
+		throw new Error("Invalid username: must be 2-32 alphanumeric, underscore, or hyphen characters")
+	}
+	return trimmed
+}
+
+export function normalizeCapabilities (capabilities) {
+	let list = []
+	if (Array.isArray(capabilities)) {
+		list = capabilities
+	} else if (typeof capabilities === "string") {
+		try {
+			const parsed = JSON.parse(capabilities)
+			if (Array.isArray(parsed)) list = parsed
+		} catch (e) {
+			list = []
+		}
+	}
+	const seen = new Set()
+	const valid = []
+	for (const cap of list) {
+		const normalized = String(cap).trim().toLowerCase()
+		if (normalized && !seen.has(normalized)) {
+			seen.add(normalized)
+			valid.push(normalized)
+		}
+	}
+	return valid
+}
+
+export function hasCapability (actor, capability) {
+	if (!actor) return false
+	if (actor.isAdmin && (capability === "admin" || capability === "paid")) return true
+	const caps = Array.isArray(actor.capabilities) ? actor.capabilities : []
+	if (caps.includes("admin")) return true
+	return caps.includes(capability)
+}
 
 export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			username TEXT UNIQUE NOT NULL,
-			email TEXT UNIQUE NOT NULL,
+			email TEXT,
+			display_name TEXT NOT NULL DEFAULT '',
+			required_factors INTEGER NOT NULL DEFAULT 1,
 			capabilities TEXT NOT NULL DEFAULT '[]',
-			created TEXT NOT NULL
+			created TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT (datetime('now'))
 		);
+		CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 		CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+		CREATE TABLE IF NOT EXISTS user_identities (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			provider TEXT NOT NULL,
+			identifier TEXT NOT NULL,
+			is_contact INTEGER NOT NULL DEFAULT 0,
+			is_profile INTEGER NOT NULL DEFAULT 0,
+			verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			config TEXT DEFAULT '{}',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(provider, identifier)
+		);
+		CREATE INDEX IF NOT EXISTS idx_user_identities_user_id ON user_identities(user_id);
+		CREATE INDEX IF NOT EXISTS idx_user_identities_lookup ON user_identities(provider, identifier);
 	`)
-	const cols = db.prepare("PRAGMA table_info(users)").all().map(function(c) { return c.name })
-	if (cols.includes("username")) {
-		db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);")
+	const userCols = db.prepare("PRAGMA table_info(users)").all().map(function (c) { return c.name })
+	if (!userCols.includes("display_name")) {
+		db.exec("ALTER TABLE users ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+	}
+	if (!userCols.includes("required_factors")) {
+		db.exec("ALTER TABLE users ADD COLUMN required_factors INTEGER NOT NULL DEFAULT 1")
+	}
+	if (!userCols.includes("created_at")) {
+		db.exec("ALTER TABLE users ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
+		db.exec("UPDATE users SET created_at = created WHERE created_at = ''")
 	}
 }
 
-function parseCapabilities (val) {
-	if (Array.isArray(val)) return val
-	if (typeof val === "string") {
+export function normalizeUser (db, row) {
+	if (!row) return null
+	let primaryEmail = row.email || null
+	let primaryIdentifier = row.email || null
+	if (db) {
 		try {
-			const parsed = JSON.parse(val)
-			if (Array.isArray(parsed)) return parsed
+			const identities = db.prepare(`
+				SELECT provider, identifier, is_contact, is_profile
+				FROM user_identities
+				WHERE user_id = ?
+				ORDER BY is_profile DESC, is_contact DESC, created_at ASC
+			`).all(row.id)
+			if (identities.length > 0) {
+				primaryIdentifier = identities[0].identifier
+				const emailIdent = identities.find(function (i) { return i.provider === "email" })
+				if (emailIdent) {
+					primaryEmail = emailIdent.identifier
+				}
+			}
+		} catch (e) {}
+	}
+	const createdVal = row.created || row.created_at || new Date().toISOString()
+	const createdAtVal = row.created_at || row.created || createdVal
+	return {
+		...row,
+		email: primaryEmail,
+		identifier: primaryIdentifier,
+		display_name: row.display_name || "",
+		required_factors: Number(row.required_factors || 1),
+		capabilities: normalizeCapabilities(row.capabilities),
+		created: createdVal,
+		created_at: createdAtVal
+	}
+}
+
+export function listIdentities (db, userId) {
+	const rows = db.prepare(`
+		SELECT id, user_id, provider, identifier, is_contact, is_profile, verified_at, config, created_at
+		FROM user_identities
+		WHERE user_id = ?
+		ORDER BY created_at ASC
+	`).all(userId)
+	return rows.map(function (r) {
+		let parsedConfig = {}
+		try {
+			parsedConfig = r.config ? JSON.parse(r.config) : {}
 		} catch (e) {
-			return []
+			parsedConfig = {}
+		}
+		return {
+			...r,
+			is_contact: Boolean(r.is_contact),
+			is_profile: Boolean(r.is_profile),
+			config: parsedConfig
+		}
+	})
+}
+
+export function updateIdentity (db, userId, identityId, { is_contact, is_profile, config }) {
+	const existing = db.prepare("SELECT * FROM user_identities WHERE id = ? AND user_id = ?").get(identityId, userId)
+	if (!existing) return null
+	db.exec("BEGIN")
+	try {
+		if (is_contact !== undefined) {
+			if (is_contact) {
+				db.prepare("UPDATE user_identities SET is_contact = 0 WHERE user_id = ? AND provider = ?").run(userId, existing.provider)
+				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ? AND user_id = ?").run(identityId, userId)
+			} else {
+				db.prepare("UPDATE user_identities SET is_contact = 0 WHERE id = ? AND user_id = ?").run(identityId, userId)
+			}
+		}
+		if (is_profile !== undefined) {
+			if (is_profile) {
+				db.prepare("UPDATE user_identities SET is_profile = 0 WHERE user_id = ? AND provider = ?").run(userId, existing.provider)
+				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ? AND user_id = ?").run(identityId, userId)
+				if (existing.provider === "email") {
+					db.prepare("UPDATE users SET email = ? WHERE id = ?").run(existing.identifier, userId)
+				}
+			} else {
+				db.prepare("UPDATE user_identities SET is_profile = 0 WHERE id = ? AND user_id = ?").run(identityId, userId)
+			}
+		}
+		if (config !== undefined) {
+			const configStr = typeof config === "string" ? config : JSON.stringify(config || {})
+			db.prepare("UPDATE user_identities SET config = ? WHERE id = ? AND user_id = ?").run(configStr, identityId, userId)
+		}
+		db.exec("COMMIT")
+	} catch (err) {
+		db.exec("ROLLBACK")
+		throw err
+	}
+	return listIdentities(db, userId).find(function (i) { return i.id === identityId }) || null
+}
+
+export function create (db, { id, email, username, display_name = "", required_factors = 1, capabilities = [] }) {
+	const userId = id || generateUserId()
+	const normalizedEmail = email ? String(email).trim().toLowerCase() : null
+	let finalUsername = username ? validateUsername(username) : generateDefaultUsername(userId, normalizedEmail)
+	const existingUsername = db.prepare("SELECT id FROM users WHERE username = ?").get(finalUsername)
+	if (existingUsername && existingUsername.id !== userId) {
+		if (!username) {
+			finalUsername = finalUsername + "_" + crypto.randomBytes(2).toString("hex")
+		} else {
+			throw new Error(`Username '${finalUsername}' is already taken`)
 		}
 	}
-	return []
-}
-
-function normalizeUser (user) {
-	if (!user) return user
-	return {
-		...user,
-		capabilities: parseCapabilities(user.capabilities)
+	const capsJson = JSON.stringify(normalizeCapabilities(capabilities))
+	const now = new Date().toISOString()
+	const reqFactors = Math.max(1, Number(required_factors) || 1)
+	db.prepare(`
+		INSERT INTO users (id, username, email, display_name, required_factors, capabilities, created, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`).run(userId, finalUsername, normalizedEmail, String(display_name || ""), reqFactors, capsJson, now, now)
+	if (normalizedEmail) {
+		const identId = crypto.randomUUID()
+		db.prepare(`
+			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile, verified_at, created_at)
+			VALUES (?, ?, 'email', ?, 1, 1, ?, ?)
+			ON CONFLICT(provider, identifier) DO UPDATE SET user_id = excluded.user_id
+		`).run(identId, userId, normalizedEmail, now, now)
 	}
+	return get(db, userId)
 }
 
-export function sanitizeUsername (str) {
-	if (!str) return "user"
-	const clean = String(str).toLowerCase().replace(/[^a-z0-9_-]/g, "_").replace(/^_+|_+$/g, "")
-	return clean || "user"
+export function get (db, id) {
+	if (!id) return null
+	const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id)
+	return normalizeUser(db, row)
 }
 
-export function deriveUniqueUsername (db, base) {
-	const sanitized = sanitizeUsername(base)
-	let candidate = sanitized
-	let counter = 1
-	while (true) {
-		const row = db.prepare("SELECT id FROM users WHERE username = ?").get(candidate)
-		if (!row) return candidate
-		counter++
-		candidate = `${sanitized}_${counter}`
+export function getByEmail (db, email) {
+	if (!email) return null
+	const normalized = String(email).trim().toLowerCase()
+	const ident = db.prepare("SELECT user_id FROM user_identities WHERE provider = 'email' AND identifier = ?").get(normalized)
+	if (ident) {
+		return get(db, ident.user_id)
 	}
+	const row = db.prepare("SELECT * FROM users WHERE email = ?").get(normalized)
+	return normalizeUser(db, row)
+}
+
+export function getByUsername (db, username) {
+	if (!username) return null
+	const row = db.prepare("SELECT * FROM users WHERE username = ?").get(String(username).trim())
+	return normalizeUser(db, row)
+}
+
+export function getUserByIdentifier (db, provider, identifier) {
+	if (!provider || !identifier) return null
+	const normalized = provider === "email" ? String(identifier).trim().toLowerCase() : String(identifier).trim()
+	const row = db.prepare(`
+		SELECT u.*
+		FROM users u
+		JOIN user_identities ui ON u.id = ui.user_id
+		WHERE ui.provider = ? AND ui.identifier = ?
+	`).get(provider, normalized)
+	if (row) return normalizeUser(db, row)
+	if (provider === "email") {
+		return getByEmail(db, normalized)
+	}
+	return null
+}
+
+export function ensureUserAndIdentity (db, provider, identifier, userIdToLink = null) {
+	const normalized = provider === "email" ? String(identifier).trim().toLowerCase() : String(identifier).trim()
+	const existingIdentity = db.prepare("SELECT * FROM user_identities WHERE provider = ? AND identifier = ?").get(provider, normalized)
+	const now = new Date().toISOString()
+	if (userIdToLink) {
+		if (existingIdentity) {
+			if (existingIdentity.user_id !== userIdToLink) {
+				const err = new Error("Identity is already linked to another user account")
+				err.code = "IDENTITY_CONFLICT"
+				err.existingUserId = existingIdentity.user_id
+				throw err
+			}
+			return get(db, userIdToLink)
+		}
+		const hasProviderIdentity = db.prepare("SELECT 1 FROM user_identities WHERE user_id = ? AND provider = ?").get(userIdToLink, provider)
+		const flag = hasProviderIdentity ? 0 : 1
+		db.prepare(`
+			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile, verified_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`).run(crypto.randomUUID(), userIdToLink, provider, normalized, flag, flag, now, now)
+		if (provider === "email" && flag === 1) {
+			db.prepare("UPDATE users SET email = COALESCE(email, ?) WHERE id = ?").run(normalized, userIdToLink)
+		}
+		return get(db, userIdToLink)
+	}
+	if (existingIdentity) {
+		return get(db, existingIdentity.user_id)
+	}
+	if (provider === "email") {
+		const legacyUser = db.prepare("SELECT * FROM users WHERE email = ?").get(normalized)
+		if (legacyUser) {
+			db.prepare(`
+				INSERT OR IGNORE INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile, verified_at, created_at)
+				VALUES (?, ?, 'email', ?, 1, 1, ?, ?)
+			`).run(crypto.randomUUID(), legacyUser.id, normalized, now, now)
+			return get(db, legacyUser.id)
+		}
+		return create(db, { email: normalized })
+	}
+	const newUser = create(db, {})
+	db.prepare(`
+		INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile, verified_at, created_at)
+		VALUES (?, ?, ?, ?, 1, 1, ?, ?)
+	`).run(crypto.randomUUID(), newUser.id, provider, normalized, now, now)
+	return get(db, newUser.id)
+}
+
+export function unlinkIdentity (db, userId, identityId) {
+	const user = get(db, userId)
+	if (!user) throw new Error("User not found")
+	const identities = listIdentities(db, userId)
+	const target = identities.find(function (i) { return i.id === identityId })
+	if (!target) return false
+	const minRequired = Math.max(1, Number(user.required_factors) || 1)
+	if (identities.length <= minRequired) {
+		throw new Error(`Cannot remove identity: account requires at least ${minRequired} linked authentication factor(s).`)
+	}
+	const info = db.prepare("DELETE FROM user_identities WHERE id = ? AND user_id = ?").run(identityId, userId)
+	if (info.changes > 0) {
+		const remainingSameProvider = db.prepare("SELECT id, identifier, is_contact, is_profile FROM user_identities WHERE user_id = ? AND provider = ? ORDER BY created_at ASC").all(userId, target.provider)
+		if (remainingSameProvider.length > 0) {
+			if (target.is_contact && !remainingSameProvider.some(function (i) { return i.is_contact })) {
+				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ?").run(remainingSameProvider[0].id)
+			}
+			if (target.is_profile && !remainingSameProvider.some(function (i) { return i.is_profile })) {
+				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ?").run(remainingSameProvider[0].id)
+			}
+		}
+		if (target.provider === "email") {
+			const nextEmail = remainingSameProvider.length > 0 ? remainingSameProvider[0].identifier : null
+			db.prepare("UPDATE users SET email = ? WHERE id = ?").run(nextEmail, userId)
+		}
+		return true
+	}
+	return false
+}
+
+export function updateSecuritySettings (db, userId, { required_factors }) {
+	const user = get(db, userId)
+	if (!user) throw new Error("User not found")
+	const identities = listIdentities(db, userId)
+	const reqFactors = Number(required_factors)
+	if (!Number.isInteger(reqFactors) || reqFactors < 1) {
+		throw new Error("required_factors must be an integer >= 1")
+	}
+	if (reqFactors > identities.length) {
+		throw new Error(`Cannot require ${reqFactors} factors when only ${identities.length} identities are linked.`)
+	}
+	db.prepare("UPDATE users SET required_factors = ? WHERE id = ?").run(reqFactors, userId)
+	return get(db, userId)
+}
+
+export function mergeUsers (db, sourceUserId, targetUserId) {
+	if (!sourceUserId || !targetUserId || sourceUserId === targetUserId) {
+		throw new Error("Invalid source or target user for merge")
+	}
+	const sourceUser = get(db, sourceUserId)
+	const targetUser = get(db, targetUserId)
+	if (!sourceUser || !targetUser) {
+		throw new Error("Source or target user not found")
+	}
+	db.exec("BEGIN")
+	try {
+		const mergedCaps = normalizeCapabilities([...(targetUser.capabilities || []), ...(sourceUser.capabilities || [])])
+		const mergedFactors = Math.max(Number(targetUser.required_factors || 1), Number(sourceUser.required_factors || 1))
+		const mergedDisplayName = targetUser.display_name || sourceUser.display_name || ""
+		db.prepare("UPDATE users SET capabilities = ?, required_factors = ?, display_name = ? WHERE id = ?")
+			.run(JSON.stringify(mergedCaps), mergedFactors, mergedDisplayName, targetUserId)
+		db.prepare(`
+			DELETE FROM user_identities
+			WHERE user_id = ? AND (provider, identifier) IN (
+				SELECT provider, identifier FROM user_identities WHERE user_id = ?
+			)
+		`).run(sourceUserId, targetUserId)
+		db.prepare("UPDATE user_identities SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
+		const allIdentities = db.prepare("SELECT * FROM user_identities WHERE user_id = ? ORDER BY created_at ASC").all(targetUserId)
+		const byProvider = new Map()
+		for (const ident of allIdentities) {
+			if (!byProvider.has(ident.provider)) byProvider.set(ident.provider, [])
+			byProvider.get(ident.provider).push(ident)
+		}
+		for (const [provider, list] of byProvider.entries()) {
+			let contactPicked = list.find(function (i) { return i.is_contact }) || list[0]
+			let profilePicked = list.find(function (i) { return i.is_profile }) || list[0]
+			db.prepare("UPDATE user_identities SET is_contact = 0, is_profile = 0 WHERE user_id = ? AND provider = ?").run(targetUserId, provider)
+			if (contactPicked) {
+				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ?").run(contactPicked.id)
+			}
+			if (profilePicked) {
+				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ?").run(profilePicked.id)
+				if (provider === "email") {
+					db.prepare("UPDATE users SET email = ? WHERE id = ?").run(profilePicked.identifier, targetUserId)
+				}
+			}
+		}
+		const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function (t) { return t.name })
+		if (tables.includes("topics")) {
+			db.prepare(`
+				DELETE FROM topics
+				WHERE owner_id = ? AND id IN (SELECT id FROM topics WHERE owner_id = ?)
+			`).run(sourceUserId, targetUserId)
+			db.prepare("UPDATE topics SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
+		}
+		if (tables.includes("topic_state")) {
+			db.prepare(`
+				DELETE FROM topic_state
+				WHERE owner_id = ? AND topic_id IN (SELECT topic_id FROM topic_state WHERE owner_id = ?)
+			`).run(sourceUserId, targetUserId)
+			db.prepare("UPDATE topic_state SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
+		}
+		if (tables.includes("logs")) {
+			db.prepare(`
+				DELETE FROM logs
+				WHERE owner_id = ? AND article_id IS NOT NULL AND EXISTS (
+					SELECT 1 FROM logs t
+					WHERE t.owner_id = ? AND t.article_id = logs.article_id AND t.topic_id = logs.topic_id AND t.event = logs.event
+				)
+			`).run(sourceUserId, targetUserId)
+			db.prepare("UPDATE logs SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
+		}
+		if (tables.includes("sources")) {
+			db.prepare(`
+				DELETE FROM sources
+				WHERE owner_id = ? AND id IN (SELECT id FROM sources WHERE owner_id = ?)
+			`).run(sourceUserId, targetUserId)
+			db.prepare("UPDATE sources SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
+		}
+		if (tables.includes("watchlists")) {
+			db.prepare("UPDATE watchlists SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
+		}
+		if (tables.includes("sessions")) {
+			db.prepare("DELETE FROM sessions WHERE user_id = ? AND type = 'challenge'").run(sourceUserId)
+			db.prepare("UPDATE sessions SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
+		}
+		db.prepare("DELETE FROM users WHERE id = ?").run(sourceUserId)
+		db.exec("COMMIT")
+	} catch (err) {
+		db.exec("ROLLBACK")
+		throw err
+	}
+	return get(db, targetUserId)
+}
+
+export function findOrCreateByEmail (db, email, options = {}) {
+	const user = ensureUserAndIdentity(db, "email", email)
+	if (options && Array.isArray(options.capabilities) && options.capabilities.length > 0) {
+		const merged = normalizeCapabilities([...(user.capabilities || []), ...options.capabilities])
+		return setCapabilities(db, user.id, merged)
+	}
+	return user
+}
+
+export function updateProfile (db, userId, { username, display_name }) {
+	const existing = get(db, userId)
+	if (!existing) throw new Error(`User '${userId}' not found`)
+	let nextUsername = existing.username
+	if (username !== undefined) {
+		nextUsername = validateUsername(username)
+		const conflict = db.prepare("SELECT id FROM users WHERE username = ? AND id != ?").get(nextUsername, userId)
+		if (conflict) {
+			throw new Error(`Username '${nextUsername}' is already taken`)
+		}
+	}
+	const nextDisplayName = display_name !== undefined ? String(display_name).trim() : existing.display_name
+	db.prepare("UPDATE users SET username = ?, display_name = ? WHERE id = ?").run(nextUsername, nextDisplayName, userId)
+	return get(db, userId)
+}
+
+export function updateUsername (db, userId, username) {
+	return updateProfile(db, userId, { username })
+}
+
+export function list (db) {
+	const rows = db.prepare("SELECT * FROM users ORDER BY created ASC").all()
+	return rows.map(function (r) { return normalizeUser(db, r) })
+}
+
+export function setCapabilities (db, userId, capabilities) {
+	const existing = get(db, userId)
+	if (!existing) throw new Error(`User '${userId}' not found`)
+	const normalized = normalizeCapabilities(capabilities)
+	db.prepare("UPDATE users SET capabilities = ? WHERE id = ?").run(JSON.stringify(normalized), userId)
+	return get(db, userId)
+}
+
+export function grantCapability (db, userId, capability) {
+	const existing = get(db, userId)
+	if (!existing) throw new Error(`User '${userId}' not found`)
+	const cap = String(capability || "").trim().toLowerCase()
+	if (!cap) {
+		throw new Error("Capability is required")
+	}
+	const caps = new Set(existing.capabilities)
+	caps.add(cap)
+	return setCapabilities(db, userId, Array.from(caps))
+}
+
+export function revokeCapability (db, userId, capability) {
+	const existing = get(db, userId)
+	if (!existing) throw new Error(`User '${userId}' not found`)
+	const cap = String(capability || "").trim().toLowerCase()
+	if (!cap) {
+		throw new Error("Capability is required")
+	}
+	const caps = existing.capabilities.filter(function (c) { return c !== cap })
+	return setCapabilities(db, userId, caps)
 }
 
 export function createUsers (db) {
 	init(db)
 	return {
-		create: function(opts) { return create(db, opts) },
-		get: function(id) { return get(db, id) },
-		getByEmail: function(email) { return getByEmail(db, email) },
-		getByUsername: function(username) { return getByUsername(db, username) },
-		findOrCreateByEmail: function(email, opts) { return findOrCreateByEmail(db, email, opts) },
-		updateUsername: function(userId, newUsername) { return updateUsername(db, userId, newUsername) },
-		list: function() { return list(db) },
-		setCapabilities: function(idOrEmail, capabilities) { return setCapabilities(db, idOrEmail, capabilities) },
-		grantCapability: function(idOrEmail, capability) { return grantCapability(db, idOrEmail, capability) },
-		revokeCapability: function(idOrEmail, capability) { return revokeCapability(db, idOrEmail, capability) }
+		create: function (data) { return create(db, data) },
+		get: function (id) { return get(db, id) },
+		getByEmail: function (email) { return getByEmail(db, email) },
+		getByUsername: function (username) { return getByUsername(db, username) },
+		getUserByIdentifier: function (provider, identifier) { return getUserByIdentifier(db, provider, identifier) },
+		ensureUserAndIdentity: function (provider, identifier, userIdToLink) { return ensureUserAndIdentity(db, provider, identifier, userIdToLink) },
+		listIdentities: function (userId) { return listIdentities(db, userId) },
+		updateIdentity: function (userId, identityId, data) { return updateIdentity(db, userId, identityId, data) },
+		unlinkIdentity: function (userId, identityId) { return unlinkIdentity(db, userId, identityId) },
+		updateSecuritySettings: function (userId, data) { return updateSecuritySettings(db, userId, data) },
+		mergeUsers: function (sourceUserId, targetUserId) { return mergeUsers(db, sourceUserId, targetUserId) },
+		findOrCreateByEmail: function (email, opts) { return findOrCreateByEmail(db, email, opts) },
+		updateProfile: function (id, data) { return updateProfile(db, id, data) },
+		updateUsername: function (id, username) { return updateUsername(db, id, username) },
+		list: function () { return list(db) },
+		setCapabilities: function (id, caps) { return setCapabilities(db, id, caps) },
+		grantCapability: function (id, cap) { return grantCapability(db, id, cap) },
+		revokeCapability: function (id, cap) { return revokeCapability(db, id, cap) },
+		hasCapability,
+		validateUsername
 	}
 }
 
-export function create (db, { id = randomUUID(), username, email, capabilities = [] } = {}) {
-	const created = new Date().toISOString()
-	const capsJson = JSON.stringify(parseCapabilities(capabilities))
-	const finalUsername = username ? sanitizeUsername(username) : deriveUniqueUsername(db, email ? email.split("@")[0] : "user")
-	db.prepare(`
-		INSERT INTO users (id, username, email, capabilities, created)
-		VALUES (?, ?, ?, ?, ?)
-	`).run(id, finalUsername, email, capsJson, created)
-	return get(db, id)
-}
-
-export function get (db, id) {
-	const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id)
-	return normalizeUser(row)
-}
-
-export function getByEmail (db, email) {
-	const row = db.prepare("SELECT * FROM users WHERE email = ?").get(email)
-	return normalizeUser(row)
-}
-
-export function getByUsername (db, username) {
-	if (!username) return null
-	const row = db.prepare("SELECT * FROM users WHERE username = ?").get(String(username).toLowerCase().trim())
-	return normalizeUser(row)
-}
-
-export function findOrCreateByEmail (db, email, { username, capabilities = [] } = {}) {
-	const existing = getByEmail(db, email)
-	if (existing) return existing
-	const created = new Date().toISOString()
-	const capsJson = JSON.stringify(parseCapabilities(capabilities))
-	const finalUsername = username ? sanitizeUsername(username) : deriveUniqueUsername(db, email.split("@")[0])
-	db.prepare(`
-		INSERT INTO users (id, username, email, capabilities, created)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(email) DO NOTHING
-	`).run(randomUUID(), finalUsername, email, capsJson, created)
-	return getByEmail(db, email)
-}
-
-export function updateUsername (db, userId, newUsername) {
-	if (!newUsername) throw new Error("Username is required")
-	const clean = sanitizeUsername(newUsername)
-	if (!/^[a-z0-9_-]+$/.test(clean)) {
-		throw new Error("Invalid username format")
-	}
-	const existing = db.prepare("SELECT id FROM users WHERE username = ? AND id != ?").get(clean, userId)
-	if (existing) {
-		throw new Error(`Username "${clean}" is already taken`)
-	}
-	db.prepare("UPDATE users SET username = ? WHERE id = ?").run(clean, userId)
-	return get(db, userId)
-}
-
-export function list (db) {
-	const rows = db.prepare("SELECT * FROM users ORDER BY created DESC").all()
-	return rows.map(normalizeUser)
-}
-
-export function setCapabilities (db, idOrEmail, capabilities) {
-	const user = get(db, idOrEmail) || getByEmail(db, idOrEmail)
-	if (!user) return null
-	const capsJson = JSON.stringify(parseCapabilities(capabilities))
-	db.prepare("UPDATE users SET capabilities = ? WHERE id = ?").run(capsJson, user.id)
-	return get(db, user.id)
-}
-
-export function grantCapability (db, idOrEmail, capability) {
-	const user = get(db, idOrEmail) || getByEmail(db, idOrEmail)
-	if (!user) return null
-	const currentCaps = new Set(user.capabilities || [])
-	currentCaps.add(capability)
-	return setCapabilities(db, user.id, Array.from(currentCaps))
-}
-
-export function revokeCapability (db, idOrEmail, capability) {
-	const user = get(db, idOrEmail) || getByEmail(db, idOrEmail)
-	if (!user) return null
-	const currentCaps = (user.capabilities || []).filter(function(c) { return c !== capability })
-	return setCapabilities(db, user.id, currentCaps)
-}
