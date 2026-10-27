@@ -342,7 +342,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 			method: "tools/call",
 			params: {
 				name: "account",
-				arguments: { action: "update_profile", username: "lead_analyst", display_name: "Lead Analyst" }
+				arguments: { action: "update_profile", username: "lead_analyst" }
 			}
 		}, analystToken)
 		assert.equal(accUpd.result.isError, false)

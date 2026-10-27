@@ -58,6 +58,11 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const jsText = await jsRes.text()
 		assert.ok(jsText.includes("id=\"mcp-url\""))
 		assert.ok(jsText.includes("Copied!"))
+		assert.ok(jsText.includes("id=\"account-logout-btn\""))
+		assert.ok(!jsText.includes("id=\"nav-logout-btn\""))
+		assert.ok(!jsText.includes("id=\"home-logout\""))
+		assert.ok(!jsText.includes("display_name"))
+		assert.ok(jsText.includes("Add email address"))
 		assert.ok(!jsText.includes("/skill"))
 		assert.ok(!jsText.includes("/api/spec"))
 	})
@@ -141,7 +146,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const afterDelData = await afterDelRes.json()
 		assert.equal(afterDelData.sessions.length, 1)
 	})
-	await t.test("PATCH /api/user updates username", async function () {
+	await t.test("PATCH /api/user updates username and enforces collision safety", async function () {
 		const patchRes = await fetch(`${baseUrl}/api/user`, {
 			method: "PATCH",
 			headers: {
@@ -153,6 +158,19 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(patchRes.status, 200)
 		const updated = await patchRes.json()
 		assert.equal(updated.username, "senior_analyst")
+		assert.equal(updated.display_name, undefined)
+		const otherUser = testDb.users.findOrCreateByEmail("taken_handle@example.com")
+		const conflictRes = await fetch(`${baseUrl}/api/account`, {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ username: otherUser.username })
+		})
+		assert.equal(conflictRes.status, 400)
+		const conflictBody = await conflictRes.json()
+		assert.match(conflictBody.error, /already taken/)
 	})
 	await t.test("GET /api/topics and /api/topics/:id", async function () {
 		testDb.topics.upsert({
@@ -243,7 +261,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 		assert.equal(createdTopic.description, "Tracks NYC residential developments for interior design art curation leads.")
 		assert.equal(createdTopic.analysis.match, "Extract interior design art curation leads")
-		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION)
+		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION and username-qualified path)
 		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -251,6 +269,27 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const getData = await getRes.json()
 		assert.equal(getData.id, "NYC_CONSTRUCTION")
 		assert.equal(getData.name, "NYC Construction Leads")
+		assert.equal(getData.owner_username, "senior_analyst")
+		const getByHandleRes = await fetch(`${baseUrl}/api/topics/senior_analyst/NYC_CONSTRUCTION`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(getByHandleRes.status, 200)
+		// Rename username and verify owned topic is immediately accessible under new username and reflects new owner_username
+		const renameAccRes = await fetch(`${baseUrl}/api/account`, {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ username: "chief_analyst" })
+		})
+		assert.equal(renameAccRes.status, 200)
+		const getByNewHandleRes = await fetch(`${baseUrl}/api/topics/chief_analyst/NYC_CONSTRUCTION`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(getByNewHandleRes.status, 200)
+		const renamedTopicData = await getByNewHandleRes.json()
+		assert.equal(renamedTopicData.owner_username, "chief_analyst")
 		// 3. Update topic (using unprefixed path)
 		const updateRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			method: "PUT",

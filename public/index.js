@@ -76,18 +76,8 @@ class XNav extends HTMLElement {
 				<nav>
 					<a href="/topics" data-nav>Topics</a>
 					<a href="/account" data-nav>Account</a>
-					<a href="#" id="nav-logout-btn">Logout</a>
 				</nav>
 			`
-			const btn = this.querySelector("#nav-logout-btn")
-			if (btn) {
-				btn.addEventListener("click", async function (e) {
-					e.preventDefault()
-					await apiFetch("/api/sessions", { method: "DELETE" }).catch(function () {})
-					await refreshAuth()
-					navigate("/")
-				})
-			}
 		} else {
 			this.innerHTML = `
 				<nav>
@@ -122,7 +112,7 @@ class XHome extends HTMLElement {
 			<h1>${escapeHtml(appName)}</h1>
 			<h2><code id="mcp-url">${escapeHtml(this.copyUrlValue)}</code></h2>
 			${state.authenticated
-				? `<p><a href="/topics" data-nav>Topics</a> &middot; <a href="/account" data-nav>Account</a> &middot; <a href="#" id="home-logout">Logout</a></p>`
+				? `<p><a href="/topics" data-nav>Topics</a> &middot; <a href="/account" data-nav>Account</a></p>`
 				: `<p><a href="/login" data-nav>Sign in</a></p>`
 			}
 		`
@@ -142,15 +132,6 @@ class XHome extends HTMLElement {
 					target.textContent = value
 					self.copyTimer = null
 				}, 500)
-			})
-		}
-		const logoutLink = this.querySelector("#home-logout")
-		if (logoutLink) {
-			logoutLink.addEventListener("click", async function (e) {
-				e.preventDefault()
-				await apiFetch("/api/sessions", { method: "DELETE" }).catch(function () {})
-				await refreshAuth()
-				navigate("/")
 			})
 		}
 	}
@@ -454,11 +435,17 @@ class XAccount extends HTMLElement {
 		const identities = Array.isArray(acc.identities) ? acc.identities : []
 		const mergeFactors = (this.mfaMergeState && Array.isArray(this.mfaMergeState.available_factors)) ? this.mfaMergeState.available_factors : []
 		const needsMergeFactorSelection = Boolean(this.mfaMergeState && mergeFactors.length > 0 && !this.mfaFactorSelected)
+		const allowPhone = state.providers.includes("phone")
+		const linkPlaceholder = allowPhone ? "Add email or phone" : "Add email address"
+		const linkInputType = allowPhone ? "text" : "email"
 		this.innerHTML = `
 			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
 			${this.message ? `<div class="ok-msg">${escapeHtml(this.message)}</div>` : ""}
 			<section class="panel">
-				<h2>Profile</h2>
+				<div class="section-header">
+					<h2>Account</h2>
+					<button type="button" class="secondary" id="account-logout-btn">Logout</button>
+				</div>
 				<form id="profile-form">
 					<div class="field">
 						<label>User ID</label>
@@ -469,10 +456,6 @@ class XAccount extends HTMLElement {
 						<input id="acc-username" name="username" type="text" value="${escapeHtml(acc.username)}" required>
 					</div>
 					<div class="field">
-						<label for="acc-display">Display Name</label>
-						<input id="acc-display" name="display_name" type="text" value="${escapeHtml(acc.display_name || "")}">
-					</div>
-					<div class="field">
 						<label>Capabilities</label>
 						<div class="row">
 							${(acc.capabilities && acc.capabilities.length > 0)
@@ -481,7 +464,7 @@ class XAccount extends HTMLElement {
 							}
 						</div>
 					</div>
-					<button type="submit">Save Profile</button>
+					<button type="submit">Save Username</button>
 				</form>
 			</section>
 			<section class="panel">
@@ -529,7 +512,7 @@ class XAccount extends HTMLElement {
 				<h3>Link New Identity</h3>
 				${!this.linkChallenge ? `
 					<form id="link-req-form" class="row">
-						<input name="identifier" type="text" required placeholder="Add email or phone" class="flex-1">
+						<input name="identifier" type="${linkInputType}" required placeholder="${linkPlaceholder}" class="flex-1">
 						<button type="submit">Send Code</button>
 					</form>
 				` : needsMergeFactorSelection ? `
@@ -586,6 +569,15 @@ class XAccount extends HTMLElement {
 	}
 	bindEvents () {
 		const self = this
+		const logoutBtn = this.querySelector("#account-logout-btn")
+		if (logoutBtn) {
+			logoutBtn.addEventListener("click", async function (e) {
+				e.preventDefault()
+				await apiFetch("/api/sessions", { method: "DELETE" }).catch(function () {})
+				await refreshAuth()
+				navigate("/")
+			})
+		}
 		const profileForm = this.querySelector("#profile-form")
 		if (profileForm) {
 			profileForm.addEventListener("submit", async function (e) {
@@ -594,11 +586,10 @@ class XAccount extends HTMLElement {
 					self.account = await apiFetch("/api/account", {
 						method: "PATCH",
 						body: {
-							username: profileForm.username.value.trim(),
-							display_name: profileForm.display_name.value.trim()
+							username: profileForm.username.value.trim()
 						}
 					})
-					self.message = "Profile updated."
+					self.message = "Username updated."
 					self.error = null
 					await refreshAuth()
 					self.render()
@@ -827,7 +818,8 @@ class XTopics extends HTMLElement {
 							const confText = hasScore ? Number(t.confidence || 0).toFixed(2) : "-"
 							const confCls = hasScore ? "" : "muted"
 							const isSelf = state.user && t.owner_id === state.user.id
-							const topicKey = t.owner_id ? (isSelf ? `~/${t.id}` : `${t.owner_id}/${t.id}`) : t.id
+							const ownerHandle = t.owner_username || (isSelf && state.user.username ? state.user.username : t.owner_id)
+							const topicKey = t.owner_id ? `${ownerHandle}/${t.id}` : t.id
 							return `
 								<tr>
 									<td data-label="Topic"><code>${escapeHtml(topicKey)}</code></td>
