@@ -1,322 +1,266 @@
-import { readFileSync, existsSync } from "node:fs"
-import { join, dirname } from "node:path"
-import { fileURLToPath } from "node:url"
-import RpcEngine from "rpc-engine"
-import * as api from "./api/index.js"
-import { getBody, normalizeEmail, sendMail } from "./util.js"
+import * as defaultDb from "./db/index.js"
+import { resolveActorFromRequest } from "./api/auth.js"
+import { getMcpToolBags, executeMcpToolBag, matchRoute, executeRoute, getApiSpec } from "./api/router.js"
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const llmsPath = join(__dirname, "public", "llms.txt")
-
-function getMcpInstructions (appName, appSlugLower, appSlugUpper, appUrl) {
-	try {
-		if (existsSync(llmsPath)) {
-			const raw = readFileSync(llmsPath, "utf8")
-			const guideStart = raw.indexOf("## System Guide & Operator Mental Model")
-			const apiRefStart = raw.indexOf("# {{APP_NAME}} API Reference")
-			let guideText = ""
-			if (guideStart !== -1) {
-				guideText = apiRefStart !== -1 ? raw.slice(guideStart, apiRefStart).trim() : raw.slice(guideStart).trim()
-			} else {
-				guideText = raw
+const API_HTTP_TOOL = {
+	name: "api_http",
+	description: "Execute a direct HTTP request against the internal API router (read `mcp://api/spec` for the full OpenAPI 3.0 endpoint catalog).",
+	inputSchema: {
+		type: "object",
+		properties: {
+			method: {
+				type: "string",
+				enum: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+				description: "HTTP method (default: GET)"
+			},
+			url: {
+				type: "string",
+				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA/state', '/api/watchlists')"
+			},
+			path: {
+				type: "string",
+				description: "Alias for url"
+			},
+			body: {
+				type: ["object", "array", "null"],
+				description: "Optional JSON request body for POST, PUT, PATCH, or DELETE"
+			},
+			headers: {
+				type: "object",
+				description: "Optional HTTP headers"
 			}
-			return guideText
-				.replaceAll("{{APP_NAME}}", appName || "Topic Engine")
-				.replaceAll("{{APP_SLUG_LOWER}}", appSlugLower || "app")
-				.replaceAll("{{APP_SLUG_UPPER}}", appSlugUpper || "APP")
-				.replaceAll("{{APP_URL}}", appUrl || "http://localhost:8080")
+		},
+		required: ["url"]
+	}
+}
+
+export function getToolDefinitions () {
+	const bags = getMcpToolBags().map(function (b) {
+		return {
+			name: b.name,
+			description: b.description,
+			inputSchema: b.inputSchema
 		}
-	} catch (e) {}
-	return `You are connected to ${appName || "Topic Engine"}, an event-driven quantitative intelligence and narrative monitoring engine.`
+	})
+	return [...bags, API_HTTP_TOOL]
+}
+
+export function getResourceDefinitions (options = {}) {
+	const appName = options.appName || process.env.APP_NAME || "Topical"
+	return [
+		{
+			uri: "mcp://api/spec",
+			name: `${appName} OpenAPI Specification`,
+			description: `OpenAPI 3.0 specification for all ${appName} REST and MCP endpoints.`,
+			mimeType: "application/json"
+		},
+		{
+			uri: "mcp://api/openapi.json",
+			name: `${appName} OpenAPI JSON`,
+			description: `OpenAPI 3.0 specification JSON for ${appName}.`,
+			mimeType: "application/json"
+		}
+	]
+}
+
+async function executeApiHttp (args = {}, ctx = {}) {
+	const rawUrl = args.url || args.path || "/"
+	const method = String(args.method || "GET").toUpperCase()
+	const parsedUrl = new URL(rawUrl.startsWith("http") ? rawUrl : `http://localhost${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`)
+	const matched = matchRoute(method, parsedUrl.pathname)
+	if (!matched) {
+		const err = new Error(`Route not found: ${method} ${parsedUrl.pathname}`)
+		err.status = 404
+		throw err
+	}
+	const queryParams = Object.fromEntries(parsedUrl.searchParams.entries())
+	const bodyObj = (args.body && typeof args.body === "object" && !Array.isArray(args.body)) ? args.body : {}
+	const mergedParams = {
+		...queryParams,
+		...bodyObj,
+		...matched.params
+	}
+	if (args.body !== undefined) {
+		mergedParams._rawBody = args.body
+	}
+	return await executeRoute(matched.route, mergedParams, ctx)
 }
 
 export function createMcpHandler (options = {}) {
-	const db = options.db
+	const db = options.db || defaultDb
 	const engine = options.engine || null
-	const appName = options.appName || process.env.APP_NAME || ""
-	const appSlugLower = appName.toLowerCase().replace(/\s+/g, "-")
-	const appSlugUpper = appName.toUpperCase().replace(/\s+/g, "_")
-	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
-	const instructions = getMcpInstructions(appName, appSlugLower, appSlugUpper, appUrl)
-	function getAdminKey () {
-		return options.adminKey || process.env.ADMIN_API_KEY || (appSlugUpper ? process.env[`${appSlugUpper}_API_KEY`] : null)
-	}
-
-	function resolveAuth (token) {
-		return api.auth.resolveAuthToken({ db, token, adminKey: getAdminKey(), appSlugLower })
-	}
-
-	const tools = api.tools
-
-	const toolHandlers = {
-		async request_signin (args) {
-			const res = await api.auth.requestSignin({ db, email: args.email, appName, appUrl, ua: "MCP" })
+	const appName = options.appName || process.env.APP_NAME || "Topical"
+	const appUrl = (options.appUrl || process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "")
+	const adminKey = options.adminKey !== undefined ? options.adminKey : process.env.ADMIN_API_KEY
+	const notifier = options.notifier || null
+	const authProviders = options.authProviders || undefined
+	async function handleMcpJsonRpc (rpcBody, reqOrActor = null, res = null) {
+		if (!rpcBody || typeof rpcBody !== "object") {
 			return {
-				status: res.status,
-				sessionId: res.sessionId,
-				message: `Verification link sent to: ${args.email}. Call poll_signin with sessionId "${res.sessionId}" after approving.`
+				jsonrpc: "2.0",
+				id: null,
+				error: { code: -32700, message: "Parse error" }
 			}
-		},
-
-		poll_signin (args) {
-			const res = api.auth.pollSignin({ db, sessionId: args.sessionId })
-			if (res.status === "verified") {
-				return {
-					status: "verified",
-					token: res.token,
-					email: res.email,
-					message: `Authentication successful. Use this token in subsequent MCP tool calls or set ${appSlugUpper}_TOKEN.`
+		}
+		const { id, method, params = {} } = rpcBody
+		let req = null
+		let actor = options.actor || null
+		if (reqOrActor) {
+			if (typeof reqOrActor === "string") {
+				actor = resolveActorFromRequest({ headers: { authorization: `Bearer ${reqOrActor}` } }, { db, adminKey })
+			} else if (reqOrActor.headers || reqOrActor.url || reqOrActor.method) {
+				req = reqOrActor
+				actor = resolveActorFromRequest(req, { db, adminKey })
+			} else if (reqOrActor.id !== undefined || reqOrActor.userId !== undefined || reqOrActor.isAdmin !== undefined) {
+				actor = {
+					...reqOrActor,
+					id: reqOrActor.id !== undefined ? reqOrActor.id : reqOrActor.userId,
+					userId: reqOrActor.userId !== undefined ? reqOrActor.userId : reqOrActor.id
 				}
 			}
-			return {
-				status: "pending",
-				sessionId: args.sessionId,
-				message: "Verification still pending. Please click the magic link in your email."
-			}
-		},
-
-		auth_status (args, { user }) {
-			return api.auth.getStatus({ actor: user })
-		},
-
-		list_sessions (args, { actor }) {
-			return api.auth.listSessions({ db, actor, ...args })
-		},
-
-		delete_session (args, { actor }) {
-			return api.auth.deleteSession({ db, actor, sessionId: args.sessionId || args.id, token: args.token })
-		},
-
-		list_topics (args, { actor }) {
-			return api.topics.list({ db, actor, ...args })
-		},
-
-		list_templates (args) {
-			return api.topics.listTemplates({ db, template: args.template || args.type })
-		},
-
-		create_topic (args, { actor }) {
-			return api.topics.create({ db, engine, actor, data: args })
-		},
-
-		update_topic (args, { actor }) {
-			return api.topics.update({ db, engine, actor, topicRef: args.topic, data: args })
-		},
-
-		delete_topic (args, { actor }) {
-			return api.topics.deleteTopic({ db, engine, actor, topicRef: args.topic, force: args.force })
-		},
-
-		backfill_topic (args, { actor }) {
-			return api.topics.backfill({ db, engine, actor, topicRef: args.topic, ...args })
-		},
-
-		get_topic (args, { actor }) {
-			return api.topics.get({ db, actor, topicRef: args.topic, include: args.include })
-		},
-
-		get_topic_state (args, { actor }) {
-			return api.topics.getState({ db, actor, topicRef: args.topic })
-		},
-
-		get_logs (args, { actor }) {
-			return api.logs.list({ db, actor, ...args })
-		},
-
-		get_shifts (args, { actor }) {
-			return api.logs.getShifts({ db, actor, topicRef: args.topic, limit: args.limit, ...args })
-		},
-
-		get_entities (args, { actor }) {
-			return api.logs.getEntities({ db, actor, topicRef: args.topic, limit: args.limit })
-		},
-
-		get_articles (args, { actor }) {
-			return api.articles.list({ db, actor, ...args })
-		},
-
-		ingest_article (args, { actor }) {
-			return api.articles.ingest({ db, engine, actor, article: args.article || args })
-		},
-
-		list_sources (args, { actor }) {
-			return api.sources.list({ db, actor, ...args })
-		},
-
-		get_source (args, { actor }) {
-			return api.sources.get({ db, actor, id: args.id, ...args })
-		},
-
-		create_source (args, { actor }) {
-			return api.sources.create({ db, actor, data: args, ownerId: args.owner_id })
-		},
-
-		update_source (args, { actor }) {
-			return api.sources.update({ db, actor, id: args.id, data: args })
-		},
-
-		delete_source (args, { actor }) {
-			return api.sources.deleteSource({ db, actor, id: args.id, ownerId: args.owner_id })
-		},
-
-		list_watchlists (args, { actor }) {
-			return api.watchlists.list({ db, actor, ...args })
-		},
-
-		get_watchlist (args, { actor }) {
-			return api.watchlists.get({ db, actor, id: args.id, ...args })
-		},
-
-		create_watchlist (args, { actor }) {
-			return api.watchlists.create({ db, engine, actor, data: args, appName })
-		},
-
-		update_watchlist (args, { actor }) {
-			return api.watchlists.update({ db, engine, actor, id: args.id, data: args, appName })
-		},
-
-		delete_watchlist (args, { actor }) {
-			return api.watchlists.deleteWatchlist({ db, engine, actor, id: args.id })
-		},
-
-		list_users (args, { actor }) {
-			return api.users.list({ db, actor })
-		},
-
-		get_user (args, { actor }) {
-			return api.users.get({ db, actor, id: args.user || args.id || args.email })
-		},
-
-		update_user (args, { actor }) {
-			return api.users.updateUser({ db, actor, username: args.username, id: args.id })
-		},
-
-		grant_capability (args, { actor }) {
-			return api.users.grantCapability({ db, actor, user: args.user || args.id || args.email || args.idOrEmail, capability: args.capability || args.cap })
-		},
-
-		revoke_capability (args, { actor }) {
-			return api.users.revokeCapability({ db, actor, user: args.user || args.id || args.email || args.idOrEmail, capability: args.capability || args.cap })
-		},
-
-		set_capabilities (args, { actor }) {
-			return api.users.setCapabilities({ db, actor, user: args.user || args.id || args.email || args.idOrEmail, capabilities: args.capabilities })
 		}
-	}
-
-	async function executeTool (name, args = {}) {
-		const handler = toolHandlers[name]
-		if (!handler) {
-			return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] }
+		const ctx = {
+			req,
+			res,
+			db,
+			engine,
+			actor,
+			appName,
+			appUrl,
+			adminKey,
+			notifier,
+			authProviders,
+			userAgent: req && req.headers ? req.headers["user-agent"] : null,
+			ip: (req && req.headers && req.headers["x-forwarded-for"]) || (req && req.socket && req.socket.remoteAddress) || null
 		}
-		const user = resolveAuth(args.token)
-		const actor = user
-		try {
-			const res = await handler(args, { user, actor })
-			if (res && res.content && (res.isError !== undefined || Array.isArray(res.content))) {
-				return res
-			}
-			return { content: [{ type: "text", text: typeof res === "string" ? res : JSON.stringify(res, null, "\t") }] }
-		} catch (err) {
-			return { isError: true, content: [{ type: "text", text: err.message }] }
-		}
-	}
-
-	const methods = {
-		initialize: function () {
-			return {
-				protocolVersion: "2024-11-05",
-				serverInfo: {
-					name: appSlugLower,
-					version: "0.1.0"
-				},
-				instructions: instructions,
-				capabilities: {
-					tools: {}
-				}
-			}
-		},
-
-		"notifications/initialized": function () {
+		if (method === "notifications/initialized" || (id === undefined && method && method.startsWith("notifications/"))) {
 			return null
-		},
-
-		ping: function () {
-			return {}
-		},
-
-		"tools/list": function () {
-			return { tools: tools }
-		},
-
-		"tools/call": async function (params) {
-			const name = params?.name
-			const args = { ...params?.arguments }
-			if (!args.token && params?._defaultToken) {
-				args.token = params._defaultToken
-			}
-			return await executeTool(name, args)
 		}
-	}
-
-	async function handleRpcMessage (msg, defaultToken = null) {
-		if (!msg || typeof msg !== "object") return null
-		if (defaultToken && msg.method === "tools/call" && msg.params && typeof msg.params === "object") {
-			if (!msg.params.arguments) msg.params.arguments = {}
-			if (!msg.params.arguments.token) msg.params.arguments.token = defaultToken
+		if (method === "ping") {
+			return { jsonrpc: "2.0", id: id ?? null, result: {} }
 		}
-		let response = null
-		const rpc = new RpcEngine({
-			objectMode: true,
-			insecureErrors: true,
-			serialize: function (outgoing) {
-				if (outgoing && typeof outgoing === "object" && !outgoing.jsonrpc) {
-					outgoing.jsonrpc = "2.0"
+		if (method === "initialize") {
+			return {
+				jsonrpc: "2.0",
+				id: id ?? null,
+				result: {
+					protocolVersion: (params && params.protocolVersion) || "2025-03-26",
+					capabilities: {
+						tools: { listChanged: false },
+						resources: { subscribe: false, listChanged: false }
+					},
+					serverInfo: {
+						name: appName.toLowerCase().replace(/\s+/g, "-"),
+						version: "2.0.0"
+					}
 				}
-				return outgoing
-			},
-			send: function (outgoing) {
-				response = outgoing
-			}
-		})
-		rpc.methods = methods
-		await rpc.receive(msg)
-		return response
-	}
-
-	return {
-		tools,
-		executeTool,
-		handleRpcMessage,
-
-		async handleHttpRequest (req, res, defaultToken = null) {
-			const method = req.method.toUpperCase()
-			if (method !== "POST") {
-				res.statusCode = 405
-				res.setHeader("allow", "POST")
-				res.end("Method Not Allowed")
-				return
-			}
-			const bodyStr = await getBody(req)
-			let msg = null
-			try {
-				msg = JSON.parse(bodyStr)
-			} catch (e) {
-				res.statusCode = 400
-				res.setHeader("content-type", "application/json")
-				res.end(JSON.stringify({ error: "Invalid JSON" }))
-				return
-			}
-			const response = await handleRpcMessage(msg, defaultToken)
-			if (response) {
-				res.statusCode = 200
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify(response))
-			} else {
-				res.statusCode = 202
-				res.setHeader("content-type", "application/json; charset=utf-8")
-				res.end(JSON.stringify({ status: "accepted" }))
 			}
 		}
+		if (method === "tools/list") {
+			return {
+				jsonrpc: "2.0",
+				id: id ?? null,
+				result: {
+					tools: getToolDefinitions()
+				}
+			}
+		}
+		if (method === "resources/list") {
+			return {
+				jsonrpc: "2.0",
+				id: id ?? null,
+				result: {
+					resources: getResourceDefinitions({ appName })
+				}
+			}
+		}
+		if (method === "resources/read") {
+			const uri = params && params.uri
+			if (uri === "mcp://api/spec" || uri === "mcp://api/openapi.json") {
+				const spec = getApiSpec({ appName, appUrl })
+				return {
+					jsonrpc: "2.0",
+					id: id ?? null,
+					result: {
+						contents: [
+							{
+								uri,
+								mimeType: "application/json",
+								text: JSON.stringify(spec, null, 2)
+							}
+						]
+					}
+				}
+			}
+			return {
+				jsonrpc: "2.0",
+				id: id ?? null,
+				error: { code: -32602, message: `Resource not found: ${uri}` }
+			}
+		}
+		if (method === "tools/call") {
+			const toolName = params && params.name
+			const toolArgs = (params && params.arguments) || {}
+			if (!toolName) {
+				return {
+					jsonrpc: "2.0",
+					id: id ?? null,
+					error: { code: -32602, message: "Missing tool name" }
+				}
+			}
+			try {
+				let output
+				if (toolName === "api_http") {
+					output = await executeApiHttp(toolArgs, ctx)
+				} else {
+					output = await executeMcpToolBag(toolName, toolArgs, ctx)
+				}
+				const structuredContent = (output && typeof output === "object" && !Array.isArray(output))
+					? output
+					: { items: output }
+				return {
+					jsonrpc: "2.0",
+					id: id ?? null,
+					result: {
+						content: [
+							{
+								type: "text",
+								text: JSON.stringify(output, null, 2)
+							}
+						],
+						structuredContent,
+						isError: false
+					}
+				}
+			} catch (err) {
+				const errPayload = {
+					error: err.message || "Tool execution failed",
+					status: err.status || 400,
+					...(err.code ? { code: err.code } : {}),
+					...(err.conflict ? { conflict: err.conflict } : {})
+				}
+				return {
+					jsonrpc: "2.0",
+					id: id ?? null,
+					result: {
+						content: [
+							{
+								type: "text",
+								text: JSON.stringify(errPayload)
+							}
+						],
+						structuredContent: errPayload,
+						isError: true
+					}
+				}
+			}
+		}
+		return {
+			jsonrpc: "2.0",
+			id: id ?? null,
+			error: { code: -32601, message: `Method not found: ${method}` }
+		}
 	}
+	handleMcpJsonRpc.handleRpcMessage = handleMcpJsonRpc
+	return handleMcpJsonRpc
 }

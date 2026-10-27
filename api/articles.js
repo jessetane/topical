@@ -4,8 +4,7 @@ import { DEFAULT_OWNER } from "../topic.js"
 
 export {
 	list,
-	ingest,
-	toolDefinitions
+	ingest
 }
 
 function list ({ db, actor, topic, topicRef, limit = 20, offset = 0 } = {}) {
@@ -115,85 +114,4 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 	}
 	return { ok: true, count: normalizedArticles.length, routed_count: routedCount }
 }
-
-const toolDefinitions = [
-	{
-		name: "get_articles",
-		description: "Get ingested news articles with optional topic routing filter and pagination.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				topic: {
-					type: "string",
-					description: "Optional topic symbol or ID to filter by."
-				},
-				limit: {
-					type: "number",
-					description: "Maximum number of articles to return (default: 20)."
-				},
-				offset: {
-					type: "number",
-					description: "Pagination offset (default: 0)."
-				}
-			}
-		},
-		outputSchema: {
-			type: "array",
-			items: {
-				type: "object",
-				properties: {
-					id: { type: "string" },
-					title: { type: "string" },
-					content: { type: "string" },
-					url: { type: "string" },
-					source: { type: "string" },
-					sources: { type: "array", items: { type: "string" } },
-					source_instance: { type: ["string", "null"] },
-					source_template: { type: ["string", "null"] },
-					published_at: { type: "number" },
-					ingested_at: { type: "number" }
-				}
-			}
-		}
-	},
-	{
-		name: "ingest_article",
-		description: "Ingest a news article or data item into the pipeline for a registered push-mode source.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				title: {
-					type: "string",
-					description: "Article title."
-				},
-				content: {
-					type: "string",
-					description: "Article body content / text."
-				},
-				url: {
-					type: "string",
-					description: "Original article URL."
-				},
-				source: {
-					type: "string",
-					description: "Registered push-mode source ID owned by the user (or platform push source)."
-				},
-				published_at: {
-					type: "number",
-					description: "Unix epoch timestamp in milliseconds."
-				}
-			},
-			required: ["title", "source"]
-		},
-		outputSchema: {
-			type: "object",
-			properties: {
-				ok: { type: "boolean" },
-				count: { type: "number" },
-				routed_count: { type: "number" }
-			},
-			required: ["ok", "count"]
-		}
-	}
-]
 

@@ -13,8 +13,8 @@ export function createServer (options = {}) {
 
 	const httpServer = http.createServer()
 	const notifier = createNotifier(Object.assign({ db, appName, appUrl }, options.notifier))
-	const httpHandler = createHttpHandler({ db, appName, appUrl, engine: options.engine, notifier })
-	const wsServer = createWsServer({ db, appName })
+	const httpHandler = createHttpHandler({ db, appName, appUrl, engine: options.engine, notifier, adminKey: options.adminKey, authProviders: options.authProviders })
+	const wsServer = createWsServer({ db, appName, adminKey: options.adminKey })
 
 	httpServer.on("request", httpHandler)
 
