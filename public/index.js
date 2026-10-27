@@ -72,19 +72,17 @@ class XNav extends HTMLElement {
 	}
 	render () {
 		if (state.authenticated && state.user) {
-			const label = escapeHtml(state.user.username || state.user.email || state.user.id)
 			this.innerHTML = `
 				<nav>
-					<a href="/" data-nav>Home</a>
 					<a href="/topics" data-nav>Topics</a>
-					<a href="/account" data-nav>Account (${label})</a>
-					<a href="/skill" target="_blank">Skill</a>
-					<button type="button" class="secondary" id="nav-logout-btn">Logout</button>
+					<a href="/account" data-nav>Account</a>
+					<a href="#" id="nav-logout-btn">Logout</a>
 				</nav>
 			`
 			const btn = this.querySelector("#nav-logout-btn")
 			if (btn) {
-				btn.addEventListener("click", async function () {
+				btn.addEventListener("click", async function (e) {
+					e.preventDefault()
 					await apiFetch("/api/sessions", { method: "DELETE" }).catch(function () {})
 					await refreshAuth()
 					navigate("/")
@@ -93,9 +91,7 @@ class XNav extends HTMLElement {
 		} else {
 			this.innerHTML = `
 				<nav>
-					<a href="/" data-nav>Home</a>
-					<a href="/skill" target="_blank">Skill</a>
-					<a href="/login" data-nav>Sign In</a>
+					<a href="/login" data-nav>Sign in</a>
 				</nav>
 			`
 		}
@@ -104,30 +100,48 @@ class XNav extends HTMLElement {
 
 class XHome extends HTMLElement {
 	connectedCallback () {
+		this.unsubscribe = function () { listeners.delete(this.renderBound) }.bind(this)
+		this.renderBound = this.render.bind(this)
+		listeners.add(this.renderBound)
 		this.render()
+	}
+	disconnectedCallback () {
+		if (this.unsubscribe) this.unsubscribe()
 	}
 	render () {
 		const origin = window.location.origin
+		const appName = document.title || "Topical"
 		this.innerHTML = `
-			<section class="panel">
-				<h2>Agentic &amp; MCP Connection</h2>
-				<p>Connect your AI assistant or CLI client via Model Context Protocol (MCP) or read the system skill guide:</p>
-				<pre>MCP Endpoint: ${escapeHtml(origin)}/mcp
-Skill Guide:  ${escapeHtml(origin)}/skill
-OpenAPI Spec: ${escapeHtml(origin)}/api/spec</pre>
-				<div class="row">
-					${state.authenticated
-						? `<a href="/topics" data-nav><button type="button">Explore Topics</button></a>
-						   <a href="/account" data-nav><button type="button" class="secondary">Manage Account</button></a>`
-						: `<a href="/login" data-nav><button type="button">Sign In / Register</button></a>`
-					}
-				</div>
-			</section>
-			<section class="panel">
-				<h2>Architecture</h2>
-				<p class="muted">3-Stage Intelligence Pipeline: Stage 1 Semantic Routing &rarr; Stage 2 Rubric Scoring &amp; Entity Extraction &rarr; Stage 3 Narrative Synthesis &amp; Composite DAG Rollups.</p>
-			</section>
+			<h1>${escapeHtml(appName)}</h1>
+			<h2><code id="mcp-url">${escapeHtml(origin)}/mcp</code></h2>
+			${state.authenticated
+				? `<p><a href="/topics" data-nav>Topics</a> &middot; <a href="/account" data-nav>Account</a> &middot; <a href="#" id="home-logout">Logout</a></p>`
+				: `<p><a href="/login" data-nav>Sign in</a></p>`
+			}
 		`
+		const mcpCode = this.querySelector("#mcp-url")
+		if (mcpCode) {
+			mcpCode.addEventListener("click", function (evt) {
+				const target = evt.currentTarget
+				const value = `${origin}/mcp`
+				target.textContent = "Copied!"
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(value).catch(function () {})
+				}
+				setTimeout(function () {
+					target.textContent = value
+				}, 500)
+			})
+		}
+		const logoutLink = this.querySelector("#home-logout")
+		if (logoutLink) {
+			logoutLink.addEventListener("click", async function (e) {
+				e.preventDefault()
+				await apiFetch("/api/sessions", { method: "DELETE" }).catch(function () {})
+				await refreshAuth()
+				navigate("/")
+			})
+		}
 	}
 }
 
@@ -144,7 +158,7 @@ class XLogin extends HTMLElement {
 		const placeholder = allowPhone ? "you@example.com or +15551234567" : "you@example.com"
 		const labelText = allowPhone ? "Email Address or Phone Number" : "Email Address"
 		this.innerHTML = `
-			<section class="panel">
+			<section class="panel narrow-panel">
 				<h2>Sign In</h2>
 				${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
 				<form id="login-form">
@@ -209,7 +223,7 @@ class XLoginVerify extends HTMLElement {
 		const availableFactors = (ch && Array.isArray(ch.available_factors)) ? ch.available_factors : []
 		const needsFactorSelection = ch && ch.status === "mfa_required" && availableFactors.length > 0 && !this.factorSelected
 		this.innerHTML = `
-			<section class="panel">
+			<section class="panel narrow-panel">
 				<h2>Verify Sign In</h2>
 				${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
 				${ch ? `<p class="muted">Target: ${escapeHtml(ch.identifier || "")} (${escapeHtml(ch.status)})</p>` : ""}
@@ -298,10 +312,10 @@ class XAuth extends HTMLElement {
 		const code = url.searchParams.get("code")
 		const queryReturnTo = url.searchParams.get("return_to")
 		if (!id || !code) {
-			this.innerHTML = `<section class="panel"><div class="error-msg">Missing challenge id or verification code.</div></section>`
+			this.innerHTML = `<section class="panel narrow-panel"><div class="error-msg">Missing challenge id or verification code.</div></section>`
 			return
 		}
-		this.innerHTML = `<section class="panel"><p>Verifying authentication link...</p></section>`
+		this.innerHTML = `<section class="panel narrow-panel"><p>Verifying authentication link...</p></section>`
 		try {
 			const res = await apiFetch("/api/auth", {
 				method: "PATCH",
@@ -315,7 +329,7 @@ class XAuth extends HTMLElement {
 				navigate(`/login/verify?id=${encodeURIComponent(id)}&return_to=${encodeURIComponent(finalReturnTo)}`)
 			}
 		} catch (err) {
-			this.innerHTML = `<section class="panel"><div class="error-msg">${escapeHtml(err.message)}</div><a href="/login" data-nav>Return to Sign In</a></section>`
+			this.innerHTML = `<section class="panel narrow-panel"><div class="error-msg">${escapeHtml(err.message)}</div><a href="/login" data-nav>Return to Sign In</a></section>`
 		}
 	}
 }
@@ -347,18 +361,18 @@ class XOAuthAuthorize extends HTMLElement {
 	render () {
 		const self = this
 		if (this.error) {
-			this.innerHTML = `<section class="panel"><h2>OAuth Authorization Error</h2><div class="error-msg">${escapeHtml(this.error)}</div></section>`
+			this.innerHTML = `<section class="panel narrow-panel"><h2>OAuth Authorization Error</h2><div class="error-msg">${escapeHtml(this.error)}</div></section>`
 			return
 		}
 		if (!this.details) {
-			this.innerHTML = `<section class="panel"><p>Loading authorization request...</p></section>`
+			this.innerHTML = `<section class="panel narrow-panel"><p>Loading authorization request...</p></section>`
 			return
 		}
 		const d = this.details
 		const clientName = escapeHtml(d.client && (d.client.client_name || d.client.client_id))
 		const userLabel = escapeHtml(d.user && (d.user.username || d.user.email || d.user.id))
 		this.innerHTML = `
-			<section class="panel">
+			<section class="panel narrow-panel">
 				<h2>Authorize Application</h2>
 				<p><strong>${clientName}</strong> is requesting access to your account (<strong>${userLabel}</strong>).</p>
 				<p class="muted">Requested Scope: <code>${escapeHtml(d.scope || "mcp")}</code></p>
@@ -470,11 +484,12 @@ class XAccount extends HTMLElement {
 						${identities.map(function (ident) {
 							return `
 								<tr>
-									<td>${escapeHtml(ident.provider)}</td>
-									<td>${escapeHtml(ident.identifier)}</td>
-									<td>
+									<td data-label="Provider">${escapeHtml(ident.provider)}</td>
+									<td data-label="Identifier">${escapeHtml(ident.identifier)}</td>
+									<td data-label="Flags">
 										${ident.is_profile ? `<span class="badge">profile</span>` : ""}
 										${ident.is_contact ? `<span class="badge">contact</span>` : ""}
+										${!ident.is_profile && !ident.is_contact ? `<span class="muted">-</span>` : ""}
 									</td>
 									<td class="row">
 										<button type="button" class="secondary toggle-profile-btn" data-id="${escapeHtml(ident.id)}" data-val="${ident.is_profile ? "1" : "0"}">${ident.is_profile ? "Unset Profile" : "Set Profile"}</button>
@@ -499,14 +514,14 @@ class XAccount extends HTMLElement {
 				<h3>Link New Identity</h3>
 				${!this.linkChallenge ? `
 					<form id="link-req-form" class="row">
-						<input name="identifier" type="text" required placeholder="Add email or phone" style="flex: 1;">
+						<input name="identifier" type="text" required placeholder="Add email or phone" style="flex: 1; min-width: 12rem;">
 						<button type="submit">Send Code</button>
 					</form>
 				` : `
 					<form id="link-verify-form">
 						<p class="muted">Enter code sent to ${escapeHtml(this.linkChallenge.identifier)}</p>
 						<div class="row">
-							<input name="code" type="text" required placeholder="6-digit code" maxlength="6">
+							<input name="code" type="text" required placeholder="6-digit code" maxlength="6" style="width: 10rem;">
 							<button type="submit">${this.conflictState ? "Confirm Account Merge" : "Verify & Link"}</button>
 							<button type="button" class="secondary" id="cancel-link-btn">Cancel</button>
 						</div>
@@ -531,10 +546,10 @@ class XAccount extends HTMLElement {
 						${this.sessions.map(function (s) {
 							return `
 								<tr>
-									<td><span class="badge">${escapeHtml(s.type || "cookie")}</span> ${s.current ? `<span class="badge">current</span>` : ""}</td>
-									<td>${escapeHtml(s.name || s.client_id || s.user_agent || "-")}</td>
-									<td>${escapeHtml(s.created_at || "")}</td>
-									<td><button type="button" class="danger revoke-sess-btn" data-id="${escapeHtml(s.id)}">Revoke</button></td>
+									<td data-label="Type"><span class="badge">${escapeHtml(s.type || "cookie")}</span> ${s.current ? `<span class="badge">current</span>` : ""}</td>
+									<td data-label="Client">${escapeHtml(s.name || s.client_id || s.user_agent || "-")}</td>
+									<td data-label="Created">${escapeHtml(s.created_at || "")}</td>
+									<td class="row"><button type="button" class="danger revoke-sess-btn" data-id="${escapeHtml(s.id)}">Revoke</button></td>
 								</tr>
 							`
 						}).join("")}
@@ -756,12 +771,14 @@ class XTopics extends HTMLElement {
 							const s = Number(t.score || 0)
 							const cls = s > 0.05 ? "score-pos" : (s < -0.05 ? "score-neg" : "")
 							const sign = s > 0 ? "+" : ""
+							const isSelf = state.user && t.owner_id === state.user.id
+							const topicKey = t.owner_id ? (isSelf ? `~/${t.id}` : `${t.owner_id}/${t.id}`) : t.id
 							return `
 								<tr>
-									<td><code>${escapeHtml(t.owner_id ? `${t.owner_id}/${t.id}` : t.id)}</code></td>
-									<td>${escapeHtml(t.name || t.id)}</td>
-									<td class="${cls}">${sign}${s.toFixed(2)}</td>
-									<td>${Number(t.confidence || 0).toFixed(2)}</td>
+									<td data-label="Topic"><code>${escapeHtml(topicKey)}</code></td>
+									<td data-label="Name">${escapeHtml(t.name || t.id)}</td>
+									<td data-label="Score" class="${cls}">${sign}${s.toFixed(2)}</td>
+									<td data-label="Confidence">${Number(t.confidence || 0).toFixed(2)}</td>
 								</tr>
 							`
 						}).join("")}
@@ -784,9 +801,9 @@ class XTopics extends HTMLElement {
 							${this.watchlists.map(function (w) {
 								return `
 									<tr>
-										<td>${escapeHtml(w.name)}</td>
-										<td>${escapeHtml((w.topics || []).map(function (i) { return i.topic || i }).join(", "))}</td>
-										<td><span class="badge">${w.is_active ? "active" : "paused"}</span></td>
+										<td data-label="Name">${escapeHtml(w.name)}</td>
+										<td data-label="Topics">${escapeHtml((w.topics || []).map(function (i) { return i.topic || i }).join(", "))}</td>
+										<td data-label="Status"><span class="badge">${w.is_active ? "active" : "paused"}</span></td>
 									</tr>
 								`
 							}).join("")}
@@ -818,6 +835,7 @@ export function renderRoute () {
 	else if (pathname === "/oauth/authorize") tag = "x-oauth-authorize"
 	else if (pathname === "/account") tag = "x-account"
 	else if (pathname === "/topics" || pathname.startsWith("/topics/")) tag = "x-topics"
+	document.body.classList.toggle("home-route", tag === "x-home")
 	root.innerHTML = `<${tag}></${tag}>`
 }
 
