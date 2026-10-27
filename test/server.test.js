@@ -860,5 +860,24 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(mfaBlockedJson.code, "MFA_REQUIRED")
 		assert.equal(mfaBlockedJson.required_factors, 2)
 		assert.equal(mfaBlockedJson.available_factors.length, 1)
+		// Complete MFA-protected merge by selecting the secondary factor and verifying its OTP
+		const mergeFactorId = mfaBlockedJson.available_factors[0].id
+		const dispatchMergeFactor = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
+			body: JSON.stringify({ id: mfaMergeCh.id, factor_id: mergeFactorId })
+		})
+		assert.equal(dispatchMergeFactor.status, 200)
+		const factorDispatchJson = await dispatchMergeFactor.json()
+		assert.ok(factorDispatchJson.dev_code)
+		const completeMfaMerge = await fetch(`${baseUrl}/api/account/identities/verify`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
+			body: JSON.stringify({ id: mfaMergeCh.id, code: factorDispatchJson.dev_code, merge: true })
+		})
+		assert.equal(completeMfaMerge.status, 200)
+		const completeMergeJson = await completeMfaMerge.json()
+		assert.equal(completeMergeJson.status, "merged")
+		assert.equal(completeMergeJson.identities.length, 3)
 	})
 })

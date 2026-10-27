@@ -100,20 +100,27 @@ class XNav extends HTMLElement {
 
 class XHome extends HTMLElement {
 	connectedCallback () {
+		this.copyTimer = null
 		this.unsubscribe = function () { listeners.delete(this.renderBound) }.bind(this)
 		this.renderBound = this.render.bind(this)
 		listeners.add(this.renderBound)
 		this.render()
 	}
 	disconnectedCallback () {
+		if (this.copyTimer) {
+			clearTimeout(this.copyTimer)
+			this.copyTimer = null
+		}
 		if (this.unsubscribe) this.unsubscribe()
 	}
 	render () {
+		const self = this
 		const origin = window.location.origin
 		const appName = document.title || "Topical"
+		this.copyUrlValue = `${origin}/mcp`
 		this.innerHTML = `
 			<h1>${escapeHtml(appName)}</h1>
-			<h2><code id="mcp-url">${escapeHtml(origin)}/mcp</code></h2>
+			<h2><code id="mcp-url">${escapeHtml(this.copyUrlValue)}</code></h2>
 			${state.authenticated
 				? `<p><a href="/topics" data-nav>Topics</a> &middot; <a href="/account" data-nav>Account</a> &middot; <a href="#" id="home-logout">Logout</a></p>`
 				: `<p><a href="/login" data-nav>Sign in</a></p>`
@@ -123,13 +130,17 @@ class XHome extends HTMLElement {
 		if (mcpCode) {
 			mcpCode.addEventListener("click", function (evt) {
 				const target = evt.currentTarget
-				const value = `${origin}/mcp`
+				const value = self.copyUrlValue
+				if (self.copyTimer) {
+					clearTimeout(self.copyTimer)
+				}
 				target.textContent = "Copied!"
 				if (navigator.clipboard && navigator.clipboard.writeText) {
 					navigator.clipboard.writeText(value).catch(function () {})
 				}
-				setTimeout(function () {
+				self.copyTimer = setTimeout(function () {
 					target.textContent = value
+					self.copyTimer = null
 				}, 500)
 			})
 		}
@@ -411,6 +422,8 @@ class XAccount extends HTMLElement {
 		this.sessions = []
 		this.linkChallenge = null
 		this.conflictState = null
+		this.mfaMergeState = null
+		this.mfaFactorSelected = false
 		this.message = null
 		this.error = null
 		this.loadData()
@@ -439,6 +452,8 @@ class XAccount extends HTMLElement {
 		}
 		const acc = this.account
 		const identities = Array.isArray(acc.identities) ? acc.identities : []
+		const mergeFactors = (this.mfaMergeState && Array.isArray(this.mfaMergeState.available_factors)) ? this.mfaMergeState.available_factors : []
+		const needsMergeFactorSelection = Boolean(this.mfaMergeState && mergeFactors.length > 0 && !this.mfaFactorSelected)
 		this.innerHTML = `
 			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
 			${this.message ? `<div class="ok-msg">${escapeHtml(this.message)}</div>` : ""}
@@ -501,27 +516,37 @@ class XAccount extends HTMLElement {
 						}).join("")}
 					</tbody>
 				</table>
-				<form id="mfa-form" style="margin-top: 1rem;">
+				<form id="mfa-form">
 					<div class="field">
 						<label for="req-factors">Required Authentication Factors (MFA)</label>
 						<div class="row">
-							<input id="req-factors" name="required_factors" type="number" min="1" max="${Math.max(1, identities.length)}" value="${acc.required_factors || 1}" style="width: 5rem;">
+							<input id="req-factors" name="required_factors" type="number" min="1" max="${Math.max(1, identities.length)}" value="${acc.required_factors || 1}" class="input-short">
 							<button type="submit" class="secondary">Update MFA</button>
 						</div>
 					</div>
 				</form>
-				<hr style="border: 0; border-top: 1px solid var(--border); margin: 1rem 0;">
+				<hr class="divider">
 				<h3>Link New Identity</h3>
 				${!this.linkChallenge ? `
 					<form id="link-req-form" class="row">
-						<input name="identifier" type="text" required placeholder="Add email or phone" style="flex: 1; min-width: 12rem;">
+						<input name="identifier" type="text" required placeholder="Add email or phone" class="flex-1">
 						<button type="submit">Send Code</button>
 					</form>
+				` : needsMergeFactorSelection ? `
+					<div class="field">
+						<label>Select Secondary MFA Factor to Merge Account (${this.mfaMergeState.verified_count}/${this.mfaMergeState.required_factors} verified)</label>
+						<div class="row">
+							${mergeFactors.map(function (f) {
+								return `<button type="button" class="merge-factor-btn" data-factor-id="${escapeHtml(f.id)}">${escapeHtml(f.provider)}: ${escapeHtml(f.masked)}</button>`
+							}).join("")}
+							<button type="button" class="secondary" id="cancel-link-btn">Cancel</button>
+						</div>
+					</div>
 				` : `
 					<form id="link-verify-form">
 						<p class="muted">Enter code sent to ${escapeHtml(this.linkChallenge.identifier)}</p>
 						<div class="row">
-							<input name="code" type="text" required placeholder="6-digit code" maxlength="6" style="width: 10rem;">
+							<input name="code" type="text" required placeholder="6-digit code" maxlength="6" class="input-code">
 							<button type="submit">${this.conflictState ? "Confirm Account Merge" : "Verify & Link"}</button>
 							<button type="button" class="secondary" id="cancel-link-btn">Cancel</button>
 						</div>
@@ -529,8 +554,8 @@ class XAccount extends HTMLElement {
 				`}
 			</section>
 			<section class="panel">
-				<div class="row" style="justify-content: space-between; margin-bottom: 0.75rem;">
-					<h2 style="margin: 0;">Active Sessions (${this.sessions.length})</h2>
+				<div class="section-header">
+					<h2>Active Sessions (${this.sessions.length})</h2>
 					<button type="button" class="secondary" id="revoke-others-btn">Revoke Other Sessions</button>
 				</div>
 				<table>
@@ -662,6 +687,29 @@ class XAccount extends HTMLElement {
 						body: { identifier: linkReqForm.identifier.value.trim() }
 					})
 					self.conflictState = null
+					self.mfaMergeState = null
+					self.mfaFactorSelected = false
+					self.error = null
+					self.render()
+				} catch (err) {
+					self.error = err.message
+					self.render()
+				}
+			})
+		}
+		for (const btn of this.querySelectorAll(".merge-factor-btn")) {
+			btn.addEventListener("click", async function () {
+				const factorId = btn.getAttribute("data-factor-id")
+				try {
+					const res = await apiFetch("/api/account/identities/verify", {
+						method: "POST",
+						body: {
+							id: self.linkChallenge.id,
+							factor_id: factorId
+						}
+					})
+					self.linkChallenge = Object.assign({}, self.linkChallenge, res)
+					self.mfaFactorSelected = true
 					self.error = null
 					self.render()
 				} catch (err) {
@@ -686,6 +734,8 @@ class XAccount extends HTMLElement {
 					})
 					self.linkChallenge = null
 					self.conflictState = null
+					self.mfaMergeState = null
+					self.mfaFactorSelected = false
 					self.message = "Identity linked."
 					self.error = null
 					await self.loadData()
@@ -693,6 +743,10 @@ class XAccount extends HTMLElement {
 					if (err.status === 409 && err.data && err.data.conflict) {
 						self.conflictState = err.data
 						self.error = "This identity belongs to another account. Submit again to merge that account into yours."
+					} else if (err.status === 403 && err.data && err.data.code === "MFA_REQUIRED") {
+						self.mfaMergeState = err.data
+						self.mfaFactorSelected = false
+						self.error = err.message
 					} else {
 						self.error = err.message
 					}
@@ -705,6 +759,8 @@ class XAccount extends HTMLElement {
 			cancelLinkBtn.addEventListener("click", function () {
 				self.linkChallenge = null
 				self.conflictState = null
+				self.mfaMergeState = null
+				self.mfaFactorSelected = false
 				self.error = null
 				self.render()
 			})
@@ -731,7 +787,6 @@ class XAccount extends HTMLElement {
 class XTopics extends HTMLElement {
 	connectedCallback () {
 		this.topics = []
-		this.watchlists = []
 		this.error = null
 		this.loadTopics()
 	}
@@ -741,12 +796,8 @@ class XTopics extends HTMLElement {
 			return
 		}
 		try {
-			const [topicsList, watchlistsList] = await Promise.all([
-				apiFetch("/api/topics"),
-				apiFetch("/api/watchlists")
-			])
-			this.topics = Array.isArray(topicsList) ? topicsList : []
-			this.watchlists = Array.isArray(watchlistsList) ? watchlistsList : []
+			const topicsList = await apiFetch("/api/topics")
+			this.topics = (Array.isArray(topicsList) ? topicsList : []).filter(function (t) { return !t.is_template })
 		} catch (err) {
 			this.error = err.message
 		}
@@ -768,48 +819,26 @@ class XTopics extends HTMLElement {
 					</thead>
 					<tbody>
 						${this.topics.map(function (t) {
-							const s = Number(t.score || 0)
-							const cls = s > 0.05 ? "score-pos" : (s < -0.05 ? "score-neg" : "")
-							const sign = s > 0 ? "+" : ""
+							const hasScore = t.score !== undefined && t.score !== null
+							const s = hasScore ? Number(t.score) : 0
+							const cls = hasScore ? (s > 0.05 ? "score-pos" : (s < -0.05 ? "score-neg" : "")) : "muted"
+							const sign = hasScore && s > 0 ? "+" : ""
+							const scoreText = hasScore ? `${sign}${s.toFixed(2)}` : "-"
+							const confText = hasScore ? Number(t.confidence || 0).toFixed(2) : "-"
+							const confCls = hasScore ? "" : "muted"
 							const isSelf = state.user && t.owner_id === state.user.id
 							const topicKey = t.owner_id ? (isSelf ? `~/${t.id}` : `${t.owner_id}/${t.id}`) : t.id
 							return `
 								<tr>
 									<td data-label="Topic"><code>${escapeHtml(topicKey)}</code></td>
 									<td data-label="Name">${escapeHtml(t.name || t.id)}</td>
-									<td data-label="Score" class="${cls}">${sign}${s.toFixed(2)}</td>
-									<td data-label="Confidence">${Number(t.confidence || 0).toFixed(2)}</td>
+									<td data-label="Score" class="${cls}">${scoreText}</td>
+									<td data-label="Confidence"${confCls ? ` class="${confCls}"` : ""}>${confText}</td>
 								</tr>
 							`
 						}).join("")}
 					</tbody>
 				</table>
-			</section>
-			<section class="panel">
-				<h2>Watchlists (${this.watchlists.length})</h2>
-				${this.watchlists.length === 0
-					? `<p class="muted">No active watchlists configured.</p>`
-					: `<table>
-						<thead>
-							<tr>
-								<th>Name</th>
-								<th>Topics</th>
-								<th>Status</th>
-							</tr>
-						</thead>
-						<tbody>
-							${this.watchlists.map(function (w) {
-								return `
-									<tr>
-										<td data-label="Name">${escapeHtml(w.name)}</td>
-										<td data-label="Topics">${escapeHtml((w.topics || []).map(function (i) { return i.topic || i }).join(", "))}</td>
-										<td data-label="Status"><span class="badge">${w.is_active ? "active" : "paused"}</span></td>
-									</tr>
-								`
-							}).join("")}
-						</tbody>
-					</table>`
-				}
 			</section>
 		`
 	}

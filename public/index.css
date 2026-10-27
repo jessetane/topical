@@ -118,7 +118,7 @@ x-nav nav {
 .narrow-panel {
 	max-width: 26rem;
 	width: 100%;
-	margin-inline: auto;
+	margin: 2rem auto;
 }
 
 .panel {
@@ -193,6 +193,41 @@ button.danger {
 	flex-wrap: wrap;
 	gap: 0.5rem;
 	align-items: center;
+}
+
+.section-header {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: 0.5rem;
+	margin-bottom: 0.75rem;
+}
+
+.section-header h2 {
+	margin: 0;
+}
+
+.divider {
+	border: 0;
+	border-top: 1px solid var(--border);
+	margin: 1rem 0;
+}
+
+#mfa-form {
+	margin-top: 1rem;
+}
+
+.input-short {
+	width: 6rem;
+}
+
+.input-code {
+	width: 9rem;
+}
+
+.flex-1 {
+	flex: 1 1 10rem;
 }
 
 .badge {
