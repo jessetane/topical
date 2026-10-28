@@ -6,7 +6,7 @@ export function init (db) {
 		CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
 			user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
-			token TEXT,
+			token TEXT UNIQUE NOT NULL,
 			type TEXT NOT NULL DEFAULT 'cookie',
 			name TEXT,
 			client_id TEXT,
@@ -17,7 +17,7 @@ export function init (db) {
 			user_agent TEXT,
 			ua TEXT,
 			ip TEXT,
-			created TEXT,
+			created TEXT NOT NULL DEFAULT (datetime('now')),
 			verified TEXT,
 			last_active_at DATETIME,
 			expires_at TEXT,
@@ -231,9 +231,9 @@ export function createAuthCode (db, { code = null, client_id, user_id, redirect_
 		: new Date(now.getTime() + 10 * 60 * 1000).toISOString()
 	const meta = JSON.stringify({ redirect_uri, code_challenge, code_challenge_method, scope })
 	db.prepare(`
-		INSERT INTO sessions (id, user_id, type, client_id, meta, expires_at, created_at, created)
-		VALUES (?, ?, 'oauth_code', ?, ?, ?, ?, ?)
-	`).run(finalCode, user_id, client_id, meta, finalExpiresAt, nowIso, nowIso)
+		INSERT INTO sessions (id, token, user_id, type, client_id, meta, expires_at, created_at, created)
+		VALUES (?, ?, ?, 'oauth_code', ?, ?, ?, ?, ?)
+	`).run(finalCode, finalCode, user_id, client_id, meta, finalExpiresAt, nowIso, nowIso)
 	return finalCode
 }
 
