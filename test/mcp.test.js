@@ -57,8 +57,12 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		appUrl: baseUrl,
 		adminKey: "secret-mcp-admin-key"
 	})
-	await t.test("POST /mcp enforces RFC 9728 401 when unauthenticated and 405 on GET /mcp", async function () {
-		const getRes = await fetch(`${baseUrl}/mcp`)
+	await t.test("POST /mcp enforces RFC 9728 401 when unauthenticated and 405 on authenticated GET /mcp", async function () {
+		const unauthGetRes = await fetch(`${baseUrl}/mcp`)
+		assert.equal(unauthGetRes.status, 401)
+		const getRes = await fetch(`${baseUrl}/mcp`, {
+			headers: { "authorization": `Bearer ${analystToken}` }
+		})
 		assert.equal(getRes.status, 405)
 		const unauthPost = await fetch(`${baseUrl}/mcp`, {
 			method: "POST",

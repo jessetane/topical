@@ -21,6 +21,9 @@ function compilePathRegex (path) {
 			if (name === "topic") {
 				return "([^/]+(?:/[^/]+)?)"
 			}
+			if (name === "resource" || name === "path") {
+				return "([^/]+(?:/[^/]+)*)"
+			}
 			return "([^/]+)"
 		})
 	return {
@@ -353,6 +356,14 @@ addRoute("GET", "/.well-known/oauth-protected-resource", {
 	}
 })
 
+addRoute("GET", "/.well-known/oauth-protected-resource/:resource", {
+	public: true,
+	description: "RFC 9728 OAuth 2.0 Protected Resource Metadata (path-suffixed).",
+	handler: function (params, ctx) {
+		return oauth.getProtectedResourceMetadata(ctx.appUrl)
+	}
+})
+
 addRoute("GET", "/.well-known/oauth-authorization-server", {
 	public: true,
 	description: "RFC 8414 OAuth 2.0 Authorization Server Metadata.",
@@ -361,9 +372,25 @@ addRoute("GET", "/.well-known/oauth-authorization-server", {
 	}
 })
 
+addRoute("GET", "/.well-known/oauth-authorization-server/:path", {
+	public: true,
+	description: "RFC 8414 OAuth 2.0 Authorization Server Metadata (path-suffixed).",
+	handler: function (params, ctx) {
+		return oauth.getServerMetadata(ctx.appUrl)
+	}
+})
+
 addRoute("GET", "/.well-known/openid-configuration", {
 	public: true,
 	description: "OpenID Connect Discovery Metadata.",
+	handler: function (params, ctx) {
+		return oauth.getServerMetadata(ctx.appUrl)
+	}
+})
+
+addRoute("GET", "/.well-known/openid-configuration/:path", {
+	public: true,
+	description: "OpenID Connect Discovery Metadata (path-suffixed).",
 	handler: function (params, ctx) {
 		return oauth.getServerMetadata(ctx.appUrl)
 	}

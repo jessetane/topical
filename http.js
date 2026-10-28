@@ -69,7 +69,8 @@ export function createHttpHandler (options = {}) {
 			res.setHeader("Access-Control-Allow-Origin", (req.headers && req.headers.origin) || "*")
 			res.setHeader("Access-Control-Allow-Credentials", "true")
 			res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, Accept")
+			res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID")
+			res.setHeader("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version")
 		}
 		if (method === "OPTIONS") {
 			res.statusCode = 204
@@ -82,13 +83,7 @@ export function createHttpHandler (options = {}) {
 			res.end(JSON.stringify(data))
 		}
 		// 1. MCP JSON-RPC Streamable HTTP (POST /mcp or POST /)
-		if (pathname === "/mcp" && method !== "POST" && method !== "OPTIONS") {
-			res.statusCode = 405
-			res.setHeader("Allow", "POST, OPTIONS")
-			sendJson(405, { error: "Method Not Allowed" })
-			return
-		}
-		if (method === "POST" && (pathname === "/mcp" || pathname === "/")) {
+		if (pathname === "/mcp" || (method === "POST" && pathname === "/")) {
 			const actor = resolveActorFromRequest(req, { db, adminKey })
 			if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 				res.statusCode = 401
@@ -102,6 +97,12 @@ export function createHttpHandler (options = {}) {
 					id: null,
 					error: { code: -32001, message: "Unauthorized: Bearer token or session required" }
 				}))
+				return
+			}
+			if (pathname === "/mcp" && method !== "POST") {
+				res.statusCode = 405
+				res.setHeader("Allow", "POST, OPTIONS")
+				sendJson(405, { error: "Method Not Allowed" })
 				return
 			}
 			let rpcBody
@@ -151,10 +152,10 @@ export function createHttpHandler (options = {}) {
 				return
 			}
 		}
-		// 4. Browser SPA navigation check for /oauth/authorize when Accept: text/html
+		// 4. Browser SPA navigation check for /oauth/authorize unless Accept: application/json
 		const accept = (req.headers && req.headers.accept) || ""
-		const isHtmlNavigation = method === "GET" && accept.includes("text/html") && !accept.includes("application/json")
-		if (pathname === "/oauth/authorize" && isHtmlNavigation) {
+		const isJsonApiRequest = accept.includes("application/json")
+		if (method === "GET" && pathname === "/oauth/authorize" && !isJsonApiRequest) {
 			const indexPath = path.join(PUBLIC_DIR, "index.html")
 			if (fs.existsSync(indexPath)) {
 				const html = interpolateTemplate(fs.readFileSync(indexPath, "utf8"), { appName, appUrl: baseUrl })

@@ -204,9 +204,9 @@ export function listSessions (db, userId = null, { all = false } = {}) {
 export function deleteSession (db, sessionId, userId = null) {
 	if (!sessionId) return { changes: 0 }
 	if (userId) {
-		return db.prepare("DELETE FROM sessions WHERE (id = ? OR token = ?) AND user_id = ?").run(sessionId, sessionId, userId)
+		return db.prepare("DELETE FROM sessions WHERE (id = ? OR token = ? OR json_extract(meta, '$.refresh_token') = ?) AND user_id = ?").run(sessionId, sessionId, sessionId, userId)
 	}
-	return db.prepare("DELETE FROM sessions WHERE id = ? OR token = ?").run(sessionId, sessionId)
+	return db.prepare("DELETE FROM sessions WHERE id = ? OR token = ? OR json_extract(meta, '$.refresh_token') = ?").run(sessionId, sessionId, sessionId)
 }
 
 export function deleteOtherSessions (db, userId, currentSessionId) {
@@ -260,17 +260,69 @@ export function consumeAuthCode (db, code) {
 	}
 }
 
-export function createToken (db, userId, name = "API Token", clientId = "cli", userAgent = null, ip = null) {
+export function createToken (db, userId, name = "API Token", clientId = "cli", userAgent = null, ip = null, scope = "mcp") {
 	const rawToken = "mcp_" + crypto.randomBytes(24).toString("hex")
+	const refreshToken = "mcp_rt_" + crypto.randomBytes(24).toString("hex")
 	const now = new Date()
 	const nowIso = now.toISOString()
 	const expiresAt = new Date(now.getTime() + 90 * 86400 * 1000).toISOString()
+	const finalScope = scope || "mcp"
+	const meta = JSON.stringify({ refresh_token: refreshToken, scope: finalScope })
 	db.prepare(`
-		INSERT INTO sessions (id, user_id, token, type, name, client_id, user_agent, ua, ip, created, verified, last_active_at, expires_at, created_at)
-		VALUES (?, ?, ?, 'bearer', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(rawToken, userId, rawToken, name, clientId, userAgent, userAgent, ip, nowIso, nowIso, nowIso, expiresAt, nowIso)
-	return { token: rawToken, id: rawToken, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
+		INSERT INTO sessions (id, user_id, token, type, name, client_id, meta, user_agent, ua, ip, created, verified, last_active_at, expires_at, created_at)
+		VALUES (?, ?, ?, 'bearer', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`).run(rawToken, userId, rawToken, name, clientId, meta, userAgent, userAgent, ip, nowIso, nowIso, nowIso, expiresAt, nowIso)
+	return { token: rawToken, refresh_token: refreshToken, scope: finalScope, id: rawToken, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
 }
+
+export function getSessionByRefreshToken (db, refreshToken) {
+	if (!refreshToken || typeof refreshToken !== "string") return null
+	const nowIso = new Date().toISOString()
+	const row = db.prepare(`
+		SELECT * FROM sessions
+		WHERE type = 'bearer'
+		  AND json_extract(meta, '$.refresh_token') = ?
+		  AND (expires_at IS NULL OR expires_at > ?)
+	`).get(refreshToken, nowIso)
+	if (!row) return null
+	let parsedMeta = {}
+	try { parsedMeta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { parsedMeta = {} }
+	return {
+		...row,
+		refresh_token: parsedMeta.refresh_token || refreshToken,
+		scope: parsedMeta.scope || "mcp",
+		meta: parsedMeta
+	}
+}
+
+export function rotateRefreshToken (db, refreshToken, { userAgent = null, ip = null } = {}) {
+	const existing = getSessionByRefreshToken(db, refreshToken)
+	if (!existing) return null
+	const now = new Date()
+	const nowIso = now.toISOString()
+	const newToken = "mcp_" + crypto.randomBytes(24).toString("hex")
+	const newRefreshToken = "mcp_rt_" + crypto.randomBytes(24).toString("hex")
+	const expiresAt = new Date(now.getTime() + 90 * 86400 * 1000).toISOString()
+	const nextMeta = { ...existing.meta, refresh_token: newRefreshToken, scope: existing.scope || "mcp" }
+	const metaJson = JSON.stringify(nextMeta)
+	db.prepare(`
+		UPDATE sessions
+		SET id = ?, token = ?, meta = ?, user_agent = COALESCE(?, user_agent), ua = COALESCE(?, ua), ip = COALESCE(?, ip), last_active_at = ?, expires_at = ?
+		WHERE id = ?
+	`).run(newToken, newToken, metaJson, userAgent, userAgent, ip, nowIso, expiresAt, existing.id)
+	return {
+		token: newToken,
+		refresh_token: newRefreshToken,
+		scope: nextMeta.scope,
+		id: newToken,
+		user_id: existing.user_id,
+		name: existing.name,
+		client_id: existing.client_id,
+		expires_at: expiresAt
+	}
+}
+
+export const consumeRefreshToken = rotateRefreshToken
 
 export function touchToken (db, id) {
 	return touchSession(db, id)
@@ -292,6 +344,7 @@ export function registerOAuthClient (db, { client_id = null, client_secret = nul
 		INSERT INTO oauth_clients (client_id, client_secret, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(client_id) DO UPDATE SET
+			client_secret = COALESCE(excluded.client_secret, oauth_clients.client_secret),
 			client_name = excluded.client_name,
 			redirect_uris = excluded.redirect_uris,
 			grant_types = excluded.grant_types,
@@ -333,7 +386,10 @@ export function createSessions (db) {
 		deleteAllForUser: function (userId) { return deleteAllForUser(db, userId) },
 		createAuthCode: function (data) { return createAuthCode(db, data) },
 		consumeAuthCode: function (code) { return consumeAuthCode(db, code) },
-		createToken: function (userId, name, clientId, ua, ip) { return createToken(db, userId, name, clientId, ua, ip) },
+		createToken: function (userId, name, clientId, ua, ip, scope) { return createToken(db, userId, name, clientId, ua, ip, scope) },
+		getSessionByRefreshToken: function (rt) { return getSessionByRefreshToken(db, rt) },
+		rotateRefreshToken: function (rt, opts) { return rotateRefreshToken(db, rt, opts) },
+		consumeRefreshToken: function (rt, opts) { return rotateRefreshToken(db, rt, opts) },
 		touchToken: function (id) { return touchToken(db, id) },
 		registerOAuthClient: function (data) { return registerOAuthClient(db, data) },
 		getOAuthClient: function (clientId) { return getOAuthClient(db, clientId) }

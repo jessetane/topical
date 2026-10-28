@@ -1,9 +1,67 @@
 import * as defaultDb from "./db/index.js"
 import crypto from "node:crypto"
 
+export const DEFAULT_ALLOWED_REDIRECT_DOMAINS = "antigravity.google,google.com,claude.ai,anthropic.com,chatgpt.com,openai.com,cursor.sh,cursor.com,windsurf.com,codeium.com,vscode.dev,github.dev"
+
+const KNOWN_CLIENT_NAMES = {
+	"antigravity.google": "Google Antigravity",
+	"claude.ai": "Claude",
+	"anthropic.com": "Anthropic",
+	"chatgpt.com": "ChatGPT",
+	"openai.com": "OpenAI",
+	"cursor.sh": "Cursor",
+	"cursor.com": "Cursor",
+	"windsurf.com": "Windsurf",
+	"codeium.com": "Codeium",
+	"vscode.dev": "VS Code",
+	"github.dev": "GitHub"
+}
+
 function getDb (ctx = {}) {
 	return ctx.db || defaultDb
 }
+
+function deriveClientName (clientId, explicitName) {
+	if (explicitName) return explicitName
+	if (!clientId || typeof clientId !== "string" || !clientId.startsWith("https://")) return clientId
+	let parsed
+	try {
+		parsed = new URL(clientId)
+	} catch (e) {
+		return clientId
+	}
+	const host = parsed.hostname.toLowerCase()
+	for (const [domain, label] of Object.entries(KNOWN_CLIENT_NAMES)) {
+		if (host === domain || host.endsWith("." + domain)) {
+			return label
+		}
+	}
+	return host
+}
+
+function parseBasicCredentials (req) {
+	const header = req && req.headers && req.headers.authorization
+	if (!header || typeof header !== "string" || !header.startsWith("Basic ")) return null
+	const raw = Buffer.from(header.slice(6).trim(), "base64").toString("utf8")
+	const idx = raw.indexOf(":")
+	if (idx === -1) return null
+	const rawId = raw.slice(0, idx)
+	const rawSecret = raw.slice(idx + 1)
+	let clientId = rawId
+	let clientSecret = rawSecret
+	try { clientId = decodeURIComponent(rawId) } catch (e) { clientId = rawId }
+	try { clientSecret = decodeURIComponent(rawSecret) } catch (e) { clientSecret = rawSecret }
+	return { clientId, clientSecret }
+}
+
+const DISALLOWED_REDIRECT_SCHEMES = new Set([
+	"javascript:",
+	"data:",
+	"vbscript:",
+	"file:",
+	"blob:",
+	"about:"
+])
 
 export function isAllowedRedirectUri (uri) {
 	if (!uri || typeof uri !== "string") return false
@@ -13,20 +71,29 @@ export function isAllowedRedirectUri (uri) {
 	} catch (e) {
 		return false
 	}
-	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false
+	if (parsed.hash) return false
+	const protocol = parsed.protocol.toLowerCase()
+	if (DISALLOWED_REDIRECT_SCHEMES.has(protocol)) return false
 	const host = parsed.hostname.toLowerCase()
-	if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
-		return true
+	if (protocol === "http:") {
+		return host === "localhost" || host === "127.0.0.1" || host === "[::1]"
 	}
-	if (parsed.protocol !== "https:") return false
-	const rawDomains = process.env.ALLOWED_REDIRECT_DOMAINS || "claude.ai,anthropic.com,chatgpt.com,openai.com"
-	const allowedDomains = rawDomains.split(",").map(function (d) { return d.trim().toLowerCase() }).filter(Boolean)
-	for (const domain of allowedDomains) {
-		if (host === domain || host.endsWith("." + domain)) {
+	if (protocol === "https:") {
+		if (!host) return false
+		if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "antigravity.google" || host.endsWith(".antigravity.google")) {
 			return true
 		}
+		const explicitDomains = process.env.ALLOWED_REDIRECT_DOMAINS && process.env.ALLOWED_REDIRECT_DOMAINS.trim()
+		if (!explicitDomains) return true
+		const allowedDomains = explicitDomains.split(",").map(function (d) { return d.trim().toLowerCase() }).filter(Boolean)
+		for (const domain of allowedDomains) {
+			if (host === domain || host.endsWith("." + domain)) {
+				return true
+			}
+		}
+		return false
 	}
-	return false
+	return /^[a-z][a-z0-9+.-]*:$/.test(protocol)
 }
 
 export function getProtectedResourceMetadata (baseUrl) {
@@ -48,10 +115,12 @@ export function getServerMetadata (baseUrl) {
 		registration_endpoint: `${base}/oauth/register`,
 		revocation_endpoint: `${base}/oauth/revoke`,
 		response_types_supported: ["code"],
-		grant_types_supported: ["authorization_code"],
+		response_modes_supported: ["query"],
+		grant_types_supported: ["authorization_code", "refresh_token"],
 		token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
 		code_challenge_methods_supported: ["S256"],
-		scopes_supported: ["mcp", "openid", "profile", "email"]
+		scopes_supported: ["mcp", "offline_access", "openid", "profile", "email"],
+		client_id_metadata_document_supported: true
 	}
 }
 
@@ -85,18 +154,22 @@ export function registerClient (ctx, body = {}) {
 		}
 	}
 	const clientName = body.client_name || "MCP Client"
+	const authMethod = body.token_endpoint_auth_method || "none"
+	const requestedId = body.client_id && !db.sessions.getOAuthClient(body.client_id) ? body.client_id : null
+	const finalClientId = requestedId || ("client_" + crypto.randomBytes(16).toString("hex"))
+	const needsSecret = authMethod === "client_secret_basic" || authMethod === "client_secret_post"
+	const finalClientSecret = body.client_secret || (needsSecret ? ("cs_" + crypto.randomBytes(24).toString("hex")) : null)
 	const client = db.sessions.registerOAuthClient({
-		client_id: body.client_id || null,
-		client_secret: body.client_secret || null,
+		client_id: finalClientId,
+		client_secret: finalClientSecret,
 		client_name: clientName,
 		redirect_uris: uriList,
-		grant_types: body.grant_types || ["authorization_code"],
+		grant_types: body.grant_types || ["authorization_code", "refresh_token"],
 		response_types: body.response_types || ["code"],
-		token_endpoint_auth_method: body.token_endpoint_auth_method || "none"
+		token_endpoint_auth_method: authMethod
 	})
-	return {
+	const response = {
 		client_id: client.client_id,
-		client_secret: client.client_secret || undefined,
 		client_name: client.client_name,
 		redirect_uris: client.redirect_uris,
 		grant_types: client.grant_types,
@@ -104,6 +177,11 @@ export function registerClient (ctx, body = {}) {
 		token_endpoint_auth_method: client.token_endpoint_auth_method,
 		client_id_issued_at: Math.floor(Date.now() / 1000)
 	}
+	if (client.client_secret) {
+		response.client_secret = client.client_secret
+		response.client_secret_expires_at = 0
+	}
+	return response
 }
 
 function validateAuthorizeParams (db, params = {}) {
@@ -153,7 +231,7 @@ function validateAuthorizeParams (db, params = {}) {
 	} else {
 		client = {
 			client_id: clientId,
-			client_name: params.client_name || clientId,
+			client_name: deriveClientName(clientId, params.client_name),
 			redirect_uris: [redirectUri]
 		}
 	}
@@ -230,9 +308,75 @@ export function submitAuthorizeConsent (ctx, body = {}) {
 	}
 }
 
+function verifyClientSecret (ctx, registeredClient, suppliedClientSecret) {
+	if (!registeredClient || !registeredClient.client_secret) return
+	const expectedBuf = Buffer.from(String(registeredClient.client_secret))
+	const actualBuf = Buffer.from(String(suppliedClientSecret || ""))
+	if (!suppliedClientSecret || expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+		if (ctx.res && ctx.res.setHeader) {
+			ctx.res.setHeader("WWW-Authenticate", 'Basic realm="oauth"')
+		}
+		const err = new Error("invalid_client: client authentication failed")
+		err.status = 401
+		err.oauthError = "invalid_client"
+		throw err
+	}
+}
+
 export function exchangeToken (ctx, body = {}) {
 	const db = getDb(ctx)
 	const grantType = body.grant_type
+	const basic = parseBasicCredentials(ctx.req)
+	const suppliedClientId = body.client_id || (basic && basic.clientId) || null
+	const suppliedClientSecret = body.client_secret !== undefined ? body.client_secret : (basic ? basic.clientSecret : null)
+	if (grantType === "refresh_token") {
+		const refreshToken = body.refresh_token
+		if (!refreshToken) {
+			const err = new Error("invalid_request: refresh_token is required")
+			err.status = 400
+			err.oauthError = "invalid_request"
+			throw err
+		}
+		const existing = db.sessions.getSessionByRefreshToken(refreshToken)
+		if (!existing) {
+			const err = new Error("invalid_grant: refresh_token is invalid or expired")
+			err.status = 400
+			err.oauthError = "invalid_grant"
+			throw err
+		}
+		if (suppliedClientId && existing.client_id && suppliedClientId !== existing.client_id) {
+			const err = new Error("invalid_grant: client_id mismatch")
+			err.status = 400
+			err.oauthError = "invalid_grant"
+			throw err
+		}
+		const effectiveClientId = suppliedClientId || existing.client_id
+		if (effectiveClientId) {
+			const regClient = db.sessions.getOAuthClient(effectiveClientId)
+			verifyClientSecret(ctx, regClient, suppliedClientSecret)
+		}
+		const rotated = db.sessions.rotateRefreshToken(refreshToken, {
+			userAgent: ctx.userAgent || null,
+			ip: ctx.ip || null
+		})
+		if (!rotated) {
+			const err = new Error("invalid_grant: refresh_token is invalid or expired")
+			err.status = 400
+			err.oauthError = "invalid_grant"
+			throw err
+		}
+		if (ctx.res && ctx.res.setHeader) {
+			ctx.res.setHeader("Cache-Control", "no-store")
+			ctx.res.setHeader("Pragma", "no-cache")
+		}
+		return {
+			access_token: rotated.token,
+			refresh_token: rotated.refresh_token,
+			token_type: "Bearer",
+			expires_in: 90 * 86400,
+			scope: body.scope || rotated.scope || "mcp"
+		}
+	}
 	if (grantType !== "authorization_code") {
 		const err = new Error("unsupported_grant_type")
 		err.status = 400
@@ -253,6 +397,15 @@ export function exchangeToken (ctx, body = {}) {
 		err.oauthError = "invalid_grant"
 		throw err
 	}
+	if (suppliedClientId && authCode.client_id && suppliedClientId !== authCode.client_id) {
+		const err = new Error("invalid_grant: client_id mismatch")
+		err.status = 400
+		err.oauthError = "invalid_grant"
+		throw err
+	}
+	const clientId = suppliedClientId || authCode.client_id || "oauth"
+	const registeredClient = db.sessions.getOAuthClient(clientId)
+	verifyClientSecret(ctx, registeredClient, suppliedClientSecret)
 	if (body.redirect_uri && authCode.redirect_uri && body.redirect_uri !== authCode.redirect_uri) {
 		const err = new Error("invalid_grant: redirect_uri mismatch")
 		err.status = 400
@@ -266,19 +419,24 @@ export function exchangeToken (ctx, body = {}) {
 		err.oauthError = "invalid_grant"
 		throw err
 	}
-	const clientId = body.client_id || authCode.client_id || "oauth"
+	if (ctx.res && ctx.res.setHeader) {
+		ctx.res.setHeader("Cache-Control", "no-store")
+		ctx.res.setHeader("Pragma", "no-cache")
+	}
 	const tokenObj = db.sessions.createToken(
 		authCode.user_id,
 		`OAuth (${clientId})`,
 		clientId,
 		ctx.userAgent || null,
-		ctx.ip || null
+		ctx.ip || null,
+		authCode.scope || "mcp"
 	)
 	return {
 		access_token: tokenObj.token,
+		refresh_token: tokenObj.refresh_token,
 		token_type: "Bearer",
 		expires_in: 90 * 86400,
-		scope: authCode.scope || "mcp"
+		scope: tokenObj.scope || authCode.scope || "mcp"
 	}
 }
 
