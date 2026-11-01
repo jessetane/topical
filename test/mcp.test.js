@@ -129,14 +129,14 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.equal(tmplRes.result.isError, false)
 		const templates = JSON.parse(tmplRes.result.content[0].text)
 		assert.ok(Array.isArray(templates))
-		assert.ok(templates.some(function (t) { return t.id === "EQUITY" }))
+		assert.ok(templates.some(function (t) { return t.id === "equity" }))
 		const singleTmpl = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 11,
 			method: "tools/call",
-			params: { name: "topics", arguments: { action: "get_template", template: "EQUITY" } }
+			params: { name: "topics", arguments: { action: "get_template", template: "equity" } }
 		}, analystToken)
-		assert.equal(JSON.parse(singleTmpl.result.content[0].text).id, "EQUITY")
+		assert.equal(JSON.parse(singleTmpl.result.content[0].text).id, "equity")
 		// 2. Unentitled (free) user cannot create topic -> isError: true
 		const freeCreate = await handler.handleRpcMessage({
 			jsonrpc: "2.0",

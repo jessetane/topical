@@ -6,10 +6,8 @@ import { resolveSymbolMetadata, isArticleRelevantToSymbol, buildSearchQuery, for
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 import { Engine } from "../index.js"
-import { Router } from "../router.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { JevScorer } from "../scorers/jev.js"
-import { JevRouter } from "../routers/jev.js"
 import { getSourceConfig } from "../config.js"
 
 test("symbol_metadata lazily creates DB records and stores company names", async function() {
@@ -79,7 +77,7 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["WU"] }
 	})
 
@@ -122,27 +120,11 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 	const dbPath = "tmp/test_backfill_filter.db"
 	rmSync(dbPath, { force: true })
 	const engine = new Engine({ dbPath: dbPath })
-	engine.router = {
-		provider: { name: "MockRouter" },
-		routeArticles: async function(articles) {
-			const res = new Map()
-			for (const a of articles) {
-				// Match only if Western Union is in title/content
-				if (a.title && a.title.includes("Western Union")) {
-					res.set(a.id, ["WU"])
-				} else {
-					res.set(a.id, [])
-				}
-			}
-			return res
-		}
-	}
-
 	engine.store.upsertTopic({
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["WU"] }
 	})
 
@@ -168,25 +150,17 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		published_at: Date.now()
 	})
 
-	let scoredArticles = []
-	engine.scorer = {
-		provider: { name: "MockScorer" },
-		processArticle: async function(store, symbol, article) {
-			scoredArticles.push(article.id)
-			store.insertLog({
-				event: "analysis",
-				article_id: article.id,
-				topic_id: symbol,
-				owner_id: "",
-				old_score: 0.0,
-				new_score: 0.8,
-				score_delta: 0.8,
-				reason: "Test",
-				created_at: Date.now()
-			})
-			return { thesis: { symbol: symbol, score: 0.8 } }
+	const scoredArticles = []
+	engine.scorer = new Scorer({
+		name: "MockScorer",
+		evaluateAnalysis: async function(topicRef, currentState, article) {
+			if (article.title && article.title.includes("Western Union")) {
+				scoredArticles.push(article.id)
+				return { match: true, score_delta: 0.8, confidence: 0.9, reason: "Test" }
+			}
+			return { match: false, score_delta: 0, confidence: 0, reason: "Not matched" }
 		}
-	}
+	})
 
 	await engine.backfillUnevaluatedArticles(["WU"])
 
@@ -205,7 +179,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["AAPL"] }
 	})
 	store.upsertTopicState({
@@ -285,7 +259,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		id: "ABNB",
 		owner_id: "",
 		name: "Airbnb",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ABNB"] }
 	})
 	store.upsertTopicState({
@@ -392,8 +366,8 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 
 	try {
 		const leafTopics = [
-			{ id: "SPY", extends: "EQUITY", meta: { tickers: ["SPY"] } },
-			{ id: "QQQ", extends: "EQUITY", meta: { tickers: ["QQQ"] } }
+			{ id: "SPY", extends: "equity", meta: { tickers: ["SPY"] } },
+			{ id: "QQQ", extends: "equity", meta: { tickers: ["QQQ"] } }
 		]
 		const articles = await source.fetchArticles({
 			leafTopics: leafTopics,
@@ -467,7 +441,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 
 	const mockProvider = {
@@ -505,22 +479,22 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 	store.upsertTopic({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 
 	store.insertArticle({
 		id: "art_apple_1",
 		title: "Apple launches new product line",
 		content: "Apple Inc. announced updates",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=AAPL",
+		source: "finnhub_general",
+		source_template: "https://finnhub.io/api/v1/news?category=general",
+		source_instance: "https://finnhub.io/api/v1/news?category=general",
 		published_at: Date.now()
 	})
 
@@ -581,8 +555,8 @@ test("Store supports insertLogsBatch in a transaction", async function() {
 	const dbPath = "tmp/test_routing_logs_batch.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
-	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "EQUITY" })
-	store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "EQUITY" })
+	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity" })
+	store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity" })
 
 	store.insertArticle({
 		id: "art_batch_1",
@@ -620,7 +594,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 		id: "CVX",
 		owner_id: "",
 		name: "Chevron",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 	store.upsertTopicState({
 		topic_id: "CVX",
@@ -672,17 +646,23 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 		id: "TSLA",
 		owner_id: "",
 		name: "Tesla Inc",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["TSLA"] }
 	})
 
 	const remoteArticles = []
+	const distinctKeywords = [
+		"Cybercab autonomy fleet", "Megapack grid storage", "Optimus humanoid robotics", "Supercharger network expansion",
+		"Gigafactory Berlin output", "Model Y refresh deliveries", "Dojo supercomputer cluster", "4680 battery cell yield",
+		"FSD V13 neural network", "Solar Roof residential installs", "Semi electric freight", "Powerwall virtual power plant",
+		"Mexico factory permits", "Lithium refinery Texas", "Insurance telematics underwriting"
+	]
 	for (let i = 1; i <= 15; i++) {
 		remoteArticles.push({
 			id: `art_remote_tsla_${i}`,
 			url: `https://example.com/remote-tsla-${i}`,
-			title: `Tesla Quarterly Update ${i}`,
-			content: `Details regarding quarterly metric ${i} performance.`,
+			title: `Tesla ${distinctKeywords[i - 1]} ${i}`,
+			content: `Announcement regarding ${distinctKeywords[i - 1]} milestone ${i}.`,
 			source: "finnhub_company",
 			source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
 			source_instance: "https://finnhub.io/api/v1/company-news?symbol=TSLA",
@@ -699,36 +679,14 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 		}
 	}]
 
-	engine.router = {
-		provider: { name: "MockRouter" },
-		routeArticles: async function(articles, leafTopics) {
-			const matches = new Map()
-			for (const art of articles) {
-				matches.set(art.id, ["TSLA"])
-			}
-			return matches
-		}
-	}
-
 	const scoredArticles = []
-	engine.scorer = {
-		provider: { name: "MockScorer" },
-		processArticle: async function(store, symbol, article) {
+	engine.scorer = new Scorer({
+		name: "MockScorer",
+		evaluateAnalysis: async function(topicRef, currentState, article) {
 			scoredArticles.push(article.id)
-			store.logs.insert({
-				event: "analysis",
-				article_id: article.id,
-				topic_id: symbol,
-				owner_id: "",
-				old_score: 0.0,
-				new_score: 0.5,
-				score_delta: 0.5,
-				reason: "Test",
-				created_at: Date.now()
-			})
-			return { state: { topic_id: symbol, owner_id: "", score: 0.5 } }
+			return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Test" }
 		}
-	}
+	})
 
 	// Watching new topic should trigger the 7-day network history backfill and evaluation backfill
 	const leaf = engine.store.getTopic("TSLA", "")
@@ -797,7 +755,7 @@ test("Engine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and s
 	rmSync(dbPath, { force: true })
 })
 
-test("Engine progressive funnel: routing-only topic emits routed and writes eval log, topic with analysis enqueues to scoring", async function() {
+test("Engine progressive funnel: routing-only topic emits routed and writes eval log, topic with analysis emits analyzed", async function() {
 	const dbPath = "tmp/test_progressive_funnel.db"
 	rmSync(dbPath, { force: true })
 	const engine = new Engine({ dbPath: dbPath })
@@ -805,41 +763,34 @@ test("Engine progressive funnel: routing-only topic emits routed and writes eval
 		id: "ROUTING_ONLY",
 		owner_id: "",
 		name: "Routing Only Topic",
-		routing: { threshold: 0.3 }
+		sources: ["mock"],
+		routing: { match: "Match test", threshold: 0.3 }
 	})
 	engine.store.upsertTopic({
 		id: "SCORING_TOPIC",
+		owner_id: "",
+		sources: ["mock"],
+		routing: { match: "Match test" },
 		analysis: { score_delta: "Score impact" }
 	})
 	engine.addWatchedTopic("ROUTING_ONLY")
 	engine.addWatchedTopic("SCORING_TOPIC")
-	engine.router = {
-		provider: { name: "MockRouter" },
-		routeArticles: async function(articles) {
-			const matches = new Map()
-			for (const a of articles) {
-				matches.set(a.id, ["ROUTING_ONLY", "SCORING_TOPIC"])
+	engine.scorer = new Scorer({
+		name: "MockScorer",
+		evaluateAnalysis: async function(topicRef, currentState, article, analysisConfig) {
+			if (topicRef === "ROUTING_ONLY") {
+				return { match: true, confidence: 0.9, reason: "Routed only" }
 			}
-			return matches
+			return { match: true, score_delta: 0.1, confidence: 0.9, reason: "Scored" }
 		}
-	}
-	const scored = []
-	engine.scorer = {
-		provider: { name: "MockScorer" },
-		processArticle: async function(store, topicRef, article) {
-			scored.push({ topic: topicRef, articleId: article.id })
-			return {
-				topicId: "SCORING_TOPIC",
-				ownerId: "",
-				analyzed: { reason: "Scored" },
-				score_delta: 0.1,
-				isShift: true
-			}
-		}
-	}
+	})
 	const routedEvents = []
+	const analyzedEvents = []
 	engine.addEventListener("routed", function(event) {
 		routedEvents.push(event.detail)
+	})
+	engine.addEventListener("analyzed", function(event) {
+		analyzedEvents.push(event.detail)
 	})
 	const testArt = {
 		id: "art_funnel_1",
@@ -853,9 +804,9 @@ test("Engine progressive funnel: routing-only topic emits routed and writes eval
 	assert.equal(routedEvents.length, 1)
 	assert.equal(routedEvents[0].topic, "ROUTING_ONLY")
 	assert.equal(routedEvents[0].article.id, "art_funnel_1")
-	assert.equal(scored.length, 1)
-	assert.equal(scored[0].topic, "SCORING_TOPIC")
-	assert.equal(scored[0].articleId, "art_funnel_1")
+	assert.equal(analyzedEvents.length, 1)
+	assert.equal(analyzedEvents[0].topic, "SCORING_TOPIC")
+	assert.equal(analyzedEvents[0].article.id, "art_funnel_1")
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })

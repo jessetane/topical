@@ -1,30 +1,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { MockRouter } from "../routers/mock.js"
 import { MockScorer } from "../scorers/mock.js"
-import { Synthesizer } from "../synthesizer.js"
-import { createDefaultRouterProvider } from "../router.js"
+import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { createDefaultScorerProvider } from "../scorer.js"
-import { createDefaultSynthesizer } from "../synthesizer.js"
 
-test("MockRouter: routes articles deterministically without hitting external LLMs", async function() {
-	const router = new MockRouter()
-	const articles = [
-		{ id: "art1", title: "Apple announces new device", content: "Details on AAPL hardware" },
-		{ id: "art2", title: "Tesla expands factory", content: "Elon Musk speaks about TSLA" },
-		{ id: "art3", title: "General market overview", content: "Macro economic factors" }
-	]
-	const candidateTopics = ["AAPL", "TSLA", "MSFT"]
-	const results = await router.routeArticlesBatch(articles, candidateTopics)
-	assert.ok(results.has("art1"))
-	assert.deepEqual(results.get("art1"), ["AAPL"])
-	assert.ok(results.has("art2"))
-	assert.deepEqual(results.get("art2"), ["TSLA"])
-	assert.ok(results.has("art3"))
-	assert.ok(results.get("art3").length > 0)
-})
-
-test("MockScorer: evaluates analysis offline without token usage", async function() {
+test("MockScorer: evaluates analysis and multi-topic routing offline without token usage", async function() {
 	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
 	const currentThesis = { score: 0.2, confidence: 0.8, thesis: "Initial thesis", top_drivers: ["Driver 1"] }
 	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
@@ -36,6 +16,20 @@ test("MockScorer: evaluates analysis offline without token usage", async functio
 	assert.equal(analysisRes.score, 0.28)
 	assert.equal(analysisRes.confidence, 0.95)
 	assert.deepEqual(analysisRes.entities, ["Nvidia AI"])
+	assert.equal(analysisRes.thesis, undefined)
+	assert.equal(analysisRes.top_drivers, undefined)
+	const multiRes = await scorer.evaluateArticleMultiTopic(article, [
+		{
+			topicRef: "NVDA",
+			qualifiedTopic: "NVDA",
+			currentState: currentThesis,
+			analysisConfig: { score_delta: "score earnings" },
+			topic: { id: "NVDA", name: "Nvidia" }
+		}
+	])
+	assert.equal(multiRes.size, 1)
+	assert.equal(multiRes.get("NVDA").match, true)
+	assert.equal(multiRes.get("NVDA").score_delta, 0.08)
 })
 
 test("MockSynthesizer: produces valid synthesis payload in mock mode with 0 external tokens", async function() {
@@ -51,8 +45,6 @@ test("Default factory providers resolve to mock providers under NODE_ENV=test", 
 	const prevEnv = process.env.NODE_ENV
 	process.env.NODE_ENV = "test"
 	try {
-		const defaultRouter = createDefaultRouterProvider()
-		assert.equal(defaultRouter.name, "MockRouter")
 		const defaultScorer = createDefaultScorerProvider()
 		assert.equal(defaultScorer.name, "MockScorer")
 		const defaultSynth = createDefaultSynthesizer()

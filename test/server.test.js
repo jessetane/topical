@@ -396,7 +396,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				"content-type": "application/json",
 				"authorization": `Bearer ${authToken}`
 			},
-			body: JSON.stringify({ id: "INVALID_STAGE", extends: "EQUITY", routing: "not-an-object" })
+			body: JSON.stringify({ id: "INVALID_STAGE", extends: "equity", routing: "not-an-object" })
 		})
 		assert.equal(invalidEvalRes.status, 400)
 		// 5c. GET /api/templates returns blueprint templates
@@ -405,18 +405,18 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const listTemplatesData = await listTemplatesRes.json()
 		assert.ok(Array.isArray(listTemplatesData.templates))
 		assert.ok(listTemplatesData.templates.length >= 2)
-		const equityTemplateRes = await fetch(`${baseUrl}/api/templates/EQUITY`)
+		const equityTemplateRes = await fetch(`${baseUrl}/api/templates/equity`)
 		assert.equal(equityTemplateRes.status, 200)
 		const equityTemplateData = await equityTemplateRes.json()
-		assert.equal(equityTemplateData.id, "EQUITY")
+		assert.equal(equityTemplateData.id, "equity")
 		assert.deepEqual(equityTemplateData.meta, { tickers: ["{ticker}"] })
 		assert.ok(equityTemplateData.routing.match.includes("Focus on corporate developments"))
 		assert.ok(equityTemplateData.analysis.score_delta.includes("Score expected price pressure"))
-		const macroTemplateRes = await fetch(`${baseUrl}/api/templates/MACRO`)
-		assert.equal(macroTemplateRes.status, 200)
-		const macroTemplateData = await macroTemplateRes.json()
-		assert.equal(macroTemplateData.id, "MACRO")
-		assert.ok(macroTemplateData.routing.match.includes("macroeconomic data releases"))
+		const themeTemplateRes = await fetch(`${baseUrl}/api/templates/theme`)
+		assert.equal(themeTemplateRes.status, 200)
+		const themeTemplateData = await themeTemplateRes.json()
+		assert.equal(themeTemplateData.id, "theme")
+		assert.ok(themeTemplateData.routing.match.includes("macroeconomic") || themeTemplateData.routing.match.includes("thematic"))
 		const invalidTemplateParamRes = await fetch(`${baseUrl}/api/templates/INVALID_TYPE`)
 		assert.equal(invalidTemplateParamRes.status, 400)
 		// 5d. Creating topic extending template without expected meta parameters returns 400
@@ -428,7 +428,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			},
 			body: JSON.stringify({
 				id: "INCOMPLETE_EQUITY",
-				extends: "EQUITY"
+				extends: "equity"
 			})
 		})
 		assert.equal(missingMetaRes.status, 400)

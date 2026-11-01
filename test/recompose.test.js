@@ -16,11 +16,11 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		rmSync(tempDir, { recursive: true, force: true })
 	})
 	// Setup constituent leaf topics
-	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "MACRO" })
-	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "MACRO" })
-	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon Mobil", extends: "EQUITY" })
-	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "EQUITY" })
-	store.upsertTopic({ id: "TSLA", owner_id: "", name: "Tesla", extends: "EQUITY" })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme" })
+	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon Mobil", extends: "equity" })
+	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity" })
+	store.upsertTopic({ id: "TSLA", owner_id: "", name: "Tesla", extends: "equity" })
 	// Setup Rank 1 composite topic
 	store.upsertTopic({
 		id: "ENERGY_PLUS",
@@ -129,7 +129,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.ok(megaState.factor_attribution["TSLA"])
 	})
 	await t.test("recomposeTopic accurately calculates coverage_ratio and evaluated flags with unevaluated constituents", async function() {
-		store.upsertTopic({ id: "UNTOUCHED_LEAF", owner_id: "", name: "Untouched Leaf", extends: "EQUITY" })
+		store.upsertTopic({ id: "UNTOUCHED_LEAF", owner_id: "", name: "Untouched Leaf", extends: "equity" })
 		store.upsertTopic({
 			id: "PARTIAL_COMP",
 			owner_id: "",
@@ -146,7 +146,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.equal(result.factor_attribution["UNTOUCHED_LEAF"].evaluated, false)
 	})
 	await t.test("recomposeTopic correctly memoizes diamond dependencies without duplicate resets", async function() {
-		store.upsertTopic({ id: "DIAMOND_LEAF", owner_id: "", name: "Diamond Leaf", extends: "EQUITY" })
+		store.upsertTopic({ id: "DIAMOND_LEAF", owner_id: "", name: "Diamond Leaf", extends: "equity" })
 		store.upsertTopic({
 			id: "DIAMOND_BASE",
 			owner_id: "",
@@ -195,9 +195,9 @@ test("Engine: batch cascade rollup processes articles chronologically with per-a
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "MACRO" })
-	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon", extends: "EQUITY" })
-	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "MACRO" })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
+	store.upsertTopic({ id: "XOM", owner_id: "", name: "Exxon", extends: "equity" })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme" })
 	// Rank 1 composite
 	store.upsertTopic({
 		id: "ENERGY_COMP",
@@ -272,8 +272,8 @@ test("Engine: backfillNetworkArticles passes candidate articles through cascade 
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "MACRO" })
-	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "MACRO" })
+	store.upsertTopic({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
+	store.upsertTopic({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme" })
 	store.upsertTopic({
 		id: "MACRO_ENERGY",
 		owner_id: "",
@@ -348,7 +348,7 @@ test("recomposeTopic: timeline serializes cleanly to JSON and preserves constitu
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_A", owner_id: "", name: "Leaf A", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_A", owner_id: "", name: "Leaf A", extends: "equity" })
 	store.upsertTopic({
 		id: "COMP_A",
 		owner_id: "",
@@ -379,8 +379,8 @@ test("recomposeTopic: zero-delta noise evaluation on secondary constituent does 
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", extends: "EQUITY" })
-	store.upsertTopic({ id: "LEAF_NOISE", owner_id: "", name: "Noise Leaf", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", extends: "equity" })
+	store.upsertTopic({ id: "LEAF_NOISE", owner_id: "", name: "Noise Leaf", extends: "equity" })
 	store.upsertTopic({
 		id: "COMP_NOISE_TEST",
 		owner_id: "",
@@ -409,8 +409,8 @@ test("Engine: cascade rollup does not let historical evaluations on untouched le
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_FRESH", owner_id: "", name: "Fresh Leaf", extends: "EQUITY" })
-	store.upsertTopic({ id: "LEAF_UNTOUCHED", owner_id: "", name: "Untouched Leaf", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_FRESH", owner_id: "", name: "Fresh Leaf", extends: "equity" })
+	store.upsertTopic({ id: "LEAF_UNTOUCHED", owner_id: "", name: "Untouched Leaf", extends: "equity" })
 	store.upsertTopic({
 		id: "TEST_PAIR_COMP",
 		owner_id: "",
@@ -449,7 +449,7 @@ test("Engine: cascade rollup broadcasts synthesized event when composite state i
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_X", owner_id: "", name: "Leaf X", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_X", owner_id: "", name: "Leaf X", extends: "equity" })
 	store.upsertTopic({
 		id: "COMP_EVENT_TEST",
 		owner_id: "",
@@ -497,8 +497,8 @@ test("recomposeTopic: zero-delta historical evaluation does not leak modern pres
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_ZERO_A", owner_id: "", name: "Leaf Zero A", extends: "EQUITY" })
-	store.upsertTopic({ id: "LEAF_ZERO_B", owner_id: "", name: "Leaf Zero B", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_ZERO_A", owner_id: "", name: "Leaf Zero A", extends: "equity" })
+	store.upsertTopic({ id: "LEAF_ZERO_B", owner_id: "", name: "Leaf Zero B", extends: "equity" })
 	store.upsertTopic({
 		id: "COMP_ZERO_ISOLATION",
 		owner_id: "",
@@ -532,8 +532,8 @@ test("Engine: live cascade rollup prevents future batch evaluations from leaking
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_EARLY_ZERO", owner_id: "", name: "Early Zero", extends: "EQUITY" })
-	store.upsertTopic({ id: "LEAF_MOVER", owner_id: "", name: "Mover", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_EARLY_ZERO", owner_id: "", name: "Early Zero", extends: "equity" })
+	store.upsertTopic({ id: "LEAF_MOVER", owner_id: "", name: "Mover", extends: "equity" })
 	store.upsertTopic({
 		id: "COMP_FUTURE_LEAK",
 		owner_id: "",
@@ -579,8 +579,8 @@ test("recomposeTopic: nested child composite zero-delta move does not cause pare
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_C1", owner_id: "", name: "Child Leaf", extends: "EQUITY" })
-	store.upsertTopic({ id: "LEAF_P1", owner_id: "", name: "Parent Leaf", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_C1", owner_id: "", name: "Child Leaf", extends: "equity" })
+	store.upsertTopic({ id: "LEAF_P1", owner_id: "", name: "Parent Leaf", extends: "equity" })
 	store.upsertTopic({
 		id: "CHILD_COMP",
 		owner_id: "",
@@ -618,8 +618,8 @@ test("Engine: live cascade rollup preserves existing damping when an article eva
 		engine.store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	engine.store.upsertTopic({ id: "LEAF_D1", owner_id: "", name: "Damped Leaf 1", extends: "EQUITY" })
-	engine.store.upsertTopic({ id: "LEAF_D2", owner_id: "", name: "Damped Leaf 2", extends: "EQUITY" })
+	engine.store.upsertTopic({ id: "LEAF_D1", owner_id: "", name: "Damped Leaf 1", extends: "equity" })
+	engine.store.upsertTopic({ id: "LEAF_D2", owner_id: "", name: "Damped Leaf 2", extends: "equity" })
 	engine.store.upsertTopic({
 		id: "DAMPED_COMP",
 		owner_id: "",
@@ -711,8 +711,8 @@ test("recomposeTopic: respects damping: false option and skips multi-constituent
 		store.close()
 		rmSync(tempDir, { recursive: true, force: true })
 	})
-	store.upsertTopic({ id: "LEAF_U1", owner_id: "", name: "Undamped Leaf 1", extends: "EQUITY" })
-	store.upsertTopic({ id: "LEAF_U2", owner_id: "", name: "Undamped Leaf 2", extends: "EQUITY" })
+	store.upsertTopic({ id: "LEAF_U1", owner_id: "", name: "Undamped Leaf 1", extends: "equity" })
+	store.upsertTopic({ id: "LEAF_U2", owner_id: "", name: "Undamped Leaf 2", extends: "equity" })
 	store.upsertTopic({
 		id: "UNDAMPED_COMP",
 		owner_id: "",

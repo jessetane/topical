@@ -5,10 +5,9 @@ import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
-import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies } from "../resolver.js"
+import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
-import { Router } from "../router.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { BaseScorer } from "../scorers/base.js"
@@ -112,16 +111,30 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "INVALID_EQUITY_NO_TICKERS",
-			extends: "EQUITY",
+			extends: "equity",
 			routing: { match: "some match criteria", threshold: 0.3 }
 		})
-	}, /extends template 'EQUITY' which expects meta parameters/)
+	}, /extends template 'equity' which expects meta parameters/)
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_TOPIC-1.0",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["TEST"] },
 		routing: { match: "some match criteria", threshold: 0.3 }
+	}))
+
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "SELF_THEME_TOPIC",
+			themes: ["SELF_THEME_TOPIC"],
+			routing: { match: "some match criteria" }
+		})
+	}, /cannot reference itself in themes/)
+
+	assert.ok(validateTopicDefinition({
+		id: "VALID_THEME_SUBSCRIBER",
+		themes: ["oil_energy", "geopolitics"],
+		routing: { match: "some match criteria" }
 	}))
 })
 
@@ -135,6 +148,7 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 						owner_id: "",
 						is_template: 1,
 						sources: ["sec", "finnhub"],
+						themes: ["spx_direct"],
 						routing: { threshold: 0.25, match: "Match company news" },
 						analysis: { score_delta: "Score price pressure" },
 						synthesis: { prompt: "Synthesize company equity thesis" }
@@ -155,6 +169,7 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 		id: "NVDA",
 		owner_id: "",
 		extends: "EQUITY_BASE",
+		themes: ["geopolitics"],
 		meta: { tickers: ["NVDA"] },
 		routing: { threshold: 0.40 }
 	}
@@ -162,6 +177,7 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 	const effective = resolveEffectiveTopic(childTopic, mockDb)
 	assert.equal(effective.id, "NVDA")
 	assert.deepEqual(effective.sources, ["sec", "finnhub"])
+	assert.deepEqual(effective.themes, ["spx_direct", "geopolitics"])
 	assert.deepEqual(effective.meta.tickers, ["NVDA"])
 	assert.equal(effective.routing.threshold, 0.40)
 	assert.equal(effective.routing.match, "Match company news")
@@ -174,12 +190,13 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 	}, /Cyclic or excessive template inheritance/)
 })
 
-test("DAGResolver: computes topological ranks and extracts flat leaf dependencies", async function() {
+test("DAGResolver: computes topological ranks and extracts flat leaf dependencies including themes", async function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
-		["NVDA", { id: "NVDA", owner_id: "", dependencies: {} }],
+		["NVDA", { id: "NVDA", owner_id: "", dependencies: {}, themes: ["geopolitics"] }],
 		["MSFT", { id: "MSFT", owner_id: "", dependencies: {} }],
-		["FED_RATES", { id: "FED_RATES", owner_id: "", dependencies: {} }],
+		["fed_rates", { id: "fed_rates", owner_id: "", dependencies: {} }],
+		["geopolitics", { id: "geopolitics", owner_id: "", dependencies: {} }],
 		["TECH_SUB", {
 			id: "TECH_SUB",
 			owner_id: "",
@@ -188,7 +205,7 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 		["MEGA_COMPOSITE", {
 			id: "MEGA_COMPOSITE",
 			owner_id: "",
-			dependencies: { "TECH_SUB": 0.7, "FED_RATES": -0.3 }
+			dependencies: { "TECH_SUB": 0.7, "fed_rates": -0.3 }
 		}]
 	])
 
@@ -207,10 +224,10 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 	assert.equal(megaRank, 2)
 
 	const megaLeaves = await dag.getFlatLeafDependencies("MEGA_COMPOSITE", getTopicFn)
-	assert.deepEqual(megaLeaves.sort(), ["FED_RATES", "MSFT", "NVDA"].sort())
+	assert.deepEqual(megaLeaves.sort(), ["MSFT", "NVDA", "fed_rates"].sort())
 
 	const activeLeaves = await dag.getActiveLeaves(["MEGA_COMPOSITE", "NVDA"], getTopicFn)
-	assert.deepEqual(activeLeaves.sort(), ["FED_RATES", "MSFT", "NVDA"].sort())
+	assert.deepEqual(activeLeaves.sort(), ["MSFT", "NVDA", "fed_rates", "geopolitics"].sort())
 })
 
 test("DAGResolver: cycle detection rejects recursive loops", async function() {
@@ -413,6 +430,21 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 		store.deleteTopic("LEAF_X", "")
 	}, /referenced as dependency/)
 
+	// Register theme topic and verify referential integrity on delete when referenced in themes
+	store.upsertTopic({
+		id: "oil_energy",
+		owner_id: "",
+		sources: ["finnhub"]
+	})
+	store.upsertTopic({
+		id: "XOM_SUB",
+		owner_id: "",
+		themes: ["oil_energy"]
+	})
+	assert.throws(function() {
+		store.deleteTopic("oil_energy", "")
+	}, /referenced as theme/)
+
 	// Register topic and verify watchlist safety guard
 	store.upsertTopic({
 		id: "WATCHED_LEAF",
@@ -437,40 +469,29 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	store.close()
 })
 
-test("Router: routes articles through provider across active leaf topics", async function() {
-	let providerCalled = false
-	const mockProvider = {
-		name: "MockRouter",
-		routeArticlesBatch: async function(articles, candidateTopics, store) {
-			providerCalled = true
-			const res = new Map()
-			for (const a of articles) {
-				res.set(a.id, candidateTopics)
-			}
-			return res
-		}
-	}
-
-	const router = new Router(mockProvider)
+test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async function() {
+	const index = new SubscriptionIndex()
 	const activeLeafTopics = [
-		{ id: "NVDA", owner_id: "", extends: "EQUITY", meta: { tickers: ["NVDA"] } },
-		{ id: "AMD", owner_id: "", extends: "EQUITY", meta: { tickers: ["AMD"] } }
+		{ id: "oil_energy", owner_id: "", extends: "theme", sources: ["https://feeds.marketwatch.com/marketwatch/topstories/"] },
+		{ id: "NVDA", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], meta: { tickers: ["NVDA"] } },
+		{ id: "XOM", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["oil_energy"], meta: { tickers: ["XOM"] } }
 	]
+	index.rebuild(activeLeafTopics, null)
 
 	const art = {
-		id: "art_cross",
+		id: "art_nvda_oil",
 		source: "finnhub_company",
 		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
 		source_instance: "https://finnhub.io/api/v1/company-news?symbol=NVDA",
-		title: "Nvidia GPU Competition with AMD Heats Up",
-		content: "Both Nvidia and AMD launch new AI accelerators",
-		primary_topic_id: "NVDA"
+		title: "Nvidia GPU Power Consumption Spikes Global Energy Demand",
+		content: "Data center expansion drives oil and gas demand"
 	}
 
-	const res = await router.routeArticles([art], activeLeafTopics)
-	assert.equal(providerCalled, true)
-	assert.ok(res.get("art_cross").includes("NVDA"))
-	assert.ok(res.get("art_cross").includes("AMD"))
+	const stage1 = index.matchStage1(art).map(function(t) { return t.id }).sort()
+	assert.deepEqual(stage1, ["NVDA", "oil_energy"])
+
+	const stage2 = index.matchStage2(["oil_energy"], new Set(["NVDA", "oil_energy"])).map(function(t) { return t.id })
+	assert.deepEqual(stage2, ["XOM"])
 })
 
 test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy", async function() {
@@ -626,7 +647,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		id: "ABNB",
 		owner_id: "",
 		name: "Airbnb",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ABNB"] }
 	})
 
@@ -796,12 +817,8 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 
 test("Drop-in configurations: loads engine config, prompts, sources, and topic definitions from disk", function() {
 	const engine = loadEngineConfig()
-	assert.equal(engine.router.batch_size, 15)
 	assert.equal(engine.scorer.provider, "jev")
 	assert.equal(engine.synthesizer.provider, "gemini")
-
-	const routerPrompt = loadPromptTemplate("router")
-	assert.ok(routerPrompt.includes("high-precision topic intelligence news and event router"))
 
 	const scorerPrompt = loadPromptTemplate("scorer")
 	assert.ok(scorerPrompt.includes("expert quantitative intelligence analyst"))
@@ -820,26 +837,30 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const spx = topics.find(function(t) { return t.id === "SPX" })
 	assert.ok(spx)
 	assert.ok(spx.dependencies)
-	assert.ok((spx.dependencies["SPX_DIRECT"]) > 0)
+	assert.ok((spx.dependencies["spx_direct"]) > 0)
 	assert.ok((spx.dependencies["NVDA"]) > 0)
 	assert.ok((spx.dependencies["AAPL"]) > 0)
 
 	const nvda = topics.find(function(t) { return t.id === "NVDA" })
 	assert.ok(nvda)
-	assert.equal(nvda.extends, "EQUITY")
+	assert.equal(nvda.extends, "equity")
 	assert.ok(nvda.meta.tickers.includes("NVDA"))
 
-	const fed = topics.find(function(t) { return t.id === "FED_RATES" })
+	const fed = topics.find(function(t) { return t.id === "fed_rates" })
 	assert.ok(fed)
-	assert.equal(fed.extends, "MACRO")
+	assert.equal(fed.extends, "theme")
 	assert.ok(fed.meta.keywords.includes("FOMC"))
 
-	const equityTemplate = topics.find(function(t) { return t.id === "EQUITY" })
+	const equityTemplate = topics.find(function(t) { return t.id === "equity" })
 	assert.ok(equityTemplate)
 	assert.equal(equityTemplate.is_template, true)
 	assert.ok(equityTemplate.routing)
 	assert.ok(equityTemplate.analysis)
 	assert.ok(equityTemplate.synthesis)
+
+	const themeTemplate = topics.find(function(t) { return t.id === "theme" })
+	assert.ok(themeTemplate)
+	assert.equal(themeTemplate.is_template, true)
 })
 
 test("BaseScorer validates analysis output against boolean match, float confidence, and bounded score_delta", function() {
@@ -1344,6 +1365,21 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	assert.throws(function() {
 		validateAndQualifyDependencies({ "user_456/OTHER_PRIVATE": 1.0 }, user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
 	}, /Access to private topic denied/)
+
+	const qualifiedThemes = validateAndQualifyThemes([
+		"GLOBAL_TOPIC",
+		"~/USER_LOCAL_TOPIC"
+	], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	assert.deepEqual(qualifiedThemes, [
+		"GLOBAL_TOPIC",
+		"user_123/USER_LOCAL_TOPIC"
+	])
+	assert.throws(function() {
+		validateAndQualifyThemes(["MY_COMP"], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /cannot subscribe to itself/)
+	assert.throws(function() {
+		validateAndQualifyThemes(["DOES_NOT_EXIST"], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /Theme topic "DOES_NOT_EXIST" does not exist/)
 })
 
 test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics", function() {
@@ -1400,6 +1436,100 @@ test("api.topics.getState and list: dynamically calculates tier-1 rollup for une
 	assert.ok(compInList)
 	assert.equal(compInList.score, 0.8)
 	db.close()
+})
+
+test("Path-templated SQL LIMIT isolation, partial/string topic source resolution, inherited template themes in DAG, and CLI output", async function() {
+	const db = createDb(":memory:")
+	const { isArticleSourceAllowedForTopic, resolveEffectiveTopic } = await import("../resolver.js")
+	const { execFileSync } = await import("node:child_process")
+
+	// 1. Partial/string topic resolution in isArticleSourceAllowedForTopic
+	db.topics.upsert({
+		id: "MY_AAPL",
+		owner_id: "u1",
+		name: "Custom Apple Tracker",
+		extends: "equity",
+		meta: { tickers: ["AAPL"] }
+	})
+	const stocktwitsArt = {
+		id: "st_aapl_1",
+		title: "Apple iPhone shipments climb",
+		source: "StockTwits",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/AAPL.json",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		published_at: Date.now()
+	}
+	assert.equal(isArticleSourceAllowedForTopic("u1/MY_AAPL", stocktwitsArt, db), true, "String ref must resolve stored meta.tickers and extends")
+	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1" }, stocktwitsArt, db), true, "Partial object without extends must resolve stored topic")
+	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1", extends: "equity" }, stocktwitsArt, db), true, "Partial object with extends must still merge stored meta.tickers")
+	assert.equal(resolveEffectiveTopic("u1/MY_AAPL", db).meta.tickers[0], "AAPL")
+
+	// 2. Path-templated SQL LIMIT isolation in getIncompleteArticlesForTopic
+	const xom = db.topics.get("XOM", "")
+	const now = Date.now()
+	db.articles.insert({
+		id: "st_xom_1",
+		title: "ExxonMobil Guyana production record",
+		content: "XOM upstream output reaches new peak",
+		source: "StockTwits",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/XOM.json",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		published_at: now - 60000
+	})
+	for (let i = 1; i <= 50; i++) {
+		db.articles.insert({
+			id: `st_nvda_${i}`,
+			title: `NVIDIA GPU update ${i}`,
+			content: `NVDA datacenter news ${i}`,
+			source: "StockTwits",
+			source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
+			source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+			published_at: now - (50 - i) * 500
+		})
+	}
+	const xomIncomplete = db.logs.getIncompleteArticlesForTopic(xom, "routing", { maxArticles: 10 })
+	assert.equal(xomIncomplete.length, 1, "50 newer NVDA StockTwits posts must not starve XOM's SQL LIMIT")
+	assert.equal(xomIncomplete[0].id, "st_xom_1")
+
+	// 3. Inherited template themes in DAGResolver.getActiveLeaves
+	db.topics.upsert({
+		id: "energy_equity_tpl",
+		owner_id: "",
+		name: "Energy Equity Blueprint",
+		is_template: 1,
+		extends: "equity",
+		themes: ["oil_energy", "geopolitics"]
+	})
+	db.topics.upsert({
+		id: "OXY",
+		owner_id: "",
+		name: "Occidental Petroleum",
+		extends: "energy_equity_tpl",
+		meta: { tickers: ["OXY"] }
+	})
+	const dag = new DAGResolver()
+	const activeLeaves = await dag.getActiveLeaves(["OXY"], function(id, owner) {
+		return db.topics.get(id, owner)
+	})
+	assert.ok(activeLeaves.includes("OXY"))
+	assert.ok(activeLeaves.includes("oil_energy"), "getActiveLeaves must expand themes inherited from parent template")
+	assert.ok(activeLeaves.includes("geopolitics"), "getActiveLeaves must expand all inherited themes")
+	db.close()
+
+	// 4. Verify bin/cli --topics and bin/cli --topic XOM --config
+	const topicsOut = execFileSync(process.execPath, ["bin/cli", "--topics"], {
+		env: { ...process.env, DB_PATH: ":memory:" },
+		encoding: "utf8"
+	})
+	assert.ok(topicsOut.includes("REGISTERED TOPICS"), "bin/cli --topics must render table header")
+	assert.ok(topicsOut.includes("XOM") && topicsOut.includes("equity"), "bin/cli --topics must display topic and template type")
+
+	const configOut = execFileSync(process.execPath, ["bin/cli", "--topic", "XOM", "--config"], {
+		env: { ...process.env, DB_PATH: ":memory:" },
+		encoding: "utf8"
+	})
+	assert.ok(configOut.includes("TOPIC CONFIGURATION: XOM"), "bin/cli --topic XOM --config must render header")
+	assert.ok(configOut.includes("Themes:") && configOut.includes("oil_energy"), "bin/cli --topic XOM --config must display Themes")
 })
 
 

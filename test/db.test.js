@@ -44,7 +44,7 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 		id: "BRAND_ACME",
 		owner_id: "",
 		name: "Acme Corp Brand Sentiment",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 	assert.equal(topic.id, "BRAND_ACME")
 	assert.equal(topic.name, "Acme Corp Brand Sentiment")

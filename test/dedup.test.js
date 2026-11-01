@@ -192,7 +192,7 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 
 	const store = new Store(dbPath)
 	store.upsertTopic({
-		id: "GEOPOLITICS",
+		id: "geopolitics",
 		owner_id: "",
 		name: "Global Geopolitics",
 		analysis: { match: "Match geopolitics news", score_delta: "Score tariffs" }
@@ -242,12 +242,12 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 
 	const inMemory = []
 	for (const art of candidateArticles) {
-		await scorer.processArticle(store, "GEOPOLITICS", art, inMemory)
+		await scorer.processArticle(store, "geopolitics", art, inMemory)
 		inMemory.push(art)
 	}
 
 	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
-	const evalLogs = store.logs.getRecentForTopic("GEOPOLITICS", "", 10)
+	const evalLogs = store.logs.getRecentForTopic("geopolitics", "", 10)
 	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
 
 	store.close()

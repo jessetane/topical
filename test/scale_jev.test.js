@@ -3,10 +3,8 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { Store } from "../store.js"
 import { SubscriptionIndex, resolveEffectiveTopic } from "../resolver.js"
-import { JevRouter } from "../routers/jev.js"
 import { JevScorer } from "../scorers/jev.js"
 import { Engine } from "../index.js"
-import { Router } from "../router.js"
 import { Scorer } from "../scorer.js"
 import { RssSource } from "../sources/rss.js"
 import { getState } from "../api/topics.js"
@@ -19,7 +17,7 @@ test("Database Migration 020: prunes matched=0 routing logs, backfills last_rout
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["NVDA"] }
 	})
 	store.upsertTopicState({
@@ -89,16 +87,38 @@ test("Persistent feeds table: adaptive interval scheduling and exponential backo
 	store.close()
 })
 
-test("SubscriptionIndex: O(1) inverted lookup across instance, template, and domain", function() {
+test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-stage theme cross-pollination", function() {
 	const store = new Store(":memory:")
 	const t1 = store.upsertTopic({
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["AAPL"] }
 	})
 	const t2 = store.upsertTopic({
+		id: "AMZN",
+		owner_id: "",
+		name: "Amazon",
+		extends: "equity",
+		meta: { tickers: ["AMZN"] }
+	})
+	const t3 = store.upsertTopic({
+		id: "FDX",
+		owner_id: "",
+		name: "FedEx",
+		extends: "equity",
+		meta: { tickers: ["FDX"] },
+		themes: ["logistics"]
+	})
+	const t4 = store.upsertTopic({
+		id: "logistics",
+		owner_id: "",
+		name: "Global Logistics & Freight",
+		extends: "theme",
+		keywords: ["freight", "parcel delivery"]
+	})
+	const t5 = store.upsertTopic({
 		id: "SEMI_NEWS",
 		owner_id: "",
 		name: "Semiconductor News",
@@ -107,18 +127,26 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, template, and dom
 		score_delta: "Score chip supply"
 	})
 	const idx = new SubscriptionIndex()
-	const urls = idx.rebuild([t1, t2], store)
+	const urls = idx.rebuild([t1, t2, t3, t4, t5], store)
 	assert.ok(urls.includes("https://news.google.com/rss/search?q=%24AAPL"))
 	assert.ok(urls.includes("https://semianalysis.com/feed"))
-	const aaplArt = {
-		id: "art_aapl",
-		title: "Apple unveils M5 chip",
-		source_instance: "https://news.google.com/rss/search?q=%24AAPL",
-		source_template: "https://news.google.com/rss/search?q=%24{tickers}"
+	// 1. Templated source matches ONLY its interpolated source_instance (no cross-equity byTemplate broadcast!)
+	const amznArt = {
+		id: "art_amzn_st",
+		title: "[StockTwits: AMZN] Amazon expands same-day parcel delivery fleet",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/AMZN.json",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		sources: ["stocktwits", "stocktwits:amzn"]
 	}
-	const matchedAapl = idx.matchArticle(aaplArt)
-	assert.equal(matchedAapl.length, 1)
-	assert.equal(matchedAapl[0].id, "AAPL")
+	const directAmzn = idx.matchArticle(amznArt)
+	assert.deepEqual(directAmzn.map(function(t) { return t.id }), ["AMZN"], "StockTwits AMZN post must only direct-match AMZN, not AAPL or FDX")
+	// 2. Stage 1 includes direct subscriber (AMZN) + active theme (logistics), NOT unrelated AAPL, FDX, or SEMI_NEWS
+	const stage1 = idx.matchStage1(amznArt)
+	assert.deepEqual(stage1.map(function(t) { return t.id }).sort(), ["AMZN", "logistics"].sort())
+	// 3. Stage 2 routes to FDX when logistics matches in Stage 1
+	const stage2 = idx.matchStage2(["logistics"], ["AMZN", "logistics"])
+	assert.deepEqual(stage2.map(function(t) { return t.id }), ["FDX"])
+	// 4. Static domain feed matches SEMI_NEWS only in direct match
 	const semiArt = {
 		id: "art_semi",
 		title: "TSMC CoWoS capacity expansion",
@@ -131,7 +159,7 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, template, and dom
 	store.close()
 })
 
-test("Flattened Topic Ergonomics: top-level match, score_delta, extract, decay sync seamlessly with routing & analysis", function() {
+test("Flattened Topic Ergonomics: top-level match, score_delta, extract sync seamlessly with routing & analysis", function() {
 	const store = new Store(":memory:")
 	const created = store.upsertTopic({
 		id: "FLAT_TOPIC",
@@ -140,17 +168,14 @@ test("Flattened Topic Ergonomics: top-level match, score_delta, extract, decay s
 		sources: ["https://example.com/rss"],
 		match: "Match flat topic catalysts",
 		score_delta: "Score flat topic impact from -1 to +1",
-		decay: "7d",
 		extract: { company: "string" }
 	})
 	assert.equal(created.match, "Match flat topic catalysts")
 	assert.equal(created.score_delta, "Score flat topic impact from -1 to +1")
-	assert.equal(created.decay, "7d")
 	assert.deepEqual(created.extract, { company: "string" })
 	assert.equal(created.routing.match, "Match flat topic catalysts")
 	assert.equal(created.analysis.match, "Match flat topic catalysts")
 	assert.equal(created.analysis.score_delta, "Score flat topic impact from -1 to +1")
-	assert.equal(created.analysis.decay, "7d")
 	assert.deepEqual(created.analysis.extract, { company: "string" })
 	const effective = resolveEffectiveTopic(created, store)
 	assert.equal(effective.match, "Match flat topic catalysts")
@@ -158,7 +183,7 @@ test("Flattened Topic Ergonomics: top-level match, score_delta, extract, decay s
 	store.close()
 })
 
-test("JevRouter & JevScorer: 1 Article : K Topics single-request System 1 evaluation + System 2 conditional extraction", async function() {
+test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + System 2 conditional extraction", async function() {
 	let systemOneCalls = 0
 	let geminiCalls = 0
 	const mockFetch = async function(url, opts) {
@@ -177,17 +202,6 @@ test("JevRouter & JevScorer: 1 Article : K Topics single-request System 1 evalua
 			json: async function() { return { answers } }
 		}
 	}
-	const router = new JevRouter({ fetch: mockFetch })
-	const routeMap = await router.routeArticlesBatch(
-		[{ id: "art_jev_1", title: "Microsoft signs 2GW nuclear deal", content: "Constellation Energy to power Azure data centers." }],
-		["MSFT", "UNRELATED"],
-		new Map([
-			["MSFT", { id: "MSFT", name: "Microsoft", match: "Microsoft cloud and AI news" }],
-			["UNRELATED", { id: "UNRELATED", name: "Unrelated", match: "Retail apparel news" }]
-		])
-	)
-	assert.equal(systemOneCalls, 1)
-	assert.deepEqual(routeMap.get("art_jev_1"), ["MSFT"])
 	const mockGeminiScorer = {
 		apiKey: "mock-gemini-key",
 		evaluateAnalysis: async function() {
@@ -227,7 +241,7 @@ test("JevRouter & JevScorer: 1 Article : K Topics single-request System 1 evalua
 			}
 		]
 	)
-	assert.equal(systemOneCalls, 2, "Multi-topic evaluation must execute in 1 single System 1 request for both topics")
+	assert.equal(systemOneCalls, 1, "Multi-topic evaluation must execute in 1 single System 1 request for both topics")
 	assert.equal(geminiCalls, 1, "Gemini System 2 extraction must only be invoked for matched topic with extract schema")
 	const msftEval = multiRes.get("MSFT")
 	const unrelEval = multiRes.get("UNRELATED")
@@ -248,37 +262,15 @@ test("Sparse routing logs & lazy on-read synthesis in Engine", async function() 
 			lazy_synthesis: true,
 			synthesizer: { drift_threshold: 0.05, ttl_ms: 86400000 }
 		},
-		router: {
-			provider: { name: "MockRouter" },
-			routeArticles: async function(articles) {
-				const m = new Map()
-				for (const a of articles) m.set(a.id, ["AAPL"])
-				return m
-			}
-		},
-		scorer: {
-			provider: { name: "MockScorer" },
-			processArticlesBatch: async function(store, topicRef, articles) {
-				const out = []
-				for (const a of articles) {
-					const st = {
-						topic_id: "AAPL",
-						owner_id: "",
-						score: 0.5,
-						confidence: 0.9,
-						score_at_last_synthesis: null,
-						score_at_last_shift: 0.5,
-						thesis: "",
-						top_drivers: [],
-						updated_at: Date.now()
-					}
-					store.upsertTopicState(st)
-					store.insertLog({ event: "analysis", article_id: a.id, topic_id: "AAPL", owner_id: "", matched: 1, old_score: 0, new_score: 0.5, score_delta: 0.5, reason: "Catalyst" })
-					out.push({ article: a, state: st, thesis: st, analyzed: { reason: "Catalyst", confidence: 0.9 }, isShift: true, score_delta: 0.5, match: true })
+		scorer: new Scorer({
+			name: "MockScorer",
+			evaluateAnalysis: async function(topicRef, currentState, article) {
+				if (topicRef === "AAPL") {
+					return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Catalyst" }
 				}
-				return out
+				return { match: false, score_delta: 0, confidence: 0.9, reason: "Unmatched" }
 			}
-		},
+		}),
 		synthesizer: {
 			synthesizeLeafTopic: async function() {
 				synthCalls++
@@ -287,8 +279,8 @@ test("Sparse routing logs & lazy on-read synthesis in Engine", async function() 
 		}
 	})
 	const user = engine.store.users.findOrCreateByEmail("reader@example.com", { capabilities: ["admin", "paid"] })
-	engine.store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "EQUITY", meta: { tickers: ["AAPL"] } })
-	engine.store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "EQUITY", meta: { tickers: ["MSFT"] } })
+	engine.store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] } })
+	engine.store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity", meta: { tickers: ["MSFT"] } })
 	engine.addWatchedTopic("AAPL")
 	engine.addWatchedTopic("MSFT")
 	await engine.ingestArticles([{
@@ -337,11 +329,10 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	const engine = new Engine({
 		dbPath: ":memory:",
 		engineConfig: { lazy_synthesis: true },
-		router: new Router(new JevRouter({ fetch: mockFetch })),
 		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
 	})
-	engine.store.upsertTopic({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "EQUITY", meta: { tickers: ["NVDA"] } })
-	engine.store.upsertTopic({ id: "AMD", owner_id: "", name: "AMD", extends: "EQUITY", meta: { tickers: ["AMD"] } })
+	engine.store.upsertTopic({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] } })
+	engine.store.upsertTopic({ id: "AMD", owner_id: "", name: "AMD", extends: "equity", meta: { tickers: ["AMD"] } })
 	engine.addWatchedTopic("NVDA")
 	engine.addWatchedTopic("AMD")
 	await engine.ingestArticles([{
@@ -473,7 +464,7 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["NVDA"] }
 	})
 	store.upsertTopicState({
@@ -512,4 +503,64 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	assert.equal(evalRes.length, 1)
 	assert.equal(evalRes[0].analyzed.score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
 	store.close()
+})
+
+test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 and cross-pollinates to FDX in Stage 2 while isolating niche topics", async function() {
+	const evaluatedCalls = []
+	const mockScorerProvider = {
+		name: "Mock2StageProvider",
+		evaluateAnalysis: async function(topicRef, currentState, article) {
+			evaluatedCalls.push({ topicRef, articleId: article.id })
+			if (topicRef === "AMZN") {
+				return { match: true, score_delta: 0.25, confidence: 0.9, reason: "Amazon expands air cargo hubs" }
+			}
+			if (topicRef === "logistics") {
+				return { match: true, score_delta: -0.15, confidence: 0.88, reason: "E-commerce internalizing parcel freight" }
+			}
+			if (topicRef === "FDX") {
+				return { match: true, score_delta: -0.30, confidence: 0.92, reason: "Amazon logistics expansion threatens FedEx parcel volume" }
+			}
+			return { match: false, score_delta: 0, confidence: 0.9, reason: "Unrelated" }
+		}
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		engineConfig: { lazy_synthesis: true },
+		scorer: new Scorer(mockScorerProvider)
+	})
+	engine.store.upsertTopic({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] } })
+	engine.store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] } })
+	engine.store.upsertTopic({ id: "logistics", owner_id: "", name: "Global Logistics", extends: "theme", keywords: ["freight", "cargo"] })
+	engine.store.upsertTopic({ id: "FDX", owner_id: "", name: "FedEx", extends: "equity", meta: { tickers: ["FDX"] }, themes: ["logistics"] })
+	engine.store.upsertTopic({
+		id: "NICHE_DESIGN",
+		owner_id: "",
+		name: "NYC Interior Design",
+		sources: ["https://newyorkyimby.com/feed"],
+		match: "Match interior design leads"
+	})
+	// Watch FDX (which pulls in logistics via themes), AMZN, AAPL, and NICHE_DESIGN
+	engine.addWatchedTopic("AMZN")
+	engine.addWatchedTopic("AAPL")
+	engine.addWatchedTopic("FDX")
+	engine.addWatchedTopic("NICHE_DESIGN")
+	await engine.ingestArticles([{
+		id: "art_amzn_cargo",
+		url: "https://example.com/amzn-cargo",
+		title: "[StockTwits: AMZN] Amazon launches 20 new air cargo sorting hubs across US",
+		content: "Amazon logistics division is insourcing 100% of third-party parcel delivery volume.",
+		source: "StockTwits",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/AMZN.json",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		sources: ["stocktwits", "stocktwits:amzn"],
+		published_at: Date.now()
+	}])
+	const evaluatedTopics = evaluatedCalls.map(function(c) { return c.topicRef })
+	assert.ok(evaluatedTopics.includes("AMZN"), "Direct source subscriber AMZN must be evaluated in Stage 1")
+	assert.ok(evaluatedTopics.includes("logistics"), "Active theme 'logistics' must be evaluated in Stage 1")
+	assert.ok(evaluatedTopics.includes("FDX"), "Theme subscriber FDX must be evaluated in Stage 2 after 'logistics' matched")
+	assert.ok(!evaluatedTopics.includes("AAPL"), "Unrelated equity AAPL must NOT be evaluated on AMZN StockTwits feed")
+	assert.ok(!evaluatedTopics.includes("NICHE_DESIGN"), "Niche topic with no themes must NOT be evaluated on unrelated feed")
+	assert.equal(engine.store.getTopicState("FDX", "").score, -0.3)
+	engine.stop()
 })

@@ -39,7 +39,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 	const poisonArt = {
 		id: "poison_art",
@@ -162,7 +162,7 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 		id: "MSFT",
 		owner_id: "",
 		name: "Microsoft",
-		extends: "EQUITY"
+		extends: "equity"
 	})
 	// Pre-insert an article that is routed to MSFT but not yet evaluated
 	const unScoredArt = {

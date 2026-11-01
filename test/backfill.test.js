@@ -61,7 +61,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ACI"] }
 	})
 
@@ -120,7 +120,7 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ACI"] }
 	})
 
@@ -151,22 +151,18 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
 
-	engine.router = {
-		provider: { name: "MockRouter" },
-		routeArticles: async function(articles) {
-			const matches = new Map()
-			for (const a of articles) {
-				matches.set(a.id, ["ACI"])
-			}
-			return matches
-		}
-	}
-
 	let scoredCount = 0
 	engine.scorer = {
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
 			scoredCount++
+			s.logs.insert({
+				event: "routing",
+				article_id: article.id,
+				topic_id: "ACI",
+				owner_id: "",
+				matched: 1
+			})
 			s.logs.insert({
 				event: "analysis",
 				article_id: article.id,
@@ -185,7 +181,8 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis: "Thesis" },
 				analyzed: { score: 0.5, reason: "Scored" },
 				isShift: false,
-				score_delta: 0.5
+				score_delta: 0.5,
+				match: true
 			}
 		}
 	}
@@ -209,7 +206,7 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ACI"] }
 	})
 
@@ -249,22 +246,18 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
 
-	engine.router = {
-		provider: { name: "MockRouter" },
-		routeArticles: async function(articles) {
-			const matches = new Map()
-			for (const a of articles) {
-				matches.set(a.id, ["ACI"])
-			}
-			return matches
-		}
-	}
-
 	const scoringSequence = []
 	engine.scorer = {
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
 			scoringSequence.push(article.id)
+			s.logs.insert({
+				event: "routing",
+				article_id: article.id,
+				topic_id: "ACI",
+				owner_id: "",
+				matched: 1
+			})
 			s.logs.insert({
 				event: "analysis",
 				article_id: article.id,
@@ -283,7 +276,8 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis: "Updated thesis" },
 				analyzed: { score: 0.5, reason: `Processed ${article.id}` },
 				isShift: false,
-				score_delta: 0.5
+				score_delta: 0.5,
+				match: true
 			}
 		}
 	}
@@ -311,7 +305,7 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ACI"] }
 	})
 
@@ -533,7 +527,7 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["ACI"] }
 	})
 	const now = Date.now()

@@ -114,7 +114,7 @@ test("BaseScorer prompt cleanly omits trajectory to prevent model bias and echoi
 		published_at: Date.now(),
 		content: "Amazon announced a new 500,000 sq ft logistics facility to expand Prime delivery operations."
 	}, {
-		topic: { id: "AMZN", name: "Amazon.com Inc.", extends: "EQUITY" }
+		topic: { id: "AMZN", name: "Amazon.com Inc.", extends: "equity" }
 	})
 
 	assert.ok(!prompt.includes("Recent Sentiment Trajectory"))
@@ -144,7 +144,7 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 	const equityTopic = {
 		id: "NVDA",
 		name: "NVIDIA Corp.",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["NVDA"] }
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
@@ -167,7 +167,7 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 	const multiTickerTopic = {
 		id: "GOOGL",
 		name: "Google LLC",
-		extends: "EQUITY",
+		extends: "equity",
 		meta: { tickers: ["GOOGL", "GOOG"] }
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
@@ -178,9 +178,9 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
 	const { resolveTopicSources } = await import("../resolver.js")
 	// Template inheritance
-	assert.ok(resolveTopicSources({ extends: "EQUITY" }).some(function(s) { return s.includes("finnhub") }))
-	assert.ok(resolveTopicSources({ extends: "EQUITY" }).some(function(s) { return s.includes("sec.gov") }))
-	assert.ok(resolveTopicSources({ extends: "MACRO" }).some(function(s) { return s.includes("google.com") }))
+	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("finnhub") }))
+	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("sec.gov") }))
+	assert.ok(resolveTopicSources({ extends: "theme" }).some(function(s) { return s.includes("google.com") }))
 	assert.equal(resolveTopicSources({ id: "CUSTOM" }).length, 0)
 
 	// Explicit override completely replaces defaults
@@ -349,7 +349,7 @@ test("RssSource resolves registered pull source sec from database and pulls comp
 	try {
 		const articles = await source.fetchArticles({
 			store: { db },
-			leafTopics: [{ id: "AAPL", extends: "EQUITY", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
+			leafTopics: [{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
 		})
 
 		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=AAPL") }))
@@ -395,8 +395,8 @@ test("RssSource resolves sec source from store and fetches filings for ACI and A
 		const articles = await source.fetchArticles({
 			store: { db: bundle.sqlite, bundle, sources: bundle.sources },
 			leafTopics: [
-				{ id: "ACI", extends: "EQUITY", meta: { tickers: ["ACI"] } },
-				{ id: "ABNB", extends: "EQUITY", meta: { tickers: ["ABNB"] } }
+				{ id: "ACI", extends: "equity", meta: { tickers: ["ACI"] } },
+				{ id: "ABNB", extends: "equity", meta: { tickers: ["ABNB"] } }
 			]
 		})
 

@@ -79,9 +79,9 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 
 	try {
 		const leafTopics = [
-			{ id: "NVDA", extends: "EQUITY", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
-			{ id: "NVDA_LEAF", extends: "EQUITY", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
-			{ id: "AI_CHIPS", extends: "EQUITY", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] }
+			{ id: "NVDA", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
+			{ id: "NVDA_LEAF", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
+			{ id: "AI_CHIPS", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] }
 		]
 
 		await source.fetchArticles({ leafTopics })
@@ -150,7 +150,7 @@ test("StockTwitsSource: tracks since message ID per symbol", async function() {
 	}
 
 	try {
-		const leafTopics = [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] }, sources: ["stocktwits"] }]
+		const leafTopics = [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] }, sources: ["stocktwits"] }]
 		await source.fetchArticles({ leafTopics })
 		assert.equal(source.lastMessageIds.get("AAPL"), 5010)
 		assert.ok(!queriedUrls[0].includes("since="))

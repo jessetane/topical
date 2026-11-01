@@ -3,11 +3,11 @@ import assert from "node:assert/strict"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
-import { isArticleSourceAllowedForTopic, extractTopicTickers, interpolateTopicTemplate } from "../resolver.js"
-import { Router } from "../router.js"
+import { isArticleSourceAllowedForTopic, extractTopicTickers, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
 import { SemanticDeduplicator } from "../dedup.js"
 import { createDb } from "../db/index.js"
 import { Store } from "../store.js"
+import { Scorer } from "../scorer.js"
 
 function validateArticleShape(art) {
 	assert.ok(art.id, "Article must have an id")
@@ -33,7 +33,7 @@ test("FinnhubSource: gracefully handles 503 Service Unavailable without throwing
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }] })
 		assert.ok(Array.isArray(articles))
 		assert.equal(articles.length, 0)
 	} finally {
@@ -88,7 +88,7 @@ test("FinnhubSource: parses general and company news correctly", async function(
 
 	try {
 		const articles = await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }],
+			leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }],
 			lookbackMs: 86400000
 		})
 		assert.equal(articles.length, 2)
@@ -136,7 +136,7 @@ test("FinnhubSource: routine polling advances lastMinId and fetches newer articl
 	try {
 		// Routine poll cycle with 20s lookbackMs
 		const articles = await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }],
+			leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }],
 			lookbackMs: 20000
 		})
 		assert.equal(requestedMinId, "0")
@@ -146,7 +146,7 @@ test("FinnhubSource: routine polling advances lastMinId and fetches newer articl
 
 		// Subsequent routine poll cycle uses advanced minId cursor
 		await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "EQUITY", meta: { tickers: ["AAPL"] } }],
+			leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }],
 			lookbackMs: 20000
 		})
 		assert.equal(requestedMinId, "5500")
@@ -174,7 +174,7 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 		}
 	}
 
-	const leafTopics = [{ id: "TSLA", extends: "EQUITY", meta: { tickers: ["TSLA"] } }]
+	const leafTopics = [{ id: "TSLA", extends: "equity", meta: { tickers: ["TSLA"] } }]
 	try {
 		const errArticles = await source.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
@@ -287,7 +287,7 @@ test("StockTwitsSource: routine polling advances lastId cursor and sends ?since=
 		}
 	}
 
-	const leafTopics = [{ id: "TSLA", extends: "EQUITY", meta: { tickers: ["TSLA"] } }]
+	const leafTopics = [{ id: "TSLA", extends: "equity", meta: { tickers: ["TSLA"] } }]
 	try {
 		// 1st routine poll cycle: no since param initially
 		const arts = await source.fetchArticles({ leafTopics, lookbackMs: 20000 })
@@ -315,7 +315,7 @@ test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", asyn
 		}
 	}
 
-	const leafTopics = [{ id: "AAPL", extends: "EQUITY", sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"], meta: { tickers: ["AAPL"] } }]
+	const leafTopics = [{ id: "AAPL", extends: "equity", sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"], meta: { tickers: ["AAPL"] } }]
 	try {
 		const errArticles = await source.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
@@ -370,7 +370,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", meta: { keywords: ["oil"] } }] })
+		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "theme", meta: { keywords: ["oil"] } }] })
 		assert.ok(Array.isArray(errArticles))
 		assert.equal(errArticles.length, 0)
 	} finally {
@@ -403,7 +403,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "MACRO", meta: { keywords: ["oil"] } }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "theme", meta: { keywords: ["oil"] } }] })
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
 		assert.equal(articles[0].title, "Global crude oil prices stabilize after supply updates")
@@ -429,7 +429,8 @@ test("TokenBucket: enforces minimum spacing between requests to prevent micro-bu
 test("isArticleSourceAllowedForTopic: filters sources by topic configuration", function() {
 	const equityTopic = {
 		id: "NVDA",
-		extends: "EQUITY",
+		extends: "equity",
+		meta: { tickers: ["NVDA"] },
 		sources: ["finnhub_general", "finnhub_company", "sec", "stocktwits", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
@@ -489,30 +490,18 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), false)
 })
 
-test("Router.routeArticles: prevents non-subscribing topics from being evaluated against foreign sources", async function() {
+test("SubscriptionIndex.matchStage1: prevents non-subscribing topics from being evaluated against foreign sources", async function() {
 	const equityTopic = {
 		id: "NVDA",
 		name: "NVIDIA",
-		type: "EQUITY",
-		sources: ["stocktwits", "finnhub_company"]
+		extends: "equity",
+		sources: ["stocktwits", "finnhub_company"],
+		meta: { tickers: ["NVDA"] }
 	}
 	const customTopic = {
 		id: "NYC_RE_PROJECTS",
 		name: "NYC Real Estate",
-		type: "CUSTOM",
 		sources: ["https://www.brownstoner.com/feed/"]
-	}
-
-	let evaluatedCandidateCount = 0
-	const mockProvider = {
-		routeArticlesBatch: async function(articles, candidateRefs) {
-			evaluatedCandidateCount += candidateRefs.length
-			const result = new Map()
-			for (const art of articles) {
-				result.set(art.id, candidateRefs.slice())
-			}
-			return result
-		}
 	}
 
 	const stocktwitsArt = {
@@ -523,11 +512,10 @@ test("Router.routeArticles: prevents non-subscribing topics from being evaluated
 		title: "NVDA news on stocktwits"
 	}
 
-	const router = new Router(mockProvider)
-	const activeLeaves = [equityTopic, customTopic]
-	const results = await router.routeArticles([stocktwitsArt], activeLeaves)
-	assert.deepEqual(results.get("st_article_1"), ["NVDA"])
-	assert.equal(evaluatedCandidateCount, 1)
+	const index = new SubscriptionIndex()
+	index.rebuild([equityTopic, customTopic], null)
+	const stage1 = index.matchStage1(stocktwitsArt).map(function(t) { return t.id })
+	assert.deepEqual(stage1, ["NVDA"])
 })
 
 test("Harvesters skip fetching when no active leaf topics declare their source", async function() {
@@ -549,12 +537,14 @@ test("Harvesters skip fetching when no active leaf topics declare their source",
 test("Domain-level RSS matching enables competitor cross-routing across shared providers while isolating niche domains", function() {
 	const nvdaTopic = {
 		id: "NVDA",
-		extends: "EQUITY",
+		extends: "equity",
+		meta: { tickers: ["NVDA"] },
 		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const amdTopic = {
 		id: "AMD",
-		extends: "EQUITY",
+		extends: "equity",
+		meta: { tickers: ["AMD"] },
 		sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
@@ -585,7 +575,7 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 })
 
 test("Domain and provider sources isolate when configured", function() {
-	const secTopic = { id: "EQUITY_TRACKER", type: "EQUITY", sources: ["sec"] }
+	const secTopic = { id: "NVDA", type: "EQUITY", sources: ["sec"] }
 	const customTopic = { id: "NYC_RE_PROJECTS", type: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }
 	const secFiling = {
 		id: "sec_nvda_123",
@@ -674,13 +664,13 @@ test("Store.getArticle returns hydrated article with sources", function() {
 })
 
 test("extractTopicTickers extracts explicitly declared tickers and returns empty for untracked topics", function() {
-	const equityTopic = { id: "NVDA", extends: "EQUITY", meta: { tickers: ["NVDA"] } }
+	const equityTopic = { id: "NVDA", extends: "equity", meta: { tickers: ["NVDA"] } }
 	assert.deepEqual(extractTopicTickers(equityTopic), ["NVDA"])
 
-	const multiTickerTopic = { id: "ENERGY", extends: "MACRO", meta: { tickers: ["USO", "XLE"] } }
+	const multiTickerTopic = { id: "ENERGY", extends: "theme", meta: { tickers: ["USO", "XLE"] } }
 	assert.deepEqual(extractTopicTickers(multiTickerTopic), ["USO", "XLE"])
 
-	const macroUntracked = { id: "INFLATION", extends: "MACRO", meta: { queries: ["CPI", "PPI"] } }
+	const macroUntracked = { id: "inflation", extends: "theme", meta: { queries: ["CPI", "PPI"] } }
 	assert.deepEqual(extractTopicTickers(macroUntracked), [])
 
 	const customUntracked = { id: "alex/NYC_RE_PROJECTS", sources: ["https://example.com/rss"] }
@@ -705,8 +695,8 @@ test("FinnhubSource: only fetches general news and skips company-news for macro 
 	try {
 		const macroLeaf = [
 			{
-				id: "INFLATION",
-				extends: "MACRO",
+				id: "inflation",
+				extends: "theme",
 				sources: ["finnhub"],
 				meta: { queries: ["inflation"] }
 			}
@@ -787,9 +777,9 @@ test("FinnhubSource: polls company-news during live polling with round-robin coo
 	}
 
 	const leafTopics = [
-		{ id: "NVDA", extends: "EQUITY", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["NVDA"] } },
-		{ id: "AAPL", extends: "EQUITY", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["AAPL"] } },
-		{ id: "MSFT", extends: "EQUITY", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["MSFT"] } }
+		{ id: "NVDA", extends: "equity", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["NVDA"] } },
+		{ id: "AAPL", extends: "equity", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["AAPL"] } },
+		{ id: "MSFT", extends: "equity", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["MSFT"] } }
 	]
 
 	try {
@@ -853,7 +843,7 @@ test("FinnhubSource: persists company-news watermark via KV and does not ratchet
 			}
 		}
 	}
-	const leafTopics = [{ id: "NVDA", extends: "EQUITY", sources: ["finnhub_company"], meta: { tickers: ["NVDA"] } }]
+	const leafTopics = [{ id: "NVDA", extends: "equity", sources: ["finnhub_company"], meta: { tickers: ["NVDA"] } }]
 	try {
 		const src1 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
 		// Empty poll before any articles: watermark must remain unset (0) and not ratchet to cutoff
@@ -922,8 +912,8 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {
-	const nvdaTopic = { id: "NVDA", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["NVDA"] } }
-	const amdTopic = { id: "AMD", extends: "EQUITY", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["AMD"] } }
+	const nvdaTopic = { id: "NVDA", extends: "equity", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["NVDA"] } }
+	const amdTopic = { id: "AMD", extends: "equity", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["AMD"] } }
 	const restTopic = { id: "REST_WEEK", sources: ["https://foodnyc.com/feed"] }
 
 	// Post fetched on behalf of NVDA via template — source_template may be the interpolated
@@ -1015,14 +1005,14 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 	const customTopic = {
 		id: "NYC_RE_PROJECTS",
 		name: "NYC Real Estate",
-		type: "CUSTOM",
-		sources: ["https://newyorkyimby.com/feed/"]
+		sources: ["https://newyorkyimby.com/feed/"],
+		routing: { match: "Match real estate" }
 	}
 	const generalTopic = {
 		id: "ENERGY",
 		name: "Global Energy",
-		type: "CUSTOM",
-		sources: ["https://news.google.com/rss/search?q=energy"]
+		sources: ["https://news.google.com/rss/search?q=energy"],
+		routing: { match: "Match energy" }
 	}
 	engine.store.upsertTopic(customTopic)
 	engine.store.upsertTopic(generalTopic)
@@ -1038,16 +1028,12 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 		source_instance: "https://news.google.com/rss/search?q=energy",
 		published_at: Date.now()
 	}
-	engine.router = {
-		provider: { name: "GeminiRouter" },
-		routeArticles: async function(articles, leafTopics) {
-			const res = new Map()
-			for (const a of articles) {
-				res.set(a.id, ["ENERGY"])
-			}
-			return res
+	engine.scorer = new Scorer({
+		name: "MockScorer",
+		evaluateAnalysis: async function(topicRef) {
+			return { match: topicRef === "ENERGY", confidence: 0.9, reason: "Matched" }
 		}
-	}
+	})
 	await engine.routeArticles([googleNewsArticle])
 	const energyLogs = engine.store.getLogs({ articleId: "art_korea_coal", topicId: "ENERGY", event: "routing" })
 	assert.equal(energyLogs.length, 1, "Subscribing topic should have a routing log")

@@ -168,45 +168,26 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	rmSync(dbPath, { force: true })
 })
 
-test("BaseScorer: determines scoring purely based on presence of score_delta or score_formula", function() {
+test("BaseScorer: builds System 2 extraction prompt and tracks scoreFormula", function() {
 	const scorer = new BaseScorer()
 	const article = { title: "Test Article", content: "Content details here." }
 	const thesis = { score: 0.2, confidence: 0.8, thesis: "Test summary", top_drivers: [] }
 	const p1 = scorer.buildAnalysisPrompt("TOPIC_A", thesis, article, {
 		analysisConfig: {
 			match: "Relevant news",
-			score_delta: "Score price pressure"
-		}
-	})
-	assert.equal(p1.hasScoring, true)
-	assert.ok(p1.prompt.includes("score_delta"))
-
-	const p2 = scorer.buildAnalysisPrompt("TOPIC_B", thesis, article, {
-		analysisConfig: {
-			match: "Relevant news",
 			extract: { project_name: "string" }
 		}
 	})
-	assert.equal(p2.hasScoring, false)
-	assert.ok(!p2.prompt.includes("score_delta"))
-	assert.ok(p2.prompt.includes("project_name"))
-
-	const p3 = scorer.buildAnalysisPrompt("TOPIC_C", thesis, article, {
+	assert.equal(p1.hasScoring, false)
+	assert.ok(!p1.prompt.includes("score_delta"))
+	assert.ok(p1.prompt.includes("project_name"))
+	const p2 = scorer.buildAnalysisPrompt("TOPIC_B", thesis, article, {
 		analysisConfig: {
 			match: "Relevant news",
 			score_formula: "units > 100 ? 0.5 : 0.1",
 			extract: { units: "number" }
 		}
 	})
-	assert.equal(p3.hasScoring, true)
-	assert.equal(p3.scoreFormula, "units > 100 ? 0.5 : 0.1")
-
-	const p4 = scorer.buildAnalysisPrompt("TOPIC_D", thesis, article, {
-		analysisConfig: {
-			match: "Relevant news",
-			score_delta: null,
-			extract: { project_name: "string" }
-		}
-	})
-	assert.equal(p4.hasScoring, false)
+	assert.equal(p2.hasScoring, true)
+	assert.equal(p2.scoreFormula, "units > 100 ? 0.5 : 0.1")
 })
