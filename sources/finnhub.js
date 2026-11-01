@@ -38,11 +38,20 @@ export class TokenBucket {
 }
 
 export class FinnhubSource extends BaseSource {
-	constructor(apiKey = process.env.FINNHUB_API_KEY, appName = null) {
+	constructor(apiKey = process.env.FINNHUB_API_KEY, appName = null, options = {}) {
 		super("Finnhub")
+		if (appName && typeof appName === "object") {
+			options = appName
+			appName = null
+		}
 		this.apiKey = apiKey
 		this.bucket = new TokenBucket(30, 60000, 250)
 		this.lastMinId = 0
+		this.companyCooldownMs = options.companyCooldownMs ?? 180000
+		this.maxLiveTickersPerCycle = options.maxLiveTickersPerCycle ?? 5
+		this.lastCompanyFetchAt = new Map()
+		this.lastCompanyPublishedAt = new Map()
+		this.tickerCursor = 0
 	}
 
 	async fetchArticles(options = {}) {
@@ -85,7 +94,7 @@ export class FinnhubSource extends BaseSource {
 		if (!hasGeneralSubscribedTopic && !hasCompanySubscribedTopic) {
 			return []
 		}
-		const isBackfill = options.isBackfill === true || (options.lookbackMs && options.lookbackMs > 3600000)
+		const isBackfill = options.isBackfill === true || Boolean(options.lookbackMs && options.lookbackMs > 3600000)
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
 		if (store && this.lastMinId === 0 && !isBackfill) {
@@ -93,7 +102,7 @@ export class FinnhubSource extends BaseSource {
 		}
 		const articles = []
 		const batch = this.createBatchContext()
-		// 1. General market news firehose (1 request per poll cycle)
+		let rateLimited = false
 		if (hasGeneralSubscribedTopic) {
 			await this.bucket.consume()
 			const explicitMinId = typeof options.minId === "number" ? options.minId : null
@@ -104,15 +113,12 @@ export class FinnhubSource extends BaseSource {
 				if (notModified) {
 					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "Finnhub")
 					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "Finnhub")
-					return []
-				}
-				if (status === 429) {
+				} else if (status === 429) {
 					console.warn("[FinnhubSource] Finnhub rate limit exceeded (429).")
 					if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", 429, "Rate limit exceeded (429)")
 					else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 429, "Rate limit exceeded (429)")
-					return []
-				}
-				if (res && res.ok) {
+					rateLimited = true
+				} else if (res && res.ok) {
 					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "Finnhub")
 					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "Finnhub")
 					const rawData = await res.json()
@@ -159,13 +165,36 @@ export class FinnhubSource extends BaseSource {
 				else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 0, err.message)
 			}
 		}
-		// 2. Targeted per-ticker historical company news (only on historical backfill with targetTickers)
-		if (hasCompanySubscribedTopic && isBackfill && lookbackMs > 0 && targetTickers.length > 0) {
-			const todayStr = new Date().toISOString().split("T")[0]
-			const defaultFromStr = new Date(Date.now() - lookbackMs).toISOString().split("T")[0]
-			const maxTickers = options.maxTickers || targetTickers.length
-			for (const ticker of targetTickers.slice(0, maxTickers)) {
+		if (hasCompanySubscribedTopic && !rateLimited && targetTickers.length > 0) {
+			const now = Date.now()
+			const todayStr = new Date(now).toISOString().split("T")[0]
+			const effectiveWindowMs = isBackfill && lookbackMs > 0 ? lookbackMs : 86400000
+			const defaultFromStr = new Date(now - effectiveWindowMs).toISOString().split("T")[0]
+			let tickersToPoll = []
+			if (isBackfill || options.forceFetch) {
+				const maxTickers = options.maxTickers || targetTickers.length
+				tickersToPoll = targetTickers.slice(0, maxTickers)
+			} else {
+				const maxPerCycle = options.maxLiveTickersPerCycle ?? this.maxLiveTickersPerCycle ?? 5
+				const cooldownMs = options.companyCooldownMs ?? this.companyCooldownMs ?? 180000
+				const n = targetTickers.length
+				let checked = 0
+				while (checked < n && tickersToPoll.length < maxPerCycle) {
+					const idx = (this.tickerCursor + checked) % n
+					const candidate = targetTickers[idx]
+					const lastFetch = this.lastCompanyFetchAt.get(candidate) || 0
+					if (now - lastFetch >= cooldownMs) {
+						tickersToPoll.push(candidate)
+					}
+					checked++
+				}
+				this.tickerCursor = (this.tickerCursor + checked) % n
+			}
+			for (const ticker of tickersToPoll) {
 				await this.bucket.consume()
+				if (!isBackfill && !options.forceFetch) {
+					this.lastCompanyFetchAt.set(ticker, Date.now())
+				}
 				const companyUrl = `https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(ticker)}&from=${defaultFromStr}&to=${todayStr}&token=${encodeURIComponent(this.apiKey)}`
 				try {
 					const { notModified, status, response: res } = await this.fetchWithConditionalCache(companyUrl)
@@ -177,9 +206,23 @@ export class FinnhubSource extends BaseSource {
 						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "Finnhub")
 						const companyData = await res.json()
 						if (Array.isArray(companyData)) {
+							let lastSeenPub = this.lastCompanyPublishedAt.get(ticker) || 0
+							if (!lastSeenPub && store && !isBackfill) {
+								lastSeenPub = store.getKV("finnhub_company_lastPub_" + ticker, 0) || 0
+								if (lastSeenPub) this.lastCompanyPublishedAt.set(ticker, lastSeenPub)
+							}
+							const initialLiveCutoff = Date.now() - Math.max(lookbackMs, 24 * 3600000)
+							let maxPubTime = lastSeenPub
 							for (const item of companyData) {
 								const pubTime = item.datetime ? item.datetime * 1000 : Date.now()
-								if (cutoff > 0 && pubTime < cutoff) continue
+								if (isBackfill) {
+									if (cutoff > 0 && pubTime < cutoff) continue
+								} else if (lastSeenPub > 0) {
+									if (pubTime <= lastSeenPub) continue
+								} else if (pubTime < initialLiveCutoff) {
+									continue
+								}
+								if (pubTime > maxPubTime) maxPubTime = pubTime
 								const compSourceName = item.source && item.source !== "Finnhub"
 									? `Finnhub Company News (${item.source})`
 									: "Finnhub Company News"
@@ -197,6 +240,10 @@ export class FinnhubSource extends BaseSource {
 								}
 								if (this.isDuplicate(art, store, batch)) continue
 								articles.push(art)
+							}
+							if (!isBackfill && maxPubTime > lastSeenPub) {
+								this.lastCompanyPublishedAt.set(ticker, maxPubTime)
+								if (store) store.setKV("finnhub_company_lastPub_" + ticker, maxPubTime)
 							}
 						}
 					} else if (status === 429) {

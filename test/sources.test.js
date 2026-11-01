@@ -211,6 +211,55 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 	} finally {
 		globalThis.fetch = originalFetch
 	}
+
+	globalThis.fetch = async function() {
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			json: async function() {
+				return {
+					messages: [
+						{
+							id: 999124,
+							body: "$TSLA &quot;Autonomous robotaxi fleet&quot; expands to 5 new cities &amp; boosts margin outlook https://example.com/live $TSLA",
+							created_at: new Date().toISOString(),
+							user: { username: "ev_insider", followers: 8400 },
+							links: [
+								{
+									url: "https://example.com/live",
+									title: "Live News Blog",
+									description: "Breaking coverage &amp; live updates",
+									source: { name: "Benzinga" }
+								}
+							]
+						},
+						{
+							id: 999125,
+							body: "$TSLA https://example.com/empty",
+							created_at: new Date().toISOString(),
+							links: [{ url: "https://example.com/empty", title: "Just a moment..." }]
+						}
+					]
+				}
+			}
+		}
+	}
+
+	try {
+		const freshSource = new StockTwitsSource()
+		const articles = await freshSource.fetchArticles({ leafTopics })
+		assert.equal(articles.length, 1, "Message with boilerplate link.title and only cashtag/URL body must be skipped")
+		assert.equal(articles[0].id, "stocktwits_999124")
+		assert.equal(articles[0].title, "[StockTwits: TSLA] \"Autonomous robotaxi fleet\" expands to 5 new cities & boosts margin outlook")
+		assert.equal(articles[0].author, "@ev_insider (8400 followers)")
+		assert.equal(articles[0].source, "StockTwits (via Benzinga)")
+		assert.equal(articles[0].content, "\"Autonomous robotaxi fleet\" expands to 5 new cities & boosts margin outlook\nBreaking coverage & live updates")
+		assert.ok(!articles[0].content.includes("https://"))
+		assert.ok(!articles[0].content.includes("$TSLA"))
+	} finally {
+		globalThis.fetch = originalFetch
+	}
 })
 
 test("StockTwitsSource: routine polling advances lastId cursor and sends ?since= parameter", async function() {
@@ -703,42 +752,127 @@ test("FinnhubSource: hydrates and uses lastMinId from KV store when options.minI
 	}
 })
 
-test("FinnhubSource: uses single general firehose request during steady state and company-news during lookback", async function() {
-	const source = new FinnhubSource("fake_token")
+test("FinnhubSource: polls company-news during live polling with round-robin cooldown and continues when general returns 304", async function() {
+	const source = new FinnhubSource("fake_token", { maxLiveTickersPerCycle: 2, companyCooldownMs: 180000 })
 	const originalFetch = globalThis.fetch
 	const queriedUrls = []
 
 	globalThis.fetch = async function(url) {
-		queriedUrls.push(url.toString())
+		const u = url.toString()
+		queriedUrls.push(u)
+		if (u.includes("/api/v1/news?category=general")) {
+			return {
+				status: 304,
+				ok: false,
+				headers: { get: function() { return null } }
+			}
+		}
 		return {
 			status: 200,
 			ok: true,
 			headers: { get: function() { return null } },
-			json: async function() { return [] }
+			json: async function() {
+				return [
+					{
+						id: u.includes("NVDA") ? 101 : 102,
+						headline: "Company earnings beat consensus expectations in Q3",
+						summary: "Revenue grew 22% year over year.",
+						url: `https://example.com/${u.includes("NVDA") ? "nvda" : "other"}`,
+						source: "Reuters",
+						datetime: Math.floor(Date.now() / 1000)
+					}
+				]
+			}
 		}
 	}
 
 	const leafTopics = [
-		{ id: "NVDA", extends: "EQUITY", sources: ["finnhub"], meta: { tickers: ["NVDA"] } },
-		{ id: "AAPL", extends: "EQUITY", sources: ["finnhub"], meta: { tickers: ["AAPL"] } },
-		{ id: "MSFT", extends: "EQUITY", sources: ["finnhub"], meta: { tickers: ["MSFT"] } }
+		{ id: "NVDA", extends: "EQUITY", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["NVDA"] } },
+		{ id: "AAPL", extends: "EQUITY", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["AAPL"] } },
+		{ id: "MSFT", extends: "EQUITY", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["MSFT"] } }
 	]
 
 	try {
-		// 1. Steady state (lookbackMs = 0): only 1 request to general news firehose
+		// 1. Live poll cycle 1: 304 on general does NOT abort; round-robin polls up to maxLiveTickersPerCycle=2 tickers (NVDA, AAPL)
+		queriedUrls.length = 0
+		const liveArts1 = await source.fetchArticles({ leafTopics: leafTopics })
+		assert.equal(queriedUrls.length, 3)
+		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
+		assert.ok(queriedUrls[1].includes("symbol=NVDA"))
+		assert.ok(queriedUrls[2].includes("symbol=AAPL"))
+		assert.equal(liveArts1.length, 2)
+
+		// 2. Live poll cycle 2 immediately after: NVDA and AAPL are on cooldown, so only MSFT is polled
 		queriedUrls.length = 0
 		await source.fetchArticles({ leafTopics: leafTopics })
-		assert.equal(queriedUrls.length, 1)
+		assert.equal(queriedUrls.length, 2)
 		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
+		assert.ok(queriedUrls[1].includes("symbol=MSFT"))
 
-		// 2. Lookback backfill (lookbackMs > 0): requests general firehose + per-ticker company news
+		// 3. Lookback backfill (lookbackMs > 0): bypasses live cooldown and polls all 3 tickers
 		queriedUrls.length = 0
 		await source.fetchArticles({ leafTopics: leafTopics, lookbackMs: 86400000 })
-		assert.equal(queriedUrls.length, 4) // 1 general + 3 tickers
+		assert.equal(queriedUrls.length, 4)
 		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
 		assert.ok(queriedUrls.some(function(u) { return u.includes("symbol=NVDA") }))
 		assert.ok(queriedUrls.some(function(u) { return u.includes("symbol=AAPL") }))
 		assert.ok(queriedUrls.some(function(u) { return u.includes("symbol=MSFT") }))
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
+test("FinnhubSource: persists company-news watermark via KV and does not ratchet on empty live polls", async function() {
+	const kvMap = new Map()
+	const mockStore = {
+		getKV: function(k, def) { return kvMap.has(k) ? kvMap.get(k) : def },
+		setKV: function(k, v) { kvMap.set(k, v) }
+	}
+	const originalFetch = globalThis.fetch
+	const tPub = (Math.floor(Date.now() / 1000) - 3600) * 1000
+	let returnEmpty = false
+	globalThis.fetch = async function(url) {
+		const u = url.toString()
+		if (u.includes("/api/v1/news?category=general")) {
+			return { status: 304, ok: false, headers: { get: function() { return null } } }
+		}
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			json: async function() {
+				if (returnEmpty) return []
+				return [{
+					id: 777,
+					headline: "NVDA datacenter revenue surges",
+					summary: "Strong Q4 results.",
+					url: "https://example.com/nvda-777",
+					source: "Reuters",
+					datetime: Math.floor(tPub / 1000)
+				}]
+			}
+		}
+	}
+	const leafTopics = [{ id: "NVDA", extends: "EQUITY", sources: ["finnhub_company"], meta: { tickers: ["NVDA"] } }]
+	try {
+		const src1 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
+		// Empty poll before any articles: watermark must remain unset (0) and not ratchet to cutoff
+		returnEmpty = true
+		const emptyArts = await src1.fetchArticles({ store: mockStore, leafTopics: leafTopics, lookbackMs: 20000 })
+		assert.equal(emptyArts.length, 0)
+		assert.equal(src1.lastCompanyPublishedAt.has("NVDA"), false)
+		assert.equal(kvMap.has("finnhub_company_lastPub_NVDA"), false)
+		// Poll with 1h-old article (with 20s lookbackMs): initial 24h cutoff admits it and persists watermark
+		returnEmpty = false
+		const arts1 = await src1.fetchArticles({ store: mockStore, leafTopics: leafTopics, lookbackMs: 20000 })
+		assert.equal(arts1.length, 1)
+		assert.equal(src1.lastCompanyPublishedAt.get("NVDA"), tPub)
+		assert.equal(kvMap.get("finnhub_company_lastPub_NVDA"), tPub)
+		// New source instance hydrates watermark from KV and skips already-seen article
+		const src2 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
+		const arts2 = await src2.fetchArticles({ store: mockStore, leafTopics: leafTopics, lookbackMs: 20000 })
+		assert.equal(arts2.length, 0)
+		assert.equal(src2.lastCompanyPublishedAt.get("NVDA"), tPub)
 	} finally {
 		globalThis.fetch = originalFetch
 	}
