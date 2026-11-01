@@ -16,7 +16,7 @@ export function cleanCompanyName(rawName) {
 
 export function hasAdminCapability(user) {
 	if (!user) return false
-	const caps = Array.isArray(user.capabilities) ? user.capabilities : (function() { try { return JSON.parse(user.capabilities || "[]") } catch(e) { return [] } })()
+	const caps = Array.isArray(user.capabilities) ? user.capabilities : (function() { try { return JSON.parse(user.capabilities || "[]") } catch { return [] } })()
 	return Boolean(caps && caps.includes("admin"))
 }
 
@@ -179,16 +179,39 @@ export function formatTopicDisplay(topicRef, db = null, ownerUsernameMap = null)
 
 export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	if (!topic) return topic
-	const cloned = { ...topic }
-	normalizeFlatTopicFields(cloned)
-	if (!cloned.extends) {
-		if (cloned.analysis) {
-			if (cloned.analysis.match && !cloned.match) cloned.match = cloned.analysis.match
-			if (cloned.analysis.score_delta && !cloned.score_delta) cloned.score_delta = cloned.analysis.score_delta
-			if (cloned.analysis.score_formula && !cloned.score_formula) cloned.score_formula = cloned.analysis.score_formula
-			if (cloned.analysis.extract && !cloned.extract) cloned.extract = cloned.analysis.extract
-			if (cloned.analysis.decay && !cloned.decay) cloned.decay = cloned.analysis.decay
+	const topicsRepo = getTopicsRepo(db)
+	const rawSqlite = getRawSqlite(db)
+	let rawObj = topic
+	if (typeof topic === "string") {
+		const parsed = parseTopicId(topic)
+		rawObj = { id: parsed.id, owner_id: parsed.owner_id }
+	}
+	let cloned = normalizeFlatTopicFields({ ...rawObj })
+	if (depth === 0 && cloned.id && db) {
+		const parsedSelf = parseTopicId(cloned)
+		let storedSelf = null
+		if (topicsRepo && typeof topicsRepo.get === "function") {
+			storedSelf = topicsRepo.get(parsedSelf.id, parsedSelf.owner_id)
+		} else if (rawSqlite) {
+			try {
+				const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parsedSelf.id, parsedSelf.owner_id || "")
+				if (row) storedSelf = normalizeFlatTopicFields({ ...row })
+			} catch {}
 		}
+		if (storedSelf) {
+			const mergedSources = (Array.isArray(cloned.sources) && cloned.sources.length > 0) ? cloned.sources : storedSelf.sources
+			const mergedThemes = (Array.isArray(cloned.themes) && cloned.themes.length > 0) ? cloned.themes : storedSelf.themes
+			const mergedMeta = { ...(storedSelf.meta || {}), ...(cloned.meta || {}) }
+			cloned = normalizeFlatTopicFields({
+				...storedSelf,
+				...cloned,
+				sources: mergedSources,
+				themes: mergedThemes,
+				meta: mergedMeta
+			})
+		}
+	}
+	if (!cloned.extends) {
 		return cloned
 	}
 	if (depth >= 5) {
@@ -196,24 +219,25 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	}
 	const parentRef = resolveTopicRef(cloned.extends, null, db)
 	if (!parentRef) return cloned
-	const topicsRepo = getTopicsRepo(db)
-	let parent = (topicsRepo && typeof topicsRepo.get === "function") ? topicsRepo.get(parentRef.id, parentRef.owner_id) : null
-	const rawSqlite = getRawSqlite(db)
+	const canonicalId = String(parentRef.id).toLowerCase().trim()
+	let parent = (topicsRepo && typeof topicsRepo.get === "function")
+		? (topicsRepo.get(canonicalId, parentRef.owner_id) || topicsRepo.get(parentRef.id, parentRef.owner_id))
+		: null
 	if (!parent && rawSqlite) {
 		try {
-			const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parentRef.id, parentRef.owner_id || "")
+			const row = rawSqlite.prepare("SELECT * FROM topics WHERE (id = ? OR id = ?) AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(canonicalId, parentRef.id, parentRef.owner_id || "")
 			if (row) {
-				parent = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, meta: row.meta ? JSON.parse(row.meta) : {} }
+				parent = normalizeFlatTopicFields({ ...row })
 			}
-		} catch (e) {}
+		} catch {}
 	}
 	if (!parent) {
 		try {
-			const templatePath = `config.d/topics/templates/${parentRef.id.toLowerCase()}.json`
+			const templatePath = `config.d/topics/templates/${canonicalId}.json`
 			if (existsSync(templatePath)) {
 				parent = JSON.parse(readFileSync(templatePath, "utf8"))
 			}
-		} catch (e) {}
+		} catch {}
 	}
 	if (!parent) return cloned
 	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
@@ -230,6 +254,10 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	}
 	const childSources = Array.isArray(cloned.sources) && cloned.sources.length > 0 ? cloned.sources : null
 	const effectiveSources = childSources || resolvedParent.sources || null
+	const parentThemes = Array.isArray(resolvedParent.themes) ? resolvedParent.themes : []
+	const childThemes = Array.isArray(cloned.themes) ? cloned.themes : []
+	const mergedThemes = Array.from(new Set([...parentThemes, ...childThemes]))
+	const effectiveThemes = mergedThemes.length > 0 ? mergedThemes : null
 	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(cloned.meta || {}) }
 	const effAnalysis = mergedStages.analysis || {}
 	return {
@@ -240,9 +268,9 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		score_delta: effAnalysis.score_delta !== undefined ? effAnalysis.score_delta : (cloned.score_delta ?? resolvedParent.score_delta),
 		score_formula: effAnalysis.score_formula !== undefined ? effAnalysis.score_formula : (cloned.score_formula ?? resolvedParent.score_formula),
 		extract: effAnalysis.extract !== undefined ? effAnalysis.extract : (cloned.extract ?? resolvedParent.extract),
-		decay: effAnalysis.decay !== undefined ? effAnalysis.decay : (cloned.decay ?? resolvedParent.decay),
 		meta: effectiveMeta,
 		sources: effectiveSources,
+		themes: effectiveThemes,
 		is_template: Boolean(cloned.is_template)
 	}
 }
@@ -265,7 +293,7 @@ export function validateAndQualifyWatchlistTopics(topics, user = null, db = null
 				throw new Error(`Topic not found: ${itemRef}`)
 			}
 			const isAdmin = hasAdminCapability(user)
-			const isAllowed = topicObj.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${itemRef}`)
 			}
@@ -304,12 +332,45 @@ export function validateAndQualifyDependencies(dependencies, user = null, db = n
 				throw new Error(`Dependent topic "${rawRef}" does not exist`)
 			}
 			const isAdmin = hasAdminCapability(user)
-			const isAllowed = topicObj.is_public === 1 || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
 			}
 		}
 		out[qualified] = weight
+	}
+	return out
+}
+
+export function validateAndQualifyThemes(themes, user = null, db = null, selfTopic = null) {
+	if (!Array.isArray(themes)) return null
+	const out = []
+	const selfParsed = selfTopic ? parseTopicId(selfTopic) : null
+	const selfQualified = selfParsed ? toQualifiedTopicId(selfParsed) : null
+	for (const rawRef of themes) {
+		if (typeof rawRef !== "string" || !rawRef.trim()) continue
+		const parsed = resolveTopicRef(rawRef.trim(), user, db)
+		if (!parsed || !parsed.id) {
+			throw new Error(`Invalid theme topic reference: ${rawRef}`)
+		}
+		const qualified = toQualifiedTopicId(parsed)
+		if (selfQualified && qualified === selfQualified) {
+			throw new Error(`Self-referential theme detected: ${selfQualified} cannot subscribe to itself`)
+		}
+		if (db && db.topics && typeof db.topics.get === "function") {
+			const topicObj = db.topics.get(parsed.id, parsed.owner_id)
+			if (!topicObj) {
+				throw new Error(`Theme topic "${rawRef}" does not exist`)
+			}
+			const isAdmin = hasAdminCapability(user)
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			if (!isAllowed) {
+				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
+			}
+		}
+		if (!out.includes(qualified)) {
+			out.push(qualified)
+		}
 	}
 	return out
 }
@@ -326,42 +387,12 @@ export async function resolveTopic(topicRef, store = null) {
 
 export function resolveTopicSources(topic, db = null) {
 	if (!topic) return []
-	let effective = topic
-	const topicsRepo = getTopicsRepo(db)
-	const rawSqlite = getRawSqlite(db)
-	if (typeof topic === "string") {
-		const parsed = parseTopicId(topic)
-		if (topicsRepo && typeof topicsRepo.get === "function") {
-			effective = topicsRepo.get(parsed.id, parsed.owner_id) || { id: parsed.id, owner_id: parsed.owner_id }
-		} else if (rawSqlite) {
-			try {
-				const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parsed.id, parsed.owner_id || "")
-				if (row) {
-					effective = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, meta: row.meta ? JSON.parse(row.meta) : {} }
-				}
-			} catch (e) {}
-		}
-	} else if (topic && (!topic.sources || (Array.isArray(topic.sources) && topic.sources.length === 0)) && topic.id && db) {
-		const parsed = parseTopicId(topic.id, topic.owner_id)
-		if (topicsRepo && typeof topicsRepo.get === "function") {
-			const fetched = topicsRepo.get(parsed.id, parsed.owner_id)
-			if (fetched) effective = { ...fetched, ...topic }
-		} else if (rawSqlite) {
-			try {
-				const row = rawSqlite.prepare("SELECT * FROM topics WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(parsed.id, parsed.owner_id || "")
-				if (row) {
-					const fetched = { ...row, sources: row.sources ? JSON.parse(row.sources) : null, meta: row.meta ? JSON.parse(row.meta) : {} }
-					effective = { ...fetched, ...topic }
-				}
-			} catch (e) {}
-		}
-	}
-	if (effective?.extends) {
-		effective = resolveEffectiveTopic(effective, db)
-	}
-	const rawSources = Array.isArray(effective?.sources) ? effective.sources : (Array.isArray(topic.sources) ? topic.sources : [])
+	const effective = resolveEffectiveTopic(topic, db)
+	const rawSources = Array.isArray(effective?.sources) ? effective.sources : []
 	const resolved = []
 	const sourcesRepo = getSourcesRepo(db)
+	const rawSqlite = getRawSqlite(db)
+	const ownerId = effective?.owner_id || ""
 	for (const src of rawSources) {
 		if (typeof src !== "string") continue
 		const s = src.trim()
@@ -369,8 +400,8 @@ export function resolveTopicSources(topic, db = null) {
 		if (s.startsWith("http://") || s.startsWith("https://")) {
 			resolved.push(s)
 		} else if (sourcesRepo) {
-			let sourceRow = sourcesRepo.get(s, topic.owner_id || "")
-			if (!sourceRow && topic.owner_id) {
+			let sourceRow = sourcesRepo.get(s, ownerId)
+			if (!sourceRow && ownerId) {
 				sourceRow = sourcesRepo.get(s, "")
 			}
 			if (sourceRow && sourceRow.url) {
@@ -380,13 +411,13 @@ export function resolveTopicSources(topic, db = null) {
 			}
 		} else if (rawSqlite) {
 			try {
-				const row = rawSqlite.prepare("SELECT * FROM sources WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(s, topic.owner_id || "")
+				const row = rawSqlite.prepare("SELECT * FROM sources WHERE id = ? AND (owner_id = ? OR owner_id = '') ORDER BY owner_id DESC LIMIT 1").get(s, ownerId)
 				if (row && row.url) {
 					resolved.push(row.url)
 				} else {
 					resolved.push(s)
 				}
-			} catch (e) {
+			} catch {
 				resolved.push(s)
 			}
 		} else {
@@ -402,7 +433,7 @@ export function resolveTopicSources(topic, db = null) {
 				} else {
 					resolved.push(s)
 				}
-			} catch (e) {
+			} catch {
 				resolved.push(s)
 			}
 		}
@@ -443,14 +474,14 @@ export function extractDomainDescriptors(urlOrDomain) {
 
 export function getTopicTemplateContext(topic) {
 	if (!topic) return {}
-	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : (typeof topic.meta === "string" ? (function() { try { return JSON.parse(topic.meta) } catch (e) { return {} } })() : {})
+	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : (typeof topic.meta === "string" ? (function() { try { return JSON.parse(topic.meta) } catch { return {} } })() : {})
 	const rawTickers = extractTopicTickers(topic)
 	const tickers = rawTickers.length > 0 ? rawTickers : (topic.id ? [topic.id] : [])
 	const merged = { ...meta, ...topic }
 	const cleanCtx = {}
 	for (const [k, v] of Object.entries(merged)) {
 		if (typeof v === "string" && ((v.startsWith("[") && v.endsWith("]")) || (v.startsWith("{") && v.endsWith("}")))) {
-			try { cleanCtx[k] = JSON.parse(v) } catch (e) { cleanCtx[k] = v }
+			try { cleanCtx[k] = JSON.parse(v) } catch { cleanCtx[k] = v }
 		} else {
 			cleanCtx[k] = v
 		}
@@ -501,7 +532,8 @@ export function interpolateTopicTemplate(templateStr, topic) {
 
 export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 	if (!topic || !article) return false
-	const topicSources = resolveTopicSources(topic, db)
+	const effective = resolveEffectiveTopic(topic, db)
+	const topicSources = resolveTopicSources(effective, db)
 	if (topicSources.length === 0) return false
 	const sourceInstance = article.source_instance ? String(article.source_instance).toLowerCase().trim() : null
 	const sourceTemplate = article.source_template ? String(article.source_template).toLowerCase().trim() : null
@@ -518,8 +550,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		const s = src.toLowerCase().trim()
 		if (!s) continue
 		if (s.includes("{")) {
-			if (sourceTemplate && sourceTemplate === s) return true
-			const interpolated = interpolateTopicTemplate(src, topic)
+			const interpolated = interpolateTopicTemplate(src, effective)
 			for (const inter of interpolated) {
 				const interLower = inter.toLowerCase().trim()
 				if (sourceInstance && sourceInstance === interLower) return true
@@ -540,7 +571,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 						if (domainDescriptors.includes(dLower) || articleSources.includes(dLower)) return true
 					}
 				}
-			} catch (e) {}
+			} catch {}
 		}
 	}
 	return false
@@ -584,7 +615,6 @@ export function isArticleRelevantToTopic(article, topic) {
 		const nameRegex = new RegExp(`\\b${escapeRegex(name)}\\b`, "i")
 		if (nameRegex.test(text)) return true
 	}
-
 	for (const ticker of tickers) {
 		const cashtagRegex = new RegExp(`\\$${escapeRegex(ticker)}\\b`, "i")
 		const exchangeTagRegex = new RegExp(`\\b(NYSE|NASDAQ|AMEX):\\s*${escapeRegex(ticker)}\\b`, "i")
@@ -614,9 +644,10 @@ export function isArticleRelevantToSymbol(article, symbol, store = null) {
 export class SubscriptionIndex {
 	constructor() {
 		this.byInstance = new Map()
-		this.byTemplate = new Map()
 		this.byDomain = new Map()
 		this.topicsById = new Map()
+		this.subscribersByTheme = new Map()
+		this.activeThemes = new Set()
 		this.db = null
 	}
 
@@ -630,9 +661,10 @@ export class SubscriptionIndex {
 
 	rebuild(leafTopics = [], db = null) {
 		this.byInstance.clear()
-		this.byTemplate.clear()
 		this.byDomain.clear()
 		this.topicsById.clear()
+		this.subscribersByTheme.clear()
+		this.activeThemes.clear()
 		this.db = db
 		const concreteRssUrls = new Set()
 		for (const rawTopic of (leafTopics || [])) {
@@ -641,6 +673,19 @@ export class SubscriptionIndex {
 			if (!effective || effective.is_template) continue
 			const qId = toQualifiedTopicId(effective)
 			this.topicsById.set(qId, effective)
+			if (effective.extends && String(effective.extends).toLowerCase().trim() === "theme") {
+				this.activeThemes.add(qId)
+			}
+			if (Array.isArray(effective.themes)) {
+				for (const themeRef of effective.themes) {
+					if (typeof themeRef !== "string" || !themeRef.trim()) continue
+					const themeQId = toQualifiedTopicId(themeRef.trim())
+					if (!this.subscribersByTheme.has(themeQId)) {
+						this.subscribersByTheme.set(themeQId, new Set())
+					}
+					this.subscribersByTheme.get(themeQId).add(qId)
+				}
+			}
 			const sources = resolveTopicSources(effective, db)
 			for (const src of sources) {
 				if (typeof src !== "string") continue
@@ -648,7 +693,6 @@ export class SubscriptionIndex {
 				if (!s) continue
 				const sLower = s.toLowerCase()
 				if (s.includes("{")) {
-					this._addMapEntry(this.byTemplate, sLower, qId)
 					const interpolated = interpolateTopicTemplate(s, effective)
 					for (const inter of interpolated) {
 						this._addMapEntry(this.byInstance, inter, qId)
@@ -658,7 +702,6 @@ export class SubscriptionIndex {
 					}
 					continue
 				}
-				this._addMapEntry(this.byTemplate, sLower, qId)
 				this._addMapEntry(this.byInstance, sLower, qId)
 				if (sLower.startsWith("http://") || sLower.startsWith("https://")) {
 					if (!sLower.includes("finnhub.io") && !sLower.includes("stocktwits.com/api")) {
@@ -672,11 +715,63 @@ export class SubscriptionIndex {
 								this._addMapEntry(this.byDomain, d, qId)
 							}
 						}
-					} catch (e) {}
+					} catch {}
 				}
 			}
 		}
+		for (const themeQId of this.subscribersByTheme.keys()) {
+			if (this.topicsById.has(themeQId)) {
+				this.activeThemes.add(themeQId)
+			}
+		}
 		return Array.from(concreteRssUrls)
+	}
+
+	getActiveThemeTopics() {
+		const results = []
+		for (const qId of this.activeThemes) {
+			const topic = this.topicsById.get(qId)
+			if (topic) results.push(topic)
+		}
+		return results
+	}
+
+	matchStage1(article) {
+		if (!article || this.topicsById.size === 0) return []
+		if (Array.isArray(article.target_topic_ids) && article.target_topic_ids.length > 0) {
+			const matched = []
+			for (const ref of article.target_topic_ids) {
+				const qId = toQualifiedTopicId(ref)
+				const t = this.topicsById.get(qId)
+				if (t) matched.push(t)
+			}
+			return matched
+		}
+		const byId = new Map()
+		for (const t of this.matchArticle(article)) {
+			byId.set(toQualifiedTopicId(t), t)
+		}
+		for (const t of this.getActiveThemeTopics()) {
+			const qId = toQualifiedTopicId(t)
+			if (!byId.has(qId)) byId.set(qId, t)
+		}
+		return Array.from(byId.values())
+	}
+
+	matchStage2(matchedStage1TopicIds = [], evaluatedStage1TopicIds = new Set()) {
+		const evalSet = evaluatedStage1TopicIds instanceof Set ? evaluatedStage1TopicIds : new Set(evaluatedStage1TopicIds || [])
+		const byId = new Map()
+		for (const rawId of (matchedStage1TopicIds || [])) {
+			const qId = toQualifiedTopicId(rawId)
+			const subscribers = this.subscribersByTheme.get(qId)
+			if (!subscribers) continue
+			for (const subQId of subscribers) {
+				if (evalSet.has(subQId) || byId.has(subQId)) continue
+				const subTopic = this.topicsById.get(subQId)
+				if (subTopic) byId.set(subQId, subTopic)
+			}
+		}
+		return Array.from(byId.values())
 	}
 
 	matchArticle(article) {
@@ -704,7 +799,6 @@ export class SubscriptionIndex {
 		}
 		if (article.source_template) {
 			const tpl = String(article.source_template).toLowerCase().trim()
-			addFromSet(this.byTemplate.get(tpl))
 			addFromSet(this.byInstance.get(tpl))
 		}
 		if (article.url) {
@@ -719,7 +813,6 @@ export class SubscriptionIndex {
 				if (!s) continue
 				const sLower = String(s).toLowerCase().trim()
 				addFromSet(this.byInstance.get(sLower))
-				addFromSet(this.byTemplate.get(sLower))
 				addFromSet(this.byDomain.get(sLower))
 			}
 		}

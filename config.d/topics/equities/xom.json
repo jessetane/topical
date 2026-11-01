@@ -3,10 +3,14 @@
 	"name": "Exxon Mobil Corporation",
 	"description": "Multinational integrated oil and gas corporation engaged in upstream crude exploration, Permian Basin unconventional tight oil development, offshore Guyana deepwater crude production, LNG export infrastructure, downstream petroleum refining, and basic petrochemical synthesis.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"XOM"
 		]
-	}
+	},
+	"themes": [
+		"oil_energy",
+		"geopolitics"
+	]
 }

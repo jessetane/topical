@@ -1,9 +1,9 @@
 {
-	"id": "SPX_DIRECT",
+	"id": "spx_direct",
 	"name": "S&P 500 Direct Market & Technical Context",
 	"description": "Broad US equity stock market index movements, S&P 500 index price action, equity market breadth, Wall Street trading sessions, institutional fund flows, and benchmark technical momentum.",
 	"is_public": true,
-	"extends": "MACRO",
+	"extends": "theme",
 	"meta": {
 		"keywords": [
 			"S&P 500",

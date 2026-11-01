@@ -3,7 +3,7 @@
 	"name": "Airbnb Inc.",
 	"description": "Online travel and short-term vacation rental marketplace platform connecting property hosts with guests, providing booking processing, host management tools, experiential travel services, and travel lodging accommodations.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"ABNB"

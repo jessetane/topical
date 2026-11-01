@@ -3,10 +3,14 @@
 	"name": "JPMorgan Chase & Co.",
 	"description": "Global financial services firm and bank holding company providing consumer banking (Chase), commercial lending, investment banking advisory, equity/fixed-income market making, asset management, and global payments.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"JPM"
 		]
-	}
+	},
+	"themes": [
+		"fed_rates",
+		"inflation"
+	]
 }

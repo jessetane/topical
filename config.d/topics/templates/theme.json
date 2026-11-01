@@ -1,0 +1,28 @@
+{
+	"id": "theme",
+	"name": "Standard Theme Intelligence Blueprint",
+	"description": "Base blueprint for thematic, macroeconomic, and industry intelligence topics: policy announcements, data releases, sector dynamics, and intrinsic direction scoring.",
+	"is_template": true,
+	"is_public": true,
+	"sources": [
+		"https://news.google.com/rss/search?q={keywords}"
+	],
+	"routing": {
+		"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics.",
+		"threshold": 0.36
+	},
+	"analysis": {
+		"match": "Direct thematic, industry, or macroeconomic reports, policy decisions, central bank releases, and major geopolitical events.",
+		"score_delta": "Score intrinsically for the underlying thematic, industry, or macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion. Scale score_delta by source and author credibility: primary official releases (Federal Reserve, BLS, Treasury) and institutional journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting hard data command full deltas, whereas social media posts (StockTwits), retail commentary, pundit opinions, and isolated soundbites without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0. Custom Topic Scoring Rules take strict precedence."
+	},
+	"synthesis": {
+		"prompt": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
+		"drift_threshold": 0.1,
+		"ttl_ms": 86400000
+	},
+	"meta": {
+		"keywords": [
+			"{keyword}"
+		]
+	}
+}

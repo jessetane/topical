@@ -3,7 +3,7 @@
 	"name": "Johnson & Johnson",
 	"description": "Healthcare conglomerate focused on innovative pharmaceuticals (oncology, immunology, neuroscience) and medical technology devices (orthopedics, cardiovascular, general surgery).",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"JNJ"

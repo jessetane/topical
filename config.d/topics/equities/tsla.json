@@ -3,7 +3,7 @@
 	"name": "Tesla Inc.",
 	"description": "Electric vehicle automotive manufacturer (Model 3/Y/S/X, Cybertruck), autonomous vehicle driving software and robotaxi network architectures (Full Self-Driving, Cybercab), humanoid robotics (Optimus), and commercial utility/residential energy storage systems (Megapack, Powerwall).",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"TSLA"

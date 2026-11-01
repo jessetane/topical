@@ -3,10 +3,14 @@
 	"name": "ConocoPhillips",
 	"description": "Independent upstream oil and natural gas exploration and production company with major assets in the Permian Basin, Eagle Ford, Bakken, Alaska, and international LNG export projects.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"COP"
 		]
-	}
+	},
+	"themes": [
+		"oil_energy",
+		"geopolitics"
+	]
 }

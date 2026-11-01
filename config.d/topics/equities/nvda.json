@@ -3,10 +3,13 @@
 	"name": "NVIDIA Corporation",
 	"description": "Semiconductor computing pioneer designing data center graphics processing units (GPUs), Hopper and Blackwell AI accelerator platforms, CUDA parallel computing software, high-speed InfiniBand networking systems, and gaming GPUs.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"NVDA"
 		]
-	}
+	},
+	"themes": [
+		"geopolitics"
+	]
 }

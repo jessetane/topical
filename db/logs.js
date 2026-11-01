@@ -1,6 +1,6 @@
 import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
-import { isArticleSourceAllowedForTopic, resolveTopicSources, extractDomainDescriptors } from "../resolver.js"
+import { isArticleSourceAllowedForTopic, resolveTopicSources, resolveEffectiveTopic, interpolateTopicTemplate, extractDomainDescriptors } from "../resolver.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -426,41 +426,62 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
 	let raw = []
+	const effective = resolveEffectiveTopic(topic, db) || topic
+	const rawThemes = Array.isArray(effective.themes) ? effective.themes : []
+	const parsedThemes = rawThemes.filter(function(th) { return typeof th === "string" && th.trim() }).map(function(th) { return parseTopicId(th.trim()) })
 	if (stage === "routing") {
 		const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 		const lastRoutedSeq = stateRow && stateRow.last_routed_seq ? Number(stateRow.last_routed_seq) : 0
-		const sources = resolveTopicSources(topic, db)
+		const sources = resolveTopicSources(effective, db)
 		const params = [parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff]
 		let sourceClause = ""
+		const sourceConditions = []
 		if (sources.length > 0) {
-			const sourceConditions = []
 			for (const src of sources) {
 				if (typeof src !== "string" || !src.trim()) continue
-				const s = src.trim().toLowerCase()
-				if (s.startsWith("http://") || s.startsWith("https://")) {
-					const domains = extractDomainDescriptors(s)
-					for (const d of domains) {
-						sourceConditions.push("(LOWER(a.url) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
-						const term = `%${d}%`
+				const isTemplated = src.includes("{")
+				const expanded = isTemplated ? interpolateTopicTemplate(src, effective) : [src]
+				for (const item of expanded) {
+					const s = item.trim().toLowerCase()
+					if (!s) continue
+					if (isTemplated) {
+						sourceConditions.push("LOWER(a.source_instance) = ?")
+						params.push(s)
+					} else if (s.startsWith("http://") || s.startsWith("https://")) {
+						let hasQuery = false
+						try { hasQuery = Boolean(new URL(s).search) } catch {}
+						if (!hasQuery) {
+							const domains = extractDomainDescriptors(s)
+							for (const d of domains) {
+								sourceConditions.push("(LOWER(a.url) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
+								const term = `%${d}%`
+								params.push(term, term)
+							}
+						}
+						sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ? OR LOWER(a.url) LIKE ?)")
+						const term = `%${s}%`
+						params.push(term, term, term)
+					} else {
+						sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
+						const term = `%${s}%`
 						params.push(term, term)
 					}
-					sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ? OR LOWER(a.url) LIKE ?)")
-					const term = `%${s}%`
-					params.push(term, term, term)
-				} else {
-					sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
-					const term = `%${s}%`
-					params.push(term, term)
 				}
 			}
-			if (sourceConditions.length > 0) {
-				sourceClause = `AND (${sourceConditions.join(" OR ")})`
-			}
+		}
+		for (const pt of parsedThemes) {
+			sourceConditions.push("EXISTS (SELECT 1 FROM logs tl WHERE tl.article_id = a.id AND tl.owner_id = ? AND tl.topic_id = ? AND tl.event IN ('routing', 'analysis') AND tl.matched = 1)")
+			params.push(pt.owner_id, pt.id)
+		}
+		if (sourceConditions.length > 0) {
+			sourceClause = `AND (${sourceConditions.join(" OR ")})`
+		} else if (sources.length > 0 || parsedThemes.length > 0) {
+			return []
 		}
 		params.push(maxArticles)
 		raw = db.prepare(`
 			SELECT a.rowid AS seq, a.* FROM articles a
-			LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND (r.event = 'routing' OR r.event = 'analysis')
+			LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('routing', 'analysis', 'error')
 			WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
 			${sourceClause}
 			ORDER BY a.published_at DESC
@@ -479,8 +500,20 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "routing", opt
 	}
 	let articles = raw.map(hydrateArticleRow)
 	if (stage === "routing") {
+		const themeMatchedArticleIds = new Set()
+		if (parsedThemes.length > 0 && articles.length > 0) {
+			const checkStmt = db.prepare("SELECT 1 FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event IN ('routing', 'analysis') AND matched = 1 LIMIT 1")
+			for (const art of articles) {
+				for (const pt of parsedThemes) {
+					if (checkStmt.get(art.id, pt.owner_id, pt.id)) {
+						themeMatchedArticleIds.add(art.id)
+						break
+					}
+				}
+			}
+		}
 		articles = articles.filter(function(art) {
-			return isArticleSourceAllowedForTopic(topic, art, db)
+			return themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, db)
 		})
 	}
 	return articles.reverse()

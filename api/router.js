@@ -773,7 +773,7 @@ addRoute("GET", "/api/templates", {
 	domain: "topics",
 	action: "list_templates",
 	public: true,
-	description: "List supported topic blueprint templates (e.g. TOPIC, MACRO, EQUITY) or inspect a specific template.",
+	description: "List supported topic blueprint templates (e.g. equity, theme) or inspect a specific template.",
 	schema: {
 		type: "object",
 		properties: {
@@ -797,7 +797,7 @@ addRoute("GET", "/api/templates/:template", {
 	schema: {
 		type: "object",
 		properties: {
-			template: { type: "string", description: "Template ID (e.g. EQUITY, MACRO)" }
+			template: { type: "string", description: "Template ID (e.g. equity, theme)" }
 		},
 		required: ["template"]
 	},
@@ -838,12 +838,12 @@ addRoute("POST", "/api/topics", {
 			is_template: { type: "boolean" },
 			is_public: { type: "boolean" },
 			sources: { type: "array", items: { type: "string" } },
+			themes: { type: "array", items: { type: "string" } },
 			meta: { type: "object" },
 			dependencies: { type: "object" },
 			match: { type: "string" },
 			score_delta: { type: "string" },
 			score_formula: { type: "string" },
-			decay: { type: ["string", "number"] },
 			extract: { type: "object" },
 			routing: { type: "object" },
 			analysis: { type: "object" },
@@ -966,12 +966,12 @@ addRoute("PUT", "/api/topics/:topic", {
 			extends: { type: "string" },
 			is_public: { type: "boolean" },
 			sources: { type: "array", items: { type: "string" } },
+			themes: { type: "array", items: { type: "string" } },
 			meta: { type: "object" },
 			dependencies: { type: "object" },
 			match: { type: "string" },
 			score_delta: { type: "string" },
 			score_formula: { type: "string" },
-			decay: { type: ["string", "number"] },
 			extract: { type: "object" },
 			routing: { type: "object" },
 			analysis: { type: "object" },

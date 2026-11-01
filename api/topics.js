@@ -1,6 +1,6 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
-import { resolveTopicRef, validateAndQualifyDependencies, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
+import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
 import { isCompositeTopic, calculateTier1Rollup } from "../composite.js"
 
 export {
@@ -236,6 +236,14 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		throw createError(`Invalid template reference: ${extendsRef}`, 400)
 	}
 	const sources = Array.isArray(data.sources) ? data.sources : null
+	let themes = null
+	if (Array.isArray(data.themes)) {
+		try {
+			themes = validateAndQualifyThemes(data.themes, actor, db, { id: topicId, owner_id: targetOwner })
+		} catch (err) {
+			throw createError(`Failed to create topic: ${err.message}`, 400)
+		}
+	}
 	const rawDependencies = (typeof data.dependencies === "object" && data.dependencies !== null) ? data.dependencies : {}
 	let dependencies = rawDependencies
 	try {
@@ -259,6 +267,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		is_public: isPublic,
 		meta: meta,
 		sources: sources,
+		themes: themes,
 		routing: routing,
 		analysis: analysis,
 		synthesis: synthesis,
@@ -266,7 +275,6 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		score_delta: data.score_delta,
 		score_formula: data.score_formula,
 		extract: data.extract,
-		decay: data.decay,
 		dependencies: dependencies,
 		config: config,
 		updated_at: Date.now()
@@ -328,6 +336,18 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 			throw createError(`Failed to update topic: ${err.message}`, 400)
 		}
 	}
+	let themes = existing.themes
+	if (data.themes !== undefined) {
+		if (Array.isArray(data.themes)) {
+			try {
+				themes = validateAndQualifyThemes(data.themes, actor, db, { id: parsed.id, owner_id: parsed.owner_id })
+			} catch (err) {
+				throw createError(`Failed to update topic: ${err.message}`, 400)
+			}
+		} else {
+			themes = null
+		}
+	}
 	const topicDef = {
 		id: parsed.id,
 		owner_id: parsed.owner_id,
@@ -338,6 +358,7 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		is_public: data.is_public !== undefined ? (data.is_public ? 1 : 0) : (existing.is_public ? 1 : 0),
 		meta: meta,
 		sources: data.sources !== undefined ? (Array.isArray(data.sources) ? data.sources : null) : existing.sources,
+		themes: themes,
 		routing: data.routing !== undefined ? data.routing : existing.routing,
 		analysis: data.analysis !== undefined ? data.analysis : existing.analysis,
 		synthesis: data.synthesis !== undefined ? data.synthesis : existing.synthesis,
@@ -345,7 +366,6 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		score_delta: data.score_delta,
 		score_formula: data.score_formula,
 		extract: data.extract,
-		decay: data.decay,
 		dependencies: dependencies,
 		config: data.config !== undefined ? data.config : existing.config,
 		updated_at: Date.now()

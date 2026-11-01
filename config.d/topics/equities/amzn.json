@@ -3,7 +3,7 @@
 	"name": "Amazon.com Inc.",
 	"description": "E-commerce marketplace retail, Amazon Web Services (AWS) cloud computing infrastructure, Prime subscription ecosystem, retail logistics, digital advertising, and enterprise AI cloud services.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"AMZN"

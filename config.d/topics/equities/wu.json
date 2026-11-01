@@ -3,7 +3,7 @@
 	"name": "Western Union",
 	"description": "Global financial services and cross-border money transfer company facilitating consumer remittances, person-to-person money transfers, digital wallet payouts, bill payment services, and retail agent network disbursements.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"WU"

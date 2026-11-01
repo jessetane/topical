@@ -1,9 +1,9 @@
 {
-	"id": "VIX",
+	"id": "vix",
 	"name": "Cboe Volatility Index & Market Fear (VIX)",
 	"description": "Equity market volatility index, Cboe VIX index pricing, S&P 500 options implied volatility, market fear gauges, volatility regime spikes, hedging demand, and tail-risk options pricing.",
 	"is_public": true,
-	"extends": "MACRO",
+	"extends": "theme",
 	"meta": {
 		"keywords": [
 			"VIX",

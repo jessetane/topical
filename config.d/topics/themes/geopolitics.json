@@ -1,9 +1,9 @@
 {
-	"id": "GEOPOLITICS",
+	"id": "geopolitics",
 	"name": "Global Geopolitics, Sanctions & Trade Policy",
 	"description": "International trade tariffs, geopolitical tensions, trade agreements, military conflicts, international sanctions, strategic export controls, bilateral trade diplomacy, and global supply chain disruptions.",
 	"is_public": true,
-	"extends": "MACRO",
+	"extends": "theme",
 	"meta": {
 		"keywords": [
 			"tariffs",

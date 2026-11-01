@@ -1,5 +1,5 @@
 {
-	"id": "EQUITY",
+	"id": "equity",
 	"name": "Standard Equity Intelligence Blueprint",
 	"description": "Base blueprint for corporate equities: SEC filings, earnings, price pressure, and narrative synthesis.",
 	"is_template": true,

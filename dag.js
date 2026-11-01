@@ -1,4 +1,4 @@
-import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, getTemplate, DEFAULT_OWNER } from "./topic.js"
 
 export class DAGResolver {
 	constructor(options = {}) {
@@ -124,12 +124,68 @@ export class DAGResolver {
 		return Array.from(leaves)
 	}
 
+	parseThemes(topic) {
+		if (!topic || !topic.themes) return []
+		if (Array.isArray(topic.themes)) return topic.themes
+		if (typeof topic.themes === "string") {
+			try {
+				const parsed = JSON.parse(topic.themes)
+				return Array.isArray(parsed) ? parsed : []
+			} catch {
+				return []
+			}
+		}
+		return []
+	}
+
+	async resolveEffectiveThemes(topic, getTopicFn) {
+		const themes = new Set()
+		let curr = topic
+		let depth = 0
+		while (curr && depth < 5) {
+			for (const th of this.parseThemes(curr)) {
+				if (typeof th === "string" && th.trim()) {
+					themes.add(th.trim())
+				}
+			}
+			if (!curr.extends) break
+			const parentParsed = parseTopicId(curr.extends)
+			const canonicalId = String(parentParsed.id).toLowerCase().trim()
+			let parent = await getTopicFn(canonicalId, parentParsed.owner_id)
+			if (!parent && canonicalId !== parentParsed.id) {
+				parent = await getTopicFn(parentParsed.id, parentParsed.owner_id)
+			}
+			if (!parent) {
+				parent = getTemplate(canonicalId)
+			}
+			curr = parent
+			depth++
+		}
+		return Array.from(themes)
+	}
+
 	async getActiveLeaves(watchedTopicRefs, getTopicFn) {
 		const leafUnion = new Set()
 		for (const ref of watchedTopicRefs) {
 			const leaves = await this.getFlatLeafDependencies(ref, getTopicFn)
 			for (const leaf of leaves) {
 				leafUnion.add(leaf)
+			}
+		}
+		const queue = Array.from(leafUnion)
+		while (queue.length > 0) {
+			const leafRef = queue.shift()
+			const topic = await this.resolveTopic(leafRef, getTopicFn)
+			if (!topic) continue
+			const effectiveThemes = await this.resolveEffectiveThemes(topic, getTopicFn)
+			for (const themeRef of effectiveThemes) {
+				const themeLeaves = await this.getFlatLeafDependencies(themeRef, getTopicFn)
+				for (const tl of themeLeaves) {
+					if (!leafUnion.has(tl)) {
+						leafUnion.add(tl)
+						queue.push(tl)
+					}
+				}
 			}
 		}
 		return Array.from(leafUnion)

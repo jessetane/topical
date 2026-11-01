@@ -3,10 +3,13 @@
 	"name": "Visa Inc.",
 	"description": "Global digital retail electronic payments network operating VisaNet transaction authorization, debit and credit transaction settlement, international cross-border payments, merchant payment gateways, and value-added fintech risk services.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"V"
 		]
-	}
+	},
+	"themes": [
+		"inflation"
+	]
 }

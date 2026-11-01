@@ -11,22 +11,21 @@ export function normalizeKey (id, ownerId) {
 }
 
 function seedBuiltinTemplates(db) {
-	try {
-		const templatesDir = "config.d/topics/templates"
-		if (!existsSync(templatesDir)) return
-		const files = readdirSync(templatesDir).filter(function(f) { return f.endsWith(".json") })
-		for (const file of files) {
-			const fullPath = join(templatesDir, file)
-			const content = JSON.parse(readFileSync(fullPath, "utf8"))
-			if (!content || !content.id) continue
-			upsert(db, {
-				...content,
-				owner_id: "",
-				is_template: 1,
-				is_public: 1
-			})
-		}
-	} catch (e) {}
+	const templatesDir = "config.d/topics/templates"
+	if (!existsSync(templatesDir)) return
+	const files = readdirSync(templatesDir).filter(function(f) { return f.endsWith(".json") })
+	for (const file of files) {
+		const fullPath = join(templatesDir, file)
+		const content = JSON.parse(readFileSync(fullPath, "utf8"))
+		if (!content || !content.id) continue
+		upsert(db, {
+			...content,
+			id: String(content.id).toLowerCase().trim(),
+			owner_id: "",
+			is_template: 1,
+			is_public: 1
+		})
+	}
 }
 
 export function init (db) {
@@ -40,6 +39,7 @@ export function init (db) {
 			extends TEXT,
 			is_public INTEGER NOT NULL DEFAULT 0,
 			sources TEXT,
+			themes TEXT,
 			meta TEXT,
 			tickers TEXT,
 			dependencies TEXT,
@@ -56,6 +56,9 @@ export function init (db) {
 	if (!topicCols.includes("meta")) {
 		db.exec("ALTER TABLE topics ADD COLUMN meta TEXT;")
 	}
+	if (!topicCols.includes("themes")) {
+		db.exec("ALTER TABLE topics ADD COLUMN themes TEXT;")
+	}
 	if (topicCols.includes("is_template")) {
 		db.exec("CREATE INDEX IF NOT EXISTS idx_topics_template ON topics(is_template);")
 	}
@@ -64,24 +67,16 @@ export function init (db) {
 
 export function hydrate (row) {
 	if (!row) return null
-	const out = { ...row }
-	try { out.sources = row.sources ? JSON.parse(row.sources) : null } catch (e) { out.sources = null }
-	try { out.meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { out.meta = {} }
-	try { out.dependencies = row.dependencies ? JSON.parse(row.dependencies) : {} } catch (e) { out.dependencies = {} }
-	try { out.routing = row.routing ? JSON.parse(row.routing) : null } catch (e) { out.routing = null }
-	try { out.analysis = row.analysis ? JSON.parse(row.analysis) : null } catch (e) { out.analysis = null }
-	try { out.synthesis = row.synthesis ? JSON.parse(row.synthesis) : null } catch (e) { out.synthesis = null }
-	if (out.analysis && typeof out.analysis === "object") {
-		if (out.analysis.match) out.match = out.analysis.match
-		if (out.analysis.score_delta) out.score_delta = out.analysis.score_delta
-		if (out.analysis.score_formula) out.score_formula = out.analysis.score_formula
-		if (out.analysis.extract) out.extract = out.analysis.extract
-		if (out.analysis.decay) out.decay = out.analysis.decay
-	} else if (out.routing && typeof out.routing === "object" && out.routing.match) {
-		out.match = out.routing.match
-	}
-	out.is_template = out.is_template === 1
-	out.is_public = out.is_public === 1
+	const out = normalizeFlatTopicFields({ ...row })
+	out.sources = Array.isArray(out.sources) ? out.sources : null
+	out.themes = Array.isArray(out.themes) ? out.themes : null
+	out.meta = (out.meta && typeof out.meta === "object") ? out.meta : {}
+	out.dependencies = (out.dependencies && typeof out.dependencies === "object") ? out.dependencies : {}
+	out.routing = (out.routing && typeof out.routing === "object") ? out.routing : null
+	out.analysis = (out.analysis && typeof out.analysis === "object") ? out.analysis : null
+	out.synthesis = (out.synthesis && typeof out.synthesis === "object") ? out.synthesis : null
+	out.is_template = out.is_template === 1 || out.is_template === true
+	out.is_public = out.is_public === 1 || out.is_public === true
 	return out
 }
 
@@ -106,6 +101,7 @@ export function upsert (db, topic) {
 	const extendsVal = topic.extends ? String(topic.extends).trim() : null
 	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : (parsed.owner_id === DEFAULT_OWNER ? 1 : 0)
 	const sourcesStr = topic.sources !== undefined && topic.sources !== null ? JSON.stringify(topic.sources) : null
+	const themesStr = topic.themes !== undefined && topic.themes !== null ? JSON.stringify(topic.themes) : null
 	const metaObj = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const metaStr = JSON.stringify(metaObj)
 	const tickersArr = (metaObj && Array.isArray(metaObj.tickers)) ? metaObj.tickers : []
@@ -117,10 +113,9 @@ export function upsert (db, topic) {
 	const now = Date.now()
 	const createdAt = topic.created_at || now
 	const updatedAt = topic.updated_at || now
-
 	db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, meta, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, themes, meta, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -128,6 +123,7 @@ export function upsert (db, topic) {
 			extends = excluded.extends,
 			is_public = excluded.is_public,
 			sources = excluded.sources,
+			themes = excluded.themes,
 			meta = excluded.meta,
 			tickers = excluded.tickers,
 			dependencies = excluded.dependencies,
@@ -144,6 +140,7 @@ export function upsert (db, topic) {
 		extendsVal,
 		isPublic,
 		sourcesStr,
+		themesStr,
 		metaStr,
 		tickersStr,
 		depsStr,
@@ -195,28 +192,28 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 				throw new Error(`Cannot delete topic "${qualified}": referenced as dependency by topic "${toQualifiedTopicId(t)}"`)
 			}
 		}
+		if (Array.isArray(t.themes) && t.themes.length > 0) {
+			const themeKeys = t.themes.map(toQualifiedTopicId)
+			if (themeKeys.includes(qualified)) {
+				throw new Error(`Cannot delete topic "${qualified}": referenced as theme by topic "${toQualifiedTopicId(t)}"`)
+			}
+		}
 	}
 	if (!options.force) {
-		try {
-			const rows = db.prepare("SELECT id, name, topics FROM watchlists WHERE is_active = 1").all()
-			for (const row of rows) {
-				let topicsArr = []
-				try { topicsArr = JSON.parse(row.topics || "[]") } catch (e) {}
-				const activeKeys = topicsArr.map(function(item) {
-					try {
-						const norm = parseTopicId(typeof item === "object" ? item.topic : item)
-						return toQualifiedTopicId(norm)
-					} catch (e) {
-						return ""
-					}
-				})
-				if (activeKeys.includes(qualified) || activeKeys.includes(parsed.id)) {
-					throw new Error(`Cannot delete topic "${qualified}": referenced in active watchlist "${row.name || row.id}" (use --force to delete anyway)`)
+		const rows = db.prepare("SELECT id, name, topics FROM watchlists WHERE is_active = 1").all()
+		for (const row of rows) {
+			let topicsArr = []
+			try { topicsArr = JSON.parse(row.topics || "[]") } catch {}
+			const activeKeys = topicsArr.map(function(item) {
+				try {
+					const norm = parseTopicId(typeof item === "object" ? item.topic : item)
+					return toQualifiedTopicId(norm)
+				} catch {
+					return ""
 				}
-			}
-		} catch (err) {
-			if (err.message && err.message.startsWith("Cannot delete topic")) {
-				throw err
+			})
+			if (activeKeys.includes(qualified) || activeKeys.includes(parsed.id)) {
+				throw new Error(`Cannot delete topic "${qualified}": referenced in active watchlist "${row.name || row.id}" (use --force to delete anyway)`)
 			}
 		}
 	}

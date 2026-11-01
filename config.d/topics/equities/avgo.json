@@ -3,10 +3,13 @@
 	"name": "Broadcom Inc.",
 	"description": "Semiconductor designs, custom AI ASIC accelerators, data center networking chips, PCIe switches, Ethernet infrastructure, and VMware enterprise software infrastructure solutions.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"AVGO"
 		]
-	}
+	},
+	"themes": [
+		"geopolitics"
+	]
 }

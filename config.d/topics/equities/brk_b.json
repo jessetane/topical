@@ -3,10 +3,14 @@
 	"name": "Berkshire Hathaway Inc.",
 	"description": "Diversified holding conglomerate operating property and casualty insurance (GEICO, Berkshire Reinsurance), freight rail transportation (BNSF), energy utilities (BHE), manufacturing, and substantial equity investment portfolios.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"BRK-B"
 		]
-	}
+	},
+	"themes": [
+		"fed_rates",
+		"inflation"
+	]
 }

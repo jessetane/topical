@@ -3,7 +3,7 @@
 	"name": "Meta Platforms Inc.",
 	"description": "Social media platforms and digital advertising networks (Facebook, Instagram, Messenger, WhatsApp, Threads), open-source AI foundation model architectures (Llama), and Reality Labs virtual/augmented reality computing hardware.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"META"

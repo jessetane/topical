@@ -3,7 +3,7 @@
 	"name": "SanDisk Corporation",
 	"description": "Flash memory, solid-state drives, storage solutions, and semiconductor memory technology.",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"SNDK"

@@ -1,9 +1,9 @@
 {
-	"id": "OIL_ENERGY",
+	"id": "oil_energy",
 	"name": "Crude Oil, Natural Gas & Global Energy Markets",
 	"description": "Global energy commodity markets, Brent and WTI crude oil prices, natural gas benchmark pricing, OPEC+ production quotas and spare capacity, refinery utilization, Strategic Petroleum Reserve (SPR) actions, and energy supply security.",
 	"is_public": true,
-	"extends": "MACRO",
+	"extends": "theme",
 	"meta": {
 		"keywords": [
 			"OPEC",

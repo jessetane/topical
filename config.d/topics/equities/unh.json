@@ -3,7 +3,7 @@
 	"name": "UnitedHealth Group Incorporated",
 	"description": "Managed healthcare organization providing commercial and government-sponsored health insurance (UnitedHealthcare, Medicare Advantage, Medicaid) and healthcare delivery, clinical technology, data analytics, and pharmacy care services (Optum).",
 	"is_public": true,
-	"extends": "EQUITY",
+	"extends": "equity",
 	"meta": {
 		"tickers": [
 			"UNH"

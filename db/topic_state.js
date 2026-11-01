@@ -1,4 +1,4 @@
-import { parseTopicId, toQualifiedTopicId, parseDependencies, parseDecayDurationMs, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
 import { get as getTopic } from "./topics.js"
 import { countMatchedArticlesInWindow } from "./logs.js"
 import { resolveEffectiveTopic, resolveTopicRef } from "../resolver.js"
@@ -136,11 +136,6 @@ export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, sc
 
 export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now()) {
 	if (!topic) return null
-	const explicitDecay = topic?.analysis?.decay ?? topic?.decay
-	if (explicitDecay !== undefined && explicitDecay !== null && explicitDecay !== "") {
-		const parsed = parseDecayDurationMs(explicitDecay)
-		if (parsed) return parsed
-	}
 	const validRefTime = typeof refTime === "number" && !isNaN(refTime) && refTime > 0 ? refTime : Date.now()
 	const matchedCount = countMatchedArticlesInWindow(db, topic.id, topic.owner_id ?? DEFAULT_OWNER, validRefTime - DECAY_LOOKBACK_WINDOW_MS, validRefTime)
 	return computeDynamicHalfLifeMs(matchedCount)
