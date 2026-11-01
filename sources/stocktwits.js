@@ -4,6 +4,85 @@ import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
 import Queue from "queue"
 
 const stocktwitsConfig = loadSourceConfig("stocktwits")
+
+const BOILERPLATE_TITLES = [
+	"live news blog",
+	"open outcrier",
+	"javascript is disabled",
+	"just a moment",
+	"access denied",
+	"attention required",
+	"page not found",
+	"subscribe to read",
+	"sign in to continue"
+]
+
+function decodeHtmlEntities(str) {
+	if (!str || typeof str !== "string") return ""
+	return str
+		.replace(/&amp;/gi, "&")
+		.replace(/&quot;/gi, "\"")
+		.replace(/&#39;|&apos;/gi, "'")
+		.replace(/&lt;/gi, "<")
+		.replace(/&gt;/gi, ">")
+}
+
+function cleanMessageText(text) {
+	if (!text || typeof text !== "string") return ""
+	return decodeHtmlEntities(text)
+		.replace(/https?:\/\/\S+/gi, " ")
+		.replace(/^(\s*\$[A-Za-z0-9._-]+\s*)+/g, "")
+		.replace(/(\s*\$[A-Za-z0-9._-]+\s*)+$/g, "")
+		.replace(/\s+/g, " ")
+		.trim()
+}
+
+function countMeaningfulWords(text) {
+	if (!text) return 0
+	const tokens = text
+		.replace(/\$[A-Za-z0-9._-]+/g, " ")
+		.replace(/[^A-Za-z0-9]+/g, " ")
+		.trim()
+		.split(/\s+/)
+		.filter(function(w) { return w.length >= 2 })
+	return tokens.length
+}
+
+function isUsableLinkTitle(rawTitle) {
+	if (!rawTitle || typeof rawTitle !== "string") return false
+	const decoded = decodeHtmlEntities(rawTitle).replace(/\s+/g, " ").trim()
+	if (!decoded || /^https?:\/\/\S+$/i.test(decoded)) return false
+	const lower = decoded.toLowerCase()
+	for (const pattern of BOILERPLATE_TITLES) {
+		if (lower.includes(pattern)) return false
+	}
+	return countMeaningfulWords(decoded) >= 4
+}
+
+function deriveBodyHeadline(rawBody) {
+	const cleaned = cleanMessageText(rawBody)
+	if (!cleaned || countMeaningfulWords(cleaned) === 0) return ""
+	const lower = cleaned.toLowerCase()
+	for (const pattern of BOILERPLATE_TITLES) {
+		if (lower.includes(pattern)) return ""
+	}
+	const sentenceMatch = cleaned.match(/^(.+?[.!?])(?:\s|$)/)
+	const candidate = (sentenceMatch && sentenceMatch[1].length <= 120) ? sentenceMatch[1].trim() : cleaned.slice(0, 120).trim()
+	return countMeaningfulWords(candidate) > 0 ? candidate : ""
+}
+
+function formatStockTwitsAuthor(user) {
+	if (!user || typeof user !== "object" || !user.username) return null
+	const details = []
+	if (typeof user.followers === "number" && user.followers > 0) {
+		details.push(`${user.followers} followers`)
+	}
+	if (user.official) {
+		details.push("official")
+	}
+	return details.length > 0 ? `@${user.username} (${details.join(", ")})` : `@${user.username}`
+}
+
 export class StockTwitsSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("StockTwits")
@@ -22,20 +101,15 @@ export class StockTwitsSource extends BaseSource {
 		}
 		const records = this.history.get(symbol)
 		records.push({ time: now, count: currentVolume })
-
 		const cutoff = now - this.windowMs
 		while (records.length > 0 && records[0].time < cutoff) {
 			records.shift()
 		}
-
 		if (records.length < 3) return { isSpike: false, ratio: 1.0 }
-
 		const counts = records.map(function(r) { return r.count }).sort(function(a, b) { return a - b })
 		const mid = Math.floor(counts.length / 2)
 		const median = counts.length % 2 !== 0 ? counts[mid] : (counts[mid - 1] + counts[mid]) / 2
-
 		if (median === 0) return { isSpike: false, ratio: 1.0 }
-
 		const ratio = currentVolume / median
 		return { isSpike: ratio >= 3.0, ratio: ratio }
 	}
@@ -63,12 +137,10 @@ export class StockTwitsSource extends BaseSource {
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
 		const articles = []
 		const batch = this.createBatchContext()
-
 		const queue = new Queue({
 			concurrency: this.concurrency,
 			autostart: false
 		})
-
 		for (const symbol of symbols) {
 			queue.push(async function() {
 				let lastId = this.lastMessageIds.get(symbol)
@@ -126,22 +198,34 @@ export class StockTwitsSource extends BaseSource {
 							const pubTime = new Date(msg.created_at).getTime()
 							if (isBackfill && cutoff > 0 && pubTime < cutoff) continue
 							if (msg.links && msg.links.length > 0) {
+								const cleanedBody = cleanMessageText(msg.body)
+								const author = formatStockTwitsAuthor(msg.user)
 								for (let idx = 0; idx < msg.links.length; idx++) {
 									const link = msg.links[idx]
+									const cleanLinkTitle = isUsableLinkTitle(link.title) ? decodeHtmlEntities(link.title).replace(/\s+/g, " ").trim() : ""
+									const headline = cleanLinkTitle || deriveBodyHeadline(msg.body)
+									if (!headline) continue
 									foundLink = true
+									const cleanDesc = link.description ? decodeHtmlEntities(link.description).trim() : ""
+									const contentParts = [cleanedBody]
+									if (cleanLinkTitle && !cleanedBody.includes(cleanLinkTitle)) contentParts.push(cleanLinkTitle)
+									if (cleanDesc && !cleanedBody.includes(cleanDesc) && cleanDesc !== cleanLinkTitle) contentParts.push(cleanDesc)
+									const linkSourceName = (link.source && typeof link.source.name === "string" && link.source.name.trim()) ? link.source.name.trim() : ""
+									const sourceLabel = linkSourceName ? `StockTwits (via ${linkSourceName})` : "StockTwits"
 									const art = {
 										id: msg.links.length > 1 ? `stocktwits_${msg.id}_${idx}` : `stocktwits_${msg.id}`,
 										url: link.url || link.expanded_url,
-										title: `[StockTwits: ${symbol}] ${link.title || msg.body.slice(0, 100)}`,
-										content: msg.body,
-										source: "StockTwits",
+										title: `[StockTwits: ${symbol}] ${headline}`,
+										content: contentParts.filter(Boolean).join("\n"),
+										source: sourceLabel,
+										author: author,
 										published_at: pubTime,
 										is_chatter_spike: spikeInfo.isSpike,
 										chatter_ratio: spikeInfo.ratio,
 										sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
 										source_instance: `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol.toUpperCase())}.json`,
 										source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
-										raw: msg
+										raw: author ? { ...msg, author: author } : msg
 									}
 									if (this.isDuplicate(art, store, batch)) continue
 									articles.push(art)
@@ -180,7 +264,6 @@ export class StockTwitsSource extends BaseSource {
 				}
 			}.bind(this))
 		}
-
 		await queue.start()
 		return articles
 	}

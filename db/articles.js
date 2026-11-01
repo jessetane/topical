@@ -19,6 +19,7 @@ export function init (db) {
 			title TEXT,
 			content TEXT,
 			source TEXT,
+			author TEXT,
 			sources TEXT,
 			source_instance TEXT,
 			source_template TEXT,
@@ -36,6 +37,9 @@ export function init (db) {
 	}
 	if (!articleCols.includes("source_template")) {
 		db.exec("ALTER TABLE articles ADD COLUMN source_template TEXT;")
+	}
+	if (!articleCols.includes("author")) {
+		db.exec("ALTER TABLE articles ADD COLUMN author TEXT;")
 	}
 	db.exec(`
 		CREATE INDEX IF NOT EXISTS idx_articles_source_instance ON articles(source_instance);
@@ -72,6 +76,7 @@ export function hydrateArticleRow (row) {
 	} catch {
 		row.raw = {}
 	}
+	row.author = row.author || row.raw?.author || null
 	return row
 }
 
@@ -116,12 +121,15 @@ export function insert (db, article) {
 	const now = Date.now()
 	const rawSources = Array.isArray(article.sources) ? article.sources : (article.sources ? [article.sources] : (article.source ? [article.source] : []))
 	const sourcesStr = JSON.stringify(rawSources)
-	const rawStr = typeof article.raw === "object" ? JSON.stringify(article.raw) : (article.raw || "{}")
+	const rawObj = (article.raw && typeof article.raw === "object") ? { ...article.raw } : {}
+	const author = article.author || rawObj.author || null
+	if (author && !rawObj.author) rawObj.author = author
+	const rawStr = typeof article.raw === "string" ? article.raw : JSON.stringify(rawObj)
 	const sourceInstance = article.source_instance || null
 	const sourceTemplate = article.source_template || null
 	const res = db.prepare(`
-		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, sources, source_instance, source_template, published_at, ingested_at, raw)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO articles (id, url, url_hash, fingerprint, title, content, source, author, sources, source_instance, source_template, published_at, ingested_at, raw)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING
 	`).run(
 		id,
@@ -131,6 +139,7 @@ export function insert (db, article) {
 		article.title || "",
 		article.content || "",
 		article.source || "unknown",
+		author,
 		sourcesStr,
 		sourceInstance,
 		sourceTemplate,

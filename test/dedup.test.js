@@ -36,12 +36,13 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const scorer = new Scorer(mockProvider, deduplicator)
 
 	// 1. First article on Darwinbox acquisition
+	const now = Date.now()
 	const art1 = {
 		id: "art_1",
 		title: "Microsoft and Salesforce Reportedly Considering Darwinbox Acquisition",
 		content: "Microsoft is exploring potential acquisition targets in HR software including Darwinbox to expand its cloud footprint.",
 		source: "TradingView",
-		published_at: Date.now() - 3600000
+		published_at: now
 	}
 	store.insertArticle(art1)
 
@@ -56,7 +57,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 		title: "Microsoft and Salesforce Reportedly Evaluating Potential Darwinbox Acquisition",
 		content: "Reports indicate Microsoft and Salesforce are in talks considering acquisition of Darwinbox human resources platform.",
 		source: "Investing.com",
-		published_at: Date.now() - 1800000
+		published_at: now
 	}
 	store.insertArticle(art2)
 
@@ -450,6 +451,43 @@ test("Semantic Deduplication - deduplicateIngestedBatch checks against historica
 
 	store.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
+})
+
+test("Semantic Deduplication - Does not false-match generic StockTwits titles or distinct SEC 8-K filings", async function() {
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
+	const st1 = {
+		id: "st_amzn_1",
+		title: "[StockTwits: AMZN] Live News Blog",
+		content: "Amazon Web Services announces new Graviton5 custom silicon instances and expands cloud regions in Europe.",
+		source: "StockTwits"
+	}
+	const st2 = {
+		id: "st_amzn_2",
+		title: "[StockTwits: AMZN] Live News Blog",
+		content: "Retail prime membership subscription fees help drive third quarter North American operating margin expansion.",
+		source: "StockTwits"
+	}
+	const sec1 = {
+		id: "sec_8k_1",
+		title: "[SEC EDGAR: AAPL] 8-K - Current report",
+		content: "Item 2.02 Results of Operations and Financial Condition. Apple Inc. announced quarterly revenue of $94.9 billion.",
+		source: "SEC EDGAR"
+	}
+	const sec2 = {
+		id: "sec_8k_2",
+		title: "[SEC EDGAR: MSFT] 8-K - Current report",
+		content: "Item 5.02 Departure of Directors or Certain Officers. Microsoft Corporation appointed a new executive vice president.",
+		source: "SEC EDGAR"
+	}
+	const sec3 = {
+		id: "sec_8k_3",
+		title: "[SEC EDGAR: AAPL] 8-K - Current report",
+		content: "Item 8.01 Other Events. Apple Inc. priced an underwritten public offering of senior unsecured notes due 2036.",
+		source: "SEC EDGAR"
+	}
+	const batchRes = await deduplicator.deduplicateArticleBatch([st1, st2, sec1, sec2, sec3])
+	assert.strictEqual(batchRes.uniqueArticles.length, 5, "All 5 distinct articles sharing generic/short titles must be preserved as unique")
+	assert.strictEqual(batchRes.duplicates.length, 0, "Zero false-positive duplicates should be flagged")
 })
 
 

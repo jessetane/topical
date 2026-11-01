@@ -31,16 +31,15 @@ export function normalizeToken(word) {
 	return w
 }
 
-export function buildArticleSemanticText(article, maxWords = 250) {
+export function buildArticleSemanticText(article) {
 	if (!article) return ""
-	const limit = typeof maxWords === "number" && maxWords > 0 ? maxWords : 250
 	let title = (article.title || "").trim()
 	title = title.replace(/^(\[[^\]]+\]\s*)+/, "").replace(/\s+-\s+[A-Za-z0-9.\s]+$/, "").trim()
 	const content = (article.content || "").trim()
 	const cleanTitle = title.toLowerCase().replace(/[^a-z0-9]/g, "")
 	const cleanContent = content.toLowerCase().replace(/[^a-z0-9]/g, "")
 	const isDuplicate = !content || (cleanTitle && cleanContent && (cleanTitle === cleanContent || cleanContent.startsWith(cleanTitle) || cleanTitle.startsWith(cleanContent)))
-	const snippet = !isDuplicate ? content.split(/\s+/).slice(0, limit).join(" ").trim() : ""
+	const snippet = !isDuplicate ? content : ""
 	if (title && snippet) return `${title}\n${snippet}`
 	return title || snippet || ""
 }
@@ -108,10 +107,14 @@ export function computeSimilarity(vecA, vecB) {
 		}
 	}
 	const titleMin = (vecA.titleSet && vecB.titleSet) ? Math.min(vecA.titleSet.size, vecB.titleSet.size) : 0
-	const titleOverlap = titleMin > 0 ? titleInter / titleMin : overlap
-	const rawSim = Math.max((cosine * 0.45) + (overlap * 0.30) + (titleOverlap * 0.25), (titleOverlap * 0.65) + (overlap * 0.35))
-	if (rawSim <= 0.15) return rawSim
-	return Math.min(1.0, Math.pow(rawSim, 0.42))
+	const titleOverlap = titleMin >= 4 ? titleInter / titleMin : 0
+	const bodySim = (cosine * 0.55) + (overlap * 0.45)
+	const titleBoostedSim = (titleMin >= 4 && overlap >= 0.35 && cosine >= 0.25)
+		? Math.max((cosine * 0.45) + (overlap * 0.30) + (titleOverlap * 0.25), (titleOverlap * 0.60) + (overlap * 0.40))
+		: bodySim
+	const rawSim = Math.max(bodySim, titleBoostedSim)
+	if (rawSim <= 0.22) return rawSim
+	return Math.min(1.0, Math.pow(rawSim, 0.45))
 }
 
 export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()) {
@@ -137,7 +140,6 @@ export class SemanticDeduplicator {
 		this.engineConfig = options.engineConfig || loadEngineConfig()
 		this.threshold = options.threshold !== undefined ? options.threshold : null
 		this.lookbackMs = options.lookbackMs !== undefined ? options.lookbackMs : null
-		this.maxWords = options.maxWords || (this.engineConfig.router && this.engineConfig.router.max_words) || 250
 		this.articleVectorCache = new Map()
 		this.inFlightArticlesByTopic = new Map()
 	}
@@ -187,7 +189,7 @@ export class SemanticDeduplicator {
 		if (this.articleVectorCache.has(key)) {
 			return this.articleVectorCache.get(key)
 		}
-		const text = buildArticleSemanticText(article, this.maxWords)
+		const text = buildArticleSemanticText(article)
 		if (!text) return null
 		const vec = computeFeatureVector(text, article.title || "")
 		this.articleVectorCache.set(key, vec)
