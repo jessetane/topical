@@ -51,11 +51,9 @@ export class BaseScorer {
 		const analysisConfig = context.analysisConfig || (topic && topic.analysis) || {}
 		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
-		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.score_delta.trim()) ? analysisConfig.score_delta : null
 		const scoreFormula = (typeof analysisConfig.score_formula === "string" && analysisConfig.score_formula.trim()) ? analysisConfig.score_formula : null
 		const extractSchema = analysisConfig.extract || null
-		const hasScoring = Boolean(scoreDeltaRules || scoreFormula)
-		let scoringSection = ""
+		const hasScoring = Boolean(scoreFormula || analysisConfig.score_delta)
 		let extractionInstructions = ""
 		let extractionSchemaJson = ""
 		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
@@ -65,15 +63,7 @@ export class BaseScorer {
 			}).join("\n")
 			extractionSchemaJson = `,\n    "entities": ${schemaIndented}`
 		}
-		if (hasScoring && scoreDeltaRules) {
-			scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n- Source & Author Credibility: Evaluate each article statelessly on its own merits given the topic description, source, and author. Primary regulatory filings (SEC 8-K, 10-Q, 10-K) and institutional journalism (Reuters, Bloomberg, WSJ, CNBC, FT) reporting hard financial figures (revenue/EPS beats or misses, FCF/CapEx surprises, guidance changes) command full deltas, whereas brief social media posts (StockTwits), retail commentary, pundit opinions, and isolated executive pep-talk quotes without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0.\n\n`
-		}
-		let targetSchema = ""
-		if (hasScoring && !scoreFormula) {
-			targetSchema = `{\n    "article_index": 0,\n    "match": true,\n    "summary": "1-sentence summary of catalyst or finding",\n    "confidence": number (0.0 to 1.0),\n    "score_delta": number (-1.0 to +1.0 score shift, 0.0 for no shift)${extractionSchemaJson}\n  }`
-		} else {
-			targetSchema = `{\n    "article_index": 0,\n    "match": true,\n    "summary": "1-sentence summary of extracted event",\n    "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n  }`
-		}
+		const targetSchema = `{\n    "article_index": 0,\n    "match": true,\n    "summary": "1-sentence summary of extracted event",\n    "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n  }`
 		const articleList = Array.isArray(articles) ? articles : [articles]
 		const formattedArticles = articleList.map(function(article, idx) {
 			const content = (article.content || "").trim()
@@ -85,12 +75,10 @@ export class BaseScorer {
 			? template
 				.replace("{{topic_label}}", topicLabel)
 				.replace("{{match_criteria}}", matchCriteria)
-				.replace("{{scoring_section}}", scoringSection)
-				.replace("{{state_section}}", "")
 				.replace("{{target_schema}}", targetSchema)
 				.replace("{{extraction_instructions}}", extractionInstructions)
 				.replace("{{formatted_articles}}", formattedArticles)
-			: `You are an expert quantitative intelligence analyst.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\n${scoringSection}Task:\nEvaluate each incoming article statelessly on its own merits against the topic matching criteria, source credibility, and author authority.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\n${extractionInstructions}Incoming Articles:\n${formattedArticles}`
+			: `You are an expert quantitative intelligence analyst.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\nTask:\nEvaluate each incoming article statelessly on its own merits against the topic matching criteria and Source & Author Credibility.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\n${extractionInstructions}Incoming Articles:\n${formattedArticles}`
 		return {
 			prompt,
 			qualifiedTopic,
@@ -163,14 +151,14 @@ export class BaseScorer {
 			}
 			try {
 				return JSON.parse(clean)
-			} catch (fenceErr) {
+			} catch {
 				const firstBrace = clean.indexOf("{")
 				const lastBrace = clean.lastIndexOf("}")
 				if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
 					const sliced = clean.slice(firstBrace, lastBrace + 1)
 					try {
 						return JSON.parse(sliced)
-					} catch (sliceErr) {}
+					} catch {}
 				}
 				throw new Error(`Failed to parse valid JSON from model response: ${directErr.message}. Raw output snippet: ${text.slice(0, 150)}`)
 			}
@@ -195,5 +183,20 @@ export class BaseScorer {
 			results.push(res)
 		}
 		return results
+	}
+
+	async evaluateArticleMultiTopic(article, topicsContextList = []) {
+		const resultsMap = new Map()
+		if (!article || !Array.isArray(topicsContextList) || topicsContextList.length === 0) return resultsMap
+		for (const item of topicsContextList) {
+			const qTopic = toQualifiedTopicId(item.topicRef || item.topic)
+			const res = await this.evaluateAnalysis(item.topicRef || qTopic, item.currentState || null, article, item.analysisConfig || item.topic?.analysis || {}, {
+				topic: item.topic,
+				metadata: { symbol: item.topic?.id, name: item.topic?.name },
+				db: item.db || null
+			})
+			resultsMap.set(qTopic, res)
+		}
+		return resultsMap
 	}
 }

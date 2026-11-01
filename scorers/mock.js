@@ -1,5 +1,4 @@
 import { BaseScorer } from "./base.js"
-import { parseTopicId } from "../topic.js"
 
 export class MockScorer extends BaseScorer {
 	constructor(options = {}) {
@@ -22,9 +21,6 @@ export class MockScorer extends BaseScorer {
 		const oldScore = currentThesis ? currentThesis.score : 0.0
 		const delta = this.defaultDelta
 		const newScore = Math.max(-1.0, Math.min(1.0, oldScore + delta))
-		const parsed = parseTopicId(topicRef)
-		const topic = context.topic || context.metadata
-		const symName = topic?.name || parsed.id
 		const res = {
 			match: this.defaultMatch,
 			score: newScore,
@@ -32,9 +28,7 @@ export class MockScorer extends BaseScorer {
 			confidence: this.defaultConfidence,
 			summary: this.defaultSummary,
 			reason: this.defaultReason,
-			entities: this.defaultEntities,
-			thesis: currentThesis?.thesis || `Grounded narrative for ${symName}`,
-			top_drivers: currentThesis?.top_drivers || ["Offline mock catalyst"]
+			entities: this.defaultEntities
 		}
 		this.validateAnalysisOutput(res, { scoreFormula: analysisConfig.score_formula })
 		return res

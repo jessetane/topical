@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, parseDecayDurationMs, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, DECAY_LOOKBACK_WINDOW_MS } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta } from "./topic.js"
 import { SemanticDeduplicator } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 import { resolveEffectiveTopic } from "./resolver.js"
@@ -62,15 +62,15 @@ export class Scorer {
 			if (elapsedMs > 0) {
 				const halfLifeMs = typeof store.resolveTopicHalfLifeMs === "function"
 					? store.resolveTopicHalfLifeMs(effectiveTopic, validArticleTime)
-					: (parseDecayDurationMs(effectiveTopic?.analysis?.decay ?? effectiveTopic?.decay) || computeDynamicHalfLifeMs(0))
+					: computeDynamicHalfLifeMs(0)
 				baseScore = decayScore(oldScore, elapsedMs, halfLifeMs)
 			}
 		}
 		const delta = (hasScoring && analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
 		const newScore = hasScoring ? applyScoreDelta(baseScore, delta) : 0.0
 		const appliedDelta = hasScoring ? Math.round((newScore - baseScore) * 10000) / 10000 : 0.0
-		const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : (analysisResult?.thesis ? analysisResult.thesis.trim() : "")
-		const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : (Array.isArray(analysisResult?.top_drivers) ? analysisResult.top_drivers : [])
+		const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
+		const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
 		const updatedState = {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
@@ -245,7 +245,7 @@ export class Scorer {
 
 	async evaluateArticleAcrossTopics(store, article, candidateTopics = [], inMemoryByTopic = new Map()) {
 		if (!article || !Array.isArray(candidateTopics) || candidateTopics.length === 0) return []
-		if (typeof this.provider?.evaluateArticleMultiTopic !== "function") return []
+		if (typeof this.provider?.evaluateArticleMultiTopic !== "function" && typeof this.provider?.evaluateAnalysis !== "function" && typeof this.provider?.evaluateAnalysisBatch !== "function") return []
 		const results = []
 		const topicsContextList = []
 		const evalEntries = []
@@ -256,7 +256,7 @@ export class Scorer {
 			const rawTopic = typeof rawCandidate === "object" && rawCandidate.id ? rawCandidate : store.getTopic(parsed.id, parsed.owner_id)
 			const effective = resolveEffectiveTopic(rawTopic, store)
 			if (!effective || effective.is_template) continue
-			const hasAnalysis = Boolean(effective.analysis || effective.processing || effective.score_delta || effective.score_formula || effective.extract)
+			const hasAnalysis = Boolean(effective.score_delta || effective.score_formula || (effective.extract && typeof effective.extract === "object" && Object.keys(effective.extract).length > 0))
 			const topicInMemory = inMemoryByTopic.get(qTopic) || []
 			if (!inMemoryByTopic.has(qTopic)) inMemoryByTopic.set(qTopic, topicInMemory)
 			if (hasAnalysis && article.id && typeof store.hasLog === "function" && store.hasLog(article.id, parsed.id, parsed.owner_id, "analysis")) {
@@ -325,7 +325,12 @@ export class Scorer {
 			})
 		}
 		if (topicsContextList.length === 0) return results
-		const multiMap = await this.provider.evaluateArticleMultiTopic(article, topicsContextList)
+		let multiMap
+		if (typeof this.provider.evaluateArticleMultiTopic === "function") {
+			multiMap = await this.provider.evaluateArticleMultiTopic(article, topicsContextList)
+		} else {
+			multiMap = await BaseScorer.prototype.evaluateArticleMultiTopic.call(this.provider, article, topicsContextList)
+		}
 		const routingLogs = []
 		for (const entry of evalEntries) {
 			const { parsed, qTopic, effective, hasAnalysis, currentState, topicInMemory } = entry

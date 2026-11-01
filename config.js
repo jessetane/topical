@@ -10,7 +10,7 @@ export function loadEngineConfig(configDir = CONFIG_DIR) {
 	if (!existsSync(filePath)) {
 		return {
 			default_model: "gemini-3.1-flash-lite",
-			batch_sizes: { router: 15, scorer: 10 },
+			batch_sizes: { scorer: 10 },
 			poll_interval_ms: 60000,
 			max_backfill_articles: 15,
 			llm_drift_threshold: 0.10,

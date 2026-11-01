@@ -1,6 +1,85 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic } from "./topic.js"
+import { resolveTopicRef } from "./resolver.js"
 
 export { parseDependencies, isCompositeTopic }
+
+export function buildConstituentStateMap(compTopic, stateSource, db = null) {
+	const rawDeps = parseDependencies(compTopic)
+	const constituentStateMap = new Map()
+	const isMapSource = stateSource instanceof Map
+	const ownerCtx = { id: compTopic.owner_id }
+	for (const depRef of Object.keys(rawDeps)) {
+		const depParsed = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
+		const depQualified = toQualifiedTopicId(depParsed)
+		if (isMapSource) {
+			const depState = stateSource.get(depQualified) || stateSource.get(depRef)
+			if (depState && depState.evaluated !== false) {
+				const mappedState = {
+					score: depState.score,
+					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
+					confidence: depState.confidence,
+					last_article_id: depState.last_article_id,
+					thesis: depState.thesis
+				}
+				constituentStateMap.set(depQualified, mappedState)
+				constituentStateMap.set(depRef, mappedState)
+			}
+		} else if (stateSource && typeof stateSource.getTopicState === "function") {
+			const depState = stateSource.getTopicState(depParsed.id, depParsed.owner_id)
+			constituentStateMap.set(depQualified, depState)
+			constituentStateMap.set(depRef, depState)
+		}
+	}
+	return constituentStateMap
+}
+
+export function computeCompositeBaselineScores(store, compTopic, cutoffMs) {
+	const rawDeps = parseDependencies(compTopic)
+	const baselineScoresMap = new Map()
+	const ownerCtx = { id: compTopic.owner_id }
+	for (const depRef of Object.keys(rawDeps)) {
+		const depParsed = (store?.db ? resolveTopicRef(depRef, ownerCtx, store.db) : null) || parseTopicId(depRef)
+		const baseScore = store.getBaselineScore(depParsed.id, depParsed.owner_id, cutoffMs)
+		if (baseScore !== null) {
+			baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
+			baselineScoresMap.set(toQualifiedTopicId(depParsed, compTopic.owner_id), baseScore)
+			baselineScoresMap.set(depRef, baseScore)
+		}
+	}
+	return baselineScoresMap
+}
+
+export async function synthesizeAndPersistComposite(store, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis") {
+	if (!synthesizer || !compState) return null
+	const synthFn = synthesizer.synthesizeComposite || synthesizer.synthesizeCompositeTopic
+	if (typeof synthFn !== "function") return null
+	const baselineScoresMap = computeCompositeBaselineScores(store, compTopic, baselineCutoffMs)
+	const synthResult = await synthFn.call(synthesizer, compTopic, compState, baselineScoresMap)
+	if (synthResult && !synthResult.failed) {
+		compState.thesis = synthResult.thesis
+		compState.top_drivers = synthResult.top_drivers
+		compState.score_at_last_synthesis = compState.score
+		compState.updated_at = Date.now()
+		store.upsertTopicState(compState)
+		store.insertLog({
+			event: "synthesis",
+			topic_id: compTopic.id,
+			owner_id: compTopic.owner_id,
+			old_score: compState.score,
+			new_score: compState.score,
+			score_delta: 0,
+			confidence: compState.confidence,
+			reason: reason,
+			metadata_json: {
+				thesis: synthResult.thesis,
+				top_drivers: synthResult.top_drivers,
+				factor_attribution: compState.factor_attribution
+			},
+			created_at: compState.updated_at
+		})
+	}
+	return synthResult
+}
 
 export function normalizeWeights(dependencies) {
 	if (!dependencies || typeof dependencies !== "object") return {}
@@ -439,22 +518,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	}
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic
-		const cDeps = parseDependencies(compTopic)
-		const cStateMap = new Map()
-		for (const depRef of Object.keys(cDeps)) {
-			const depParsed = parseTopicId(depRef)
-			const depQk = toQualifiedTopicId(depParsed)
-			const depState = playbackState.get(depQk)
-			if (depState && depState.evaluated !== false) {
-				cStateMap.set(depQk, {
-					score: depState.score,
-					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
-					confidence: depState.confidence,
-					last_article_id: depState.last_article_id,
-					thesis: depState.thesis
-				})
-			}
-		}
+		const cStateMap = buildConstituentStateMap(compTopic, playbackState, store.db)
 		const finalRollup = calculateTier1Rollup(compTopic, cStateMap, options)
 		const compState = playbackState.get(compInfo.id)
 		const lastShiftScore = compState ? compState.last_shift_score : 0.0
@@ -494,39 +558,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			const compFinalState = store.getTopicState(cParsed.id, cParsed.owner_id)
 			if (!compFinalState) continue
 			try {
-				const cDeps = parseDependencies(compTopic)
-				const baselineScoresMap = new Map()
-				for (const depRef of Object.keys(cDeps)) {
-					const depParsed = parseTopicId(depRef)
-					const baseScore = store.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
-					if (baseScore !== null) {
-						baselineScoresMap.set(toQualifiedTopicId(depParsed, compTopic.owner_id), baseScore)
-					}
-				}
-				const synthRes = await synthFn.call(options.synthesizer, compTopic, compFinalState, baselineScoresMap)
-				if (synthRes && !synthRes.failed) {
-					compFinalState.thesis = synthRes.thesis
-					compFinalState.top_drivers = synthRes.top_drivers
-					compFinalState.score_at_last_synthesis = compFinalState.score
-					compFinalState.updated_at = Date.now()
-					store.upsertTopicState(compFinalState)
-					store.insertLog({
-						event: "synthesis",
-						topic_id: compTopic.id,
-						owner_id: compTopic.owner_id,
-						old_score: compFinalState.score,
-						new_score: compFinalState.score,
-						score_delta: 0,
-						confidence: compFinalState.confidence,
-						reason: "Composite wave narrative synthesis",
-						metadata_json: {
-							thesis: synthRes.thesis,
-							top_drivers: synthRes.top_drivers,
-							factor_attribution: compFinalState.factor_attribution
-						},
-						created_at: compFinalState.updated_at
-					})
-				}
+				await synthesizeAndPersistComposite(store, options.synthesizer, compTopic, compFinalState, baselineCutoff, "Composite wave narrative synthesis")
 			} catch (err) {
 				console.error(`[Recompose] Wave synthesis error for ${cQualified}:`, err.message)
 			}
