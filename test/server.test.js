@@ -206,7 +206,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const listData = await listRes.json()
 		const spyTopic = listData.find(function(t) { return t.id === "SPY" })
 		assert.ok(spyTopic)
-		assert.equal(spyTopic.score, 0.35)
+		assert.equal(spyTopic.state.score, 0.35)
 		const detailRes = await fetch(`${baseUrl}/api/topics/SPY`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -224,7 +224,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		})
 		assert.equal(fullRes.status, 200)
 		const fullData = await fullRes.json()
-		assert.equal(fullData.topic.id, "SPY")
+		assert.equal(fullData.id, "SPY")
 		assert.equal(fullData.state.score, 0.35)
 	})
 	await t.test("HTTP Custom Topic CRUD and Tenant Isolation (POST, PUT, GET, DELETE)", async function () {
@@ -260,7 +260,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 					"https://www.brownstoner.com/feed/"
 				],
 				description: "Tracks NYC residential developments for interior design art curation leads.",
-				analysis: { match: "Extract interior design art curation leads" }
+				match: "Extract interior design art curation leads"
 			})
 		})
 		assert.equal(createRes.status, 201)
@@ -269,7 +269,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(createdTopic.is_public, false)
 		assert.ok(createdTopic.sources.includes("https://newyorkyimby.com/feed"))
 		assert.equal(createdTopic.description, "Tracks NYC residential developments for interior design art curation leads.")
-		assert.equal(createdTopic.analysis.match, "Extract interior design art curation leads")
+		assert.equal(createdTopic.match, "Extract interior design art curation leads")
 		// 2. Read created topic with owner token (using unprefixed path /api/topics/NYC_CONSTRUCTION and username-qualified path)
 		const getRes = await fetch(`${baseUrl}/api/topics/NYC_CONSTRUCTION`, {
 			headers: { "authorization": `Bearer ${authToken}` }
@@ -396,7 +396,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 				"content-type": "application/json",
 				"authorization": `Bearer ${authToken}`
 			},
-			body: JSON.stringify({ id: "INVALID_STAGE", extends: "equity", routing: "not-an-object" })
+			body: JSON.stringify({ id: "INVALID_STAGE", extends: "equity", extract: "not-an-object" })
 		})
 		assert.equal(invalidEvalRes.status, 400)
 		// 5c. GET /api/templates returns blueprint templates
@@ -410,13 +410,13 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const equityTemplateData = await equityTemplateRes.json()
 		assert.equal(equityTemplateData.id, "equity")
 		assert.deepEqual(equityTemplateData.meta, { tickers: ["{ticker}"] })
-		assert.ok(equityTemplateData.routing.match.includes("Focus on corporate developments"))
-		assert.ok(equityTemplateData.analysis.score_delta.includes("Score expected price pressure"))
+		assert.ok(equityTemplateData.match.includes("Focus on corporate developments"))
+		assert.ok(equityTemplateData.score.includes("Score expected price pressure"))
 		const themeTemplateRes = await fetch(`${baseUrl}/api/templates/theme`)
 		assert.equal(themeTemplateRes.status, 200)
 		const themeTemplateData = await themeTemplateRes.json()
 		assert.equal(themeTemplateData.id, "theme")
-		assert.ok(themeTemplateData.routing.match.includes("macroeconomic") || themeTemplateData.routing.match.includes("thematic"))
+		assert.ok(themeTemplateData.match.includes("macroeconomic") || themeTemplateData.match.includes("thematic"))
 		const invalidTemplateParamRes = await fetch(`${baseUrl}/api/templates/INVALID_TYPE`)
 		assert.equal(invalidTemplateParamRes.status, 400)
 		// 5d. Creating topic extending template without expected meta parameters returns 400
@@ -485,7 +485,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(user2GetUnprefixedData.name, "Community AI Alpha")
 		// Insert private shift event for user 1 topic
 		testDb.logs.insert({
-			event: "analysis",
+			event: "analyzed",
 			topic_id: "NYC_CONSTRUCTION",
 			owner_id: createdTopic.owner_id,
 			old_score: 0.1,
@@ -692,7 +692,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		const adminToken = adminSession.token
 		// 1. Insert test evaluation log and error log
 		testDb.logs.insert({
-			event: "analysis",
+			event: "analyzed",
 			article_id: "art_test_log_1",
 			topic_id: "SPY",
 			owner_id: "",

@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { backfillHistoricalArticles, parseDurationMs } from "../backfill.js"
 import { BaseSource } from "../sources/base.js"
 
@@ -55,9 +55,10 @@ test("backfillHistoricalArticles throws when target topics are missing", async f
 test("backfillHistoricalArticles fetches and inserts historical articles without routing or scoring", async function() {
 	const dbPath = "tmp/test_manual_backfill.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
+	db.topics.seedStandardTopics()
 
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
@@ -71,7 +72,7 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	const res = await backfillHistoricalArticles({
 		targetTopics: ["ACI"],
 		windowStr: "3d",
-		store: store,
+		db: db,
 		sources: [mockSource],
 		onProgress: function(msg) {
 			progressLogs.push(msg)
@@ -85,22 +86,22 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	assert.equal(mockSource.lastOptions.lookbackMs, 3 * 86400000)
 	assert.equal(mockSource.lastOptions.leafTopics[0].id, "ACI")
 
-	const art1 = store.db.prepare("SELECT * FROM articles WHERE id = ?").get("mock_art_1")
+	const art1 = db.sqlite.prepare("SELECT * FROM articles WHERE id = ?").get("mock_art_1")
 	assert.ok(art1)
 	assert.equal(art1.title, "Albertsons Reports Q2 2026 Earnings")
 
 	// Ensure no routing logs or evaluation logs were generated (pure ingest)
-	const evalLogs = store.db.prepare("SELECT * FROM logs WHERE topic_id = ?").all("ACI")
+	const evalLogs = db.sqlite.prepare("SELECT * FROM logs WHERE topic_id = ?").all("ACI")
 	assert.equal(evalLogs.length, 0, "Backfill ingest should not evaluate articles directly")
 
-	const state = store.getTopicState("ACI", "")
+	const state = db.topicState.get("ACI", "")
 	assert.equal(state, null, "Backfill ingest should not alter topic state")
 
 	// Re-run backfill with same articles to verify duplicate suppression
 	const res2 = await backfillHistoricalArticles({
 		targetTopics: ["ACI"],
 		windowStr: "3d",
-		store: store,
+		db: db,
 		sources: [mockSource]
 	})
 
@@ -108,15 +109,16 @@ test("backfillHistoricalArticles fetches and inserts historical articles without
 	assert.equal(res2.totalInserted, 0)
 	assert.equal(res2.totalDuplicates, 2)
 
-	store.close()
+	db.close()
 })
 
 test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles when lookbackMs is 0", async function() {
 	const dbPath = "tmp/test_eval_unrouted.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
+	db.topics.seedStandardTopics()
 
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
@@ -145,8 +147,8 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		published_at: Date.now() - (2 * 3600000) // 2 hours old
 	}
 
-	store.insertArticle(oldArt)
-	store.insertArticle(newArt)
+	db.articles.insert(oldArt)
+	db.articles.insert(newArt)
 
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
@@ -154,36 +156,33 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 	let scoredCount = 0
 	engine.scorer = {
 		provider: { name: "MockScorer" },
-		processArticle: async function(s, topicRef, article) {
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
 			scoredCount++
-			s.logs.insert({
-				event: "routing",
-				article_id: article.id,
-				topic_id: "ACI",
-				owner_id: "",
-				matched: 1
-			})
-			s.logs.insert({
-				event: "analysis",
-				article_id: article.id,
-				topic_id: "ACI",
-				owner_id: "",
-				old_score: 0,
-				new_score: 0.5,
-				score_delta: 0.5,
-				reason: "Scored",
-				created_at: Date.now()
-			})
-			return {
-				topicId: "ACI",
-				ownerId: "",
-				qualifiedId: "ACI",
-				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis: "Thesis" },
-				analyzed: { score: 0.5, reason: "Scored" },
-				isShift: false,
-				score_delta: 0.5,
-				match: true
+			const results = []
+			for (const t of candidateTopics) {
+				d.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: 0,
+					new_score: 0.5,
+					score_delta: 0.5,
+					reason: "Scored",
+					created_at: Date.now()
+				})
+				results.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: t.id,
+					state: { topic_id: t.id, owner_id: t.owner_id || "", score: 0.5, confidence: 0.9, thesis: "Thesis" },
+					analyzed: { score: 0.5, reason: "Scored" },
+					isShift: false,
+					score_delta: 0.5,
+					match: true
+				})
 			}
+			return results
 		}
 	}
 
@@ -193,16 +192,17 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 	assert.equal(scoredCount, 1)
 
 	engine.stop()
-	store.close()
+	db.close()
 	rmSync(dbPath, { force: true })
 })
 
 test("Engine.backfillTopic processes articles in chronological order (oldest to newest)", async function() {
 	const dbPath = "tmp/test_chrono_backfill.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
+	db.topics.seedStandardTopics()
 
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
@@ -239,9 +239,9 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 		published_at: now - (3600000)
 	}
 
-	store.insertArticle(artNewest)
-	store.insertArticle(artOldest)
-	store.insertArticle(artMiddle)
+	db.articles.insert(artNewest)
+	db.articles.insert(artOldest)
+	db.articles.insert(artMiddle)
 
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
@@ -249,36 +249,33 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 	const scoringSequence = []
 	engine.scorer = {
 		provider: { name: "MockScorer" },
-		processArticle: async function(s, topicRef, article) {
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
 			scoringSequence.push(article.id)
-			s.logs.insert({
-				event: "routing",
-				article_id: article.id,
-				topic_id: "ACI",
-				owner_id: "",
-				matched: 1
-			})
-			s.logs.insert({
-				event: "analysis",
-				article_id: article.id,
-				topic_id: "ACI",
-				owner_id: "",
-				old_score: 0,
-				new_score: 0.5,
-				score_delta: 0.5,
-				reason: `Processed ${article.id}`,
-				created_at: Date.now()
-			})
-			return {
-				topicId: "ACI",
-				ownerId: "",
-				qualifiedId: "ACI",
-				state: { topic_id: "ACI", owner_id: "", score: 0.5, confidence: 0.9, thesis: "Updated thesis" },
-				analyzed: { score: 0.5, reason: `Processed ${article.id}` },
-				isShift: false,
-				score_delta: 0.5,
-				match: true
+			const results = []
+			for (const t of candidateTopics) {
+				d.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: 0,
+					new_score: 0.5,
+					score_delta: 0.5,
+					reason: `Processed ${article.id}`,
+					created_at: Date.now()
+				})
+				results.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: t.id,
+					state: { topic_id: t.id, owner_id: t.owner_id || "", score: 0.5, confidence: 0.9, thesis: "Updated thesis" },
+					analyzed: { score: 0.5, reason: `Processed ${article.id}` },
+					isShift: false,
+					score_delta: 0.5,
+					match: true
+				})
 			}
+			return results
 		}
 	}
 
@@ -292,16 +289,17 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 	assert.deepEqual(scoringSequence, ["art_t_minus_3d", "art_t_minus_2d", "art_t_minus_1h"], "Scoring must be performed forward in time from oldest to newest")
 
 	engine.stop()
-	store.close()
+	db.close()
 	rmSync(dbPath, { force: true })
 })
 
 test("Engine.backfillTopic preserves historical evaluations older than window and rewinds recent window", async function() {
 	const dbPath = "tmp/test_targeted_rewind.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
+	db.topics.seedStandardTopics()
 
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
@@ -316,12 +314,14 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "art_ancient_30d",
 		title: "Albertsons 30 Days Ago",
 		content: "Ancient news",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		published_at: now - (30 * 86400000)
 	}
-	store.insertArticle(artAncient)
-	store.logs.insert({ event: "routing", article_id: "art_ancient_30d", topic_id: "ACI", owner_id: "", matched: 1 })
-	store.logs.insert({
-		event: "analysis",
+	db.articles.insert(artAncient)
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_ancient_30d",
 		topic_id: "ACI",
 		owner_id: "",
@@ -337,12 +337,14 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "art_recent_1h",
 		title: "Albertsons 1 Hour Ago",
 		content: "Recent news",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		published_at: now - 3600000
 	}
-	store.insertArticle(artRecent)
-	store.logs.insert({ event: "routing", article_id: "art_recent_1h", topic_id: "ACI", owner_id: "", matched: 1 })
-	store.logs.insert({
-		event: "analysis",
+	db.articles.insert(artRecent)
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_recent_1h",
 		topic_id: "ACI",
 		owner_id: "",
@@ -354,7 +356,7 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 	})
 
 	// Set state as of 1 hour ago
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "ACI",
 		owner_id: "",
 		score: 0.8,
@@ -367,27 +369,27 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "art_discovered_2d",
 		title: "Albertsons 2 Days Ago Discovered",
 		content: "Mid-window news",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		published_at: now - (2 * 86400000)
 	}
-	store.insertArticle(artDiscovered)
-	store.logs.insert({ event: "routing", article_id: "art_discovered_2d", topic_id: "ACI", owner_id: "", matched: 1 })
+	db.articles.insert(artDiscovered)
 
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
 
 	const scoringSequence = []
-	let currentSimulatedScore = 0
 	engine.scorer = {
 		provider: { name: "MockScorer" },
-		processArticle: async function(s, topicRef, article) {
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
 			scoringSequence.push(article.id)
-			const currentState = s.getTopicState("ACI", "", { raw: true })
+			const currentState = d.topicState.get("ACI", "", { raw: true })
 			const oldScore = currentState ? currentState.score : 0
 			const delta = article.id === "art_discovered_2d" ? 0.1 : 0.2
 			const newScore = oldScore + delta
-			currentSimulatedScore = newScore
-			s.logs.insert({
-				event: "analysis",
+			d.logs.insert({
+				event: "analyzed",
 				article_id: article.id,
 				topic_id: "ACI",
 				owner_id: "",
@@ -397,16 +399,17 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 				reason: `Replayed ${article.id}`,
 				created_at: Date.now()
 			})
-			s.upsertTopicState({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis: "Replayed thesis" })
-			return {
+			d.topicState.upsert({ topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis: "Replayed thesis" })
+			return [{
 				topicId: "ACI",
 				ownerId: "",
 				qualifiedId: "ACI",
 				state: { topic_id: "ACI", owner_id: "", score: newScore, confidence: 0.9, thesis: "Replayed thesis" },
 				analyzed: { score: newScore, reason: `Replayed ${article.id}` },
 				isShift: false,
-				score_delta: delta
-			}
+				score_delta: delta,
+				match: true
+			}]
 		}
 	}
 
@@ -418,27 +421,27 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 	assert.deepEqual(scoringSequence, ["art_discovered_2d", "art_recent_1h"])
 
 	// The 30-day-old evaluation MUST be preserved in DB!
-	const ancientEvals = store.logs.getLogs({ articleId: "art_ancient_30d", topicId: "ACI", ownerId: "", event: "analysis" })
+	const ancientEvals = db.logs.getLogs({ articleId: "art_ancient_30d", topicId: "ACI", ownerId: "", event: "analyzed" })
 	assert.ok(Array.isArray(ancientEvals) && ancientEvals.length > 0, "Evaluation from 30 days ago should be preserved")
 	assert.equal(ancientEvals[0].new_score, 0.35)
 
 	// Final score started from baseline 0.35 + 0.1 (2d) + 0.2 (1h) = 0.65
-	const finalState = store.getTopicState("ACI", "")
+	const finalState = db.topicState.get("ACI", "")
 	assert.ok(finalState)
 	assert.ok(Math.abs(finalState.score - 0.65) < 0.001, `Final score should be 0.65, got ${finalState.score}`)
 
 	engine.stop()
-	store.close()
+	db.close()
 	rmSync(dbPath, { force: true })
 })
 
-test("Store.getStateAt recovers score, confidence, thesis, and drivers at historical cutoff timestamp", function() {
+test("db.logs.getStateAt recovers score, confidence, thesis, and drivers at historical cutoff timestamp", function() {
 	const dbPath = "tmp/test_get_state_at.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 	const t0 = 1700000000000
-	store.logs.insert({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_early_1",
 		topic_id: "ACI",
 		owner_id: "",
@@ -449,8 +452,8 @@ test("Store.getStateAt recovers score, confidence, thesis, and drivers at histor
 		reason: "Early margin compression",
 		created_at: t0 + 1000
 	})
-	store.logs.insert({
-		event: "synthesis",
+	db.logs.insert({
+		event: "synthesized",
 		topic_id: "ACI",
 		owner_id: "",
 		old_score: -0.5,
@@ -465,8 +468,8 @@ test("Store.getStateAt recovers score, confidence, thesis, and drivers at histor
 		},
 		created_at: t0 + 2000
 	})
-	store.logs.insert({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_late_2",
 		topic_id: "ACI",
 		owner_id: "",
@@ -477,8 +480,8 @@ test("Store.getStateAt recovers score, confidence, thesis, and drivers at histor
 		reason: "Severe antitrust investigation",
 		created_at: t0 + 5000
 	})
-	store.logs.insert({
-		event: "synthesis",
+	db.logs.insert({
+		event: "synthesized",
 		topic_id: "ACI",
 		owner_id: "",
 		old_score: -0.9,
@@ -494,14 +497,14 @@ test("Store.getStateAt recovers score, confidence, thesis, and drivers at histor
 		created_at: t0 + 6000
 	})
 	// 1. Check state before any logs exist (t0)
-	const cleanState = store.getStateAt("ACI", "", t0)
+	const cleanState = db.logs.getStateAt("ACI", "", t0)
 	assert.equal(cleanState.score, 0.0)
 	assert.equal(cleanState.confidence, 0.0)
 	assert.equal(cleanState.thesis, "")
 	assert.deepEqual(cleanState.top_drivers, [])
 	assert.equal(cleanState.factor_attribution, null)
 	// 2. Check state at t0 + 3000 (after first analysis + synthesis, before second)
-	const midState = store.getStateAt("ACI", "", t0 + 3000)
+	const midState = db.logs.getStateAt("ACI", "", t0 + 3000)
 	assert.equal(midState.score, -0.5)
 	assert.equal(midState.confidence, 0.85)
 	assert.equal(midState.score_at_last_synthesis, -0.5)
@@ -510,20 +513,21 @@ test("Store.getStateAt recovers score, confidence, thesis, and drivers at histor
 	assert.deepEqual(midState.factor_attribution, { inflation: -0.5 })
 	assert.equal(midState.last_article_id, "art_early_1")
 	// 3. Check state at t0 + 10000 (after both syntheses)
-	const lateState = store.getStateAt("ACI", "", t0 + 10000)
+	const lateState = db.logs.getStateAt("ACI", "", t0 + 10000)
 	assert.equal(lateState.score, -0.9)
 	assert.equal(lateState.confidence, 0.95)
 	assert.equal(lateState.thesis, "Late thesis on severe DOJ intervention")
 	assert.deepEqual(lateState.top_drivers, ["DOJ antitrust lawsuit", "Store divestiture blocks"])
-	store.close()
+	db.close()
 	rmSync(dbPath, { force: true })
 })
 
 test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before replaying candidate articles", async function() {
 	const dbPath = "tmp/test_full_state_rewind.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.seedStandardTopics()
+	db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
@@ -533,8 +537,8 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 	const now = Date.now()
 	const tPast = now - (10 * 86400000)
 	// Historical baseline analysis & synthesis 10 days ago
-	store.logs.insert({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_past",
 		topic_id: "ACI",
 		owner_id: "",
@@ -545,8 +549,8 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 		reason: "Historical baseline move",
 		created_at: tPast
 	})
-	store.logs.insert({
-		event: "synthesis",
+	db.logs.insert({
+		event: "synthesized",
 		topic_id: "ACI",
 		owner_id: "",
 		old_score: -0.4,
@@ -562,7 +566,7 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 		created_at: tPast + 1000
 	})
 	// Subsequent recent state 1 day ago before backfill
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "ACI",
 		owner_id: "",
 		score: 0.7,
@@ -576,19 +580,21 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 		id: "art_backfill_2d",
 		title: "Albertsons Discovered News",
 		content: "Important news 2 days ago",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
 		published_at: now - (2 * 86400000)
 	}
-	store.insertArticle(artDiscovered)
-	store.logs.insert({ event: "routing", article_id: "art_backfill_2d", topic_id: "ACI", owner_id: "", matched: 1 })
+	db.articles.insert(artDiscovered)
 	const { Engine } = await import("../index.js")
 	const engine = new Engine({ dbPath: dbPath })
 	let seenStateAtScoring = null
 	engine.scorer = {
 		provider: { name: "MockScorer" },
-		processArticle: async function(s, topicRef, article) {
-			seenStateAtScoring = s.getTopicState("ACI", "", { raw: true })
-			s.logs.insert({
-				event: "analysis",
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
+			seenStateAtScoring = d.topicState.get("ACI", "", { raw: true })
+			d.logs.insert({
+				event: "analyzed",
 				article_id: article.id,
 				topic_id: "ACI",
 				owner_id: "",
@@ -598,15 +604,16 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 				reason: "Scored",
 				created_at: Date.now()
 			})
-			return {
+			return [{
 				topicId: "ACI",
 				ownerId: "",
 				qualifiedId: "ACI",
 				state: { topic_id: "ACI", owner_id: "", score: -0.6, confidence: 0.85, thesis: "Scored thesis" },
 				analyzed: { score: -0.6, reason: "Scored" },
 				isShift: true,
-				score_delta: -0.2
-			}
+				score_delta: -0.2,
+				match: true
+			}]
 		}
 	}
 	// Run 3d backfill
@@ -618,7 +625,7 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 	assert.equal(seenStateAtScoring.thesis, "Baseline thesis 10 days ago")
 	assert.deepEqual(seenStateAtScoring.top_drivers, ["Supply chain bottlenecks"])
 	engine.stop()
-	store.close()
+	db.close()
 	rmSync(dbPath, { force: true })
 })
 

@@ -8,8 +8,8 @@ test("MockScorer: evaluates analysis and multi-topic routing offline without tok
 	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
 	const currentThesis = { score: 0.2, confidence: 0.8, thesis: "Initial thesis", top_drivers: ["Driver 1"] }
 	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
-	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { score_delta: "score earnings" }, {
-		topic: { id: "NVDA", name: "Nvidia" }
+	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { score: "score earnings" }, {
+		topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
 	})
 	assert.equal(analysisRes.match, true)
 	assert.equal(analysisRes.score_delta, 0.08)
@@ -23,8 +23,8 @@ test("MockScorer: evaluates analysis and multi-topic routing offline without tok
 			topicRef: "NVDA",
 			qualifiedTopic: "NVDA",
 			currentState: currentThesis,
-			analysisConfig: { score_delta: "score earnings" },
-			topic: { id: "NVDA", name: "Nvidia" }
+			analysisConfig: { score: "score earnings" },
+			topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
 		}
 	])
 	assert.equal(multiRes.size, 1)

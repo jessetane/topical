@@ -13,20 +13,26 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 	const mockScorer = {
 		init: async function() {},
 		shutdown: function() {},
-		processArticle: async function(store, topicRef, article) {
+		evaluateArticleAcrossTopics: async function(db, article, candidateTopics) {
 			processAttempts++
 			if (article.id === "poison_art") {
 				throw new Error("LLM context window exceeded / unparseable response")
 			}
-			return {
-				topicId: "AAPL",
-				ownerId: "",
-				qualifiedId: "AAPL",
-				state: { topic_id: "AAPL", owner_id: "", score: 0.5, confidence: 0.8 },
-				analyzed: { score: 0.5, reason: "Normal article" },
-				isShift: false,
-				score_delta: 0
+			const results = []
+			for (const t of candidateTopics) {
+				const qId = t.owner_id ? `${t.owner_id}/${t.id}` : t.id
+				results.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: qId,
+					state: { topic_id: t.id, owner_id: t.owner_id || "", score: 0.5, confidence: 0.8 },
+					analyzed: { score: 0.5, reason: "Normal article" },
+					isShift: false,
+					score_delta: 0,
+					match: true
+				})
 			}
+			return results
 		}
 	}
 	const engine = new Engine({
@@ -35,7 +41,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 		maxEvaluationRetries: 3,
 		backfillRetryCooldownMs: 0
 	})
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
@@ -45,21 +51,17 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 		id: "poison_art",
 		title: "Corrupted Article Payload",
 		content: "Giant text...",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
 		published_at: Date.now() - 1000
 	}
-	engine.store.insertArticle(poisonArt)
-	engine.store.logs.insert({
-		event: "routing",
-		article_id: "poison_art",
-		topic_id: "AAPL",
-		owner_id: "",
-		matched: 1
-	})
+	engine.db.articles.insert(poisonArt)
 	// 1. Initial backfill attempt 1
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
 	assert.equal(processAttempts, 1)
 	assert.equal(engine.failedEvaluations.get("AAPL:poison_art")?.attempts, 1)
-	let incomplete = engine.store.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis")
+	let incomplete = engine.db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" })
 	assert.equal(incomplete.length, 1, "Still incomplete before max retries")
 	// 2. Attempt 2
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
@@ -78,7 +80,7 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 	assert.equal(errorEventEmitted, true)
 	assert.equal(engine.failedEvaluations.has("AAPL:poison_art"), false, "Cleared from transient failures")
 	// Verify error log was written with event error
-	const evalLogs = engine.store.logs.getLogs({ topicId: "AAPL", event: "error" })
+	const evalLogs = engine.db.logs.getLogs({ topicId: "AAPL", event: "error" })
 	assert.equal(evalLogs.length, 1)
 	assert.equal(evalLogs[0].event, "error")
 	assert.equal(evalLogs[0].article_id, "poison_art")
@@ -86,13 +88,13 @@ test("Poison Pill Quarantine: persistent evaluation errors log event ERROR and p
 	assert.ok(evalLogs[0].metadata_json)
 	assert.equal(evalLogs[0].metadata_json.attempts, 3)
 	// 4. Subsequent backfills MUST ignore the quarantined poison pill (no further LLM calls!)
-	incomplete = engine.store.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis")
+	incomplete = engine.db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" })
 	assert.equal(incomplete.length, 0, "Quarantined article is no longer pending evaluation")
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
-	assert.equal(processAttempts, 3, "No extra LLM processArticle calls should occur")
+	assert.equal(processAttempts, 3, "No extra LLM calls should occur")
 	// Test MCP Tools: get_logs error query
 	const mcp = createMcpHandler({
-		db: engine.store,
+		db: engine.db,
 		engine: engine,
 		adminKey: "admin-secret-key"
 	})
@@ -129,36 +131,43 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 	const mockScorer = {
 		init: async function() {},
 		shutdown: function() {},
-		processArticle: async function(store, topicRef, article) {
-			processedArticles.push({ topicRef, articleId: article.id })
-			store.logs.insert({
-				event: "analysis",
-				article_id: article.id,
-				topic_id: "MSFT",
-				owner_id: "",
-				old_score: 0.5,
-				new_score: 0.7,
-				score_delta: 0.2,
-				reason: "Good earnings",
-				created_at: Date.now()
-			})
-			return {
-				topicId: "MSFT",
-				ownerId: "",
-				qualifiedId: "MSFT",
-				state: { topic_id: "MSFT", owner_id: "", score: 0.7, confidence: 0.9 },
-				analyzed: { score: 0.7, reason: "Good earnings" },
-				isShift: true,
-				score_delta: 0.2
+		evaluateArticleAcrossTopics: async function(db, article, candidateTopics) {
+			const results = []
+			for (const t of candidateTopics) {
+				const topicRef = t.owner_id ? `${t.owner_id}/${t.id}` : t.id
+				processedArticles.push({ topicRef, articleId: article.id })
+				db.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: 0.5,
+					new_score: 0.7,
+					score_delta: 0.2,
+					reason: "Good earnings",
+					created_at: Date.now()
+				})
+				results.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: topicRef,
+					state: { topic_id: t.id, owner_id: t.owner_id || "", score: 0.7, confidence: 0.9 },
+					analyzed: { score: 0.7, reason: "Good earnings" },
+					isShift: true,
+					score_delta: 0.2,
+					match: true
+				})
 			}
+			return results
 		}
 	}
 	const engine = new Engine({
 		dbPath: dbPath,
 		scorer: mockScorer,
+		sources: [],
 		topics: ["MSFT"]
 	})
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "MSFT",
 		owner_id: "",
 		name: "Microsoft",
@@ -169,16 +178,12 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 		id: "unscored_art_1",
 		title: "Microsoft Announces Cloud Breakthrough",
 		content: "Azure expands AI features...",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
 		published_at: Date.now() - 5000
 	}
-	engine.store.insertArticle(unScoredArt)
-	engine.store.logs.insert({
-		event: "routing",
-		article_id: "unscored_art_1",
-		topic_id: "MSFT",
-		owner_id: "",
-		matched: 1
-	})
+	engine.db.articles.insert(unScoredArt)
 	// Run routine poll cycle while running: should NOT automatically backfill historical backlog
 	engine.running = true
 	await engine.runPollCycle()
@@ -188,7 +193,7 @@ test("Poll Cycle & On-Demand Backfill: runPollCycle skips backlog, on-demand bac
 	assert.equal(processedArticles.length, 1)
 	assert.equal(processedArticles[0].articleId, "unscored_art_1")
 	assert.equal(processedArticles[0].topicRef, "MSFT")
-	const evalLogs = engine.store.logs.getLogs({ topicId: "MSFT", event: "analysis" })
+	const evalLogs = engine.db.logs.getLogs({ topicId: "MSFT", event: "analyzed" })
 	assert.equal(evalLogs.length, 1)
 	assert.equal(evalLogs[0].article_id, "unscored_art_1")
 	engine.stop()

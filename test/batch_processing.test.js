@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 import { BaseScorer } from "../scorers/base.js"
 import { Engine } from "../index.js"
@@ -43,7 +43,7 @@ test("BaseScorer: buildAnalysisPrompt creates structured batch prompt", function
 		{ id: "art2", title: "Second Article", source: "Bloomberg", content: "Oil prices steady." }
 	]
 	const { prompt, qualifiedTopic } = scorer.buildAnalysisPrompt("NVDA", null, articles, {
-		analysisConfig: { match: "Match GPU and AI hardware", score_delta: "Score GPU revenue", extract: { product: "Product name" } }
+		analysisConfig: { match: "Match GPU and AI hardware", score: "Score GPU revenue", extract: { product: "Product name" } }
 	})
 	assert.equal(qualifiedTopic, "NVDA")
 	assert.ok(prompt.includes("[ARTICLE 0]"))
@@ -54,41 +54,46 @@ test("BaseScorer: buildAnalysisPrompt creates structured batch prompt", function
 	assert.ok(prompt.includes("results"))
 })
 
-test("Scorer.processArticlesBatch: handles batch analysis and updates topic state and logs", async function() {
+test("Scorer.evaluateArticleAcrossTopics: evaluates articles and updates topic state and logs only for matches", async function() {
 	const dbPath = "tmp/test_scorer_batch.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
+	db.topics.seedStandardTopics()
 
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA Corp",
-		analysis: { match: "Match AI datacenter news", score_delta: "Score revenue growth" }
+		match: "Match AI datacenter news",
+		score: "Score revenue growth"
 	})
 
-	let batchAnalysisCalls = 0
+	let multiTopicCalls = 0
 
 	const mockProvider = {
 		name: "MockBatchScorer",
-		evaluateAnalysisBatch: async function(topicRef, currentThesis, articles, analysisConfig, context) {
-			batchAnalysisCalls++
-			return articles.map(function(art, idx) {
-				if (art.id === "irrelevant_art") {
-					return {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			multiTopicCalls++
+			const map = new Map()
+			for (const entry of topicEntries) {
+				if (article.id === "irrelevant_art") {
+					map.set(entry.qualifiedTopic, {
 						match: false,
 						confidence: 0.95,
 						reason: "Irrelevant article",
 						score_delta: 0.0
-					}
+					})
+				} else {
+					map.set(entry.qualifiedTopic, {
+						match: true,
+						confidence: 0.95,
+						reason: "AI datacenter expansion",
+						score_delta: 0.1,
+						entities: ["NVIDIA", "Blackwell"]
+					})
 				}
-				return {
-					match: true,
-					confidence: 0.95,
-					reason: "AI datacenter expansion",
-					score_delta: 0.1,
-					entities: ["NVIDIA", "Blackwell"]
-				}
-			})
+			}
+			return map
 		}
 	}
 
@@ -100,10 +105,18 @@ test("Scorer.processArticlesBatch: handles batch analysis and updates topic stat
 		{ id: "irrelevant_art", title: "Local park opens in Austin", content: "Green space updated", published_at: now - 2000 },
 		{ id: "art_2", title: "Hyperscalers order more chips", content: "Capex increased", published_at: now - 1000 }
 	]
+	for (const art of articles) {
+		db.articles.insert(art)
+	}
 
-	const results = await scorer.processArticlesBatch(store, "NVDA", articles)
+	const topic = db.topics.get("NVDA", "")
+	const results = []
+	for (const art of articles) {
+		const list = await scorer.evaluateArticleAcrossTopics(db, art, [topic])
+		results.push(list[0])
+	}
 
-	assert.equal(batchAnalysisCalls, 1)
+	assert.equal(multiTopicCalls, 3)
 	assert.equal(results.length, 3)
 
 	assert.equal(results[0].match, true)
@@ -118,39 +131,51 @@ test("Scorer.processArticlesBatch: handles batch analysis and updates topic stat
 	assert.equal(results[2].isShift, true)
 	assert.equal(results[2].state.score, 0.19)
 
-	// Check DB logs
-	const logs = store.logs.getRecentForTopic("NVDA", "", 10)
-	assert.equal(logs.length, 3)
-	store.close()
+	// Check DB logs: only the 2 matched articles are logged
+	const logs = db.logs.getRecentForTopic("NVDA", 10, "")
+	assert.equal(logs.length, 2)
+	db.close()
 	rmSync(dbPath, { force: true })
 })
 
-test("Engine: processes articles in batch via enqueueTopicScoring and emits events properly", async function() {
+test("Engine: routes and evaluates articles via routeArticles and emits analyzed events properly", async function() {
 	const dbPath = "tmp/test_engine_batch.db"
 	rmSync(dbPath, { force: true })
 
-	let batchCalls = 0
+	let evalCalls = 0
 	const mockProvider = {
 		name: "MockBatchProvider",
-		evaluateAnalysisBatch: async function(topicRef, currentThesis, articles) {
-			batchCalls++
-			return articles.map(function(art) {
-				return { match: true, confidence: 0.9, reason: "EV delivery beat", score_delta: 0.05, entities: ["Tesla"] }
-			})
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			evalCalls++
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					confidence: 0.9,
+					reason: "EV delivery beat",
+					score_delta: 0.05,
+					entities: ["Tesla"]
+				})
+			}
+			return map
 		}
 	}
 
 	const scorer = new Scorer(mockProvider, null)
 	const engine = new Engine({
 		dbPath: dbPath,
-		scorer: scorer
+		scorer: scorer,
+		topics: ["TSLA"]
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "TSLA",
 		owner_id: "",
 		name: "Tesla Inc",
-		analysis: { match: "Match EV news", score_delta: "Score delivery numbers" }
+		extends: "equity",
+		meta: { tickers: ["TSLA"] },
+		match: "Match EV news",
+		score: "Score delivery numbers"
 	})
 
 	const analyzedEvents = []
@@ -158,22 +183,20 @@ test("Engine: processes articles in batch via enqueueTopicScoring and emits even
 
 	const now = Date.now()
 	const articles = [
-		{ id: "tsla_1", title: "Tesla Q1 Deliveries Beat", published_at: now - 2000 },
-		{ id: "tsla_2", title: "Tesla Q2 Deliveries Record", published_at: now - 1000 }
+		{ id: "tsla_1", title: "Tesla Q1 Deliveries Beat", source: "Finnhub News", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 2000 },
+		{ id: "tsla_2", title: "Tesla Q2 Deliveries Record", source: "Finnhub News", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 1000 }
 	]
 
 	for (const art of articles) {
-		engine.store.insertArticle(art)
+		engine.db.articles.insert(art)
 	}
 
-	const modifiedLeaves = new Set()
-	await engine.enqueueTopicScoring("TSLA", articles, modifiedLeaves)
+	await engine.routeArticles(articles)
 
-	assert.equal(batchCalls, 1)
+	assert.equal(evalCalls, 2)
 	assert.equal(analyzedEvents.length, 2)
-	assert.ok(modifiedLeaves.has("TSLA"))
 
-	const state = engine.store.getTopicState("TSLA", "")
+	const state = engine.db.topicState.get("TSLA", "")
 	assert.equal(state.score, 0.0975)
 	engine.stop()
 	rmSync(dbPath, { force: true })

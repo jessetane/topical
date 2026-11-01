@@ -176,7 +176,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			thesis: "Strong grocery sales"
 		})
 		testDb.logs.insert({
-			event: "analysis",
+			event: "analyzed",
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.25,
@@ -186,7 +186,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			created_at: Date.now() - 3600000
 		})
 		testDb.logs.insert({
-			event: "analysis",
+			event: "analyzed",
 			topic_id: "ACI",
 			owner_id: "",
 			old_score: 0.00,
@@ -217,7 +217,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		notifier.handleSynthesized({
 			topic_id: "SPX",
 			owner_id: "",
-			thesis: {
+			state: {
 				score: 0.362,
 				confidence: 0.86,
 				thesis: "Composite index boosted by tech strength"
@@ -358,10 +358,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const testUser = testDb.users.findOrCreateByEmail("analyst@example.com")
 		const engine = new Engine({
 			topics: ["SPX"],
-			dbPath: ":memory:"
+			db: testDb
 		})
-		engine.store.bundle = testDb
-		engine.store.watchlists = testDb.watchlists
 		engine.loadActiveWatchlistTopics()
 		assert.ok(engine.watchedTopics.has("SPX"))
 		assert.equal(engine.watchedTopics.size, 1)
@@ -643,7 +641,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		notifier.handleSynthesized({
 			topic_id: "ABNB",
 			owner_id: "",
-			thesis: {
+			state: {
 				score: -0.10,
 				confidence: 0.85,
 				thesis: "Airbnb faces mild margin compression headwinds following policy adjustments, though core demand remains stable."

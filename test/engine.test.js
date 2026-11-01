@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { resolveSymbolMetadata, isArticleRelevantToSymbol, buildSearchQuery, formatSymbolLabel } from "../resolver.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
@@ -13,28 +13,28 @@ import { getSourceConfig } from "../config.js"
 test("symbol_metadata lazily creates DB records and stores company names", async function() {
 	const dbPath = "tmp/test_meta.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 
-	store.upsertCikMapping("0000072333", "WU", "WESTERN UNION CO")
+	db.cache.upsertCikMapping("0000072333", "WU", "WESTERN UNION CO")
 
-	const meta = await resolveSymbolMetadata("WU", store)
+	const meta = await resolveSymbolMetadata("WU", db)
 	assert.equal(meta.symbol, "WU")
 	assert.equal(meta.company_name, "Western Union")
 
-	const query = await buildSearchQuery("WU", store)
+	const query = await buildSearchQuery("WU", db)
 	assert.equal(query, '"Western Union" OR "$WU"')
 
-	const label = await formatSymbolLabel("WU", store)
+	const label = await formatSymbolLabel("WU", db)
 	assert.equal(label, "WU (Western Union)")
 
-	store.close()
+	db.close()
 })
 
 test("isArticleRelevantToSymbol filters false positive names and matches real company news", function() {
 	const dbPath = "tmp/test_relevance.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
@@ -51,7 +51,7 @@ test("isArticleRelevantToSymbol filters false positive names and matches real co
 	]
 
 	for (const art of falsePositives) {
-		const rel = isArticleRelevantToSymbol(art, "WU", store)
+		const rel = isArticleRelevantToSymbol(art, "WU", db)
 		assert.equal(rel, false, `Expected false for: "${art.title}"`)
 	}
 
@@ -62,18 +62,18 @@ test("isArticleRelevantToSymbol filters false positive names and matches real co
 	]
 
 	for (const art of truePositives) {
-		const rel = isArticleRelevantToSymbol(art, "WU", store)
+		const rel = isArticleRelevantToSymbol(art, "WU", db)
 		assert.equal(rel, true, `Expected true for: "${art.title}"`)
 	}
 
-	store.close()
+	db.close()
 })
 
 test("RssSource uses resolver queries and pre-filters false positives", async function() {
 	const dbPath = "tmp/test_rss.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
@@ -107,20 +107,20 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 	const parsed = source.parseXml(xml)
 	assert.equal(parsed.length, 2)
 
-	const item1Rel = isArticleRelevantToSymbol({ title: parsed[0].title, content: parsed[0].description }, "WU", store)
-	const item2Rel = isArticleRelevantToSymbol({ title: parsed[1].title, content: parsed[1].description }, "WU", store)
+	const item1Rel = isArticleRelevantToSymbol({ title: parsed[0].title, content: parsed[0].description }, "WU", db)
+	const item2Rel = isArticleRelevantToSymbol({ title: parsed[1].title, content: parsed[1].description }, "WU", db)
 
 	assert.equal(item1Rel, false)
 	assert.equal(item2Rel, true)
 
-	store.close()
+	db.close()
 })
 
 test("Engine backfillUnevaluatedArticles filters out false positives before scoring", async function() {
 	const dbPath = "tmp/test_backfill_filter.db"
 	rmSync(dbPath, { force: true })
 	const engine = new Engine({ dbPath: dbPath })
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "WU",
 		owner_id: "",
 		name: "Western Union",
@@ -128,7 +128,7 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		meta: { tickers: ["WU"] }
 	})
 
-	engine.store.insertArticle({
+	engine.db.articles.insert({
 		id: "art_jasper_wu",
 		url: "https://example.com/jasper-wu",
 		title: "Jasper Wu Seeks Rezoning For 214-Unit Astoria Project",
@@ -139,7 +139,7 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		published_at: Date.now() - 1000
 	})
 
-	engine.store.insertArticle({
+	engine.db.articles.insert({
 		id: "art_western_union",
 		url: "https://example.com/western-union",
 		title: "Western Union Reports Strong Earnings",
@@ -173,16 +173,16 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 test("Scorer passes metadata context and applies asymmetric headroom damping to score_delta", async function() {
 	const dbPath = "tmp/test_context.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 	const now = Date.now()
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
 		extends: "equity",
 		meta: { tickers: ["AAPL"] }
 	})
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "AAPL",
 		owner_id: "",
 		score: 0.3,
@@ -192,7 +192,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 		last_article_id: "art_1",
 		updated_at: now - 1000
 	})
-	store.insertArticle({
+	db.articles.insert({
 		id: "art_1",
 		url: "https://example.com/art1",
 		title: "Apple Reports Strong Services Revenue",
@@ -200,8 +200,8 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 		source: "Bloomberg",
 		published_at: now - 1000
 	})
-	store.insertLog({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_1",
 		topic_id: "AAPL",
 		owner_id: "",
@@ -211,7 +211,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 		reason: "Services growth confirmed",
 		created_at: now - 1000
 	})
-	const recentLogs = store.logs.getRecentForTopic("AAPL", "", 3)
+	const recentLogs = db.logs.getRecentForTopic("AAPL", "", 3)
 	assert.equal(recentLogs.length, 1)
 	assert.equal(recentLogs[0].article_title, "Apple Reports Strong Services Revenue")
 	assert.equal(recentLogs[0].article_source, "Bloomberg")
@@ -219,9 +219,10 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 	let capturedContext = null
 	const mockProvider = {
 		name: "MockContextScorer",
-		evaluateAnalysis: async function(topicRef, currentState, article, analysisConfig, context) {
+		evaluateAnalysis: async function(topicRef, currentState, article, topicConfig, context) {
 			capturedContext = context
 			return {
+				match: true,
 				score_delta: 0.2,
 				confidence: 0.85,
 				thesis: "Upgraded thesis with supply chain data",
@@ -239,30 +240,30 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 		source: "Reuters",
 		published_at: now
 	}
-	const result = await scorer.processArticle(store, "AAPL", newArticle)
+	const result = await scorer.processArticle(db, "AAPL", newArticle)
 	assert.ok(result.state)
 	assert.equal(result.state.score, 0.44)
 	assert.ok(capturedContext)
 	assert.equal(capturedContext.metadata.name, "Apple Inc.")
 	assert.equal(capturedContext.recentLogs, undefined)
-	const logsAfter = store.logs.getRecentForTopic("AAPL", "", 3)
+	const logsAfter = db.logs.getRecentForTopic("AAPL", "", 3)
 	assert.equal(logsAfter.length, 2)
 	assert.equal(logsAfter[0].article_id, "art_2")
-	store.close()
+	db.close()
 })
 
 test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta noise", async function() {
 	const dbPath = "tmp/test_thesis_protect.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "ABNB",
 		owner_id: "",
 		name: "Airbnb",
 		extends: "equity",
 		meta: { tickers: ["ABNB"] }
 	})
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "ABNB",
 		owner_id: "",
 		score: 0.15,
@@ -272,7 +273,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		last_article_id: "art_genuine_1",
 		updated_at: Date.now() - 3600000
 	})
-	store.insertArticle({
+	db.articles.insert({
 		id: "art_noise_airtag",
 		title: "Apple AirTag 2 Drops to Best Price Ever",
 		content: "Amazon dropped the price on AirTag.",
@@ -283,6 +284,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 	const mockProvider = {
 		evaluateAnalysis: async function() {
 			return {
+				match: true,
 				score_delta: 0.0,
 				confidence: 0.85,
 				reason: "Article is about Apple AirTag and is irrelevant to Airbnb."
@@ -291,26 +293,26 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 	}
 
 	const scorer = new Scorer(mockProvider, null)
-	const res = await scorer.processArticle(store, "ABNB", {
+	const res = await scorer.processArticle(db, "ABNB", {
 		id: "art_noise_airtag",
 		title: "Apple AirTag 2 Drops to Best Price Ever",
 		content: "Amazon dropped the price on AirTag."
 	})
 
-	const stateAfter = store.getTopicState("ABNB", "")
+	const stateAfter = db.topicState.get("ABNB", "")
 	assert.equal(stateAfter.thesis, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
 	assert.deepEqual(stateAfter.top_drivers, ["International booking growth", "EU compliance framework"])
 	assert.equal(stateAfter.last_article_id, "art_genuine_1")
 
-	store.close()
+	db.close()
 })
 
-test("Store.insertArticle gracefully handles duplicate IDs without throwing errors", function() {
+test("db.articles.insert gracefully handles duplicate IDs without throwing errors", function() {
 	const dbPath = "tmp/test_dup_id.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 
-	const res1 = store.insertArticle({
+	const res1 = db.articles.insert({
 		id: "stocktwits_12345",
 		url: "https://example.com/item1",
 		title: "[StockTwits: AAPL] Apple earnings preview",
@@ -322,7 +324,7 @@ test("Store.insertArticle gracefully handles duplicate IDs without throwing erro
 	assert.equal(res1.id, "stocktwits_12345")
 
 	// Attempt to insert duplicate ID with different title/fingerprint
-	const res2 = store.insertArticle({
+	const res2 = db.articles.insert({
 		id: "stocktwits_12345",
 		url: "https://example.com/item2",
 		title: "[StockTwits: MSFT] Microsoft announcement",
@@ -333,13 +335,13 @@ test("Store.insertArticle gracefully handles duplicate IDs without throwing erro
 	assert.equal(res2.inserted, false)
 	assert.equal(res2.reason, "duplicate_id")
 
-	store.close()
+	db.close()
 })
 
 test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async function() {
 	const dbPath = "tmp/test_stocktwits_dedup.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 
 	const source = new StockTwitsSource()
 	const originalFetch = global.fetch
@@ -371,7 +373,7 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 		]
 		const articles = await source.fetchArticles({
 			leafTopics: leafTopics,
-			store: store
+			db: db
 		})
 
 		// For 2 topics with 2 links in the same message:
@@ -381,21 +383,21 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 		assert.equal(articles[0].id, "stocktwits_99999_0")
 		assert.equal(articles[1].id, "stocktwits_99999_1")
 
-		// Insert both into store
+		// Insert both into db
 		for (const art of articles) {
-			const res = store.insertArticle(art)
+			const res = db.articles.insert(art)
 			assert.equal(res.inserted, true)
 		}
 
-		// Subsequent fetch with store populated should return 0 (skipped by isKnownArticle)
+		// Subsequent fetch with db populated should return 0 (skipped by isKnownArticle)
 		const secondFetch = await source.fetchArticles({
 			leafTopics: leafTopics,
-			store: store
+			db: db
 		})
 		assert.equal(secondFetch.length, 0)
 	} finally {
 		global.fetch = originalFetch
-		store.close()
+		db.close()
 	}
 })
 
@@ -427,7 +429,7 @@ test("JevScorer maps Jev System 1 score rubric and deadband accurately", async f
 			}
 		}
 	})
-	const res = await scorer.evaluateAnalysis("AAPL", null, { id: "a1", title: "Apple beats Q3 earnings", content: "Revenue up 15%" }, { match: "Match AAPL", score_delta: "Score earnings" })
+	const res = await scorer.evaluateAnalysis("AAPL", null, { id: "a1", title: "Apple beats Q3 earnings", content: "Revenue up 15%" }, { match: "Match AAPL", score: "Score earnings" })
 	assert.equal(res.match, true)
 	assert.equal(res.score_delta, 0.75)
 	assert.equal(res.confidence, 0.88)
@@ -436,8 +438,8 @@ test("JevScorer maps Jev System 1 score rubric and deadband accurately", async f
 test("Scorer preserves immutable article titles and never updates them", async function() {
 	const dbPath = "tmp/test_title_immutable.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
@@ -447,6 +449,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 	const mockProvider = {
 		evaluateAnalysis: async function() {
 			return {
+				match: true,
 				score_delta: 0.1,
 				confidence: 0.8,
 				thesis: "Test thesis",
@@ -463,32 +466,32 @@ test("Scorer preserves immutable article titles and never updates them", async f
 		content: "Article content here",
 		source: "StockTwits"
 	}
-	store.insertArticle(art)
-	await scorer.processArticle(store, "AAPL", art)
+	db.articles.insert(art)
+	await scorer.processArticle(db, "AAPL", art)
 
-	const dbArt = store.db.prepare("SELECT * FROM articles WHERE id = ?").get("art_immutable_test")
+	const dbArt = db.sqlite.prepare("SELECT * FROM articles WHERE id = ?").get("art_immutable_test")
 	assert.equal(dbArt.title, "Original Ingested Title")
-	store.close()
+	db.close()
 })
 
-test("Store tracks routing_logs and backfill avoids infinite re-routing", async function() {
+test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite re-evaluation", async function() {
 	const dbPath = "tmp/test_routing_logs.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "AAPL",
 		owner_id: "",
 		name: "Apple Inc.",
 		extends: "equity"
 	})
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons",
 		extends: "equity"
 	})
 
-	store.insertArticle({
+	const artRes = db.articles.insert({
 		id: "art_apple_1",
 		title: "Apple launches new product line",
 		content: "Apple Inc. announced updates",
@@ -497,44 +500,15 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 		source_instance: "https://finnhub.io/api/v1/news?category=general",
 		published_at: Date.now()
 	})
+	const artRow = db.articles.get("art_apple_1")
 
-	// Before routing, art_apple_1 is unrouted for both AAPL and ACI
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "routing").length, 1)
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "routing").length, 1)
+	// Before evaluation, art_apple_1 is incomplete for both AAPL and ACI
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analyzed").length, 1)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "analyzed").length, 1)
 
-	// Record routing: matched=1 for AAPL, matched=0 for ACI
-	store.insertLog({
-		event: "routing",
-		article_id: "art_apple_1",
-		topic_id: "AAPL",
-		owner_id: "",
-		matched: 1,
-		metadata_json: { provider: "VectorRouter", similarity: 0.85 }
-	})
-	store.insertLog({
-		event: "routing",
-		article_id: "art_apple_1",
-		topic_id: "ACI",
-		owner_id: "",
-		matched: 0,
-		metadata_json: { provider: "VectorRouter", similarity: 0.05 }
-	})
-
-	// After recording, no unrouted articles remain for either topic
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "routing").length, 0)
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "routing").length, 0)
-
-	// Matched unscored query finds art_apple_1 for AAPL, but NOT for ACI
-	const aaplUnscored = store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis")
-	assert.equal(aaplUnscored.length, 1)
-	assert.equal(aaplUnscored[0].id, "art_apple_1")
-
-	const aciUnscored = store.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "analysis")
-	assert.equal(aciUnscored.length, 0)
-
-	// Log evaluation for AAPL
-	store.insertLog({
-		event: "analysis",
+	// Record analyzed log for AAPL and advance last_routed_seq for ACI (non-match does not insert into logs)
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_apple_1",
 		topic_id: "AAPL",
 		owner_id: "",
@@ -544,21 +518,23 @@ test("Store tracks routing_logs and backfill avoids infinite re-routing", async 
 		reason: "Product launch",
 		created_at: Date.now()
 	})
+	db.topicState.updateLastRoutedSeq("ACI", "", artRow.seq)
 
-	// Now matched unscored for AAPL is empty as well
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis").length, 0)
+	// After recording, no incomplete articles remain for either topic
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analyzed").length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "analyzed").length, 0)
 
-	store.close()
+	db.close()
 })
 
-test("Store supports insertLogsBatch in a transaction", async function() {
+test("db.logs supports insertBatch in a transaction", async function() {
 	const dbPath = "tmp/test_routing_logs_batch.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity" })
-	store.upsertTopic({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity" })
+	const db = createDb(dbPath)
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity" })
+	db.topics.upsert({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity" })
 
-	store.insertArticle({
+	db.articles.insert({
 		id: "art_batch_1",
 		title: "Tech giants report earnings",
 		content: "Earnings season begins",
@@ -567,36 +543,29 @@ test("Store supports insertLogsBatch in a transaction", async function() {
 	})
 
 	const logs = [
-		{ event: "routing", article_id: "art_batch_1", topic_id: "AAPL", owner_id: "", matched: 1, metadata_json: { provider: "Router" } },
-		{ event: "routing", article_id: "art_batch_1", topic_id: "MSFT", owner_id: "", matched: 0, metadata_json: { provider: "Router" } }
+		{ event: "analyzed", article_id: "art_batch_1", topic_id: "AAPL", owner_id: "", old_score: 0, new_score: 0.4, score_delta: 0.4, reason: "Beat" },
+		{ event: "analyzed", article_id: "art_batch_1", topic_id: "MSFT", owner_id: "", old_score: 0, new_score: 0.3, score_delta: 0.3, reason: "Cloud growth" }
 	]
 
-	store.insertLogsBatch(logs)
+	db.logs.insertBatch(logs)
 
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "routing").length, 0)
-	assert.equal(store.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "routing").length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analyzed").length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "analyzed").length, 0)
 
-	const aaplUnscored = store.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analysis")
-	assert.equal(aaplUnscored.length, 1)
-	assert.equal(aaplUnscored[0].id, "art_batch_1")
-
-	const msftUnscored = store.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "analysis")
-	assert.equal(msftUnscored.length, 0)
-
-	store.close()
+	db.close()
 })
 
 test("Scorer sets isShift false when topic score is already clamped at boundary and delta does not move score", async function() {
 	const dbPath = "tmp/test_clamped_shift.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "CVX",
 		owner_id: "",
 		name: "Chevron",
 		extends: "equity"
 	})
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "CVX",
 		owner_id: "",
 		score: -1.0,
@@ -610,6 +579,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 	const mockProvider = {
 		evaluateAnalysis: async function() {
 			return {
+				match: true,
 				score_delta: -0.3,
 				confidence: 0.95,
 				reason: "Further oil spill liabilities announced."
@@ -626,7 +596,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 		published_at: Date.now()
 	}
 
-	const res = await scorer.processArticle(store, "CVX", art)
+	const res = await scorer.processArticle(db, "CVX", art)
 
 	// State score remains -1.0
 	assert.equal(res.state.score, -1.0)
@@ -634,7 +604,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 	assert.strictEqual(res.isShift, false)
 	assert.strictEqual(res.score_delta, 0)
 
-	store.close()
+	db.close()
 })
 
 test("Engine: watchTopics triggers 7-day network history backfill and scores latest 10 articles", async function() {
@@ -642,7 +612,7 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 	rmSync(dbPath, { force: true })
 	const engine = new Engine({ dbPath: dbPath })
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "TSLA",
 		owner_id: "",
 		name: "Tesla Inc",
@@ -689,7 +659,7 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 	})
 
 	// Watching new topic should trigger the 7-day network history backfill and evaluation backfill
-	const leaf = engine.store.getTopic("TSLA", "")
+	const leaf = engine.db.topics.get("TSLA", "")
 	await engine.backfillNetworkArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 	await engine.backfillUnevaluatedArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
 
@@ -742,53 +712,49 @@ test("Engine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and s
 	const result = await engine.ingestArticles([cloudEvent, jsonFeedItem, standardArticle])
 	assert.equal(result.ingested, 3)
 
-	const artCE = engine.store.getArticle("ce-1001")
+	const artCE = engine.db.articles.get("ce-1001")
 	assert.ok(artCE)
 	assert.equal(artCE.title, "CloudEvent Ingested Article")
-	const artJF = engine.store.getArticle("jf-2001")
+	const artJF = engine.db.articles.get("jf-2001")
 	assert.ok(artJF)
 	assert.equal(artJF.title, "JSON Feed Ingested Article")
-	const artStd = engine.store.getArticle("std-3001")
+	const artStd = engine.db.articles.get("std-3001")
 	assert.ok(artStd)
 	assert.equal(artStd.title, "Standard Ingested Article")
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })
 
-test("Engine progressive funnel: routing-only topic emits routed and writes eval log, topic with analysis emits analyzed", async function() {
+test("Engine progressive funnel: unscored match topic and scored topic both emit analyzed and write analyzed log", async function() {
 	const dbPath = "tmp/test_progressive_funnel.db"
 	rmSync(dbPath, { force: true })
 	const engine = new Engine({ dbPath: dbPath })
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "ROUTING_ONLY",
 		owner_id: "",
 		name: "Routing Only Topic",
 		sources: ["mock"],
-		routing: { match: "Match test", threshold: 0.3 }
+		match: "Match test"
 	})
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "SCORING_TOPIC",
 		owner_id: "",
 		sources: ["mock"],
-		routing: { match: "Match test" },
-		analysis: { score_delta: "Score impact" }
+		match: "Match test",
+		score: "Score impact"
 	})
 	engine.addWatchedTopic("ROUTING_ONLY")
 	engine.addWatchedTopic("SCORING_TOPIC")
 	engine.scorer = new Scorer({
 		name: "MockScorer",
-		evaluateAnalysis: async function(topicRef, currentState, article, analysisConfig) {
+		evaluateAnalysis: async function(topicRef, currentState, article, topicConfig) {
 			if (topicRef === "ROUTING_ONLY") {
-				return { match: true, confidence: 0.9, reason: "Routed only" }
+				return { match: true, confidence: 0.9, reason: "Matched unscored" }
 			}
 			return { match: true, score_delta: 0.1, confidence: 0.9, reason: "Scored" }
 		}
 	})
-	const routedEvents = []
 	const analyzedEvents = []
-	engine.addEventListener("routed", function(event) {
-		routedEvents.push(event.detail)
-	})
 	engine.addEventListener("analyzed", function(event) {
 		analyzedEvents.push(event.detail)
 	})
@@ -801,12 +767,13 @@ test("Engine progressive funnel: routing-only topic emits routed and writes eval
 		published_at: Date.now()
 	}
 	await engine.ingestArticles([testArt])
-	assert.equal(routedEvents.length, 1)
-	assert.equal(routedEvents[0].topic, "ROUTING_ONLY")
-	assert.equal(routedEvents[0].article.id, "art_funnel_1")
-	assert.equal(analyzedEvents.length, 1)
-	assert.equal(analyzedEvents[0].topic, "SCORING_TOPIC")
-	assert.equal(analyzedEvents[0].article.id, "art_funnel_1")
+	assert.equal(analyzedEvents.length, 2)
+	const unscoredEvent = analyzedEvents.find(function(e) { return e.topic === "ROUTING_ONLY" })
+	const scoredEvent = analyzedEvents.find(function(e) { return e.topic === "SCORING_TOPIC" })
+	assert.ok(unscoredEvent)
+	assert.equal(unscoredEvent.article.id, "art_funnel_1")
+	assert.ok(scoredEvent)
+	assert.equal(scoredEvent.article.id, "art_funnel_1")
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })

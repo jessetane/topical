@@ -3,30 +3,29 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import http from "node:http"
 import { WebSocket } from "ws"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 import { BaseScorer } from "../scorers/base.js"
 import { Engine } from "../index.js"
 import { createWsServer } from "../ws.js"
 
-test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when no score_delta/formula, emits WebSocket event", async function() {
+test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when no score/formula, emits WebSocket event", async function() {
 	const dbPath = "tmp/test_analysis_pipeline.db"
 	rmSync(dbPath, { force: true })
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 	const analysisTopic = {
 		id: "nyc_commercial_leads",
 		owner_id: "alex",
 		name: "NYC Commercial Interiors Leads",
-		analysis: {
-			match: "Match articles reporting NYC new construction or conversions reaching topping out.",
-			extract: {
-				project_name: "Name of building",
-				address: "Street address",
-				developer: "Name of developer"
-			}
+		sources: ["https://www.brownstoner.com/feed/"],
+		match: "Match articles reporting NYC new construction or conversions reaching topping out.",
+		extract: {
+			project_name: "Name of building",
+			address: "Street address",
+			developer: "Name of developer"
 		}
 	}
-	store.upsertTopic(analysisTopic)
+	db.topics.upsert(analysisTopic)
 	const mockExtraction = {
 		match: true,
 		confidence: 0.98,
@@ -40,8 +39,12 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	}
 	const mockProvider = {
 		name: "MockAnalysisProvider",
-		evaluateAnalysis: async function() {
-			return mockExtraction
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, mockExtraction)
+			}
+			return map
 		}
 	}
 	const scorer = new Scorer(mockProvider)
@@ -50,12 +53,14 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 		title: "Workstead-Designed Interiors Revealed at Gowanus Conversion",
 		url: "https://www.brownstoner.com/development/450-union-gowanus-interiors",
 		source: "RSS News",
+		source_template: "https://www.brownstoner.com/feed/",
+		source_instance: "https://www.brownstoner.com/feed/",
 		published_at: 1757423950000,
 		content: "Two Trees Management announced topping out of The Mill Building at 450 Union St in Gowanus."
 	}
 
 	// 1. Process article directly through Scorer
-	const res = await scorer.processArticle(store, "alex/nyc_commercial_leads", article)
+	const res = await scorer.processArticle(db, "alex/nyc_commercial_leads", article)
 	assert.ok(res.analyzed, "Expected positive analyzed result returned")
 	assert.equal(res.analyzed.match, true)
 	assert.deepEqual(res.analyzed.entities, mockExtraction.entities)
@@ -63,33 +68,29 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	assert.equal(res.ownerId, "alex")
 	assert.equal(res.qualifiedId, "alex/nyc_commercial_leads")
 
-	// Verify topic_state reflects 0.0 score for extraction-only topic
-	const topicState = store.getTopicState("nyc_commercial_leads", "alex")
-	assert.ok(topicState)
-	assert.equal(topicState.score, 0.0, "Extraction-only topics should maintain 0.0 score")
-	assert.equal(topicState.confidence, 0.98)
-
-	// Verify shifts query has NO records (since delta is 0)
-	const shifts = store.getShifts("nyc_commercial_leads", "alex")
+	// Verify shifts query has NO records (since unscored topics have null score_delta)
+	const shifts = db.logs.getShifts("nyc_commercial_leads", "alex")
 	assert.equal(shifts.length, 0, "Extraction-only topics should not generate score shifts")
 
-	// Verify logs contains the log with entities
-	const logs = store.getLogs({ articleId: "rss_7a1b3c", ownerId: "alex" })
+	// Verify logs contains the analyzed log with entities and null score fields
+	const logs = db.logs.getLogs({ articleId: "rss_7a1b3c", ownerId: "alex" })
 	assert.equal(logs.length, 1)
 	const log = logs[0]
+	assert.equal(log.event, "analyzed")
 	assert.equal(log.topic_id, "nyc_commercial_leads")
 	assert.equal(log.owner_id, "alex")
-	assert.equal(log.score_delta, 0)
+	assert.equal(log.score_delta, null)
 	assert.equal(log.reason, mockExtraction.reason)
 	assert.deepEqual(log.entities, mockExtraction.entities)
 
 	// 2. Engine and WebSocket event broadcast
 	const engine = new Engine({
 		dbPath: dbPath,
-		scorer: scorer
+		scorer: scorer,
+		topics: ["alex/nyc_commercial_leads"]
 	})
 	const httpServer = http.createServer()
-	const wsServer = createWsServer({ db: engine.store.bundle })
+	const wsServer = createWsServer({ db: engine.db })
 	httpServer.on("upgrade", function(req, socket, head) {
 		wsServer.handleUpgrade(req, socket, head)
 	})
@@ -127,28 +128,33 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 		})
 	})
 
-	// Score through engine (enqueueTopicScoring)
+	// Score through engine (routeArticles)
 	const newArticle = {
 		id: "rss_new_lead_99",
 		title: "450 Union Gowanus Reaches Topping Out",
 		url: "https://www.brownstoner.com/development/450-union-gowanus-topping-out",
 		source: "RSS News",
+		source_template: "https://www.brownstoner.com/feed/",
+		source_instance: "https://www.brownstoner.com/feed/",
 		published_at: 1757424000000,
 		content: "The Mill Building has topped out."
 	}
-	await engine.enqueueTopicScoring("alex/nyc_commercial_leads", [newArticle])
+	engine.db.articles.insert(newArticle)
+	await engine.routeArticles([newArticle])
 	const signalMsg = await receivedSignalPromise
 	assert.equal(signalMsg.topic, "alex/nyc_commercial_leads")
 	assert.ok(signalMsg.entities || signalMsg.result?.entities)
 	assert.ok(signalMsg.article)
 	assert.equal(signalMsg.article.id, "rss_new_lead_99")
 
-	// Score a non-matching article through engine with modifiedLeavesSet
+	// Score a non-matching article through engine
 	const nonMatchArticle = {
 		id: "rss_non_match_100",
 		title: "Unrelated Brooklyn Street Fair",
 		url: "https://www.brownstoner.com/news/street-fair",
 		source: "RSS News",
+		source_template: "https://www.brownstoner.com/feed/",
+		source_instance: "https://www.brownstoner.com/feed/",
 		published_at: 1757425000000,
 		content: "Annual street fair happens this weekend."
 	}
@@ -156,16 +162,18 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	mockExtraction.confidence = 0.99
 	mockExtraction.reason = "Unrelated news"
 	mockExtraction.entities = null
-	const modifiedLeaves = new Set()
-	await engine.enqueueTopicScoring("alex/nyc_commercial_leads", [nonMatchArticle], modifiedLeaves)
-	assert.equal(modifiedLeaves.size, 0, "Non-matching analysis topics must NOT dirty modifiedLeaves")
-
-	clientWs.close()
-	await wsServer.close()
-	httpServer.close()
-	engine.stop()
-	store.close()
-	rmSync(dbPath, { force: true })
+	engine.db.articles.insert(nonMatchArticle)
+	try {
+		const evalRes = await engine._evaluateArticlesAgainstSubscriptionIndex([nonMatchArticle], [db.topics.get("nyc_commercial_leads", "alex")], engine.subscriptionIndex)
+		assert.equal(evalRes.modifiedLeaves.size, 0, "Non-matching analysis topics must NOT dirty modifiedLeaves")
+	} finally {
+		clientWs.close()
+		await wsServer.close()
+		httpServer.close()
+		engine.stop()
+		db.close()
+		rmSync(dbPath, { force: true })
+	}
 })
 
 test("BaseScorer: builds System 2 extraction prompt and tracks scoreFormula", function() {

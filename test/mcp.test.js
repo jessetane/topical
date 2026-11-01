@@ -16,7 +16,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 				total_inserted: 4,
 				total_routed: 3,
 				total_scored: 2,
-				thesis: { score: 0.42, confidence: 0.88, thesis: "Mock backfilled thesis" }
+				state: { score: 0.42, confidence: 0.88, thesis: "Mock backfilled thesis" }
 			}
 		},
 		ingestArticles: async function (articles) {
@@ -167,7 +167,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 					name: "AI Datacenter Capex",
 					sources: ["https://example.com/datacenter-rss"],
 					match: "Articles on hyperscaler AI datacenter capex",
-					score_delta: "Score capex expansion (+1) vs cancellation (-1)",
+					score: "Score capex expansion (+1) vs cancellation (-1)",
 					extract: { company: "string", mw_capacity: "number" }
 				}
 			}
@@ -305,7 +305,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		assert.equal(JSON.parse(wlDel.result.content[0].text).ok, true)
 		// 5. Logs, shifts, entities, errors
 		testDb.logs.insert({
-			event: "analysis",
+			event: "analyzed",
 			topic_id: "NVDA",
 			owner_id: "",
 			score_delta: 0.25,

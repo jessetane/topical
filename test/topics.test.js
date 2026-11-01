@@ -1,7 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import { Store } from "../store.js"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
@@ -34,7 +33,7 @@ test("Topic parsing: handles bare, qualified, and custom tenant topics", functio
 	assert.equal(toQualifiedTopicId("bob/ALPHA"), "bob/ALPHA")
 })
 
-test("Topic validation: validateTopicDefinition enforces ID, extends, composite mutual exclusion, and stage structure", function() {
+test("Topic validation: validateTopicDefinition enforces ID, extends, composite mutual exclusion, and flat imperative fields", function() {
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "INVALID/SLASH/TOPIC"
@@ -70,49 +69,41 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "BAD_STAGE",
-			sources: ["sec"],
-			routing: "not an object"
-		})
-	}, /routing' stage must be an object/)
-
-	assert.throws(function() {
-		validateTopicDefinition({
 			id: "BAD_MATCH",
 			sources: ["sec"],
-			routing: { match: 12345 }
+			match: 12345
 		})
-	}, /routing.match' must be a string/)
+	}, /match' must be a string/)
 
 	assert.throws(function() {
 		validateTopicDefinition({
-			id: "BAD_DELTA",
+			id: "BAD_SCORE",
 			sources: ["sec"],
-			analysis: { score_delta: 12345 }
+			score: 12345
 		})
-	}, /analysis.score_delta' must be a string/)
+	}, /score' must be a string/)
 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "BAD_SYNTH_UNSCORED",
 			sources: ["sec"],
-			analysis: { extract: { name: "string" } },
-			synthesis: { prompt: "Synthesize findings" }
+			extract: { name: "string" },
+			synthesize: "Synthesize findings"
 		})
-	}, /Cannot configure synthesis on an unscored topic/)
+	}, /Cannot configure synthesize on an unscored topic/)
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_SYNTH_SCORED",
 		sources: ["sec"],
-		analysis: { score_delta: "Score price pressure" },
-		synthesis: { prompt: "Synthesize findings" }
+		score: "Score price pressure",
+		synthesize: "Synthesize findings"
 	}))
 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "INVALID_EQUITY_NO_TICKERS",
 			extends: "equity",
-			routing: { match: "some match criteria", threshold: 0.3 }
+			match: "some match criteria"
 		})
 	}, /extends template 'equity' which expects meta parameters/)
 
@@ -120,25 +111,25 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 		id: "VALID_TOPIC-1.0",
 		extends: "equity",
 		meta: { tickers: ["TEST"] },
-		routing: { match: "some match criteria", threshold: 0.3 }
+		match: "some match criteria"
 	}))
 
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "SELF_THEME_TOPIC",
 			themes: ["SELF_THEME_TOPIC"],
-			routing: { match: "some match criteria" }
+			match: "some match criteria"
 		})
 	}, /cannot reference itself in themes/)
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_THEME_SUBSCRIBER",
 		themes: ["oil_energy", "geopolitics"],
-		routing: { match: "some match criteria" }
+		match: "some match criteria"
 	}))
 })
 
-test("resolveEffectiveTopic: template inheritance, stage merging, and recursion depth protection", function() {
+test("resolveEffectiveTopic: template inheritance, flat field merging, and recursion depth protection", function() {
 	const mockDb = {
 		topics: {
 			get: function(id, ownerId) {
@@ -149,9 +140,9 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 						is_template: 1,
 						sources: ["sec", "finnhub"],
 						themes: ["spx_direct"],
-						routing: { threshold: 0.25, match: "Match company news" },
-						analysis: { score_delta: "Score price pressure" },
-						synthesis: { prompt: "Synthesize company equity thesis" }
+						match: "Match company news",
+						score: "Score price pressure",
+						synthesize: "Synthesize company equity thesis"
 					}
 				}
 				if (id === "CYCLIC_A") {
@@ -171,7 +162,7 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 		extends: "EQUITY_BASE",
 		themes: ["geopolitics"],
 		meta: { tickers: ["NVDA"] },
-		routing: { threshold: 0.40 }
+		match: "Match NVIDIA GPU and AI news"
 	}
 
 	const effective = resolveEffectiveTopic(childTopic, mockDb)
@@ -179,10 +170,9 @@ test("resolveEffectiveTopic: template inheritance, stage merging, and recursion 
 	assert.deepEqual(effective.sources, ["sec", "finnhub"])
 	assert.deepEqual(effective.themes, ["spx_direct", "geopolitics"])
 	assert.deepEqual(effective.meta.tickers, ["NVDA"])
-	assert.equal(effective.routing.threshold, 0.40)
-	assert.equal(effective.routing.match, "Match company news")
-	assert.equal(effective.analysis.score_delta, "Score price pressure")
-	assert.equal(effective.synthesis.prompt, "Synthesize company equity thesis")
+	assert.equal(effective.match, "Match NVIDIA GPU and AI news")
+	assert.equal(effective.score, "Score price pressure")
+	assert.equal(effective.synthesize, "Synthesize company equity thesis")
 	assert.equal(effective.is_template, false)
 
 	assert.throws(function() {
@@ -387,15 +377,15 @@ test("Composite Math: multi-topic article dampening scales composite multipliers
 	assert.equal(oilMover.net_impact, 0.05)
 })
 
-test("Database Store: idempotent migrations, deduplication, and referential integrity", async function() {
+test("Database: idempotent migrations, deduplication, and referential integrity", async function() {
 	const dbPath = "tmp/test_topics_db.db"
 	rmSync(dbPath, { force: true })
 
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 
 	// Seed duplicate evaluation logs to verify unique constraint and dedup logic
-	store.insertLog({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_dup",
 		topic_id: "NVDA",
 		owner_id: "",
@@ -407,19 +397,19 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 	})
 
 	// Re-run init to verify idempotent migration
-	await store.runMigrations()
+	await db.runMigrations()
 
-	const dupCount = store.db.prepare("SELECT COUNT(*) as count FROM logs WHERE article_id = 'art_dup'").get().count
+	const dupCount = db.sqlite.prepare("SELECT COUNT(*) as count FROM logs WHERE article_id = 'art_dup'").get().count
 	assert.equal(dupCount, 1)
 
 	// Register topic and verify referential integrity on delete
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "LEAF_X",
 		owner_id: "",
 		meta: { tickers: ["LEAF_X"] }
 	})
 
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "PARENT_COMP",
 		owner_id: "",
 		dependencies: { "LEAF_X": 1.0 }
@@ -427,32 +417,32 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 
 	// Deleting LEAF_X must fail because PARENT_COMP depends on it
 	assert.throws(function() {
-		store.deleteTopic("LEAF_X", "")
+		db.topics.delete("LEAF_X", "")
 	}, /referenced as dependency/)
 
 	// Register theme topic and verify referential integrity on delete when referenced in themes
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "oil_energy",
 		owner_id: "",
 		sources: ["finnhub"]
 	})
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "XOM_SUB",
 		owner_id: "",
 		themes: ["oil_energy"]
 	})
 	assert.throws(function() {
-		store.deleteTopic("oil_energy", "")
+		db.topics.delete("oil_energy", "")
 	}, /referenced as theme/)
 
 	// Register topic and verify watchlist safety guard
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "WATCHED_LEAF",
 		owner_id: "",
 		meta: { tickers: ["WATCHED_LEAF"] }
 	})
-	const testUser = store.users.findOrCreateByEmail("watcher@example.com")
-	const wl = store.watchlists.create({
+	const testUser = db.users.findOrCreateByEmail("watcher@example.com")
+	const wl = db.watchlists.create({
 		user_id: testUser.id,
 		name: "Guarded Watchlist",
 		topics: ["WATCHED_LEAF"]
@@ -460,13 +450,13 @@ test("Database Store: idempotent migrations, deduplication, and referential inte
 
 	// Cannot delete without force
 	assert.throws(function() {
-		store.deleteTopic("WATCHED_LEAF", "")
+		db.topics.delete("WATCHED_LEAF", "")
 	}, /referenced in active watchlist/)
 
 	// Deleting with force succeeds
-	assert.equal(store.deleteTopic("WATCHED_LEAF", "", { force: true }), true)
+	assert.equal(db.topics.delete("WATCHED_LEAF", "", { force: true }), true)
 
-	store.close()
+	db.close()
 })
 
 test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async function() {
@@ -504,30 +494,30 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 	// Leaf: FED_RATES (rank 0)
 	// Composite Rank 1: MACRO_REGIME (depends on FED_RATES)
 	// Composite Rank 2: SPY (depends on MACRO_REGIME and SPY_DIRECT)
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "FED_RATES",
 		owner_id: ""
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "SPY_DIRECT",
 		owner_id: ""
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "MACRO_REGIME",
 		owner_id: "",
 		dependencies: { "FED_RATES": 1.0 }
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "SPY_COMPOSITE",
 		owner_id: "",
 		dependencies: { "MACRO_REGIME": 0.6, "SPY_DIRECT": 0.4 }
 	})
 
 	// Seed leaf states
-	engine.store.upsertTopicState({
+	engine.db.topicState.upsert({
 		topic_id: "FED_RATES",
 		owner_id: "",
 		score: 0.6,
@@ -535,7 +525,7 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 		thesis: "Hawkish Fed policy stance"
 	})
 
-	engine.store.upsertTopicState({
+	engine.db.topicState.upsert({
 		topic_id: "SPY_DIRECT",
 		owner_id: "",
 		score: 0.4,
@@ -565,11 +555,11 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 	assert.ok(spyIndex !== -1, "SPY_COMPOSITE must be synthesized")
 	assert.ok(macroIndex < spyIndex, "Rank 1 MACRO_REGIME must synthesize before Rank 2 SPY_COMPOSITE")
 
-	const macroState = engine.store.getTopicState("MACRO_REGIME", "")
+	const macroState = engine.db.topicState.get("MACRO_REGIME", "")
 	assert.equal(macroState.score, 0.6)
 	assert.equal(macroState.thesis, "Synthesized narrative for MACRO_REGIME with score 0.6")
 
-	const spyState = engine.store.getTopicState("SPY_COMPOSITE", "")
+	const spyState = engine.db.topicState.get("SPY_COMPOSITE", "")
 	// 0.6*0.6 + 0.4*0.4 = 0.36 + 0.16 = 0.52
 	assert.equal(spyState.score, 0.52)
 	assert.equal(spyState.thesis, "Synthesized narrative for SPY_COMPOSITE with score 0.52")
@@ -583,18 +573,18 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 
 	const engine = new Engine({ dbPath: dbPath })
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "LEAF_A",
 		owner_id: ""
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "COMP_FAIL",
 		owner_id: "",
 		dependencies: { "LEAF_A": 1.0 }
 	})
 
-	engine.store.upsertTopicState({
+	engine.db.topicState.upsert({
 		topic_id: "LEAF_A",
 		owner_id: "",
 		score: 0.7,
@@ -602,7 +592,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 		thesis: "Leaf A state"
 	})
 
-	engine.store.upsertTopicState({
+	engine.db.topicState.upsert({
 		topic_id: "COMP_FAIL",
 		owner_id: "",
 		score: 0.5,
@@ -630,7 +620,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 
 	await engine.executeCascadeRollupAndSynthesis(["LEAF_A"])
 
-	const stateAfter = engine.store.getTopicState("COMP_FAIL", "")
+	const stateAfter = engine.db.topicState.get("COMP_FAIL", "")
 	// Math score updated deterministically (0.7) while narrative remains intact
 	assert.equal(stateAfter.score, 0.7)
 	assert.equal(stateAfter.thesis, "Previous valid narrative")
@@ -643,7 +633,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	rmSync(dbPath, { force: true })
 
 	const engine = new Engine({ dbPath: dbPath })
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "ABNB",
 		owner_id: "",
 		name: "Airbnb",
@@ -652,7 +642,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	})
 
 	// Initial state with drift baseline anchor at 0.0
-	engine.store.upsertTopicState({
+	engine.db.topicState.upsert({
 		topic_id: "ABNB",
 		owner_id: "",
 		score: 0.0,
@@ -694,7 +684,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 
 	// 1. First article processed via scorer (+0.05 score change)
 	const now = Date.now()
-	await engine.scorer.processArticle(engine.store, "ABNB", {
+	await engine.scorer.processArticle(engine.db, "ABNB", {
 		id: "art_domain_1",
 		title: "Airbnb Reclaims Domain Name - Part 1",
 		content: "Airbnb reclaims major domain.",
@@ -707,13 +697,13 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	assert.equal(synthCount, 0, "Synthesis should not trigger when cumulative drift < 0.10")
 
 	// score_at_last_synthesis MUST be preserved at 0.0 despite intermediate scorer update
-	let stateMid = engine.store.getTopicState("ABNB", "")
+	let stateMid = engine.db.topicState.get("ABNB", "")
 	assert.equal(stateMid.score, 0.05)
 	assert.equal(stateMid.score_at_last_synthesis, 0.0)
 
 	// 2. Second article processed via scorer (+0.06 additional delta -> damped score = 0.05 + 0.06 * 0.95 = 0.107)
 	mockDelta = 0.06
-	await engine.scorer.processArticle(engine.store, "ABNB", {
+	await engine.scorer.processArticle(engine.db, "ABNB", {
 		id: "art_domain_2",
 		title: "Airbnb Reclaims Domain Name - Part 2",
 		content: "Airbnb secures additional international domains.",
@@ -727,7 +717,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	assert.equal(synthCount, 1, "Synthesis should trigger once cumulative drift crosses >= 0.10")
 	assert.ok(synthContext.logs.length >= 1)
 
-	const stateAfter = engine.store.getTopicState("ABNB", "")
+	const stateAfter = engine.db.topicState.get("ABNB", "")
 	assert.equal(stateAfter.score, 0.107)
 	assert.equal(stateAfter.score_at_last_synthesis, 0.107)
 	assert.equal(stateAfter.thesis, "Airbnb strengthens brand equity and scales operational efficiency.")
@@ -736,19 +726,19 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	engine.stop()
 })
 
-test("Store: retrieves unified topic_state, factor attribution, and shift events", async function() {
+test("db: retrieves unified topic_state, factor attribution, and shift events", async function() {
 	const dbPath = "tmp/test_bridge.db"
 	rmSync(dbPath, { force: true })
 
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "SPY",
 		owner_id: "",
 		name: "S&P 500 Composite",
 		dependencies: { "NVDA": 0.6, "FED_RATES": -0.4 }
 	})
 
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "SPY",
 		owner_id: "",
 		score: 0.35,
@@ -761,8 +751,8 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 		}
 	})
 
-	store.insertLog({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: null,
 		topic_id: "SPY",
 		owner_id: "",
@@ -773,21 +763,21 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 		created_at: Date.now()
 	})
 
-	const spyState = store.getTopicState("SPY", "")
+	const spyState = db.topicState.get("SPY", "")
 	assert.ok(spyState)
 	assert.equal(spyState.score, 0.35)
 	assert.equal(spyState.confidence, 0.88)
 	assert.equal(spyState.top_drivers[0], "NVDA earnings beat (+0.25 contribution)")
 	assert.equal(spyState.factor_attribution["NVDA"].norm_weight, 0.6)
 
-	const shifts = store.getShifts("SPY", "")
+	const shifts = db.logs.getShifts("SPY", "")
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].score_delta, 0.15)
 
-	const art1 = store.insertArticle({ id: "art_changed", title: "Market Rallies", source: "RSS", published_at: Date.now() })
-	const art2 = store.insertArticle({ id: "art_unchanged", title: "Duplicate Story", source: "RSS", published_at: Date.now() })
-	store.insertLog({
-		event: "analysis",
+	const art1 = db.articles.insert({ id: "art_changed", title: "Market Rallies", source: "RSS", published_at: Date.now() })
+	const art2 = db.articles.insert({ id: "art_unchanged", title: "Duplicate Story", source: "RSS", published_at: Date.now() })
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_changed",
 		topic_id: "SPY",
 		owner_id: "",
@@ -797,8 +787,8 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 		reason: "Market rally",
 		created_at: Date.now()
 	})
-	store.insertLog({
-		event: "analysis",
+	db.logs.insert({
+		event: "analyzed",
 		article_id: "art_unchanged",
 		topic_id: "SPY",
 		owner_id: "",
@@ -809,10 +799,10 @@ test("Store: retrieves unified topic_state, factor attribution, and shift events
 		created_at: Date.now()
 	})
 
-	const allArticles = store.getArticlesForTopic("SPY", "", 10)
+	const allArticles = db.articles.getArticles("SPY", "", 10)
 	assert.equal(allArticles.length, 2)
 
-	store.close()
+	db.close()
 })
 
 test("Drop-in configurations: loads engine config, prompts, sources, and topic definitions from disk", function() {
@@ -854,9 +844,9 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const equityTemplate = topics.find(function(t) { return t.id === "equity" })
 	assert.ok(equityTemplate)
 	assert.equal(equityTemplate.is_template, true)
-	assert.ok(equityTemplate.routing)
-	assert.ok(equityTemplate.analysis)
-	assert.ok(equityTemplate.synthesis)
+	assert.ok(equityTemplate.match)
+	assert.ok(equityTemplate.score)
+	assert.ok(equityTemplate.synthesize)
 
 	const themeTemplate = topics.find(function(t) { return t.id === "theme" })
 	assert.ok(themeTemplate)
@@ -975,7 +965,7 @@ test("Provider concurrency defaults: Jev uses 10, Gemini uses 3, with override s
 	assert.equal(customSynth.concurrency, 4)
 })
 
-test("Engine configures scoring and synthesis queues from provider defaults", function() {
+test("Engine configures synthesizer from provider defaults", function() {
 	const testDb = "tmp/test_engine_concurrency.db"
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 
@@ -984,14 +974,14 @@ test("Engine configures scoring and synthesis queues from provider defaults", fu
 		scorer: new Scorer(new JevScorer(null, null, { engineConfig: { scorer: {} } })),
 		synthesizer: new Synthesizer({ provider: "gemini" })
 	})
-	assert.equal(engineJev.scoringQueue.concurrency, 10)
+	assert.equal(engineJev.synthesizer.concurrency, 3)
 
-	const engineGemini = new Engine({
+	const engineNative = new Engine({
 		dbPath: testDb,
 		scorer: new Scorer(new GeminiScorer("dummy-key", null, { engineConfig: { scorer: {} } })),
-		synthesizer: new Synthesizer({ provider: "gemini" })
+		synthesizer: new Synthesizer({ provider: "native" })
 	})
-	assert.equal(engineGemini.scoringQueue.concurrency, 3)
+	assert.equal(engineNative.synthesizer.concurrency, 1)
 
 	try { rmSync(testDb, { force: true }) } catch (e) {}
 })
@@ -1027,14 +1017,15 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 		}
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA",
+		score: "Score sentiment impact",
 		dependencies: {}
 	})
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "TECH_INDEX",
 		owner_id: "",
 		name: "Tech Index",
@@ -1045,7 +1036,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	engine.watchedTopics.add("TECH_INDEX")
 
 	// Step 1: Constituent moves +0.01 (cumulative: +0.01 < 0.02 threshold) -> No composite shift event
-	await engine.scorer.processArticle(engine.store, "NVDA", {
+	await engine.scorer.processArticle(engine.db, "NVDA", {
 		id: "art_1",
 		title: "NVDA Small Gain 1",
 		published_at: Date.now(),
@@ -1053,14 +1044,14 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts1 = engine.store.getShifts("TECH_INDEX", "")
+	const shifts1 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts1.length, 0, "Sub-threshold move should not emit composite shift event")
-	const state1 = engine.store.getTopicState("TECH_INDEX", "")
+	const state1 = engine.db.topicState.get("TECH_INDEX", "")
 	assert.equal(state1.score, 0.01)
 	assert.equal(state1.score_at_last_shift, 0.0)
 
 	// Step 2: Constituent moves +0.015 (damped: 0.01 + 0.015 * 0.99 = 0.0249 >= 0.02 threshold) -> Emits shift event
-	await engine.scorer.processArticle(engine.store, "NVDA", {
+	await engine.scorer.processArticle(engine.db, "NVDA", {
 		id: "art_2",
 		title: "NVDA Small Gain 2",
 		published_at: Date.now(),
@@ -1068,18 +1059,18 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts2 = engine.store.getShifts("TECH_INDEX", "")
+	const shifts2 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts2.length, 1, "Crossing cumulative 0.02 threshold must emit shift event")
 	assert.equal(shifts2[0].old_score, 0.0)
 	assert.equal(shifts2[0].new_score, 0.0248)
 	assert.equal(shifts2[0].score_delta, 0.0248)
 
-	const state2 = engine.store.getTopicState("TECH_INDEX", "")
+	const state2 = engine.db.topicState.get("TECH_INDEX", "")
 	assert.equal(state2.score, 0.0248)
 	assert.equal(state2.score_at_last_shift, 0.0248)
 
 	// Step 3: Constituent moves +0.01 (damped: 0.0248 + 0.01 * 0.9752 = 0.0346, delta from 0.0248 baseline < 0.02 threshold) -> No shift
-	await engine.scorer.processArticle(engine.store, "NVDA", {
+	await engine.scorer.processArticle(engine.db, "NVDA", {
 		id: "art_3",
 		title: "NVDA Small Gain 3",
 		published_at: Date.now(),
@@ -1087,14 +1078,14 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts3 = engine.store.getShifts("TECH_INDEX", "")
+	const shifts3 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts3.length, 1)
-	const state3 = engine.store.getTopicState("TECH_INDEX", "")
+	const state3 = engine.db.topicState.get("TECH_INDEX", "")
 	assert.equal(state3.score, 0.0346)
 	assert.equal(state3.score_at_last_shift, 0.0248)
 
 	// Step 4: Constituent moves +0.015 (damped: 0.0346 + 0.015 * 0.9654 = 0.0491 -> delta from 0.0248 baseline = +0.0243 >= 0.02 threshold) -> Emits shift
-	await engine.scorer.processArticle(engine.store, "NVDA", {
+	await engine.scorer.processArticle(engine.db, "NVDA", {
 		id: "art_4",
 		title: "NVDA Small Gain 4",
 		published_at: Date.now(),
@@ -1102,7 +1093,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	})
 	await engine.executeCascadeRollupAndSynthesis(["NVDA"])
 
-	const shifts4 = engine.store.getShifts("TECH_INDEX", "")
+	const shifts4 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts4.length, 2)
 	// shifts4 is DESC: shifts4[0] is newest, shifts4[1] is oldest
 	assert.equal(shifts4[0].old_score, 0.0248)
@@ -1218,12 +1209,12 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 		}
 	})
 
-	engine.store.upsertTopic({ id: "OIL_ENERGY", owner_id: "", name: "Oil & Energy", dependencies: {} })
-	engine.store.upsertTopic({ id: "GEOPOLITICS", owner_id: "", name: "Geopolitics", dependencies: {} })
-	engine.store.upsertTopic({ id: "CVX", owner_id: "", name: "Chevron", dependencies: {} })
-	engine.store.upsertTopic({ id: "XOM", owner_id: "", name: "ExxonMobil", dependencies: {} })
+	engine.db.topics.upsert({ id: "OIL_ENERGY", owner_id: "", name: "Oil & Energy", score: "Score sentiment impact", dependencies: {} })
+	engine.db.topics.upsert({ id: "GEOPOLITICS", owner_id: "", name: "Geopolitics", score: "Score sentiment impact", dependencies: {} })
+	engine.db.topics.upsert({ id: "CVX", owner_id: "", name: "Chevron", score: "Score sentiment impact", dependencies: {} })
+	engine.db.topics.upsert({ id: "XOM", owner_id: "", name: "ExxonMobil", score: "Score sentiment impact", dependencies: {} })
 
-	engine.store.upsertTopic({
+	engine.db.topics.upsert({
 		id: "ENERGY_BASKET",
 		owner_id: "",
 		name: "Energy Composite",
@@ -1249,21 +1240,21 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 		published_at: Date.now()
 	}
 
-	await engine.scorer.processArticle(engine.store, "OIL_ENERGY", macroArticle)
-	await engine.scorer.processArticle(engine.store, "GEOPOLITICS", macroArticle)
-	await engine.scorer.processArticle(engine.store, "CVX", macroArticle)
-	await engine.scorer.processArticle(engine.store, "XOM", macroArticle)
+	await engine.scorer.processArticle(engine.db, "OIL_ENERGY", macroArticle)
+	await engine.scorer.processArticle(engine.db, "GEOPOLITICS", macroArticle)
+	await engine.scorer.processArticle(engine.db, "CVX", macroArticle)
+	await engine.scorer.processArticle(engine.db, "XOM", macroArticle)
 
 	// Verify all individual leaf node scores are preserved
-	assert.equal(engine.store.getTopicState("OIL_ENERGY", "").score, 0.60)
-	assert.equal(engine.store.getTopicState("GEOPOLITICS", "").score, 0.40)
-	assert.equal(engine.store.getTopicState("CVX", "").score, 0.50)
-	assert.equal(engine.store.getTopicState("XOM", "").score, 0.50)
+	assert.equal(engine.db.topicState.get("OIL_ENERGY", "").score, 0.60)
+	assert.equal(engine.db.topicState.get("GEOPOLITICS", "").score, 0.40)
+	assert.equal(engine.db.topicState.get("CVX", "").score, 0.50)
+	assert.equal(engine.db.topicState.get("XOM", "").score, 0.50)
 
 	// Execute rollup to composite
 	await engine.executeCascadeRollupAndSynthesis(["OIL_ENERGY", "GEOPOLITICS", "CVX", "XOM"])
 
-	const compState = engine.store.getTopicState("ENERGY_BASKET", "")
+	const compState = engine.db.topicState.get("ENERGY_BASKET", "")
 	assert.ok(compState)
 
 	// Factor attribution has damping factor 0.25 on all 4 constituents
@@ -1312,8 +1303,8 @@ test("Topic validation: rejects composite topics declaring meta.tickers", functi
 })
 
 test("DB topics: saves and hydrates meta.tickers properly", function() {
-	const store = new Store(":memory:")
-	store.upsertTopic({
+	const db = createDb(":memory:")
+	db.topics.upsert({
 		id: "NVDA",
 		name: "NVIDIA Corp.",
 		meta: {
@@ -1321,10 +1312,10 @@ test("DB topics: saves and hydrates meta.tickers properly", function() {
 			sector: "Semiconductors"
 		}
 	})
-	const retrieved = store.getTopic("NVDA", "")
+	const retrieved = db.topics.get("NVDA", "")
 	assert.ok(retrieved)
 	assert.deepEqual(retrieved.meta, { tickers: ["NVDA"], sector: "Semiconductors" })
-	store.close()
+	db.close()
 })
 
 test("validateAndQualifyDependencies: resolves local and global topics, rejects self-references and missing dependencies", function() {
@@ -1382,7 +1373,7 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	}, /Theme topic "DOES_NOT_EXIST" does not exist/)
 })
 
-test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics", function() {
+test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics and separates .state", function() {
 	const db = createDb(":memory:")
 	const user = db.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
 	db.topics.upsert({
@@ -1434,11 +1425,12 @@ test("api.topics.getState and list: dynamically calculates tier-1 rollup for une
 	const topicsList = list({ db, actor: user })
 	const compInList = topicsList.find(function(t) { return t.id === "MY_COMPOSITE" })
 	assert.ok(compInList)
-	assert.equal(compInList.score, 0.8)
+	assert.ok(compInList.state)
+	assert.equal(compInList.state.score, 0.8)
 	db.close()
 })
 
-test("Path-templated SQL LIMIT isolation, partial/string topic source resolution, inherited template themes in DAG, and CLI output", async function() {
+test("Partial/string topic source resolution, SubscriptionIndex candidate matching, inherited template themes in DAG, and CLI output", async function() {
 	const db = createDb(":memory:")
 	const { isArticleSourceAllowedForTopic, resolveEffectiveTopic } = await import("../resolver.js")
 	const { execFileSync } = await import("node:child_process")
@@ -1464,7 +1456,7 @@ test("Path-templated SQL LIMIT isolation, partial/string topic source resolution
 	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1", extends: "equity" }, stocktwitsArt, db), true, "Partial object with extends must still merge stored meta.tickers")
 	assert.equal(resolveEffectiveTopic("u1/MY_AAPL", db).meta.tickers[0], "AAPL")
 
-	// 2. Path-templated SQL LIMIT isolation in getIncompleteArticlesForTopic
+	// 2. Source filtering via SubscriptionIndex / isArticleSourceAllowedForTopic
 	const xom = db.topics.get("XOM", "")
 	const now = Date.now()
 	db.articles.insert({
@@ -1487,8 +1479,10 @@ test("Path-templated SQL LIMIT isolation, partial/string topic source resolution
 			published_at: now - (50 - i) * 500
 		})
 	}
-	const xomIncomplete = db.logs.getIncompleteArticlesForTopic(xom, "routing", { maxArticles: 10 })
-	assert.equal(xomIncomplete.length, 1, "50 newer NVDA StockTwits posts must not starve XOM's SQL LIMIT")
+	const xomIncomplete = db.logs.getIncompleteArticlesForTopic(xom, "analyzed", { maxArticles: 10 }).filter(function(a) {
+		return isArticleSourceAllowedForTopic(xom, a, db)
+	})
+	assert.equal(xomIncomplete.length, 1, "Source filtering isolates XOM articles from NVDA StockTwits posts")
 	assert.equal(xomIncomplete[0].id, "st_xom_1")
 
 	// 3. Inherited template themes in DAGResolver.getActiveLeaves
@@ -1530,6 +1524,162 @@ test("Path-templated SQL LIMIT isolation, partial/string topic source resolution
 	})
 	assert.ok(configOut.includes("TOPIC CONFIGURATION: XOM"), "bin/cli --topic XOM --config must render header")
 	assert.ok(configOut.includes("Themes:") && configOut.includes("oil_energy"), "bin/cli --topic XOM --config must display Themes")
+})
+
+test("Pre-023 SQLite schema migration ordering and data preservation", async function() {
+	const { DatabaseSync } = await import("node:sqlite")
+	const { runMigrations } = await import("../db/migrate.js")
+	const preDbPath = "tmp/test_pre023_migration.db"
+	rmSync(preDbPath, { force: true })
+	const rawSqlite = new DatabaseSync(preDbPath)
+	rawSqlite.exec(`
+		CREATE TABLE _migrations (
+			name TEXT PRIMARY KEY,
+			applied_at INTEGER NOT NULL
+		);
+		INSERT INTO _migrations (name, applied_at) VALUES
+			('001_legacy_column_backfills.js', 1000),
+			('002_migrate_global_namespace.js', 1000),
+			('003_reconcile_numeric_owners.js', 1000),
+			('004_strip_leading_slash_topics.js', 1000),
+			('005_add_topic_sources_json.js', 1000),
+			('006_add_eval_logs_metadata_json.js', 1000),
+			('007_add_topic_eval_mode.js', 1000),
+			('008_clean_synthetic_topics_and_qualify_watchlists.js', 1000),
+			('009_add_watchlist_min_confidence.js', 1000),
+			('010_add_articles_sources_json.js', 1000),
+			('011_require_rss_prefix_on_topic_sources.js', 1000),
+			('012_add_source_health.js', 1000),
+			('013_clean_architecture_refactor.js', 1000),
+			('014_unify_logs_and_topic_state.js', 1000),
+			('015_migrate_topics_to_3_stage.js', 1000),
+			('016_clean_legacy_signal_scoring_rules.js', 1000),
+			('017_rename_thesis_summary_to_thesis.js', 1000),
+			('018_clean_non_scored_topic_evaluations.js', 1000),
+			('019_add_source_provenance_and_split_finnhub.js', 1000),
+			('020_scale_architecture_and_jev.js', 1000),
+			('021_upgrade_auth_and_sessions.js', 1000),
+			('022_themes_and_lowercase_templates.js', 1000);
+		CREATE TABLE topics (
+			id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT '',
+			name TEXT,
+			description TEXT,
+			is_template INTEGER NOT NULL DEFAULT 0,
+			extends TEXT,
+			is_public INTEGER NOT NULL DEFAULT 0,
+			sources TEXT,
+			themes TEXT,
+			meta TEXT,
+			dependencies TEXT,
+			routing TEXT,
+			analysis TEXT,
+			synthesis TEXT,
+			score_delta TEXT,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (owner_id, id)
+		);
+		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, themes, meta, dependencies, routing, analysis, synthesis, score_delta, created_at, updated_at)
+		VALUES (
+			'NYC_RE_PROJECTS',
+			'u_test',
+			'NYC Real Estate Projects',
+			'Custom pre-023 topic',
+			0,
+			NULL,
+			0,
+			'["https://newyorkyimby.com/feed"]',
+			NULL,
+			'{}',
+			'{}',
+			'{"match":"Match detailed NYC real estate development announcements with unit counts"}',
+			'{"match":"Short match","score":"Score project scale","extract":{"units":"number"}}',
+			'{"prompt":"Synthesize NYC residential supply"}',
+			NULL,
+			1000,
+			2000
+		);
+		CREATE TABLE logs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			event TEXT NOT NULL,
+			topic_id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT '',
+			article_id TEXT,
+			matched INTEGER,
+			old_score REAL,
+			new_score REAL,
+			score_delta REAL,
+			confidence REAL,
+			reason TEXT,
+			entities TEXT,
+			metadata_json TEXT,
+			created_at INTEGER NOT NULL
+		);
+		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, confidence, reason, created_at)
+		VALUES
+			('routing', 'NYC_RE_PROJECTS', 'u_test', 'art_dup_1', 1, NULL, NULL, NULL, 0.9, 'Matched routing', 1500),
+			('analysis', 'NYC_RE_PROJECTS', 'u_test', 'art_dup_1', 1, 0.0, 0.4, 0.4, 0.92, 'Scored analysis', 1600),
+			('routing', 'NYC_RE_PROJECTS', 'u_test', 'art_nonmatch_2', 0, NULL, NULL, NULL, 0.8, 'Non-match', 1700),
+			('synthesis', 'NYC_RE_PROJECTS', 'u_test', NULL, NULL, 0.4, 0.4, 0.0, 0.92, 'Synthesized thesis', 1800);
+	`)
+	rawSqlite.close()
+	const db = createDb(preDbPath)
+	await db.runMigrations()
+	const migratedTopic = db.topics.get("NYC_RE_PROJECTS", "u_test")
+	assert.ok(migratedTopic)
+	assert.equal(migratedTopic.match, "Match detailed NYC real estate development announcements with unit counts")
+	assert.equal(migratedTopic.score, "Score project scale")
+	assert.deepEqual(migratedTopic.extract, { units: "number" })
+	assert.equal(migratedTopic.synthesize, "Synthesize NYC residential supply")
+	const migratedLogs = db.logs.getLogs({ topicId: "NYC_RE_PROJECTS", ownerId: "u_test", isAdmin: true })
+	assert.equal(migratedLogs.length, 2, "Duplicate routing+analysis rows must deduplicate to 1 analyzed row and 1 synthesized row, dropping matched=0")
+	const analyzedRow = migratedLogs.find(function(l) { return l.event === "analyzed" })
+	const synthRow = migratedLogs.find(function(l) { return l.event === "synthesized" })
+	assert.ok(analyzedRow)
+	assert.equal(analyzedRow.score_delta, 0.4)
+	assert.ok(synthRow)
+	db.close()
+	rmSync(preDbPath, { force: true })
+})
+
+test("Template inheritance resolution in isScoredTopic, formatTopic, validateTopicDefinition, and GET /api/topics/:topic?include=state", async function() {
+	const db = createDb(":memory:")
+	const { resolveEffectiveTopic } = await import("../resolver.js")
+	const { isScoredTopic, formatTopic, validateTopicDefinition } = await import("../topic.js")
+	const { get: apiGetTopic } = await import("../api/topics.js")
+	const user = db.users.findOrCreateByEmail("theme_ext@example.com", { capabilities: ["paid"] })
+	const customThemeTopic = db.topics.upsert({
+		id: "custom_rates_theme",
+		owner_id: user.id,
+		name: "Custom Rates Theme",
+		extends: "theme",
+		match: "Match custom central bank liquidity announcements"
+	})
+	assert.equal(customThemeTopic.score, null, "Raw hydrated DB row has score=null when not overridden on child")
+	const effective = resolveEffectiveTopic(customThemeTopic, db)
+	assert.ok(typeof effective.score === "string" && effective.score.length > 0, "resolveEffectiveTopic must inherit parent theme score rubric")
+	assert.equal(isScoredTopic(customThemeTopic, db), true, "isScoredTopic must resolve template inheritance and return true")
+	assert.doesNotThrow(function() {
+		validateTopicDefinition({
+			id: "custom_rates_with_synth",
+			owner_id: user.id,
+			extends: "theme",
+			meta: { keywords: ["liquidity"] },
+			match: "Custom match",
+			synthesize: "Custom synthesis prompt"
+		}, db)
+	}, "validateTopicDefinition must allow synthesize on topic extending scored template")
+	const formattedWithState = formatTopic({ ...customThemeTopic, state: { score: 0.25, confidence: 0.8 } }, db)
+	assert.ok(formattedWithState.state, "formatTopic must preserve .state for topic extending scored template")
+	assert.equal(formattedWithState.state.score, 0.25)
+	const apiResult = apiGetTopic({ db, actor: user, topic: `${user.id}/custom_rates_theme`, include: "state" })
+	assert.equal(apiResult.topic, undefined, "GET /api/topics/:topic?include=state must not include self-referential .topic property")
+	assert.ok(apiResult.state, "GET /api/topics/:topic?include=state must attach default zeroed state for scored topic without topic_state row")
+	assert.equal(apiResult.state.score, 0.0)
+	assert.equal(apiResult.state.confidence, 0.0)
+	assert.equal(apiResult.state.thesis, "Awaiting sufficient signal data to synthesize thesis.")
+	db.close()
 })
 
 

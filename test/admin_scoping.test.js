@@ -110,21 +110,21 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 	})
 	// Seed Logs & Shifts
 	testDb.logs.insert({
-		event: "analysis",
+		event: "analyzed",
 		topic_id: "ADMIN_CORE",
 		owner_id: adminUser.id,
 		score_delta: 0.25,
 		created_at: Date.now()
 	})
 	testDb.logs.insert({
-		event: "analysis",
+		event: "analyzed",
 		topic_id: "ALICE_PORTFOLIO",
 		owner_id: aliceUser.id,
 		score_delta: 0.15,
 		created_at: Date.now()
 	})
 	testDb.logs.insert({
-		event: "analysis",
+		event: "analyzed",
 		topic_id: "BOB_ALPHA",
 		owner_id: bobUser.id,
 		score_delta: -0.20,

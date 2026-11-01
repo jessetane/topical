@@ -6,7 +6,6 @@ import { StockTwitsSource } from "../sources/stocktwits.js"
 import { isArticleSourceAllowedForTopic, extractTopicTickers, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
 import { SemanticDeduplicator } from "../dedup.js"
 import { createDb } from "../db/index.js"
-import { Store } from "../store.js"
 import { Scorer } from "../scorer.js"
 
 function validateArticleShape(art) {
@@ -640,9 +639,9 @@ test("Database persists and hydrates article sources", function() {
 	db.sqlite.close()
 })
 
-test("Store.getArticle returns hydrated article with sources", function() {
-	const store = new Store(":memory:")
-	const inserted = store.insertArticle({
+test("db.articles.get returns hydrated article with sources", function() {
+	const db = createDb(":memory:")
+	const inserted = db.articles.insert({
 		id: "art_store_test_1",
 		title: "AI Infrastructure Growth",
 		content: "Detailed commentary on datacenters.",
@@ -650,17 +649,17 @@ test("Store.getArticle returns hydrated article with sources", function() {
 		sources: ["finnhub", "sec"]
 	})
 	assert.equal(inserted.inserted, true)
-	const art = store.getArticle("art_store_test_1")
+	const art = db.articles.get("art_store_test_1")
 	assert.ok(art)
 	assert.equal(art.id, "art_store_test_1")
 	assert.ok(Array.isArray(art.sources))
 	assert.equal(art.sources.length, 2)
 	assert.ok(art.sources.includes("finnhub"))
-	store.updateArticleSources("art_store_test_1", ["finnhub", "sec", "stocktwits"])
-	const updated = store.getArticle("art_store_test_1")
+	db.articles.updateSources("art_store_test_1", ["finnhub", "sec", "stocktwits"])
+	const updated = db.articles.get("art_store_test_1")
 	assert.equal(updated.sources.length, 3)
 	assert.ok(updated.sources.includes("stocktwits"))
-	store.close()
+	db.close()
 })
 
 test("extractTopicTickers extracts explicitly declared tickers and returns empty for untracked topics", function() {
@@ -725,16 +724,18 @@ test("FinnhubSource: hydrates and uses lastMinId from KV store when options.minI
 		}
 	}
 
-	const mockStore = {
-		getKV: function(key, defaultVal) {
-			if (key === "finnhub_lastMinId") return 987654
-			return defaultVal
-		},
-		setKV: function() {}
+	const mockDb = {
+		kv: {
+			get: function(key, defaultVal) {
+				if (key === "finnhub_lastMinId") return 987654
+				return defaultVal
+			},
+			set: function() {}
+		}
 	}
 
 	try {
-		await source.fetchArticles({ store: mockStore, leafTopics: [{ id: "INFLATION", type: "MACRO", sources: ["finnhub"] }] })
+		await source.fetchArticles({ db: mockDb, leafTopics: [{ id: "INFLATION", type: "MACRO", sources: ["finnhub"] }] })
 		assert.equal(queriedUrls.length, 1)
 		assert.ok(queriedUrls[0].includes("minId=987654"))
 	} finally {
@@ -814,9 +815,11 @@ test("FinnhubSource: polls company-news during live polling with round-robin coo
 
 test("FinnhubSource: persists company-news watermark via KV and does not ratchet on empty live polls", async function() {
 	const kvMap = new Map()
-	const mockStore = {
-		getKV: function(k, def) { return kvMap.has(k) ? kvMap.get(k) : def },
-		setKV: function(k, v) { kvMap.set(k, v) }
+	const mockDb = {
+		kv: {
+			get: function(k, def) { return kvMap.has(k) ? kvMap.get(k) : def },
+			set: function(k, v) { kvMap.set(k, v) }
+		}
 	}
 	const originalFetch = globalThis.fetch
 	const tPub = (Math.floor(Date.now() / 1000) - 3600) * 1000
@@ -848,19 +851,19 @@ test("FinnhubSource: persists company-news watermark via KV and does not ratchet
 		const src1 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
 		// Empty poll before any articles: watermark must remain unset (0) and not ratchet to cutoff
 		returnEmpty = true
-		const emptyArts = await src1.fetchArticles({ store: mockStore, leafTopics: leafTopics, lookbackMs: 20000 })
+		const emptyArts = await src1.fetchArticles({ db: mockDb, leafTopics: leafTopics, lookbackMs: 20000 })
 		assert.equal(emptyArts.length, 0)
 		assert.equal(src1.lastCompanyPublishedAt.has("NVDA"), false)
 		assert.equal(kvMap.has("finnhub_company_lastPub_NVDA"), false)
 		// Poll with 1h-old article (with 20s lookbackMs): initial 24h cutoff admits it and persists watermark
 		returnEmpty = false
-		const arts1 = await src1.fetchArticles({ store: mockStore, leafTopics: leafTopics, lookbackMs: 20000 })
+		const arts1 = await src1.fetchArticles({ db: mockDb, leafTopics: leafTopics, lookbackMs: 20000 })
 		assert.equal(arts1.length, 1)
 		assert.equal(src1.lastCompanyPublishedAt.get("NVDA"), tPub)
 		assert.equal(kvMap.get("finnhub_company_lastPub_NVDA"), tPub)
 		// New source instance hydrates watermark from KV and skips already-seen article
 		const src2 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
-		const arts2 = await src2.fetchArticles({ store: mockStore, leafTopics: leafTopics, lookbackMs: 20000 })
+		const arts2 = await src2.fetchArticles({ db: mockDb, leafTopics: leafTopics, lookbackMs: 20000 })
 		assert.equal(arts2.length, 0)
 		assert.equal(src2.lastCompanyPublishedAt.get("NVDA"), tPub)
 	} finally {
@@ -996,7 +999,7 @@ test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async f
 	sqlite.close()
 })
 
-test("Engine and Store do not create routing logs or queue unrouted articles for topics that do not share a source", async function() {
+test("Engine and DB do not create analyzed logs for topics that do not share a source", async function() {
 	const { Engine } = await import("../index.js")
 	const dbPath = "tmp/test_source_routing_logs.db"
 	const { rmSync } = await import("node:fs")
@@ -1006,18 +1009,18 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 		id: "NYC_RE_PROJECTS",
 		name: "NYC Real Estate",
 		sources: ["https://newyorkyimby.com/feed/"],
-		routing: { match: "Match real estate" }
+		match: "Match real estate"
 	}
 	const generalTopic = {
 		id: "ENERGY",
 		name: "Global Energy",
 		sources: ["https://news.google.com/rss/search?q=energy"],
-		routing: { match: "Match energy" }
+		match: "Match energy"
 	}
-	engine.store.upsertTopic(customTopic)
-	engine.store.upsertTopic(generalTopic)
-	const testUser = engine.store.users.create({ email: "user1@test.com" })
-	engine.store.watchlists.create({ user_id: testUser.id, name: "Watch", topics: ["NYC_RE_PROJECTS", "ENERGY"], is_active: 1 })
+	engine.db.topics.upsert(customTopic)
+	engine.db.topics.upsert(generalTopic)
+	const testUser = engine.db.users.create({ email: "user1@test.com" })
+	engine.db.watchlists.create({ user_id: testUser.id, name: "Watch", topics: ["NYC_RE_PROJECTS", "ENERGY"], is_active: 1 })
 	const googleNewsArticle = {
 		id: "art_korea_coal",
 		url: "https://news.google.com/articles/korea-coal",
@@ -1035,13 +1038,10 @@ test("Engine and Store do not create routing logs or queue unrouted articles for
 		}
 	})
 	await engine.routeArticles([googleNewsArticle])
-	const energyLogs = engine.store.getLogs({ articleId: "art_korea_coal", topicId: "ENERGY", event: "routing" })
-	assert.equal(energyLogs.length, 1, "Subscribing topic should have a routing log")
-	assert.equal(energyLogs[0].matched, true)
-	const customLogs = engine.store.getLogs({ articleId: "art_korea_coal", topicId: "NYC_RE_PROJECTS", event: "routing" })
-	assert.equal(customLogs.length, 0, "Non-subscribing topic should NOT have a routing log")
-	const unroutedForCustom = engine.store.getIncompleteArticlesForTopic(customTopic, "routing")
-	assert.equal(unroutedForCustom.length, 0, "Non-matching source article should not appear in unrouted queue for custom topic")
+	const energyLogs = engine.db.logs.getLogs({ articleId: "art_korea_coal", topicId: "ENERGY", event: "analyzed" })
+	assert.equal(energyLogs.length, 1, "Subscribing topic should have an analyzed log")
+	const customLogs = engine.db.logs.getLogs({ articleId: "art_korea_coal", topicId: "NYC_RE_PROJECTS", event: "analyzed" })
+	assert.equal(customLogs.length, 0, "Non-subscribing topic should NOT have an analyzed log")
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })

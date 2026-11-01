@@ -9,13 +9,11 @@ test("BaseScorer: buildAnalysisPrompt formats criteria and dynamic extract schem
 		id: "nyc_commercial_leads",
 		owner_id: "alex",
 		name: "NYC Commercial Interiors Leads",
-		analysis: {
-			match: "Match articles reporting NYC new construction reaching topping out.",
-			extract: {
-				project_name: "Name of the building",
-				address: "Street address",
-				developer: "Name of the developer"
-			}
+		match: "Match articles reporting NYC new construction reaching topping out.",
+		extract: {
+			project_name: "Name of the building",
+			address: "Street address",
+			developer: "Name of the developer"
 		}
 	}
 	const article = {
@@ -42,9 +40,7 @@ test("BaseScorer: buildAnalysisPrompt without extract omits extraction instructi
 	const topic = {
 		id: "mna_alerts",
 		name: "M&A Alerts",
-		analysis: {
-			match: "Detect all confirmed acquisitions over $1B."
-		}
+		match: "Detect all confirmed acquisitions over $1B."
 	}
 	const article = {
 		id: "art_2",
@@ -91,45 +87,61 @@ test("BaseScorer: validateAnalysisOutput validates match, confidence, reason, an
 
 test("Scorer: processArticle short-circuits score delta when analysis match is false", async function() {
 	const mockProvider = {
-		evaluateAnalysis: async function() {
-			return {
-				match: false,
-				confidence: 0.9,
-				score_delta: 0.0,
-				reason: "Irrelevant product release",
-				entities: []
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: false,
+					confidence: 0.9,
+					score_delta: 0.0,
+					reason: "Irrelevant product release",
+					entities: []
+				})
 			}
+			return map
 		}
 	}
-	const mockStore = {
-		getTopic() {
-			return {
-				id: "NVDA",
-				analysis: { match: "Focus on major AI chips", score_delta: "Score price pressure" }
+	const mockDb = {
+		topics: {
+			get() {
+				return {
+					id: "NVDA",
+					owner_id: "",
+					match: "Focus on major AI chips",
+					score: "Score price pressure"
+				}
 			}
 		},
-		getTopicState() { return { score: 0.2, confidence: 0.8 } },
-		hasLog() { return false },
-		insertLog() {}
+		topicState: {
+			get() { return { score: 0.2, confidence: 0.8 } },
+			upsert() {}
+		},
+		logs: {
+			hasLog() { return false },
+			insert() {}
+		}
 	}
 	const scorer = new Scorer(mockProvider, null)
-	const res = await scorer.processArticle(mockStore, "NVDA", { id: "art_gate_test", title: "Smart Toothbrush" })
+	const res = await scorer.processArticle(mockDb, "NVDA", { id: "art_gate_test", title: "Smart Toothbrush" })
 	assert.equal(res.match, false)
 	assert.equal(res.isShift, false)
 	assert.equal(res.score_delta, 0.0)
 })
 
-test("Engine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesis stage is omitted", async function() {
+test("Engine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesize field is omitted", async function() {
 	let synthesized = false
-	const mockStore = {
-		db: { topics: { get() { return null } } },
-		getTopic() {
-			return { id: "sig1", owner_id: null, analysis: { match: "detect leads" } }
+	const mockDb = {
+		topics: {
+			get() {
+				return { id: "sig1", owner_id: "", match: "detect leads" }
+			},
+			list() { return [] }
 		},
-		getTopicState() {
-			return { score: 0, score_at_last_synthesis: null, updated_at: 0 }
-		},
-		listTopics() { return [] }
+		topicState: {
+			get() {
+				return { score: 0, score_at_last_synthesis: null, updated_at: 0 }
+			}
+		}
 	}
 	const mockSynthesizer = {
 		async synthesizeLeafTopic() {
@@ -141,7 +153,7 @@ test("Engine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesis
 		async getAncestorComposites() { return [] }
 	}
 	const engine = {
-		store: mockStore,
+		db: mockDb,
 		synthesizer: mockSynthesizer,
 		dagResolver: mockDagResolver,
 		engineConfig: {},

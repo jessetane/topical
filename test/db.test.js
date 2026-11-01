@@ -95,7 +95,7 @@ test("db/sources - source registration and CRUD operations", function () {
 test("db/logs - unified logs, shifts, entities, and baseline score", function () {
 	const testDb = openDb(":memory:")
 	testDb.logs.insert({
-		event: "analysis",
+		event: "analyzed",
 		article_id: "art-test-1",
 		topic_id: "NVDA",
 		owner_id: "",
@@ -107,7 +107,7 @@ test("db/logs - unified logs, shifts, entities, and baseline score", function ()
 	})
 	// Composite rollup has null article_id
 	testDb.logs.insert({
-		event: "synthesis",
+		event: "synthesized",
 		article_id: null,
 		topic_id: "SPX",
 		owner_id: "",
@@ -189,14 +189,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 		top_drivers: []
 	})
 	testDb.logs.insert({
-		event: "routing",
-		article_id: "art-1",
-		topic_id: "HTGC",
-		owner_id: "3",
-		matched: 1
-	})
-	testDb.logs.insert({
-		event: "analysis",
+		event: "analyzed",
 		article_id: "art-1",
 		topic_id: "HTGC",
 		owner_id: "3",
@@ -220,7 +213,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	})
 	// Run migration system
 	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
-	// Verify migrations table has migration 014
+	// Verify migrations table has migration 014 and 023
 	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
 	const appliedIds = applied.map(function(r) { return r.id })
 	assert.ok(appliedIds.includes("001_legacy_column_backfills.js"))
@@ -231,6 +224,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.ok(appliedIds.includes("014_unify_logs_and_topic_state.js"))
 	assert.ok(appliedIds.includes("015_migrate_topics_to_3_stage.js"))
 	assert.ok(appliedIds.includes("016_clean_legacy_signal_scoring_rules.js"))
+	assert.ok(appliedIds.includes("023_flatten_topics_and_unify_logs.js"))
 	// Check that topicState for HTGC is accessible
 	const canonicalState = testDb.topicState.get("HTGC", "")
 	assert.ok(canonicalState)
@@ -238,7 +232,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	const shiftRows = testDb.logs.getShifts("HTGC", "", 10)
 	assert.ok(shiftRows.length >= 1)
 	// Check logs reconciled
-	const recentRows = testDb.logs.getRecentForTopic("HTGC", "", 10)
+	const recentRows = testDb.logs.getRecentForTopic("HTGC", 10, "")
 	assert.ok(recentRows.length >= 1)
 	// Check watchlist topics cleaned
 	const updatedList = testDb.watchlists.get(list.id)
@@ -281,7 +275,7 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	// Seed domain objects for Bob (topics, topic_state, logs, sources, watchlists, sessions)
 	testDb.topics.upsert({ id: "BOB_PRIVATE", owner_id: bob.id, name: "Bob Topic", is_public: 0 })
 	testDb.topicState.upsert({ topic_id: "BOB_PRIVATE", owner_id: bob.id, score: 0.55, confidence: 0.9, thesis: "Bob thesis" })
-	testDb.logs.insert({ event: "analysis", article_id: "art_bob_1", topic_id: "BOB_PRIVATE", owner_id: bob.id, score_delta: 0.55 })
+	testDb.logs.insert({ event: "analyzed", article_id: "art_bob_1", topic_id: "BOB_PRIVATE", owner_id: bob.id, score_delta: 0.55 })
 	testDb.sources.create({ id: "bob_push", owner_id: bob.id, name: "Bob Push", mode: "push" })
 	const bobWl = testDb.watchlists.create({ user_id: bob.id, name: "Bob WL", topics: [] })
 	const bobSess = testDb.sessions.createSession(bob.id, { type: "bearer", name: "Bob CLI" })
@@ -345,6 +339,141 @@ test("db/users and 021 migration - upgrades pre-013 legacy users table (without 
 	assert.equal(unverifiedSess, null)
 	const rawUnverified = rawSqlite.prepare("SELECT * FROM sessions WHERE id = 'sess_unverified'").get()
 	assert.equal(rawUnverified, undefined)
+	rawSqlite.close()
+})
+
+test("023 migration - flattens topics, removes non-matched logs, unifies log events, and migrates watchlist events", async function () {
+	const { DatabaseSync } = await import("node:sqlite")
+	const rawSqlite = new DatabaseSync(":memory:")
+	rawSqlite.exec(`
+		CREATE TABLE topics (
+			id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT '',
+			name TEXT,
+			description TEXT,
+			is_template INTEGER NOT NULL DEFAULT 0,
+			extends TEXT,
+			is_public INTEGER NOT NULL DEFAULT 0,
+			sources TEXT,
+			themes TEXT,
+			meta TEXT,
+			tickers TEXT,
+			dependencies TEXT,
+			routing TEXT,
+			analysis TEXT,
+			synthesis TEXT,
+			score_delta TEXT,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (owner_id, id)
+		);
+		INSERT INTO topics (id, owner_id, name, is_template, extends, routing, analysis, synthesis, created_at, updated_at)
+		VALUES (
+			'NYC_REPRESENTATIONAL_ART',
+			'u1',
+			'NYC Art',
+			0,
+			NULL,
+			'{"match": "Detailed multi-sentence routing criteria for NYC representational painting exhibitions"}',
+			'{"match": "Short match", "extract": {"gallery": "Gallery name"}}',
+			NULL,
+			1000,
+			2000
+		);
+		INSERT INTO topics (id, owner_id, name, is_template, extends, routing, analysis, synthesis, created_at, updated_at)
+		VALUES (
+			'NVDA',
+			'',
+			'Nvidia',
+			0,
+			'equity',
+			NULL,
+			'{"score_delta": "Score datacenter GPU revenue", "score_formula": "rev * 0.1"}',
+			'{"prompt": "Synthesize Nvidia thesis"}',
+			1000,
+			2000
+		);
+		CREATE TABLE logs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			event TEXT NOT NULL,
+			topic_id TEXT NOT NULL,
+			owner_id TEXT NOT NULL DEFAULT '',
+			article_id TEXT,
+			matched INTEGER,
+			old_score REAL,
+			new_score REAL,
+			score_delta REAL,
+			confidence REAL,
+			reason TEXT,
+			entities TEXT,
+			metadata_json TEXT,
+			created_at INTEGER NOT NULL
+		);
+		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
+		VALUES ('routing', 'NVDA', '', 'art_unmatched', 0, NULL, NULL, NULL, 'Skipped', 1000);
+		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
+		VALUES ('routing', 'NVDA', '', 'art_matched', 1, NULL, NULL, NULL, 'Routed', 1001);
+		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
+		VALUES ('analysis', 'NVDA', '', 'art_matched', 1, 0.0, 0.5, 0.5, 'Analyzed', 1002);
+		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
+		VALUES ('routing', 'NYC_REPRESENTATIONAL_ART', 'u1', 'art_only_routed', 1, NULL, NULL, NULL, 'Routed only', 1003);
+		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
+		VALUES ('synthesis', 'NVDA', '', NULL, NULL, 0.0, 0.5, 0.5, 'Thesis updated', 1004);
+		CREATE TABLE watchlists (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			topics TEXT NOT NULL DEFAULT '[]',
+			destinations TEXT NOT NULL DEFAULT '{}',
+			triggers TEXT NOT NULL DEFAULT '{}',
+			delivery TEXT NOT NULL DEFAULT '{}',
+			is_active INTEGER NOT NULL DEFAULT 1,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);
+		INSERT INTO watchlists (id, user_id, name, topics, triggers, created_at, updated_at)
+		VALUES (
+			'wl_1',
+			'u1',
+			'Alerts',
+			'[{"topic": "NVDA", "triggers": {"events": ["routing", "analysis", "synthesis"]}}]',
+			'{"events": ["routed", "analysis", "synthesis"]}',
+			1000,
+			2000
+		);
+	`)
+	const { up: up023 } = await import("../db/migrations/023_flatten_topics_and_unify_logs.js")
+	await up023({ sqlite: rawSqlite })
+	const topicCols = rawSqlite.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	assert.ok(topicCols.includes("match"))
+	assert.ok(topicCols.includes("score"))
+	assert.ok(topicCols.includes("score_formula"))
+	assert.ok(topicCols.includes("extract"))
+	assert.ok(topicCols.includes("synthesize"))
+	assert.ok(!topicCols.includes("routing"))
+	assert.ok(!topicCols.includes("analysis"))
+	assert.ok(!topicCols.includes("synthesis"))
+	assert.ok(!topicCols.includes("tickers"))
+	const artTopic = rawSqlite.prepare("SELECT * FROM topics WHERE id = 'NYC_REPRESENTATIONAL_ART'").get()
+	assert.equal(artTopic.match, "Detailed multi-sentence routing criteria for NYC representational painting exhibitions")
+	assert.deepEqual(JSON.parse(artTopic.extract), { gallery: "Gallery name" })
+	const nvdaTopic = rawSqlite.prepare("SELECT * FROM topics WHERE id = 'NVDA'").get()
+	assert.equal(nvdaTopic.score, "Score datacenter GPU revenue")
+	assert.equal(nvdaTopic.score_formula, "rev * 0.1")
+	assert.equal(nvdaTopic.synthesize, "Synthesize Nvidia thesis")
+	const logCols = rawSqlite.prepare("PRAGMA table_info(logs)").all().map(function(c) { return c.name })
+	assert.ok(!logCols.includes("matched"))
+	const allLogs = rawSqlite.prepare("SELECT * FROM logs ORDER BY id ASC").all()
+	assert.equal(allLogs.length, 3)
+	assert.equal(allLogs[0].event, "analyzed")
+	assert.equal(allLogs[0].article_id, "art_matched")
+	assert.equal(allLogs[0].score_delta, 0.5)
+	assert.equal(allLogs[1].event, "analyzed")
+	assert.equal(allLogs[1].article_id, "art_only_routed")
+	assert.equal(allLogs[2].event, "synthesized")
+	const wl = rawSqlite.prepare("SELECT * FROM watchlists WHERE id = 'wl_1'").get()
+	assert.deepEqual(JSON.parse(wl.triggers).events, ["analyzed", "synthesized"])
+	assert.deepEqual(JSON.parse(wl.topics)[0].triggers.events, ["analyzed", "synthesized"])
 	rawSqlite.close()
 })
 

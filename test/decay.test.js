@@ -2,20 +2,18 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { decayScore, applyScoreDelta } from "../topic.js"
 import { Scorer } from "../scorer.js"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 
 test("Scorer applies temporal elasticity / decay and asymmetric headroom damping based on article published_at", async function() {
-	const store = new Store(":memory:")
-	store.upsertTopic({
+	const db = createDb(":memory:")
+	db.topics.upsert({
 		id: "TEST_DECAY_LEAF",
 		owner_id: "",
-		analysis: {
-			match: "Test match",
-			score_delta: "Score delta"
-		}
+		match: "Test match",
+		score: "Score delta"
 	})
 	const t0 = 1700000000000
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "TEST_DECAY_LEAF",
 		owner_id: "",
 		score: 0.80,
@@ -24,10 +22,12 @@ test("Scorer applies temporal elasticity / decay and asymmetric headroom damping
 		updated_at: t0
 	})
 	const mockProvider = {
-		evaluateAnalysisBatch: async function(topicRef, currentState, candidateArticles) {
-			return candidateArticles.map(function() {
-				return { match: true, score_delta: 0.10, summary: "New event" }
-			})
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, { match: true, score_delta: 0.10, summary: "New event" })
+			}
+			return map
 		}
 	}
 	const scorer = new Scorer(mockProvider, null)
@@ -39,12 +39,12 @@ test("Scorer applies temporal elasticity / decay and asymmetric headroom damping
 		content: "Positive progress",
 		published_at: t1
 	}
-	const res1 = await scorer.processArticle(store, "TEST_DECAY_LEAF", art1)
+	const res1 = await scorer.processArticle(db, "TEST_DECAY_LEAF", art1)
 	assert.equal(res1.state.score, 0.46)
 	assert.equal(res1.score_delta, 0.06)
 	assert.equal(res1.analyzed.old_score, 0.40)
 	assert.equal(res1.analyzed.new_score, 0.46)
-	const logs1 = store.getRecentLogsForTopic("TEST_DECAY_LEAF", "", 10)
+	const logs1 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", 10, "")
 	assert.equal(logs1.length, 1)
 	assert.equal(logs1[0].old_score, 0.40)
 	assert.equal(logs1[0].new_score, 0.46)
@@ -57,9 +57,9 @@ test("Scorer applies temporal elasticity / decay and asymmetric headroom damping
 		content: "Another catalyst",
 		published_at: t2
 	}
-	const res2 = await scorer.processArticle(store, "TEST_DECAY_LEAF", art2)
+	const res2 = await scorer.processArticle(db, "TEST_DECAY_LEAF", art2)
 	assert.equal(res2.state.score, 0.2035)
-	store.close()
+	db.close()
 })
 
 test("Dynamic frequency decay, on-demand read decay, and asymmetric headroom damping", async function() {
@@ -69,17 +69,15 @@ test("Dynamic frequency decay, on-demand read decay, and asymmetric headroom dam
 	assert.equal(applyScoreDelta(0.80, -0.30), 0.50)
 	assert.equal(applyScoreDelta(0.30, -0.50), -0.20)
 	assert.equal(decayScore(0.80, 7 * 86400000, 7 * 86400000), 0.40)
-	const store = new Store(":memory:")
-	store.upsertTopic({
+	const db = createDb(":memory:")
+	db.topics.upsert({
 		id: "TEST_DYNAMIC_DECAY",
 		owner_id: "",
-		analysis: {
-			match: "Test match",
-			score_delta: "Score delta"
-		}
+		match: "Test match",
+		score: "Score delta"
 	})
 	const t0 = 1700000000000
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "TEST_DYNAMIC_DECAY",
 		owner_id: "",
 		score: 0.80,
@@ -88,84 +86,81 @@ test("Dynamic frequency decay, on-demand read decay, and asymmetric headroom dam
 	})
 	// With k=0 matched articles in the past 7d, dynamic half-life defaults to MAX_HALF_LIFE_MS = 14d.
 	// Reading on-demand at t0 + 14d (1 half-life) returns 0.40.
-	const onDemand14d = store.getTopicState("TEST_DYNAMIC_DECAY", "", { now: t0 + 14 * 86400000 })
+	const onDemand14d = db.topicState.get("TEST_DYNAMIC_DECAY", "", { now: t0 + 14 * 86400000 })
 	assert.equal(onDemand14d.score, 0.40)
 	// Raw state remains 0.80 at t0
-	const rawState = store.getTopicState("TEST_DYNAMIC_DECAY", "", { raw: true })
+	const rawState = db.topicState.get("TEST_DYNAMIC_DECAY", "", { raw: true })
 	assert.equal(rawState.score, 0.80)
 	// Seed k=10 matched articles within [tRef - 7d, tRef] -> half-life becomes (10 / 10) * 7d = 7d
 	const tRef = t0 + 7 * 86400000
 	for (let i = 0; i < 10; i++) {
-		store.insertLog({
-			event: "routing",
+		db.logs.insert({
+			event: "analyzed",
 			article_id: `art_freq_${i}`,
 			topic_id: "TEST_DYNAMIC_DECAY",
 			owner_id: "",
-			matched: 1,
 			created_at: tRef - (i * 3600000)
 		})
 	}
-	const onDemand7d = store.getTopicState("TEST_DYNAMIC_DECAY", "", { now: tRef })
+	const onDemand7d = db.topicState.get("TEST_DYNAMIC_DECAY", "", { now: tRef })
 	assert.equal(onDemand7d.score, 0.40)
-	const listStates = store.listTopicStates({ now: tRef })
+	const listStates = db.topicState.list({ now: tRef })
 	const listed = listStates.find(function(s) { return s.topic_id === "TEST_DYNAMIC_DECAY" })
 	assert.equal(listed.score, 0.40)
 	// Verify historical article.published_at anchoring when logs.created_at is Date.now()
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "TEST_HIST_PUB",
 		owner_id: "",
-		analysis: { match: "Test match", score_delta: "Score delta" }
+		match: "Test match",
+		score: "Score delta"
 	})
 	const tHistRef = 1650000000000
 	for (let i = 0; i < 10; i++) {
-		store.insertArticle({
+		db.articles.insert({
 			id: `art_hist_${i}`,
 			title: `Hist Article ${i}`,
 			content: "Historical content",
 			source: "sec",
 			published_at: tHistRef - (i * 3600000)
 		})
-		store.insertLog({
-			event: "analysis",
+		db.logs.insert({
+			event: "analyzed",
 			article_id: `art_hist_${i}`,
 			topic_id: "TEST_HIST_PUB",
 			owner_id: "",
-			matched: 1,
 			created_at: Date.now()
 		})
 	}
-	assert.equal(store.resolveTopicHalfLifeMs({ id: "TEST_HIST_PUB", owner_id: "" }, tHistRef), 7 * 86400000)
+	assert.equal(db.topicState.resolveHalfLifeMs({ id: "TEST_HIST_PUB", owner_id: "" }, tHistRef), 7 * 86400000)
 	// Verify on-demand composite decay propagation from leaf constituents
-	store.upsertTopic({
+	db.topics.upsert({
 		id: "COMP_DECAY_PARENT",
 		owner_id: "",
 		dependencies: { TEST_DYNAMIC_DECAY: 1.0 }
 	})
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "COMP_DECAY_PARENT",
 		owner_id: "",
 		score: 0.80,
 		confidence: 0.9,
 		updated_at: t0
 	})
-	const compDecayed = store.getTopicState("COMP_DECAY_PARENT", "", { now: tRef })
+	const compDecayed = db.topicState.get("COMP_DECAY_PARENT", "", { now: tRef })
 	assert.equal(compDecayed.score, 0.40)
 	assert.equal(compDecayed.factor_attribution.TEST_DYNAMIC_DECAY.score, 0.40)
-	store.close()
+	db.close()
 })
 
 test("Negative scores decay toward 0 (neutral) and apply headroom damping", async function() {
-	const store = new Store(":memory:")
-	store.upsertTopic({
+	const db = createDb(":memory:")
+	db.topics.upsert({
 		id: "TEST_BEARISH_DECAY",
 		owner_id: "",
-		analysis: {
-			match: "Test match",
-			score_delta: "Score delta"
-		}
+		match: "Test match",
+		score: "Score delta"
 	})
 	const t0 = 1700000000000
-	store.upsertTopicState({
+	db.topicState.upsert({
 		topic_id: "TEST_BEARISH_DECAY",
 		owner_id: "",
 		score: -0.80,
@@ -173,10 +168,12 @@ test("Negative scores decay toward 0 (neutral) and apply headroom damping", asyn
 		updated_at: t0
 	})
 	const mockProvider = {
-		evaluateAnalysisBatch: async function(topicRef, currentState, candidateArticles) {
-			return candidateArticles.map(function() {
-				return { match: true, score_delta: -0.10, summary: "Negative event" }
-			})
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, { match: true, score_delta: -0.10, summary: "Negative event" })
+			}
+			return map
 		}
 	}
 	const scorer = new Scorer(mockProvider, null)
@@ -188,7 +185,7 @@ test("Negative scores decay toward 0 (neutral) and apply headroom damping", asyn
 		content: "Bad news",
 		published_at: t1
 	}
-	const res1 = await scorer.processArticle(store, "TEST_BEARISH_DECAY", art1)
+	const res1 = await scorer.processArticle(db, "TEST_BEARISH_DECAY", art1)
 	assert.equal(res1.state.score, -0.46)
-	store.close()
+	db.close()
 })

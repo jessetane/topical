@@ -4,7 +4,7 @@ import { BaseSource } from "../sources/base.js"
 import { RssSource } from "../sources/rss.js"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { unlinkSync } from "node:fs"
 
 test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and sends conditional headers", async function() {
@@ -163,23 +163,23 @@ test("StockTwitsSource: tracks since message ID per symbol", async function() {
 	}
 })
 
-test("Store: bulk saves CIK mappings avoiding repeat queries", async function() {
+test("DB cache: bulk saves CIK mappings avoiding repeat queries", async function() {
 	const dbPath = "tmp/test_sec_bulk.db"
 	try { unlinkSync(dbPath) } catch (e) {}
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 
 	try {
-		store.upsertCikMappingsBatch([
+		db.cache.upsertCikMappingsBatch([
 			{ cik: "0000320193", ticker: "AAPL", title: "Apple Inc." },
 			{ cik: "0001045810", ticker: "NVDA", title: "NVIDIA CORP" },
 			{ cik: "0001652044", ticker: "GOOG", title: "Alphabet Inc." }
 		])
 
-		assert.equal(store.getCikForTicker("AAPL"), "0000320193")
-		assert.equal(store.getCikForTicker("NVDA"), "0001045810")
-		assert.equal(store.getCikForTicker("GOOG"), "0001652044")
+		assert.equal(db.cache.getCikForTicker("AAPL"), "0000320193")
+		assert.equal(db.cache.getCikForTicker("NVDA"), "0001045810")
+		assert.equal(db.cache.getCikForTicker("GOOG"), "0001652044")
 	} finally {
-		store.close()
+		db.close()
 		try { unlinkSync(dbPath) } catch (e) {}
 	}
 })

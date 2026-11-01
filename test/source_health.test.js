@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { createSourceHealth } from "../db/source_health.js"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { RssSource } from "../sources/rss.js"
 import { unlinkSync } from "node:fs"
 
@@ -60,30 +60,30 @@ test("source_health list filters by failingOnly and source", function() {
 	sqlite.close()
 })
 
-test("Store integration handles source health records", function() {
+test("DB integration handles source health records", function() {
 	const testDbPath = "tmp/test_source_health.db"
 	try { unlinkSync(testDbPath) } catch (e) {}
 
-	const store = new Store(testDbPath)
-	store.recordSourceError("https://blocked-feed.com/rss", "RSS", 403, "Forbidden")
-	const record = store.getSourceHealth("https://blocked-feed.com/rss")
+	const db = createDb(testDbPath)
+	db.sourceHealth.recordError("https://blocked-feed.com/rss", "RSS", 403, "Forbidden")
+	const record = db.sourceHealth.get("https://blocked-feed.com/rss")
 	assert.ok(record)
 	assert.equal(record.last_status, 403)
 	assert.equal(record.error_count, 1)
 	assert.ok(record.last_error_at > 0)
 
-	const list = store.listSourceHealth({ failingOnly: true })
+	const list = db.sourceHealth.list({ failingOnly: true })
 	assert.equal(list.length, 1)
 
-	store.close()
+	db.close()
 	try { unlinkSync(testDbPath) } catch (e) {}
 })
 
-test("RssSource logs HTTP errors and records error status to store", async function() {
+test("RssSource logs HTTP errors and records error status to db", async function() {
 	const testDbPath = "tmp/test_rss_source_health.db"
 	try { unlinkSync(testDbPath) } catch (e) {}
 
-	const store = new Store(testDbPath)
+	const db = createDb(testDbPath)
 	const source = new RssSource()
 
 	// Mock fetchWithConditionalCache to return 403
@@ -106,18 +106,18 @@ test("RssSource logs HTTP errors and records error status to store", async funct
 	}
 
 	const articles = await source.fetchArticles({
-		store,
+		db,
 		leafTopics: [topic]
 	})
 
 	assert.equal(articles.length, 0)
-	const record = store.getSourceHealth("https://blocked.example.com/feed/")
+	const record = db.sourceHealth.get("https://blocked.example.com/feed/")
 	assert.ok(record)
 	assert.equal(record.last_status, 403)
 	assert.equal(record.last_error, "HTTP 403 (Forbidden)")
 	assert.equal(record.error_count, 1)
 	assert.ok(record.last_error_at > 0)
 
-	store.close()
+	db.close()
 	try { unlinkSync(testDbPath) } catch (e) {}
 })

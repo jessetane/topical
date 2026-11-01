@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 import { SemanticDeduplicator } from "../dedup.js"
 import { unlinkSync, existsSync } from "node:fs"
@@ -9,26 +9,30 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const dbPath = "tmp/test_dedup.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "MSFT",
 		owner_id: "",
 		name: "Microsoft Corporation",
-		analysis: { match: "Match MSFT news", score_delta: "Score acquisition news" }
+		match: "Match MSFT news",
+		score: "Score acquisition news"
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentThesis, article) {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
 			llmCallCount++
-			return {
-				score: 0.50,
-				confidence: 0.85,
-				score_delta: 0.50,
-				thesis: "Initial thesis updated based on acquisition talk",
-				top_drivers: ["Enterprise M&A"],
-				reason: "Strategic acquisition rumors"
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score: 0.50,
+					confidence: 0.85,
+					score_delta: 0.50,
+					reason: "Strategic acquisition rumors"
+				})
 			}
+			return map
 		}
 	}
 
@@ -44,9 +48,9 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 		source: "TradingView",
 		published_at: now
 	}
-	store.insertArticle(art1)
+	db.articles.insert(art1)
 
-	const res1 = await scorer.processArticle(store, "MSFT", art1)
+	const res1 = await scorer.processArticle(db, "MSFT", art1)
 	assert.strictEqual(llmCallCount, 1, "LLM should be called for first novel article")
 	assert.strictEqual(res1.duplicate, undefined)
 	assert.strictEqual(res1.state.score, 0.50)
@@ -59,15 +63,15 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 		source: "Investing.com",
 		published_at: now
 	}
-	store.insertArticle(art2)
+	db.articles.insert(art2)
 
-	const res2 = await scorer.processArticle(store, "MSFT", art2)
+	const res2 = await scorer.processArticle(db, "MSFT", art2)
 	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
 	assert.strictEqual(res2.duplicate, true)
 	assert.strictEqual(res2.state.score, 0.50)
 
 	// Verify evaluation log exists for duplicate
-	const evalLogs = store.logs.getLogs({ articleId: "art_2", event: "analysis" })
+	const evalLogs = db.logs.getLogs({ articleId: "art_2", event: "analyzed" })
 	assert.strictEqual(evalLogs.length, 1)
 	assert.strictEqual(evalLogs[0].score_delta, 0)
 	assert.ok(evalLogs[0].reason.includes("Duplicate coverage of"))
@@ -80,46 +84,48 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 		source: "StockTwits",
 		published_at: Date.now()
 	}
-	store.insertArticle(art3)
+	db.articles.insert(art3)
 
-	const res3 = await scorer.processArticle(store, "MSFT", art3)
+	const res3 = await scorer.processArticle(db, "MSFT", art3)
 	assert.strictEqual(llmCallCount, 2, "LLM must be called for distinct new story")
 	assert.strictEqual(res3.duplicate, undefined)
 
-	store.close()
+	db.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 
-test("Semantic Deduplication - Per-topic threshold override hierarchy", async function() {
+test("Semantic Deduplication - Engine-level threshold configuration", async function() {
 	const dbPath = "tmp/test_dedup_topic.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "STRICT_TOPIC",
 		owner_id: "",
 		name: "Strict Deduplication Topic",
-		routing: {
-			dedup_threshold: 0.95
-		},
-		analysis: { match: "Match news", score_delta: "Score news" }
+		match: "Match news",
+		score: "Score news"
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentThesis, article) {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
 			llmCallCount++
-			return {
-				score: 0.10,
-				confidence: 0.80,
-				score_delta: 0.10,
-				thesis: "Evaluated",
-				top_drivers: []
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score: 0.10,
+					confidence: 0.80,
+					score_delta: 0.10,
+					reason: "Evaluated"
+				})
 			}
+			return map
 		}
 	}
 
-	const deduplicator = new SemanticDeduplicator()
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.95 })
 	const scorer = new Scorer(mockProvider, deduplicator)
 
 	const art1 = {
@@ -129,8 +135,8 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 		source: "News",
 		published_at: Date.now() - 3600000
 	}
-	store.insertArticle(art1)
-	await scorer.processArticle(store, "STRICT_TOPIC", art1)
+	db.articles.insert(art1)
+	await scorer.processArticle(db, "STRICT_TOPIC", art1)
 	assert.strictEqual(llmCallCount, 1)
 
 	// Article with moderate similarity (~0.85) will pass strict 0.95 threshold and be evaluated
@@ -141,12 +147,12 @@ test("Semantic Deduplication - Per-topic threshold override hierarchy", async fu
 		source: "News",
 		published_at: Date.now()
 	}
-	store.insertArticle(art2)
-	const res2 = await scorer.processArticle(store, "STRICT_TOPIC", art2)
-	assert.strictEqual(llmCallCount, 2, "Strict 0.95 threshold on topic should allow ~0.85 similarity article through")
+	db.articles.insert(art2)
+	const res2 = await scorer.processArticle(db, "STRICT_TOPIC", art2)
+	assert.strictEqual(llmCallCount, 2, "Strict 0.95 threshold should allow ~0.85 similarity article through")
 	assert.strictEqual(res2.duplicate, undefined)
 
-	store.close()
+	db.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 
@@ -190,25 +196,30 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 	const dbPath = "tmp/test_dedup_queue.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "geopolitics",
 		owner_id: "",
 		name: "Global Geopolitics",
-		analysis: { match: "Match geopolitics news", score_delta: "Score tariffs" }
+		match: "Match geopolitics news",
+		score: "Score tariffs"
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentThesis, article) {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
 			llmCallCount++
-			return {
-				score: 0.85,
-				confidence: 0.90,
-				score_delta: 0.85,
-				thesis: "Tariff pause announced",
-				top_drivers: ["Trade Policy"]
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score: 0.85,
+					confidence: 0.90,
+					score_delta: 0.85,
+					reason: "Tariff pause announced"
+				})
 			}
+			return map
 		}
 	}
 
@@ -237,20 +248,20 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 	]
 
 	for (const art of candidateArticles) {
-		store.insertArticle(art)
+		db.articles.insert(art)
 	}
 
 	const inMemory = []
 	for (const art of candidateArticles) {
-		await scorer.processArticle(store, "geopolitics", art, inMemory)
+		await scorer.processArticle(db, "geopolitics", art, inMemory)
 		inMemory.push(art)
 	}
 
 	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
-	const evalLogs = store.logs.getRecentForTopic("geopolitics", "", 10)
+	const evalLogs = db.logs.getRecentForTopic("geopolitics", 10, "")
 	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
 
-	store.close()
+	db.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 
@@ -258,25 +269,30 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 	const dbPath = "tmp/test_dedup_inflight.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "GE",
 		owner_id: "",
 		name: "General Electric",
-		analysis: { match: "Match GE news", score_delta: "Score defense contracts" }
+		match: "Match GE news",
+		score: "Score defense contracts"
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentThesis, article) {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
 			llmCallCount++
-			return {
-				score: 0.10,
-				confidence: 0.85,
-				score_delta: 0.10,
-				thesis: "Defense contracts awarded",
-				top_drivers: ["Defense Aerospace"]
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score: 0.10,
+					confidence: 0.85,
+					score_delta: 0.10,
+					reason: "Defense contracts awarded"
+				})
 			}
+			return map
 		}
 	}
 
@@ -289,7 +305,7 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 		content: "US Air Force contracts GE Aerospace for advanced target drone engines.",
 		published_at: Date.now() - 10000
 	}
-	store.insertArticle(art1)
+	db.articles.insert(art1)
 
 	const art2 = {
 		id: "art_q2",
@@ -297,15 +313,15 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 		content: "Air Force plans Mach 1.6 target drones using GE propulsion systems.",
 		published_at: Date.now() - 5000
 	}
-	store.insertArticle(art2)
+	db.articles.insert(art2)
 
 	// Process art1: first novel article -> evaluated by LLM
-	const res1 = await scorer.processArticle(store, "GE", art1)
+	const res1 = await scorer.processArticle(db, "GE", art1)
 	assert.strictEqual(llmCallCount, 1, "LLM must be called for first novel article")
 	assert.strictEqual(res1.duplicate, undefined)
 
 	// Now art2 (duplicate) arrives -> suppressed as duplicate without calling LLM
-	const res2 = await scorer.processArticle(store, "GE", art2)
+	const res2 = await scorer.processArticle(db, "GE", art2)
 	assert.strictEqual(res2.duplicate, true, "art2 must be flagged as duplicate")
 	assert.strictEqual(llmCallCount, 1, "LLM must not be called for duplicate art2")
 
@@ -316,7 +332,7 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 		content: "Boeing and GE expand collaboration for advanced jet turbine components.",
 		published_at: Date.now()
 	}
-	store.insertArticle(art3)
+	db.articles.insert(art3)
 	deduplicator.trackInFlightArticle("GE", art3)
 
 	// art4 (duplicate of queued art3) arrives before art3 is scored -> suppressed against queued art3
@@ -326,14 +342,14 @@ test("Semantic Deduplication - In-flight queued articles suppress incoming dupli
 		content: "Boeing and GE expand partnership on jet turbine parts.",
 		published_at: Date.now()
 	}
-	store.insertArticle(art4)
+	db.articles.insert(art4)
 
-	const res4 = await scorer.processArticle(store, "GE", art4)
+	const res4 = await scorer.processArticle(db, "GE", art4)
 	assert.strictEqual(res4.duplicate, true, "art4 must be suppressed against queued art3")
 	assert.strictEqual(llmCallCount, 1, "LLM must still not be called")
 
 	deduplicator.untrackInFlightArticle("GE", art3)
-	store.close()
+	db.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 
@@ -341,25 +357,30 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 	const dbPath = "tmp/test_dedup_high_vol.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
-	const store = new Store(dbPath)
-	store.upsertTopic({
+	const db = createDb(dbPath)
+	db.topics.upsert({
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA Corp",
-		analysis: { match: "Match NVDA news", score_delta: "Score news" }
+		match: "Match NVDA news",
+		score: "Score news"
 	})
 
 	let llmCallCount = 0
 	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentThesis, article) {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
 			llmCallCount++
-			return {
-				score: 0.70,
-				confidence: 0.90,
-				score_delta: 0.05,
-				thesis: "High volume news",
-				top_drivers: ["Semiconductors"]
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score: 0.70,
+					confidence: 0.90,
+					score_delta: 0.05,
+					reason: "High volume news"
+				})
 			}
+			return map
 		}
 	}
 
@@ -374,8 +395,8 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 		content: "Nvidia officially reveals the Blackwell Ultra NVL72 system for hyperscale datacenter AI training.",
 		published_at: now - 3600000 * 20
 	}
-	store.insertArticle(targetDuplicate)
-	await scorer.processArticle(store, "NVDA", targetDuplicate)
+	db.articles.insert(targetDuplicate)
+	await scorer.processArticle(db, "NVDA", targetDuplicate)
 
 	for (let i = 1; i <= 25; i++) {
 		const art = {
@@ -384,8 +405,8 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 			content: `General market summary digest number ${i} discussing broader semiconductor macroeconomic environment.`,
 			published_at: now - 3600000 * (20 - (i * 0.5))
 		}
-		store.insertArticle(art)
-		await scorer.processArticle(store, "NVDA", art)
+		db.articles.insert(art)
+		await scorer.processArticle(db, "NVDA", art)
 	}
 
 	const beforeCount = llmCallCount
@@ -397,13 +418,13 @@ test("Semantic Deduplication - Handles high article volume (>20 articles) in loo
 		content: "Nvidia reveals Blackwell Ultra NVL72 system designed for hyperscalers and generative AI training.",
 		published_at: now - 1000
 	}
-	store.insertArticle(incomingDuplicate)
+	db.articles.insert(incomingDuplicate)
 
-	const res = await scorer.processArticle(store, "NVDA", incomingDuplicate)
+	const res = await scorer.processArticle(db, "NVDA", incomingDuplicate)
 	assert.strictEqual(res.duplicate, true, "Duplicate must be detected even after >20 intermediate articles")
 	assert.strictEqual(llmCallCount, beforeCount, "LLM must not be invoked for the duplicate")
 
-	store.close()
+	db.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 
@@ -411,7 +432,7 @@ test("Semantic Deduplication - deduplicateIngestedBatch checks against historica
 	const dbPath = "tmp/test_dedup_ingest_batch.db"
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 
-	const store = new Store(dbPath)
+	const db = createDb(dbPath)
 	const deduplicator = new SemanticDeduplicator({ threshold: 0.78, lookbackMs: 86400000 })
 
 	// Older article in database from 2 hours ago
@@ -422,7 +443,7 @@ test("Semantic Deduplication - deduplicateIngestedBatch checks against historica
 		source: "Temple Daily Telegram",
 		published_at: Date.now() - 7200000
 	}
-	store.insertArticle(historicalArticle)
+	db.articles.insert(historicalArticle)
 
 	// Newly ingested batch with one duplicate of historical article and one novel article
 	const incomingBatch = [
@@ -442,14 +463,14 @@ test("Semantic Deduplication - deduplicateIngestedBatch checks against historica
 		}
 	]
 
-	const result = await deduplicator.deduplicateIngestedBatch(incomingBatch, store)
+	const result = await deduplicator.deduplicateIngestedBatch(incomingBatch, db)
 	assert.strictEqual(result.uniqueArticles.length, 1, "Only novel article should pass to routing")
 	assert.strictEqual(result.uniqueArticles[0].id, "inc_novel")
 	assert.strictEqual(result.duplicates.length, 1, "Historical near-duplicate must be suppressed before routing")
 	assert.strictEqual(result.duplicates[0].matchedArticle.id, "hist_1")
 	assert.ok(result.duplicates[0].similarity >= 0.78)
 
-	store.close()
+	db.close()
 	if (existsSync(dbPath)) unlinkSync(dbPath)
 })
 

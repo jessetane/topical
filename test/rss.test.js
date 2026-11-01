@@ -348,7 +348,7 @@ test("RssSource resolves registered pull source sec from database and pulls comp
 
 	try {
 		const articles = await source.fetchArticles({
-			store: { db },
+			db: { sqlite: db },
 			leafTopics: [{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
 		})
 
@@ -393,7 +393,7 @@ test("RssSource resolves sec source from store and fetches filings for ACI and A
 
 	try {
 		const articles = await source.fetchArticles({
-			store: { db: bundle.sqlite, bundle, sources: bundle.sources },
+			db: bundle,
 			leafTopics: [
 				{ id: "ACI", extends: "equity", meta: { tickers: ["ACI"] } },
 				{ id: "ABNB", extends: "equity", meta: { tickers: ["ABNB"] } }
