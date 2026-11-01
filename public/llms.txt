@@ -12,10 +12,10 @@ Base URL: {{APP_URL}}
 ### 1. Core Purpose & Intelligence Pipeline
 {{APP_NAME}} is an event-driven quantitative intelligence and narrative monitoring engine. It evaluates incoming articles, data feeds, and document streams across subscribed topics to track quantitative scores, structured entities, active catalysts, and evolving theses:
 
-* **Source Provenance & $O(1)$ Subscription Matching**:
-  Every non-template leaf topic declares its `sources` (RSS/Atom feed URLs, parameterized source templates like `sec`, `finnhub_company`, `stocktwits`, or global streams like `finnhub_general`). Incoming articles are matched in $O(1)$ time to subscribed topics via an inverted subscription index.
+* **Two-Stage Source & Theme Subscription Matching (`sources` & `themes`)**:
+  Every non-template leaf topic declares its `sources` (RSS/Atom feed URLs, parameterized source templates like `sec`, `finnhub_company`, `stocktwits`, or global streams like `finnhub_general`) and/or `themes` (subscribed theme topics such as `oil_energy`, `geopolitics`, `fed_rates`). Incoming articles are matched in Stage 1 to direct source subscribers and active theme topics, and Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics.
 * **System 1 Gate & Context-Aware Rubric Scoring (`match` & `score_delta`)**:
-  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score_delta`, -1.0 to +1.0, or deterministic `score_formula`) with optional exponential time-decay (`decay`, e.g. `"14d"`). Includes active prior state and recent material catalysts per topic so follow-up echo coverage is discounted to `0.0`.
+  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score_delta`, -1.0 to +1.0, or deterministic `score_formula`) with dynamic frequency-based exponential time-decay (`6h` to `14d`).
 * **System 2 Structured Entity Extraction (`extract`)**:
   For matched articles on topics that define an `extract` schema, extracts structured key/value entity fields (supporting both scored topics and unscored entity-radar / lead-gen topics).
 * **Narrative Synthesis & Composite Rollups (`synthesis`)**:
@@ -125,7 +125,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `GET`  
 - **Path:** `/api/templates`  
 - **Path Param:** `/api/templates/<template_id>` (inspect a specific blueprint)  
-- **Response:** JSON array of abstract blueprint templates (e.g. `TOPIC`, `MACRO`, `EQUITY`).
+- **Response:** JSON array of abstract blueprint templates (e.g. `equity`, `theme`).
 
 #### Get Topic Definition
 - **Method:** `GET`  
@@ -137,7 +137,6 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
   {
     "id": "CLEAN_ENERGY_MARKETS",
     "name": "Global Clean Energy Market Basket",
-    "extends": "COMPOSITE",
     "routing": { "match": "Clean tech market performance, quarterly earnings, corporate capex guidance, and project financing." },
     "analysis": { "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance." },
     "dependencies": { "SOLAR_EQUITIES": 0.45, "GRID_INFRASTRUCTURE": 0.35, "STORAGE_BATTERIES": -0.20 }
@@ -195,10 +194,13 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
       "https://example.com/market-wire/feed",
       "https://example.com/energy-finance/feed"
     ],
+    "themes": [
+      "oil_energy",
+      "geopolitics"
+    ],
     "description": "Monitors market sentiment, quarterly earnings, and order backlogs across clean energy equities.",
     "match": "Articles reporting quarterly financial results, revenue revisions, or major commercial project funding in clean energy.",
     "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance (+1.0 for major beat/expansion, -1.0 for guidance cut/cancellation).",
-    "decay": "14d",
     "extract": {
       "company": "Company ticker or name",
       "revenue_growth": "Reported revenue growth percentage",

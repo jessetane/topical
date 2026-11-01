@@ -21,9 +21,9 @@ Because everything in Topical is just a topic configuration, the same engine sup
 ## How It Works
 
 1. **Ingest:** Topical polls RSS/Atom feeds on an adaptive schedule (or accepts push webhooks) and deduplicates stories by URL, content hash, and text similarity.
-2. **Match & Evaluate:** Each new article is evaluated against the topics subscribed to its source:
+2. **Match & Evaluate:** Each new article is evaluated in two stages against direct source subscribers and active theme topics (cross-pollinating matched themes to subscribed downstream topics):
    * **Filter (`match`):** Checks whether the article actually meets the topic's relevance criteria.
-   * **Score (`score_delta` / `decay`):** *(Optional)* Scores net-new developments from `-1.0` to `+1.0` while factoring in recent catalysts so follow-up echo coverage isn't double-counted. Scores naturally decay toward neutral over a configurable half-life (e.g. `"14d"`).
+   * **Score (`score_delta` / `score_formula`):** *(Optional)* Scores net-new developments from `-1.0` to `+1.0`. Scores naturally decay toward neutral over a dynamic half-life (`6h` to `14d`) scaled to the topic's matched article velocity.
    * **Extract (`extract`):** *(Optional)* Pulls structured JSON fields (names, dates, locations, amounts) out of matching articles.
 3. **Synthesize & Roll Up:** When a topic's score shifts materially, Topical updates its human-readable narrative (`thesis` and `top_drivers`) and immediately recalculates any parent **Composite Topics** that depend on it.
 4. **Deliver:** Query state anytime via the Web UI, REST API, CLI, or Model Context Protocol (MCP), or subscribe via **Watchlists** for real-time WebSocket events, email digests, and signed webhooks.
@@ -61,7 +61,7 @@ Omit `score_delta` when you just want a semantic filter that turns unstructured 
 
 ### Example 2: Scored Topic (Directional Trend & Narrative)
 
-Add `score_delta` and `decay` when you want to track whether conditions for a topic are improving or deteriorating over time:
+Add `score_delta` (and optional `themes` subscriptions) when you want to track whether conditions for a topic are improving or deteriorating over time:
 
 ```json
 {
@@ -70,9 +70,11 @@ Add `score_delta` and `decay` when you want to track whether conditions for a to
 	"sources": [
 		"https://www.utilitydive.com/feeds/news/"
 	],
+	"themes": [
+		"oil_energy"
+	],
 	"match": "Reports on transmission capacity, grid interconnect queues, transformer supply, or blackout risks.",
 	"score_delta": "Score +1.0 for major new transmission approvals or capacity additions; +0.5 for moderate grid upgrades; 0 for routine commentary; -0.5 for interconnection delays; -1.0 for severe outages or capacity shortfalls.",
-	"decay": "14d",
 	"synthesis": {
 		"prompt": "Summarize the current state of regional grid reliability and the primary infrastructure bottlenecks or upgrades driving it."
 	}
@@ -114,9 +116,9 @@ bin/cli --set-topic '{
 	"id": "GRID_RELIABILITY",
 	"name": "Regional Power Grid Reliability",
 	"sources": ["https://www.utilitydive.com/feeds/news/"],
+	"themes": ["oil_energy"],
 	"match": "Reports on transmission capacity, grid interconnect queues, or blackout risks.",
-	"score_delta": "Score +1.0 for major capacity additions; -1.0 for severe outages or bottlenecks.",
-	"decay": "14d"
+	"score_delta": "Score +1.0 for major capacity additions; -1.0 for severe outages or bottlenecks."
 }'
 ```
 
@@ -169,5 +171,5 @@ ws.on("message", function (data) {
 * `ADMIN_API_KEY`: Master API key for administrative operations.
 * `TYPESAFE_API_KEY`: API key for TypeSafe AI's `Jev` System 1 evaluator (`https://api.typesafe.ai/v1/systemone`).
 * `GEMINI_API_KEY`: API key for Gemini structured entity extraction (`extract`) and narrative synthesis (`Synthesizer`).
-* `ROUTER_PROVIDER` / `SCORER_PROVIDER`: Evaluation provider (`jev`, `gemini`, or `mock`, default: `jev`).
+* `SCORER_PROVIDER`: Evaluation provider (`jev`, `gemini`, or `mock`, default: `jev`).
 * `SYNTHESIZER_PROVIDER`: Narrative synthesis provider (`gemini` or `mock`, default: `gemini`).

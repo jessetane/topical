@@ -6,10 +6,10 @@ This document details the internal architecture, evaluation pipeline, database s
 
 ## 1. Core Architectural Pillars
 
-* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics can be configured using concise top-level fields (`sources`, `match`, `score_delta`, `score_formula`, `decay`, `extract`, `synthesis`) or nested stage blocks (`routing`, `analysis`, `synthesis`).
-* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY` or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
+* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`, e.g. `"equity"`, `"theme"`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics can be configured using concise top-level fields (`sources`, `themes`, `match`, `score_delta`, `score_formula`, `extract`, `synthesis`) or nested stage blocks (`routing`, `analysis`, `synthesis`).
+* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY`, `fed_rates`, or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
 * **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and adaptive polling intervals (60s–3600s + exponential error backoff).
-* **$O(1)$ Inverted Subscription Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byTemplate`, `byDomain`) maps incoming articles to their subscribed leaf topics in $O(1)$ time with zero SQLite queries, paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
+* **Two-Stage $O(1)$ Inverted Subscription & Theme Cross-Pollination Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byDomain`, `subscribersByTheme`, `activeThemes`) maps incoming articles in two stages: Stage 1 evaluates direct source subscribers (`matchArticle`) plus active theme topics (`getActiveThemeTopics`); Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics (`matchStage2`), paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
 * **Single-Pass System 1 Evaluation (`Jev`) + Context-Aware Delta Scoring + Conditional System 2 Extraction (`Gemini`):**
   * **System 1 Gate & Context-Aware Rubric Scoring (`Jev`):** Evaluates each incoming article across all $K$ subscribed candidate topics in a single parallel `POST https://api.typesafe.ai/v1/systemone` request (chunked at 50 topics/call), simultaneously answering probabilistic relevance (`type: "noul"`) and 5-point catalyst rubrics (`type: "score"`).
   * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), yielding continuous `score_delta` values (e.g. `+0.38`, `-0.64`) with a $\pm 0.08$ neutral deadband.
@@ -17,7 +17,7 @@ This document details the internal architecture, evaluation pipeline, database s
   * **System 2 Structured Extraction (`Gemini`):** Only for the small fraction of articles confirmed as matches (`noul >= threshold`) on topics that define an `extract` schema, `GeminiScorer` (`gemini-3.1-flash-lite`) extracts structured JSON entity fields (`entities`) and evaluates deterministic `score_formula` expressions.
 * **Sparse Routing Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`matched = 1`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
 * **Two-Tiered Hybrid Composite Engine & Lazy Narrative Synthesis:**
-  * **Tier 1 (Instant Deterministic Math Rollup):** Applies exponential time-decay (`decay`) on leaf scores and recalculates composite scores $[-1.0 \dots +1.0]$, coverage-discounted confidence $[0.0 \dots 1.0]$, and factor attribution deterministically in a single bottom-up pass with 0 LLM token cost.
+  * **Tier 1 (Instant Deterministic Math Rollup):** Applies dynamic frequency-based exponential time-decay (`computeDynamicHalfLifeMs`) on leaf scores and recalculates composite scores $[-1.0 \dots +1.0]$, coverage-discounted confidence $[0.0 \dots 1.0]$, and factor attribution deterministically in a single bottom-up pass with 0 LLM token cost.
   * **Tier 2 (Topological Wave & On-Read Narrative Synthesis):** Synthesizes qualitative narratives (`thesis`, `top_drivers`) across topological DAG ranks when score drift exceeds `drift_threshold` or TTL expires, with support for lazy on-read synthesis (`lazy_synthesis` / `ensureTopicSynthesized`) so unread topics consume zero synthesis tokens.
 
 ---
@@ -34,9 +34,9 @@ flowchart TD
 		Sources --> Dedup
 	end
 
-	subgraph Subscription ["2. O(1) Inverted Subscription Index"]
-		DAG["DAG Resolver (Active Watchlists -> Active Leaf Set)"]
-		SubIndex["SubscriptionIndex (byInstance, byTemplate, byDomain)"]
+	subgraph Subscription ["2. Two-Stage O(1) Subscription & Theme Index"]
+		DAG["DAG Resolver (Active Watchlists + Themes -> Active Leaf Set)"]
+		SubIndex["SubscriptionIndex (byInstance, byDomain, subscribersByTheme)"]
 		DAG --> SubIndex
 	end
 
@@ -103,12 +103,13 @@ PRAGMA foreign_keys = ON;
 
 * **`topics`**: Registry of unified topic definitions:
   * `(owner_id, id)` Primary Key
-  * `extends`: Inherited template ID (e.g. `'TOPIC'`, `'MACRO'`, `'EQUITY'`, `'COMPOSITE'`)
+  * `extends`: Inherited template ID (e.g. `'equity'`, `'theme'`)
   * `is_template`: Blueprint flag (`1` for templates, `0` for active leaf/composite topics)
   * `sources`: JSON array of concrete RSS/Atom URLs, parameterized URL templates (`{tickers}`, `{keywords}`), or registered source IDs
+  * `themes`: JSON array of subscribed theme topic references (e.g. `["oil_energy", "geopolitics"]`) for Stage 2 cross-pollination routing
   * `meta`: JSON object of template parameters and metadata
-  * `dependencies`: JSON weighted map for composite topics (`{"SUBTOPIC_A": 0.6, "SUBTOPIC_B": -0.4}`)
-  * `routing` / `analysis` / `synthesis`: Pipeline configuration JSON objects (synchronized automatically with top-level `match`, `score_delta`, `score_formula`, `decay`, `extract`)
+  * `dependencies`: JSON weighted map for composite topics (`{"spx_direct": 0.15, "fed_rates": 0.08}`)
+  * `routing` / `analysis` / `synthesis`: Pipeline configuration JSON objects (synchronized automatically with top-level `match`, `score_delta`, `score_formula`, `extract`)
 * **`topic_state`**: Current runtime state, cursor, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key
   * `score`: Normalized $[-1.0 \dots +1.0]$
@@ -142,7 +143,7 @@ PRAGMA foreign_keys = ON;
 
 Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
 
-1. **Dynamic Frequency Half-Life ($H$):** If a topic defines an explicit `decay` duration (e.g. `"3d"`, `"14d"`), $H$ uses that duration. Otherwise, $H$ adapts automatically to the topic's matched article frequency $k$ over the lookback window $W = 7\text{d}$ ($N = 10$ target articles per half-life), clamped to $[6\text{h}, 14\text{d}]$:
+1. **Dynamic Frequency Half-Life ($H$):** $H$ adapts automatically to the topic's matched article frequency $k$ over the lookback window $W = 7\text{d}$ ($N = 10$ target articles per half-life), clamped to $[6\text{h}, 14\text{d}]$:
    $$H = \text{clamp}\left(\frac{N}{k} \cdot W,\; 6\text{h},\; 14\text{d}\right)$$
 2. **Exponential Decay (`decayScore`):** On read (`getTopicState` / `listTopicStates`) and before applying a new article delta at timestamp $t_{\text{new}}$ after previous state update $t_{\text{prev}}$:
    $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$

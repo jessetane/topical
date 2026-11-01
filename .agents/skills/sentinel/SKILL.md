@@ -88,9 +88,9 @@ Information moves through four sequential stages:
 
 #### List Templates (Blueprints)
 - **Method:** `GET`  
-- **Path:** `/api/templates` (or `/api/types`)  
+- **Path:** `/api/templates`  
 - **Path Param:** `/api/templates/<template_id>` (inspect a specific blueprint)  
-- **Response:** JSON array of abstract blueprint templates (e.g. `EQUITY`, `MACRO`).
+- **Response:** JSON array of abstract blueprint templates (e.g. `equity`, `theme`).
 
 #### Get Topic Thesis & Factor Attribution
 - **Method:** `GET`  
@@ -141,10 +141,13 @@ Information moves through four sequential stages:
     "id": "NYC_CONSTRUCTION",
     "name": "NYC Construction & Design Leads",
     "is_public": false,
-    "extends": "EQUITY",
+    "extends": "equity",
     "sources": [
       "https://newyorkyimby.com/feed",
       "https://www.brownstoner.com/feed/"
+    ],
+    "themes": [
+      "fed_rates"
     ],
     "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
     "description": "Tracks NYC residential developments for interior design art curation leads.",
@@ -400,7 +403,7 @@ Information moves through four sequential stages:
   * `auth_status`: Check authentication state and active user identity.
 * **Topics & Theses**:
   * `list_topics`: List all tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.  
-  * `list_templates` / `list_topic_types`: List blueprint archetype templates (e.g. `EQUITY`, `MACRO`).  
+  * `list_templates`: List blueprint archetype templates (e.g. `equity`, `theme`).  
   * `get_topic_thesis`: Get narrative thesis, top catalysts, confidence score, and factor attribution.  
   * `get_topic_entities`: Structured entities extracted during Stage 2 processing.  
   * `create_topic`: Create a custom monitored topic with 4-stage pipeline configuration.  

@@ -4,10 +4,10 @@ process.loadEnvFile()
 import { Engine } from "../index.js"
 import { Store } from "../store.js"
 import { createServer } from "../server.js"
-import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
+import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, isCompositeTopic, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
 import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
 import { loadEngineConfig } from "../config.js"
-import { resolveTopic, resolveEffectiveTopic } from "../resolver.js"
+import { resolveTopic, resolveEffectiveTopic, extractTopicTickers } from "../resolver.js"
 import { backfillHistoricalArticles } from "../backfill.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
@@ -19,7 +19,7 @@ ${appName ? `${appName} ` : ""}Unified Topic & Composite Intelligence Engine CLI
 
 Usage:
   bin/cli --serve [--port 8080] [--topics SPY,NVDA]
-  bin/cli --daemon [--topics SPY,NVDA,FED_RATES]
+  bin/cli --daemon [--topics SPY,NVDA,fed_rates]
   bin/cli --server-only [--port 8080]
   bin/cli --serve --no-engine [--port 8080]
   bin/cli --topics [--json]
@@ -724,6 +724,13 @@ if (flags.pruneTopics) {
 				compositeDepKeys.add(toQualifiedTopicId(parseTopicId(dep)))
 			}
 		}
+		if (Array.isArray(t.themes)) {
+			for (const th of t.themes) {
+				if (typeof th === "string" && th.trim()) {
+					compositeDepKeys.add(toQualifiedTopicId(parseTopicId(th.trim())))
+				}
+			}
+		}
 	}
 	const candidates = allTopics.filter(function(t) {
 		const q = toQualifiedTopicId(t)
@@ -996,6 +1003,9 @@ if (flags.serve && !flags.noEngine) {
 				if (effectiveTopic.sources && effectiveTopic.sources.length > 0) {
 					console.log(`Sources:               ${effectiveTopic.sources.join(", ")}`)
 				}
+				if (effectiveTopic.themes && effectiveTopic.themes.length > 0) {
+					console.log(`Themes:                ${effectiveTopic.themes.join(", ")}`)
+				}
 				const depEntries = Object.entries(effectiveTopic.dependencies || {})
 				if (depEntries.length > 0) {
 					const normMap = normalizeWeights(effectiveTopic.dependencies)
@@ -1134,7 +1144,8 @@ if (flags.serve && !flags.noEngine) {
 				const scoreNum = state ? state.score : 0.0
 				const scoreStr = state ? (scoreNum > 0 ? `+${scoreNum.toFixed(2)}` : scoreNum.toFixed(2)) : " 0.00"
 				const confStr = state ? `${(state.confidence * 100).toFixed(0)}%` : "  0%"
-				console.log(`${qualified.padEnd(24)} ${t.type.padEnd(12)} ${scoreStr.padEnd(8)} ${confStr.padEnd(8)} ${t.owner_id.padEnd(10)} ${t.name || t.id}`)
+				const typeStr = t.extends || (isCompositeTopic(t) ? "composite" : "custom")
+				console.log(`${qualified.padEnd(24)} ${typeStr.padEnd(12)} ${scoreStr.padEnd(8)} ${confStr.padEnd(8)} ${t.owner_id.padEnd(10)} ${t.name || t.id}`)
 			}
 		}
 		store.close()
