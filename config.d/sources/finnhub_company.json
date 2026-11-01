@@ -4,6 +4,5 @@
 	"description": "Finnhub ticker-specific company news stream",
 	"mode": "push",
 	"url": "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-	"is_public": true,
-	"max_scorer_words": 600
+	"is_public": true
 }

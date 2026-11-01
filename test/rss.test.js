@@ -118,7 +118,9 @@ test("BaseScorer prompt cleanly omits trajectory to prevent model bias and echoi
 	})
 
 	assert.ok(!prompt.includes("Recent Sentiment Trajectory"))
-	assert.ok(prompt.includes("Amazon cloud growth steady"))
+	assert.ok(!prompt.includes("Current Topic State"))
+	assert.ok(!prompt.includes("Amazon cloud growth steady"))
+	assert.ok(prompt.includes("Source & Author Credibility"))
 })
 
 test("BaseScorer validateAnalysisOutput normalizes scores and delta bounds deterministically", async function() {

@@ -7,6 +7,5 @@
 	"is_public": true,
 	"user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 	"edgar_submissions_url": "https://data.sec.gov/submissions/CIK{cik}.json",
-	"watched_forms": ["8-K", "10-Q", "10-K", "SC 13D", "6-K"],
-	"max_scorer_words": 2000
+	"watched_forms": ["8-K", "10-Q", "10-K", "SC 13D", "6-K"]
 }

@@ -57,20 +57,3 @@ export function getSourceConfig(sourceName, configDir = CONFIG_DIR) {
 	if (direct && Object.keys(direct).length > 0) return direct
 	return loadSourceConfig(normalized, configDir)
 }
-
-export function getScorerMaxWords(article, engineConfig = loadEngineConfig(), configDir = CONFIG_DIR) {
-	if (article && typeof article.max_words === "number" && article.max_words > 0) {
-		return article.max_words
-	}
-	if (article && typeof article.max_scorer_words === "number" && article.max_scorer_words > 0) {
-		return article.max_scorer_words
-	}
-	if (article && article.source) {
-		const srcConfig = getSourceConfig(article.source, configDir)
-		if (srcConfig && typeof srcConfig.max_scorer_words === "number" && srcConfig.max_scorer_words > 0) {
-			return srcConfig.max_scorer_words
-		}
-	}
-	const engineDefault = engineConfig ? (engineConfig.default_scorer_max_words ?? engineConfig.scorer?.default_max_words ?? engineConfig.scorer?.max_words) : null
-	return Number(engineDefault !== undefined && engineDefault !== null ? engineDefault : 600)
-}

@@ -14,7 +14,6 @@ export class JevRouter extends BaseRouter {
 		this.apiKey = options.apiKey || process.env.TYPESAFE_API_KEY || cfg.router?.api_key || ""
 		this.model = options.model || process.env.TYPESAFE_MODEL || cfg.router?.model || "jev-latest"
 		this.concurrency = options.concurrency || cfg.router?.concurrency || 10
-		this.maxWords = options.maxWords || cfg.router?.max_words || 150
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.router?.max_topics_per_call || 50
 		this.defaultThreshold = options.threshold !== undefined ? options.threshold : (cfg.router?.relevance_threshold ?? 0.5)
 		this.fetchImpl = options.fetch || globalThis.fetch
@@ -67,8 +66,8 @@ export class JevRouter extends BaseRouter {
 	}
 
 	async _routeSingleArticle(art, topicDetails) {
-		const snippet = (art.content || "").split(/\s+/).slice(0, this.maxWords).join(" ")
-		const stateText = `Title: ${art.title || "Untitled"}\nSource: ${art.source || "Unknown"}\nContent: ${snippet}`
+		const content = (art.content || "").trim()
+		const stateText = `Title: ${art.title || "Untitled"}\nSource: ${art.source || "Unknown"}\nContent: ${content}`
 		const headers = { "Content-Type": "application/json" }
 		const key = this.apiKey || process.env.TYPESAFE_API_KEY
 		if (key) {

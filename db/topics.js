@@ -77,7 +77,6 @@ export function hydrate (row) {
 		if (out.analysis.score_formula) out.score_formula = out.analysis.score_formula
 		if (out.analysis.extract) out.extract = out.analysis.extract
 		if (out.analysis.decay) out.decay = out.analysis.decay
-		if (out.analysis.max_words !== undefined) out.max_words = out.analysis.max_words
 	} else if (out.routing && typeof out.routing === "object" && out.routing.match) {
 		out.match = out.routing.match
 	}

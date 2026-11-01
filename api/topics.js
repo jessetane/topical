@@ -267,7 +267,6 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		score_formula: data.score_formula,
 		extract: data.extract,
 		decay: data.decay,
-		max_words: data.max_words,
 		dependencies: dependencies,
 		config: config,
 		updated_at: Date.now()
@@ -347,7 +346,6 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		score_formula: data.score_formula,
 		extract: data.extract,
 		decay: data.decay,
-		max_words: data.max_words,
 		dependencies: dependencies,
 		config: data.config !== undefined ? data.config : existing.config,
 		updated_at: Date.now()

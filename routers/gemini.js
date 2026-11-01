@@ -26,10 +26,8 @@ export class GeminiRouter extends BaseRouter {
 
 	async routeArticlesBatch(articles, candidateTopicRefs, store = null) {
 		if (!articles || articles.length === 0 || !candidateTopicRefs || candidateTopicRefs.length === 0) return new Map()
-
 		const qualifiedTopics = candidateTopicRefs.map(toQualifiedTopicId)
 		const topicDetails = []
-
 		for (const qRef of qualifiedTopics) {
 			const parsed = parseTopicId(qRef)
 			const topic = (store && typeof store.getTopic === "function") ? store.getTopic(parsed.id, parsed.owner_id) : (store instanceof Map ? store.get(qRef) : null)
@@ -44,17 +42,14 @@ export class GeminiRouter extends BaseRouter {
 			const catalystsStr = drivers.length > 0 ? drivers.join("; ") : ""
 			topicDetails.push({ ref: qRef, label: label, description: description, routingMatch: routingMatch, catalysts: catalystsStr })
 		}
-
 		const resultMap = new Map()
 		for (const art of articles) {
 			resultMap.set(BaseRouter.articleId(art), [])
 		}
-
 		// Enforce candidate chunk size <= 30
 		for (let t = 0; t < topicDetails.length; t += MAX_CANDIDATE_TOPICS) {
 			const topicChunk = topicDetails.slice(t, t + MAX_CANDIDATE_TOPICS)
 			const topicChunkRefs = topicChunk.map(function(item) { return item.ref })
-
 			for (let a = 0; a < articles.length; a += ARTICLE_BATCH_SIZE) {
 				const articleChunk = articles.slice(a, a + ARTICLE_BATCH_SIZE)
 				const chunkResults = await this._routeChunk(articleChunk, topicChunkRefs, topicChunk)
@@ -65,22 +60,19 @@ export class GeminiRouter extends BaseRouter {
 				}
 			}
 		}
-
 		for (const art of articles) {
 			const id = BaseRouter.articleId(art)
 			this.logArticleRoute(art, resultMap.get(id) || [])
 		}
-
 		return resultMap
 	}
 
 	async _routeChunk(articles, qualifiedTopics, topicDetails = []) {
 		const resultMap = new Map()
 		const formattedArticles = articles.map(function(art, idx) {
-			const snippet = (art.content || "").split(/\s+/).slice(0, 150).join(" ")
-			return `[ARTICLE ${idx}] Title: ${art.title || "Untitled"}\nSource: ${art.source || "Unknown"}\nSnippet: ${snippet}`
+			const content = (art.content || "").trim()
+			return `[ARTICLE ${idx}] Title: ${art.title || "Untitled"}\nSource: ${art.source || "Unknown"}\nSnippet: ${content}`
 		}).join("\n\n")
-
 		const topicListStr = topicDetails.map(function(t) {
 			const parts = [`- Topic "${t.ref}": ${t.label}`]
 			if (t.description) parts.push(`Description: ${t.description}`)
@@ -88,21 +80,17 @@ export class GeminiRouter extends BaseRouter {
 			if (t.routingMatch) parts.push(`Guidance: ${t.routingMatch}`)
 			return parts.join(" | ")
 		}).join("\n")
-
 		const template = loadPromptTemplate("router")
 		const prompt = template
 			? template.replace("{{topic_list}}", topicListStr).replace("{{formatted_articles}}", formattedArticles)
 			: `You are a high-precision topic intelligence news and event router.\nActive Topics:\n${topicListStr}\n\nNews Articles:\n${formattedArticles}`
-
 		this.logBatchStart(articles.length, qualifiedTopics.length, this.model)
-
 		if (!this.ai) {
 			if (!this.apiKey && process.env.GEMINI_API_KEY) {
 				this.apiKey = process.env.GEMINI_API_KEY
 				this.ai = new GoogleGenAI({ apiKey: this.apiKey })
 			}
 		}
-
 		if (!this.ai) {
 			console.warn("[GeminiRouter] GEMINI_API_KEY missing, returning empty matches.")
 			for (const art of articles) {
@@ -110,7 +98,6 @@ export class GeminiRouter extends BaseRouter {
 			}
 			return resultMap
 		}
-
 		try {
 			const response = await this.ai.models.generateContent({
 				model: this.model,
@@ -139,11 +126,9 @@ export class GeminiRouter extends BaseRouter {
 					}
 				}
 			})
-
 			const result = JSON.parse(response.text)
 			const usageStr = this.formatUsageSummary(response.usageMetadata)
 			this.logBatchComplete(articles.length, usageStr)
-
 			const items = Array.isArray(result.results) ? result.results : []
 			for (const item of items) {
 				const idx = item.article_index
@@ -157,7 +142,6 @@ export class GeminiRouter extends BaseRouter {
 				})
 				resultMap.set(BaseRouter.articleId(art), valid)
 			}
-
 			for (const art of articles) {
 				const id = BaseRouter.articleId(art)
 				if (!resultMap.has(id)) {

@@ -6,6 +6,5 @@
 	"url": "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 	"is_public": true,
 	"concurrency": 6,
-	"symbols": ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "MSFT", "AMZN", "GOOGL", "META"],
-	"max_scorer_words": 200
+	"symbols": ["SPY", "QQQ", "AAPL", "NVDA", "TSLA", "MSFT", "AMZN", "GOOGL", "META"]
 }
