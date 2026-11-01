@@ -1,4 +1,4 @@
-import { Store } from "./store.js"
+import { createDb } from "./db/index.js"
 import { DAGResolver } from "./dag.js"
 import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
 import { resolveTopic } from "./resolver.js"
@@ -37,20 +37,20 @@ export async function backfillHistoricalArticles(options = {}) {
 	}
 	const windowStr = options.windowStr || options.duration || options.window || "3d"
 	const lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
-	const shouldCloseStore = !options.store
-	const store = options.store || new Store(options.dbPath || process.env.DB_PATH || "var/data.db")
+	const shouldCloseDb = !options.db
+	const db = options.db || createDb(options.dbPath || process.env.DB_PATH || "var/data.db")
 	const dagResolver = options.dagResolver || new DAGResolver()
 	const onProgress = typeof options.onProgress === "function" ? options.onProgress : function() {}
 	try {
 		const leafRefs = await dagResolver.getActiveLeaves(targetTopicRefs, function(id, owner) {
-			return store.getTopic(id, owner)
+			return db.topics.get(id, owner)
 		})
 		const leafObjects = []
 		for (const ref of leafRefs) {
 			const parsed = parseTopicId(ref)
-			let topic = store.getTopic(parsed.id, parsed.owner_id)
+			let topic = db.topics.get(parsed.id, parsed.owner_id)
 			if (!topic && parsed.owner_id === DEFAULT_OWNER) {
-				topic = await resolveTopic(parsed.id, store)
+				topic = await resolveTopic(parsed.id, db)
 			}
 			if (topic) leafObjects.push(topic)
 		}
@@ -71,7 +71,7 @@ export async function backfillHistoricalArticles(options = {}) {
 		for (const source of sources) {
 			try {
 				const articles = await source.fetchArticles({
-					store: store,
+					db: db,
 					leafTopics: leafObjects,
 					lookbackMs: lookbackMs,
 					forceFetch: true
@@ -81,18 +81,18 @@ export async function backfillHistoricalArticles(options = {}) {
 				for (const art of articles) {
 					if (!art || (!art.title && !art.url && !art.id)) continue
 					totalFetched++
-					const res = store.insertArticle(art)
+					const res = db.articles.insert(art)
 					if (res.inserted) {
 						srcInserted++
 						totalInserted++
 					} else {
 						srcDups++
 						totalDuplicates++
-						if (res.id && Array.isArray(art.sources) && art.sources.length > 0 && typeof store.updateArticleSources === "function") {
-							const existing = typeof store.getArticle === "function" ? store.getArticle(res.id) : null
+						if (res.id && Array.isArray(art.sources) && art.sources.length > 0 && typeof db.articles.updateSources === "function") {
+							const existing = typeof db.articles.get === "function" ? db.articles.get(res.id) : null
 							if (existing) {
 								const merged = Array.from(new Set([...(existing.sources || []), ...art.sources]))
-								store.updateArticleSources(res.id, merged)
+								db.articles.updateSources(res.id, merged)
 							}
 						}
 					}
@@ -115,8 +115,8 @@ export async function backfillHistoricalArticles(options = {}) {
 			breakdown: breakdown
 		}
 	} finally {
-		if (shouldCloseStore) {
-			store.close()
+		if (shouldCloseDb) {
+			db.close()
 		}
 	}
 }

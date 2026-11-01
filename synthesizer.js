@@ -41,7 +41,6 @@ export class Synthesizer {
 				top_drivers: [`Primary driver for ${qualifiedKey}`, "Macro trend catalyst"]
 			}
 		}
-
 		if (this.provider === "native") {
 			const res = await fetch(this.endpoint, {
 				method: "POST",
@@ -57,7 +56,12 @@ export class Synthesizer {
 				})
 			})
 			if (!res.ok) {
-				const errText = await res.text().catch(function() { return "" })
+				let errText = ""
+				try {
+					errText = await res.text()
+				} catch (readErr) {
+					errText = readErr.message
+				}
 				throw new Error(`Native inference server responded with HTTP ${res.status}: ${errText}`)
 			}
 			const data = await res.json()
@@ -67,18 +71,15 @@ export class Synthesizer {
 			console.log(`[Synthesizer] Narrative synthesis complete for ${qualifiedKey} (${usageStr})`)
 			return result
 		}
-
 		if (!this.ai) {
 			if (!this.apiKey && process.env.GEMINI_API_KEY) {
 				this.apiKey = process.env.GEMINI_API_KEY
 				this.ai = new GoogleGenAI({ apiKey: this.apiKey })
 			}
 		}
-
 		if (!this.ai) {
 			throw new Error("GEMINI_API_KEY missing for Gemini synthesis")
 		}
-
 		const response = await this.ai.models.generateContent({
 			model: this.model,
 			contents: prompt,
@@ -100,14 +101,12 @@ export class Synthesizer {
 		const score = compositeThesis ? compositeThesis.score : 0.0
 		const confidence = compositeThesis ? compositeThesis.confidence : 0.0
 		const attribution = (compositeThesis && compositeThesis.factor_attribution) ? compositeThesis.factor_attribution : {}
-
 		const moverRows = calculateNetImpact(attribution, baselineScoresMap)
 		const topMovers = moverRows.slice(0, 8)
 		const moverLines = topMovers.map(function(m) {
 			const tagStr = m.tag ? ` [${m.tag}]` : ""
 			return `  * ${m.constituent}: weight ${(m.norm_weight * 100).toFixed(1)}%, score ${m.current_score > 0 ? "+" : ""}${m.current_score.toFixed(2)}, net impact ${m.net_impact > 0 ? "+" : ""}${m.net_impact.toFixed(3)}${tagStr}`
 		})
-
 		const constituentDetailLines = []
 		const entries = Object.entries(attribution).sort(function(a, b) { return Math.abs(b[1].norm_weight || 0) - Math.abs(a[1].norm_weight || 0) })
 		const topEntries = entries.slice(0, 12)
@@ -122,8 +121,7 @@ export class Synthesizer {
 		if (entries.length > 12) {
 			constituentDetailLines.push(`  ... and ${entries.length - 12} other smaller constituent topic(s)`)
 		}
-
-		const customPrompt = compositeTopic?.synthesis?.prompt || ""
+		const customPrompt = typeof compositeTopic?.synthesize === "string" ? compositeTopic.synthesize : ""
 		const customRules = customPrompt ? `Custom Strategy Directives:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("synthesizer")
 		const prompt = template
@@ -136,9 +134,7 @@ export class Synthesizer {
 				.replaceAll("{{mover_details}}", moverLines.join("\n") || "  (No mover data)")
 				.replaceAll("{{custom_rules}}", customRules)
 			: `You are a top-tier quantitative intelligence strategist.\nSynthesize the narrative thesis for "${topicName}".`
-
 		console.log(`[Synthesizer] Synthesizing narrative for composite ${qualifiedKey} using ${this.model} (${this.provider})...`)
-
 		try {
 			const result = await this._executeInference(prompt, qualifiedKey)
 			return {
@@ -162,10 +158,8 @@ export class Synthesizer {
 		const topicName = leafTopic.name || parsed.id
 		const score = leafThesis ? leafThesis.score : 0.0
 		const confidence = leafThesis ? leafThesis.confidence : 0.0
-
 		const description = (leafTopic && leafTopic.description) ? leafTopic.description : ""
 		const domainStr = description || "General market asset"
-
 		let eventLines = []
 		if (materialLogs.length === 0) {
 			eventLines.push("  (No verified sentiment shift events recorded in the lookback window)")
@@ -179,11 +173,9 @@ export class Synthesizer {
 				eventLines.push(`  - [${dateStr}] (${deltaStr})${sigStr} "${titleStr}"${reasonStr}`)
 			}
 		}
-
-		const customPrompt = leafTopic?.synthesis?.prompt || ""
+		const customPrompt = typeof leafTopic?.synthesize === "string" ? leafTopic.synthesize : ""
 		const customRules = customPrompt ? `Custom Topic Directives:\n${customPrompt}\n` : ""
 		const template = loadPromptTemplate("leaf_synthesizer")
-
 		const prompt = template
 			? template
 				.replaceAll("{{topic_name}}", topicName)
@@ -195,9 +187,7 @@ export class Synthesizer {
 				.replaceAll("{{verified_events}}", eventLines.join("\n"))
 				.replaceAll("{{custom_rules}}", customRules)
 			: `You are a top-tier quantitative intelligence strategist.\nSynthesize the narrative thesis for "${topicName}" (${qualifiedKey}).`
-
 		console.log(`[Synthesizer] Synthesizing grounded narrative for leaf ${qualifiedKey} using ${this.model} (${this.provider})...`)
-
 		try {
 			const result = await this._executeInference(prompt, qualifiedKey)
 			return {

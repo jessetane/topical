@@ -81,29 +81,29 @@ export class BaseSource {
 	// Pre-filter check: returns true if the store already contains this article
 	// Sources can call this to skip articles before returning them, avoiding
 	// unnecessary insertArticle calls and downstream router/scorer token usage
-	isKnownArticle(store, article) {
-		if (!store || !article) return false
-		if (article.id && store.stmts?.findArticleById?.get(article.id)) return true
-		const articlesDb = store.articles || store
+	isKnownArticle(db, article) {
+		if (!db || !article) return false
+		const articlesDb = db.articles || db
+		if (article.id && articlesDb.stmts?.findArticleById?.get(article.id)) return true
 		if (article.url && typeof articlesDb.computeUrlHash === "function") {
 			const urlHash = articlesDb.computeUrlHash(article.url)
-			if (urlHash && store.stmts?.findArticleByUrlHash?.get(urlHash)) return true
+			if (urlHash && articlesDb.stmts?.findArticleByUrlHash?.get(urlHash)) return true
 		}
 		if (typeof articlesDb.computeFingerprint === "function") {
 			const fp = articlesDb.computeFingerprint(article.title, article.content)
-			if (fp && store.stmts?.findArticleByFingerprint?.get(fp)) return true
+			if (fp && articlesDb.stmts?.findArticleByFingerprint?.get(fp)) return true
 		}
 		return false
 	}
 
-	// Unified deduplication: checks in-batch context and store persistence
-	isDuplicate(article, store = null, batch = null) {
+	// Unified deduplication: checks in-batch context and db persistence
+	isDuplicate(article, db = null, batch = null) {
 		if (!article) return true
 		if (batch) {
 			if (article.id && batch.seenIds && batch.seenIds.has(article.id)) return true
 			if (article.url && batch.seenUrls && batch.seenUrls.has(article.url)) return true
 		}
-		if (this.isKnownArticle(store, article)) return true
+		if (this.isKnownArticle(db, article)) return true
 		if (batch) {
 			if (article.id && batch.seenIds) batch.seenIds.add(article.id)
 			if (article.url && batch.seenUrls) batch.seenUrls.add(article.url)

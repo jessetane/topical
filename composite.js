@@ -24,8 +24,8 @@ export function buildConstituentStateMap(compTopic, stateSource, db = null) {
 				constituentStateMap.set(depQualified, mappedState)
 				constituentStateMap.set(depRef, mappedState)
 			}
-		} else if (stateSource && typeof stateSource.getTopicState === "function") {
-			const depState = stateSource.getTopicState(depParsed.id, depParsed.owner_id)
+		} else if (stateSource && typeof stateSource.topicState?.get === "function") {
+			const depState = stateSource.topicState.get(depParsed.id, depParsed.owner_id)
 			constituentStateMap.set(depQualified, depState)
 			constituentStateMap.set(depRef, depState)
 		}
@@ -33,13 +33,13 @@ export function buildConstituentStateMap(compTopic, stateSource, db = null) {
 	return constituentStateMap
 }
 
-export function computeCompositeBaselineScores(store, compTopic, cutoffMs) {
+export function computeCompositeBaselineScores(db, compTopic, cutoffMs) {
 	const rawDeps = parseDependencies(compTopic)
 	const baselineScoresMap = new Map()
 	const ownerCtx = { id: compTopic.owner_id }
 	for (const depRef of Object.keys(rawDeps)) {
-		const depParsed = (store?.db ? resolveTopicRef(depRef, ownerCtx, store.db) : null) || parseTopicId(depRef)
-		const baseScore = store.getBaselineScore(depParsed.id, depParsed.owner_id, cutoffMs)
+		const depParsed = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
+		const baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, cutoffMs)
 		if (baseScore !== null) {
 			baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
 			baselineScoresMap.set(toQualifiedTopicId(depParsed, compTopic.owner_id), baseScore)
@@ -49,20 +49,20 @@ export function computeCompositeBaselineScores(store, compTopic, cutoffMs) {
 	return baselineScoresMap
 }
 
-export async function synthesizeAndPersistComposite(store, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis") {
+export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis") {
 	if (!synthesizer || !compState) return null
 	const synthFn = synthesizer.synthesizeComposite || synthesizer.synthesizeCompositeTopic
 	if (typeof synthFn !== "function") return null
-	const baselineScoresMap = computeCompositeBaselineScores(store, compTopic, baselineCutoffMs)
+	const baselineScoresMap = computeCompositeBaselineScores(db, compTopic, baselineCutoffMs)
 	const synthResult = await synthFn.call(synthesizer, compTopic, compState, baselineScoresMap)
 	if (synthResult && !synthResult.failed) {
 		compState.thesis = synthResult.thesis
 		compState.top_drivers = synthResult.top_drivers
 		compState.score_at_last_synthesis = compState.score
 		compState.updated_at = Date.now()
-		store.upsertTopicState(compState)
-		store.insertLog({
-			event: "synthesis",
+		db.topicState.upsert(compState)
+		db.logs.insert({
+			event: "synthesized",
 			topic_id: compTopic.id,
 			owner_id: compTopic.owner_id,
 			old_score: compState.score,
@@ -232,7 +232,7 @@ export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = n
 	return movers
 }
 
-export function getSubtreeComposites(store, compTopic, visited = new Set()) {
+export function getSubtreeComposites(db, compTopic, visited = new Set()) {
 	const qualified = toQualifiedTopicId(compTopic)
 	if (visited.has(qualified)) return []
 	visited.add(qualified)
@@ -240,25 +240,25 @@ export function getSubtreeComposites(store, compTopic, visited = new Set()) {
 	const rawDeps = parseDependencies(compTopic)
 	for (const depRef of Object.keys(rawDeps)) {
 		const parsed = parseTopicId(depRef)
-		const depTopic = store.getTopic(parsed.id, parsed.owner_id)
+		const depTopic = db.topics.get(parsed.id, parsed.owner_id)
 		if (depTopic && isCompositeTopic(depTopic)) {
-			composites.push(...getSubtreeComposites(store, depTopic, visited))
+			composites.push(...getSubtreeComposites(db, depTopic, visited))
 		}
 	}
 	composites.push(compTopic)
 	return composites
 }
 
-export function getCompositeRank(topic, store, cache = new Map()) {
+export function getCompositeRank(topic, db, cache = new Map()) {
 	const qk = toQualifiedTopicId(topic)
 	if (cache.has(qk)) return cache.get(qk)
 	const rawDeps = parseDependencies(topic)
 	let maxChildRank = 0
 	for (const depRef of Object.keys(rawDeps)) {
 		const parsed = parseTopicId(depRef)
-		const depTopic = store.getTopic(parsed.id, parsed.owner_id)
+		const depTopic = db.topics.get(parsed.id, parsed.owner_id)
 		if (depTopic && isCompositeTopic(depTopic)) {
-			const r = getCompositeRank(depTopic, store, cache)
+			const r = getCompositeRank(depTopic, db, cache)
 			if (r > maxChildRank) maxChildRank = r
 		}
 	}
@@ -267,7 +267,7 @@ export function getCompositeRank(topic, store, cache = new Map()) {
 	return rank
 }
 
-export function getSubtreeLeaves(store, compTopic, visited = new Set()) {
+export function getSubtreeLeaves(db, compTopic, visited = new Set()) {
 	const leaves = []
 	const rawDeps = parseDependencies(compTopic)
 	for (const depRef of Object.keys(rawDeps)) {
@@ -275,9 +275,9 @@ export function getSubtreeLeaves(store, compTopic, visited = new Set()) {
 		const depQualified = toQualifiedTopicId(parsed)
 		if (visited.has(depQualified)) continue
 		visited.add(depQualified)
-		const depTopic = store.getTopic(parsed.id, parsed.owner_id)
+		const depTopic = db.topics.get(parsed.id, parsed.owner_id)
 		if (depTopic && isCompositeTopic(depTopic)) {
-			leaves.push(...getSubtreeLeaves(store, depTopic, visited))
+			leaves.push(...getSubtreeLeaves(db, depTopic, visited))
 		} else {
 			leaves.push(parsed)
 		}
@@ -391,10 +391,10 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 	return compositeEvals
 }
 
-export async function recomposeTopic(store, topicRef, options = {}) {
+export async function recomposeTopic(db, topicRef, options = {}) {
 	const parsed = parseTopicId(topicRef)
 	const qualified = toQualifiedTopicId(parsed)
-	const topic = store.getTopic(parsed.id, parsed.owner_id)
+	const topic = db.topics.get(parsed.id, parsed.owner_id)
 	if (!topic) {
 		throw new Error(`Topic "${qualified}" not found`)
 	}
@@ -412,23 +412,24 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		const rDeps = parseDependencies(currTopic)
 		for (const depRef of Object.keys(rDeps)) {
 			const depP = parseTopicId(depRef)
-			const depT = store.getTopic(depP.id, depP.owner_id)
+			const depT = db.topics.get(depP.id, depP.owner_id)
 			if (depT && isCompositeTopic(depT)) {
 				detectCycles(depT, new Set(path))
 			}
 		}
 	}
 	detectCycles(topic)
-	const subtreeComposites = getSubtreeComposites(store, topic)
+	const subtreeComposites = getSubtreeComposites(db, topic)
 	const rankedComposites = subtreeComposites.map(function(c) {
-		return { topic: c, rank: getCompositeRank(c, store), id: toQualifiedTopicId(c) }
+		return { topic: c, rank: getCompositeRank(c, db), id: toQualifiedTopicId(c) }
 	}).sort(function(a, b) {
 		return a.rank - b.rank
 	})
 	for (const compInfo of rankedComposites) {
-		store.resetCompositeRollup(compInfo.topic.id, compInfo.topic.owner_id)
+		db.topicState.delete(compInfo.topic.id, compInfo.topic.owner_id)
+		db.logs.deleteForTopic(compInfo.topic.id, compInfo.topic.owner_id)
 	}
-	const allLeaves = getSubtreeLeaves(store, topic)
+	const allLeaves = getSubtreeLeaves(db, topic)
 	const byOwner = new Map()
 	for (const leaf of allLeaves) {
 		if (!byOwner.has(leaf.owner_id)) byOwner.set(leaf.owner_id, [])
@@ -448,23 +449,23 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		const articlesQuery = `
 			SELECT DISTINCT a.id, a.title, a.published_at, a.ingested_at
 			FROM articles a
-			JOIN logs l ON a.id = l.article_id AND l.event = 'analysis'
+			JOIN logs l ON a.id = l.article_id AND l.event = 'analyzed'
 			WHERE ${whereClause}
 			ORDER BY COALESCE(a.published_at, a.ingested_at, 0) ASC, a.id ASC
 		`
-		articles = store.db.prepare(articlesQuery).all(...queryParams)
+		articles = db.sqlite.prepare(articlesQuery).all(...queryParams)
 		const evalsQuery = `
 			SELECT l.topic_id, l.owner_id, l.old_score, l.new_score, l.score_delta, l.reason, l.created_at
 			FROM logs l
-			WHERE l.article_id = ? AND l.event = 'analysis'
+			WHERE l.article_id = ? AND l.event = 'analyzed'
 			ORDER BY l.created_at ASC, l.id ASC
 		`
-		evalsStmt = store.db.prepare(evalsQuery)
+		evalsStmt = db.sqlite.prepare(evalsQuery)
 	}
 	const playbackState = new Map()
 	for (const leaf of allLeaves) {
 		const leafQk = toQualifiedTopicId(leaf)
-		const existingState = store.getTopicState(leaf.id, leaf.owner_id)
+		const existingState = db.topicState.get(leaf.id, leaf.owner_id)
 		playbackState.set(leafQk, {
 			topic_id: leaf.id,
 			owner_id: leaf.owner_id,
@@ -499,8 +500,8 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			articleTimelines: articleTimelines
 		})
 		for (const s of shifts) {
-			store.insertLog({
-				event: "analysis",
+			db.logs.insert({
+				event: "analyzed",
 				article_id: null,
 				topic_id: s.topic_id,
 				owner_id: s.owner_id,
@@ -518,7 +519,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	}
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic
-		const cStateMap = buildConstituentStateMap(compTopic, playbackState, store.db)
+		const cStateMap = buildConstituentStateMap(compTopic, playbackState, db)
 		const finalRollup = calculateTier1Rollup(compTopic, cStateMap, options)
 		const compState = playbackState.get(compInfo.id)
 		const lastShiftScore = compState ? compState.last_shift_score : 0.0
@@ -535,7 +536,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			last_article_id: null,
 			updated_at: Date.now()
 		}
-		store.upsertTopicState(finalState)
+		db.topicState.upsert(finalState)
 		playbackState.set(compInfo.id, {
 			...(compState || {}),
 			score: finalRollup.score,
@@ -555,10 +556,10 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			const compTopic = compInfo.topic
 			const cParsed = parseTopicId(compTopic)
 			const cQualified = toQualifiedTopicId(cParsed)
-			const compFinalState = store.getTopicState(cParsed.id, cParsed.owner_id)
+			const compFinalState = db.topicState.get(cParsed.id, cParsed.owner_id)
 			if (!compFinalState) continue
 			try {
-				await synthesizeAndPersistComposite(store, options.synthesizer, compTopic, compFinalState, baselineCutoff, "Composite wave narrative synthesis")
+				await synthesizeAndPersistComposite(db, options.synthesizer, compTopic, compFinalState, baselineCutoff, "Composite wave narrative synthesis")
 			} catch (err) {
 				console.error(`[Recompose] Wave synthesis error for ${cQualified}:`, err.message)
 			}
@@ -573,8 +574,7 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		final_confidence: rootState.confidence,
 		coverage_ratio: rootState.coverage_ratio,
 		factor_attribution: rootState.factor_attribution,
-		state: store.getTopicState(parsed.id, parsed.owner_id),
-		thesis: store.getTopicState(parsed.id, parsed.owner_id),
+		state: db.topicState.get(parsed.id, parsed.owner_id),
 		shifts: shiftsEmitted,
 		timeline: Object.fromEntries(timelineMap)
 	}

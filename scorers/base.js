@@ -48,12 +48,13 @@ export class BaseScorer {
 		const qualifiedTopic = toQualifiedTopicId(parsed)
 		const rawTopic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
 		const topic = (rawTopic && rawTopic.extends) ? resolveEffectiveTopic(rawTopic, context.db || null) : rawTopic
-		const analysisConfig = context.analysisConfig || (topic && topic.analysis) || {}
+		const analysisConfig = context.analysisConfig || {}
 		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
-		const scoreFormula = (typeof analysisConfig.score_formula === "string" && analysisConfig.score_formula.trim()) ? analysisConfig.score_formula : null
-		const extractSchema = analysisConfig.extract || null
-		const hasScoring = Boolean(scoreFormula || analysisConfig.score_delta)
+		const matchCriteria = topic?.match || analysisConfig.match || topic?.description || `Articles directly relevant to ${topicLabel}.`
+		const rawFormula = topic?.score_formula || analysisConfig.score_formula
+		const scoreFormula = (typeof rawFormula === "string" && rawFormula.trim()) ? rawFormula : null
+		const extractSchema = topic?.extract || analysisConfig.extract || null
+		const hasScoring = Boolean(scoreFormula || topic?.score || analysisConfig.score)
 		let extractionInstructions = ""
 		let extractionSchemaJson = ""
 		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
@@ -190,7 +191,7 @@ export class BaseScorer {
 		if (!article || !Array.isArray(topicsContextList) || topicsContextList.length === 0) return resultsMap
 		for (const item of topicsContextList) {
 			const qTopic = toQualifiedTopicId(item.topicRef || item.topic)
-			const res = await this.evaluateAnalysis(item.topicRef || qTopic, item.currentState || null, article, item.analysisConfig || item.topic?.analysis || {}, {
+			const res = await this.evaluateAnalysis(item.topicRef || qTopic, item.currentState || null, article, item.analysisConfig || item.topic || {}, {
 				topic: item.topic,
 				metadata: { symbol: item.topic?.id, name: item.topic?.name },
 				db: item.db || null

@@ -26,6 +26,7 @@ export class JevScorer extends BaseScorer {
 		const envConcurrency = process.env.SCORER_CONCURRENCY
 		this.concurrency = typeof options.concurrency === "number" ? options.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : (cfg.scorer?.concurrency || 10))
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
+		this.threshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
 		this.engineConfig = cfg
 		this.fetchImpl = options.fetch || globalThis.fetch
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
@@ -74,13 +75,13 @@ export class JevScorer extends BaseScorer {
 			const topic = rawTopic.extends ? resolveEffectiveTopic(rawTopic, item.db || null) : rawTopic
 			const parsed = parseTopicId(item.topicRef || topic)
 			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const analysisConfig = item.analysisConfig || topic.analysis || {}
+			const analysisConfig = item.analysisConfig || {}
 			const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-			const matchCriteria = topic.match || analysisConfig.match || topic.routing?.match || topic.description || `Articles directly relevant to ${topicLabel}.`
-			const scoreDeltaRules = topic.score_delta || analysisConfig.score_delta || null
+			const matchCriteria = topic.match || analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
+			const scoreRules = topic.score || analysisConfig.score || null
 			const scoreFormula = topic.score_formula || analysisConfig.score_formula || null
 			const extractSchema = topic.extract || analysisConfig.extract || null
-			const hasScoring = isScoredTopic(topic) || Boolean(scoreDeltaRules || scoreFormula)
+			const hasScoring = isScoredTopic(topic) || Boolean(scoreRules || scoreFormula)
 			const matchKey = `t_${i}_match`
 			const scoreKey = `t_${i}_score`
 			allQuestions[matchKey] = {
@@ -88,7 +89,7 @@ export class JevScorer extends BaseScorer {
 				instructions: `${topicLabel}: ${matchCriteria}`
 			}
 			if (hasScoring) {
-				const rubric = scoreDeltaRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+				const rubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
 				allQuestions[scoreKey] = {
 					type: "score",
 					instructions: `${topicLabel} Scoring Rubric: ${rubric}\n${CREDIBILITY_DIRECTIVE}`,
@@ -107,7 +108,7 @@ export class JevScorer extends BaseScorer {
 				extractSchema,
 				matchKey,
 				scoreKey,
-				threshold: Number(topic.routing?.threshold ?? analysisConfig.threshold ?? 0.5)
+				threshold: this.threshold
 			})
 		}
 		const headers = { "Content-Type": "application/json" }
@@ -213,7 +214,7 @@ export class JevScorer extends BaseScorer {
 		if (!article) return currentThesis
 		const parsed = parseTopicId(topicRef)
 		const qualified = toQualifiedTopicId(parsed)
-		const topic = context.topic || { id: parsed.id, owner_id: parsed.owner_id, name: context.metadata?.name || parsed.id, analysis: analysisConfig }
+		const topic = context.topic || { id: parsed.id, owner_id: parsed.owner_id, name: context.metadata?.name || parsed.id, ...analysisConfig }
 		const map = await this.evaluateArticleMultiTopic(article, [{
 			topicRef: qualified,
 			topic: topic,

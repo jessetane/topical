@@ -55,7 +55,7 @@ export class FinnhubSource extends BaseSource {
 	}
 
 	async fetchArticles(options = {}) {
-		const { category = "general", store = null } = options
+		const { category = "general", db = null } = options
 		const leafTopics = options.leafTopics || []
 		if (!this.apiKey) {
 			console.warn("[FinnhubSource] FINNHUB_API_KEY is not configured in process environment.")
@@ -68,7 +68,7 @@ export class FinnhubSource extends BaseSource {
 		let hasCompanySubscribedTopic = false
 		const targetTickers = []
 		for (const topic of leafTopics) {
-			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
+			const sources = resolveTopicSources(topic, db)
 			let topicHasGeneral = false
 			let topicHasCompany = false
 			for (const s of sources) {
@@ -97,8 +97,8 @@ export class FinnhubSource extends BaseSource {
 		const isBackfill = options.isBackfill === true || Boolean(options.lookbackMs && options.lookbackMs > 3600000)
 		const lookbackMs = options.lookbackMs || options.windowMs || 0
 		const cutoff = lookbackMs > 0 ? (Date.now() - lookbackMs) : 0
-		if (store && this.lastMinId === 0 && !isBackfill) {
-			this.lastMinId = store.getKV("finnhub_lastMinId", 0)
+		if (db?.kv && this.lastMinId === 0 && !isBackfill) {
+			this.lastMinId = db.kv.get("finnhub_lastMinId", 0)
 		}
 		const articles = []
 		const batch = this.createBatchContext()
@@ -111,16 +111,13 @@ export class FinnhubSource extends BaseSource {
 			try {
 				const { notModified, status, response: res } = await this.fetchWithConditionalCache(url)
 				if (notModified) {
-					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "Finnhub")
-					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "Finnhub")
+					if (db?.sourceHealth) db.sourceHealth.recordSuccess(url, "Finnhub")
 				} else if (status === 429) {
 					console.warn("[FinnhubSource] Finnhub rate limit exceeded (429).")
-					if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", 429, "Rate limit exceeded (429)")
-					else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 429, "Rate limit exceeded (429)")
+					if (db?.sourceHealth) db.sourceHealth.recordError(url, "Finnhub", 429, "Rate limit exceeded (429)")
 					rateLimited = true
 				} else if (res && res.ok) {
-					if (store?.recordSourceSuccess) store.recordSourceSuccess(url, "Finnhub")
-					else if (store?.sourceHealth) store.sourceHealth.recordSuccess(url, "Finnhub")
+					if (db?.sourceHealth) db.sourceHealth.recordSuccess(url, "Finnhub")
 					const rawData = await res.json()
 					if (Array.isArray(rawData)) {
 						let maxId = effectiveMinId
@@ -145,24 +142,22 @@ export class FinnhubSource extends BaseSource {
 								source_template: "https://finnhub.io/api/v1/news?category=general",
 								raw: item
 							}
-							if (this.isDuplicate(art, store, batch)) continue
+							if (this.isDuplicate(art, db, batch)) continue
 							articles.push(art)
 						}
 						if (maxId > this.lastMinId && !isBackfill) {
 							this.lastMinId = maxId
-							if (store) store.setKV("finnhub_lastMinId", this.lastMinId)
+							if (db?.kv) db.kv.set("finnhub_lastMinId", this.lastMinId)
 						}
 					}
 				} else if (res && !res.ok) {
 					const errBody = await res.text().catch(function() { return "" })
 					console.error(`[FinnhubSource] General news fetch error: HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
-					if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
-					else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
+					if (db?.sourceHealth) db.sourceHealth.recordError(url, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
 				}
 			} catch (err) {
 				console.error("[FinnhubSource] General news fetch error:", err.message)
-				if (store?.recordSourceError) store.recordSourceError(url, "Finnhub", 0, err.message)
-				else if (store?.sourceHealth) store.sourceHealth.recordError(url, "Finnhub", 0, err.message)
+				if (db?.sourceHealth) db.sourceHealth.recordError(url, "Finnhub", 0, err.message)
 			}
 		}
 		if (hasCompanySubscribedTopic && !rateLimited && targetTickers.length > 0) {
@@ -199,16 +194,14 @@ export class FinnhubSource extends BaseSource {
 				try {
 					const { notModified, status, response: res } = await this.fetchWithConditionalCache(companyUrl)
 					if (notModified) {
-						if (store?.recordSourceSuccess) store.recordSourceSuccess(companyUrl, "Finnhub")
-						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "Finnhub")
+						if (db?.sourceHealth) db.sourceHealth.recordSuccess(companyUrl, "Finnhub")
 					} else if (res && res.ok) {
-						if (store?.recordSourceSuccess) store.recordSourceSuccess(companyUrl, "Finnhub")
-						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(companyUrl, "Finnhub")
+						if (db?.sourceHealth) db.sourceHealth.recordSuccess(companyUrl, "Finnhub")
 						const companyData = await res.json()
 						if (Array.isArray(companyData)) {
 							let lastSeenPub = this.lastCompanyPublishedAt.get(ticker) || 0
-							if (!lastSeenPub && store && !isBackfill) {
-								lastSeenPub = store.getKV("finnhub_company_lastPub_" + ticker, 0) || 0
+							if (!lastSeenPub && db?.kv && !isBackfill) {
+								lastSeenPub = db.kv.get("finnhub_company_lastPub_" + ticker, 0) || 0
 								if (lastSeenPub) this.lastCompanyPublishedAt.set(ticker, lastSeenPub)
 							}
 							const initialLiveCutoff = Date.now() - Math.max(lookbackMs, 24 * 3600000)
@@ -238,29 +231,26 @@ export class FinnhubSource extends BaseSource {
 									source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
 									raw: item
 								}
-								if (this.isDuplicate(art, store, batch)) continue
+								if (this.isDuplicate(art, db, batch)) continue
 								articles.push(art)
 							}
 							if (!isBackfill && maxPubTime > lastSeenPub) {
 								this.lastCompanyPublishedAt.set(ticker, maxPubTime)
-								if (store) store.setKV("finnhub_company_lastPub_" + ticker, maxPubTime)
+								if (db?.kv) db.kv.set("finnhub_company_lastPub_" + ticker, maxPubTime)
 							}
 						}
 					} else if (status === 429) {
 						console.warn(`[FinnhubSource] Rate limit reached while fetching company news for ${ticker}.`)
-						if (store?.recordSourceError) store.recordSourceError(companyUrl, "Finnhub", 429, "Rate limit exceeded (429)")
-						else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "Finnhub", 429, "Rate limit exceeded (429)")
+						if (db?.sourceHealth) db.sourceHealth.recordError(companyUrl, "Finnhub", 429, "Rate limit exceeded (429)")
 						break
 					} else if (res && !res.ok) {
 						const errBody = await res.text().catch(function() { return "" })
 						console.error(`[FinnhubSource] Company news fetch error for ${ticker}: HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
-						if (store?.recordSourceError) store.recordSourceError(companyUrl, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
-						else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
+						if (db?.sourceHealth) db.sourceHealth.recordError(companyUrl, "Finnhub", res.status, `HTTP ${res.status}${errBody ? ` - ${errBody}` : ""}`)
 					}
 				} catch (err) {
 					console.error(`[FinnhubSource] Company news fetch error for ${ticker}:`, err.message)
-					if (store?.recordSourceError) store.recordSourceError(companyUrl, "Finnhub", 0, err.message)
-					else if (store?.sourceHealth) store.sourceHealth.recordError(companyUrl, "Finnhub", 0, err.message)
+					if (db?.sourceHealth) db.sourceHealth.recordError(companyUrl, "Finnhub", 0, err.message)
 				}
 			}
 		}

@@ -13,9 +13,10 @@ export class MockScorer extends BaseScorer {
 	}
 
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
+		const formula = analysisConfig?.score_formula || context.topic?.score_formula || null
 		if (this.customEvaluator) {
 			const res = await this.customEvaluator(topicRef, currentThesis, article, context)
-			this.validateAnalysisOutput(res, { scoreFormula: analysisConfig.score_formula })
+			this.validateAnalysisOutput(res, { scoreFormula: formula })
 			return res
 		}
 		const oldScore = currentThesis ? currentThesis.score : 0.0
@@ -30,7 +31,7 @@ export class MockScorer extends BaseScorer {
 			reason: this.defaultReason,
 			entities: this.defaultEntities
 		}
-		this.validateAnalysisOutput(res, { scoreFormula: analysisConfig.score_formula })
+		this.validateAnalysisOutput(res, { scoreFormula: formula })
 		return res
 	}
 

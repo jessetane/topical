@@ -117,10 +117,10 @@ export class StockTwitsSource extends BaseSource {
 	async fetchArticles(options = {}) {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
-		const store = options.store || null
+		const db = options.db || null
 		const targetSymbols = []
 		for (const topic of leafTopics) {
-			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
+			const sources = resolveTopicSources(topic, db)
 			if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:") || s.includes("stocktwits.com")) })) {
 				continue
 			}
@@ -144,8 +144,8 @@ export class StockTwitsSource extends BaseSource {
 		for (const symbol of symbols) {
 			queue.push(async function() {
 				let lastId = this.lastMessageIds.get(symbol)
-				if (!lastId && store && !isBackfill) {
-					lastId = store.getKV(`stocktwits_lastId_${symbol}`, null)
+				if (!lastId && db?.kv && !isBackfill) {
+					lastId = db.kv.get(`stocktwits_lastId_${symbol}`, null)
 					if (lastId) this.lastMessageIds.set(symbol, lastId)
 				}
 				const sinceParam = (lastId && !isBackfill) ? `?since=${encodeURIComponent(lastId)}` : ""
@@ -159,20 +159,17 @@ export class StockTwitsSource extends BaseSource {
 							headers: { "User-Agent": this.userAgent }
 						})
 						if (notModified) {
-							if (store?.recordSourceSuccess) store.recordSourceSuccess(`stocktwits:${symbol}`, "StockTwits")
-							else if (store?.sourceHealth) store.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
+							if (db?.sourceHealth) db.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
 							break
 						}
 						if (!res || !res.ok) {
 							const httpStatus = res?.status || status || 0
 							const statusText = res?.statusText || "Unknown"
 							console.error(`[StockTwitsSource] HTTP ${httpStatus} (${statusText}) fetching ${symbol}`)
-							if (store?.recordSourceError) store.recordSourceError(`stocktwits:${symbol}`, "StockTwits", httpStatus, `HTTP ${httpStatus} (${statusText})`)
-							else if (store?.sourceHealth) store.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+							if (db?.sourceHealth) db.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", httpStatus, `HTTP ${httpStatus} (${statusText})`)
 							break
 						}
-						if (store?.recordSourceSuccess) store.recordSourceSuccess(`stocktwits:${symbol}`, "StockTwits")
-						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
+						if (db?.sourceHealth) db.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
 						const data = await res.json()
 						const messages = data.messages || []
 						if (messages.length === 0) break
@@ -190,7 +187,7 @@ export class StockTwitsSource extends BaseSource {
 						}
 						if (maxId > (lastId || 0) && !isBackfill) {
 							this.lastMessageIds.set(symbol, maxId)
-							if (store) store.setKV(`stocktwits_lastId_${symbol}`, maxId)
+							if (db?.kv) db.kv.set(`stocktwits_lastId_${symbol}`, maxId)
 						}
 						const spikeInfo = this.recordVolumeAndCheckSpike(symbol, volume)
 						let foundLink = false
@@ -227,7 +224,7 @@ export class StockTwitsSource extends BaseSource {
 										source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 										raw: author ? { ...msg, author: author } : msg
 									}
-									if (this.isDuplicate(art, store, batch)) continue
+									if (this.isDuplicate(art, db, batch)) continue
 									articles.push(art)
 								}
 							}
@@ -248,7 +245,7 @@ export class StockTwitsSource extends BaseSource {
 								source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 								raw: { symbol, volume, ratio: spikeInfo.ratio }
 							}
-							if (!this.isDuplicate(spikeArt, store, batch)) articles.push(spikeArt)
+							if (!this.isDuplicate(spikeArt, db, batch)) articles.push(spikeArt)
 						}
 						if (minId && cutoff > 0 && oldestPub > cutoff) {
 							maxCursor = minId
@@ -257,8 +254,7 @@ export class StockTwitsSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[StockTwitsSource] Error fetching ${symbol}:`, err.message)
-						if (store?.recordSourceError) store.recordSourceError(`stocktwits:${symbol}`, "StockTwits", 0, err.message)
-						else if (store?.sourceHealth) store.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", 0, err.message)
+						if (db?.sourceHealth) db.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", 0, err.message)
 						break
 					}
 				}

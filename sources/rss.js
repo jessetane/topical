@@ -163,7 +163,7 @@ export class RssSource extends BaseSource {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
 		const topicsToSearch = leafTopics
-		const store = options.store || null
+		const db = options.db || null
 		const now = Date.now()
 		const effectiveMaxAge = options.lookbackMs || options.maxAgeMs || this.maxAgeMs
 		const cutoff = now - effectiveMaxAge
@@ -172,7 +172,7 @@ export class RssSource extends BaseSource {
 		const uniqueFeeds = new Set()
 		const feedToOriginTemplates = new Map()
 		for (const topic of topicsToSearch) {
-			const sources = resolveTopicSources(topic, store || store?.bundle || store?.db || null)
+			const sources = resolveTopicSources(topic, db)
 			for (const src of sources) {
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
@@ -204,13 +204,13 @@ export class RssSource extends BaseSource {
 		const forceFetch = Boolean(options.forceFetch)
 		const respectSchedule = Boolean(options.respectSchedule)
 		const allFeedUrls = Array.from(uniqueFeeds)
-		if (store && typeof store.syncFeedUrls === "function" && allFeedUrls.length > 0) {
-			store.syncFeedUrls(allFeedUrls)
+		if (db?.feeds && typeof db.feeds.syncUrls === "function" && allFeedUrls.length > 0) {
+			db.feeds.syncUrls(allFeedUrls)
 		}
 		const feedsToFetch = []
 		const feedRowMap = new Map()
 		for (const u of allFeedUrls) {
-			const row = (store && typeof store.getFeed === "function") ? store.getFeed(u) : null
+			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(u) : null
 			if (row) {
 				feedRowMap.set(u, row)
 				if (!this.httpCache.has(u) && (row.etag || row.last_modified)) {
@@ -258,9 +258,8 @@ export class RssSource extends BaseSource {
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
 						if (notModified) {
-							if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, sourceTag)
-							else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, sourceTag)
-							if (store?.recordFeedFetchResult) store.recordFeedFetchResult(feedUrl, { status: 304, newItems: 0 })
+							if (db?.sourceHealth) db.sourceHealth.recordSuccess(feedUrl, sourceTag)
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { status: 304, newItems: 0 })
 							return
 						}
 						if (!res || !res.ok) {
@@ -270,13 +269,11 @@ export class RssSource extends BaseSource {
 							const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
 							console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]: ${fullErrMsg}`)
-							if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, httpStatus, recordErrMsg)
-							else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, httpStatus, recordErrMsg)
-							if (store?.recordFeedFetchResult) store.recordFeedFetchResult(feedUrl, { status: httpStatus, error: recordErrMsg })
+							if (db?.sourceHealth) db.sourceHealth.recordError(feedUrl, sourceTag, httpStatus, recordErrMsg)
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { status: httpStatus, error: recordErrMsg })
 							return
 						}
-						if (store?.recordSourceSuccess) store.recordSourceSuccess(feedUrl, sourceTag)
-						else if (store?.sourceHealth) store.sourceHealth.recordSuccess(feedUrl, sourceTag)
+						if (db?.sourceHealth) db.sourceHealth.recordSuccess(feedUrl, sourceTag)
 						const rawText = await res.text()
 						const xmlText = (rawText && rawText.length > maxResponseBytes) ? rawText.slice(0, maxResponseBytes) : rawText
 						const parsed = parseXml(xmlText)
@@ -333,13 +330,13 @@ export class RssSource extends BaseSource {
 								source_template: primaryTemplate,
 								raw: item
 							}
-							if (this.isDuplicate(art, store, batch)) continue
+							if (this.isDuplicate(art, db, batch)) continue
 							newItemCount++
 							articles.push(art)
 						}
-						if (store?.recordFeedFetchResult) {
+						if (db?.feeds) {
 							const cachedEntry = this.httpCache.get(feedUrl)
-							store.recordFeedFetchResult(feedUrl, {
+							db.feeds.recordFetchResult(feedUrl, {
 								status: 200,
 								newItems: newItemCount,
 								etag: cachedEntry?.etag || res.headers?.get?.("etag") || null,
@@ -348,9 +345,8 @@ export class RssSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[RssSource] Exception fetching ${sourceTag} feed [${feedUrl}]:`, err.stack || err.message)
-						if (store?.recordSourceError) store.recordSourceError(feedUrl, sourceTag, 0, err.message)
-						else if (store?.sourceHealth) store.sourceHealth.recordError(feedUrl, sourceTag, 0, err.message)
-						if (store?.recordFeedFetchResult) store.recordFeedFetchResult(feedUrl, { status: 0, error: err.message })
+						if (db?.sourceHealth) db.sourceHealth.recordError(feedUrl, sourceTag, 0, err.message)
+						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { status: 0, error: err.message })
 					}
 				} finally {
 					dq.active--

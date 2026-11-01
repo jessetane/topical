@@ -119,7 +119,7 @@ export function computeSimilarity(vecA, vecB) {
 
 export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()) {
 	if (topic) {
-		const val = topic.processing?.dedup_threshold ?? topic.analysis?.dedup_threshold ?? topic.routing?.dedup_threshold ?? topic.dedup_threshold
+		const val = topic.dedup_threshold
 		if (val !== undefined && val !== null) return Number(val)
 	}
 	const engineVal = engineCfg ? (engineCfg.semantic_dedup_threshold ?? engineCfg.dedup_threshold) : null
@@ -128,7 +128,7 @@ export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()
 
 export function getEffectiveDedupLookback(topic, engineCfg = loadEngineConfig()) {
 	if (topic) {
-		const val = topic.processing?.dedup_lookback_ms ?? topic.analysis?.dedup_lookback_ms ?? topic.routing?.dedup_lookback_ms ?? topic.dedup_lookback_ms
+		const val = topic.dedup_lookback_ms
 		if (val !== undefined && val !== null) return Number(val)
 	}
 	const engineVal = engineCfg ? (engineCfg.semantic_dedup_lookback_ms ?? engineCfg.dedup_lookback_ms) : null
@@ -200,15 +200,17 @@ export class SemanticDeduplicator {
 		return vec
 	}
 
-	async checkDuplicate(store, topicRef, article, topicObj = null, inMemoryArticles = []) {
-		if (!store || !topicRef || !article) return null
+	async checkDuplicate(db, topicRef, article, topicObj = null, inMemoryArticles = []) {
+		if (!db || !topicRef || !article) return null
 		const parsed = parseTopicId(topicRef)
-		const topic = topicObj || (typeof store.getTopic === "function" ? store.getTopic(parsed.id, parsed.owner_id) : null)
+		const topic = topicObj || (typeof db.topics?.get === "function" ? db.topics.get(parsed.id, parsed.owner_id) : null)
 		const effectiveThreshold = this.threshold !== null ? this.threshold : getEffectiveDedupThreshold(topic, this.engineConfig)
 		const effectiveLookback = this.lookbackMs !== null ? this.lookbackMs : getEffectiveDedupLookback(topic, this.engineConfig)
 		const now = Date.now()
 		const cutoff = now - effectiveLookback
-		const recentArticles = store.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff) || []
+		const recentArticles = (typeof db.articles?.getArticlesForTopic === "function"
+			? db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff)
+			: (typeof db.logs?.getArticlesForTopic === "function" ? db.logs.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff) : [])) || []
 		const inFlightArticles = this.getInFlightArticles(topicRef)
 		const allPrevious = [
 			...recentArticles,
@@ -292,16 +294,16 @@ export class SemanticDeduplicator {
 		return { uniqueArticles, duplicates }
 	}
 
-	async deduplicateIngestedBatch(articles = [], store = null, options = {}) {
+	async deduplicateIngestedBatch(articles = [], db = null, options = {}) {
 		if (!articles || articles.length === 0) {
 			return { uniqueArticles: [], duplicates: [] }
 		}
 		const effThreshold = options.threshold !== null && options.threshold !== undefined ? options.threshold : (this.threshold !== null ? this.threshold : Number(this.engineConfig.semantic_dedup_threshold ?? 0.82))
 		const effLookback = options.lookbackMs !== null && options.lookbackMs !== undefined ? options.lookbackMs : (this.lookbackMs !== null ? this.lookbackMs : Number(this.engineConfig.semantic_dedup_lookback_ms ?? 86400000))
 		let recentDbArticles = []
-		if (store && typeof store.getArticles === "function") {
+		if (db && typeof db.articles?.getArticles === "function") {
 			const cutoff = Date.now() - effLookback
-			recentDbArticles = store.getArticles(300, { since: cutoff }) || []
+			recentDbArticles = db.articles.getArticles(300, { since: cutoff }) || []
 		}
 		const uniqueArticles = []
 		const duplicates = []
