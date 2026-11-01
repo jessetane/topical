@@ -7,17 +7,13 @@ import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopic, resolveTopicRef, resolveEffectiveTopic, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy } from "./composite.js"
 import { parseDurationMs, backfillHistoricalArticles } from "./backfill.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
 
 const engineConfig = loadEngineConfig()
-
-function isCompositeTopic(topic) {
-	return Boolean(topic && topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0)
-}
 
 function normalizeArticle(raw) {
 	if (!raw || typeof raw !== "object") return null
@@ -35,7 +31,8 @@ function normalizeArticle(raw) {
 			source_template: raw.source_template || data.source_template || null,
 			published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
 			author: data.author || (Array.isArray(data.authors) ? data.authors.map(function(a) { return a.name || a }).join(", ") : null),
-			metadata: data.metadata || null
+			metadata: data.metadata || null,
+			raw: raw.raw || data.raw || raw
 		}
 	}
 	if (raw.content_text || raw.content_html || raw.date_published) {
@@ -51,7 +48,8 @@ function normalizeArticle(raw) {
 			source_template: raw.source_template || null,
 			published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
 			author: raw.authors ? (Array.isArray(raw.authors) ? raw.authors.map(function(a) { return a.name || a }).join(", ") : String(raw.authors)) : (raw.author || null),
-			metadata: raw.metadata || null
+			metadata: raw.metadata || null,
+			raw: raw.raw || raw
 		}
 	}
 	const publishedTime = raw.published_at ? (typeof raw.published_at === "number" ? raw.published_at : Date.parse(raw.published_at)) : Date.now()
@@ -65,8 +63,9 @@ function normalizeArticle(raw) {
 		source_instance: raw.source_instance || null,
 		source_template: raw.source_template || null,
 		published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
-		author: raw.author || null,
+		author: raw.author || (raw.raw && typeof raw.raw === "object" ? raw.raw.author : null) || null,
 		metadata: raw.metadata || null,
+		raw: raw.raw || null,
 		target_topic_ids: Array.isArray(raw.target_topic_ids) ? raw.target_topic_ids : (raw.target_symbols || raw.symbols || null)
 	}
 }

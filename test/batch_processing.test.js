@@ -94,10 +94,11 @@ test("Scorer.processArticlesBatch: handles batch analysis and updates topic stat
 
 	const scorer = new Scorer(mockProvider, null)
 
+	const now = Date.now()
 	const articles = [
-		{ id: "art_1", title: "NVIDIA expands datacenter clusters", content: "New cluster announced", published_at: 1000 },
-		{ id: "irrelevant_art", title: "Local park opens in Austin", content: "Green space updated", published_at: 2000 },
-		{ id: "art_2", title: "Hyperscalers order more chips", content: "Capex increased", published_at: 3000 }
+		{ id: "art_1", title: "NVIDIA expands datacenter clusters", content: "New cluster announced", published_at: now - 3000 },
+		{ id: "irrelevant_art", title: "Local park opens in Austin", content: "Green space updated", published_at: now - 2000 },
+		{ id: "art_2", title: "Hyperscalers order more chips", content: "Capex increased", published_at: now - 1000 }
 	]
 
 	const results = await scorer.processArticlesBatch(store, "NVDA", articles)
@@ -115,7 +116,7 @@ test("Scorer.processArticlesBatch: handles batch analysis and updates topic stat
 
 	assert.equal(results[2].match, true)
 	assert.equal(results[2].isShift, true)
-	assert.equal(results[2].state.score, 0.2)
+	assert.equal(results[2].state.score, 0.19)
 
 	// Check DB logs
 	const logs = store.logs.getRecentForTopic("NVDA", "", 10)
@@ -155,9 +156,10 @@ test("Engine: processes articles in batch via enqueueTopicScoring and emits even
 	const analyzedEvents = []
 	engine.addEventListener("analyzed", function(evt) { analyzedEvents.push(evt.detail || evt) })
 
+	const now = Date.now()
 	const articles = [
-		{ id: "tsla_1", title: "Tesla Q1 Deliveries Beat", published_at: 1000 },
-		{ id: "tsla_2", title: "Tesla Q2 Deliveries Record", published_at: 2000 }
+		{ id: "tsla_1", title: "Tesla Q1 Deliveries Beat", published_at: now - 2000 },
+		{ id: "tsla_2", title: "Tesla Q2 Deliveries Record", published_at: now - 1000 }
 	]
 
 	for (const art of articles) {
@@ -172,7 +174,7 @@ test("Engine: processes articles in batch via enqueueTopicScoring and emits even
 	assert.ok(modifiedLeaves.has("TSLA"))
 
 	const state = engine.store.getTopicState("TSLA", "")
-	assert.equal(state.score, 0.1)
+	assert.equal(state.score, 0.0975)
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })

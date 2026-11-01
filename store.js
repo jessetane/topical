@@ -109,12 +109,20 @@ export class Store {
 		return this.topicState.setLastRoutedSeq(topicId, ownerId, seq)
 	}
 
-	getTopicState(topicId, ownerId = DEFAULT_OWNER) {
-		return this.topicState.get(topicId, ownerId)
+	getTopicState(topicId, ownerId = DEFAULT_OWNER, options = {}) {
+		return this.topicState.get(topicId, ownerId, options)
 	}
 
-	listTopicStates() {
-		return this.topicState.list()
+	listTopicStates(options = {}) {
+		return this.topicState.list(options)
+	}
+
+	resolveTopicHalfLifeMs(topic, refTime = Date.now()) {
+		return this.topicState.resolveTopicHalfLifeMs(topic, refTime)
+	}
+
+	countMatchedArticlesInWindow(topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
+		return this.logs.countMatchedArticlesInWindow(topicId, ownerId, sinceMs, untilMs)
 	}
 
 	deleteTopicState(topicId, ownerId = DEFAULT_OWNER) {

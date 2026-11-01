@@ -2,17 +2,19 @@ import { BaseScorer, evaluateFormula } from "./base.js"
 import { GeminiScorer } from "./gemini.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic } from "../topic.js"
 import { resolveEffectiveTopic } from "../resolver.js"
-import { loadEngineConfig, getScorerMaxWords } from "../config.js"
+import { loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
 
 const JEV_SCORE_CRITERIA = [
 	"major net-new negative catalyst (-1.0)",
 	"moderate net-new negative catalyst (-0.5)",
-	"neutral, immaterial, or already reflected in prior catalysts (0.0)",
+	"neutral, immaterial, or low-credibility commentary without hard data (0.0)",
 	"moderate net-new positive catalyst (+0.5)",
 	"major net-new positive catalyst (+1.0)"
 ]
+
+const CREDIBILITY_DIRECTIVE = "Evaluate this article statelessly on its own merits based on the topic description, source credibility, author authority, and primary factual depth. Primary regulatory filings (SEC 8-K, 10-Q, 10-K) and institutional journalism (Reuters, Bloomberg, WSJ, CNBC, FT) reporting hard financial figures (revenue/EPS beats or misses, FCF/CapEx surprises, guidance changes) command full deltas, whereas brief social media posts (StockTwits), retail commentary, pundit opinions, and isolated executive pep-talk quotes without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0."
 
 export class JevScorer extends BaseScorer {
 	constructor(apiKey = null, model = null, options = {}) {
@@ -45,49 +47,25 @@ export class JevScorer extends BaseScorer {
 		return `Evaluated for ${topicLabel}: ${title}`
 	}
 
-	_buildPriorContextBlock(currentState, recentLogs = []) {
-		const lines = []
-		if (currentState && typeof currentState === "object") {
-			const hasPriorScore = typeof currentState.score === "number" && currentState.score !== 0
-			const drivers = Array.isArray(currentState.top_drivers) ? currentState.top_drivers.filter(Boolean).slice(0, 3) : []
-			const thesis = typeof currentState.thesis === "string" ? currentState.thesis.trim() : ""
-			if (hasPriorScore || drivers.length > 0 || thesis) {
-				const scoreStr = typeof currentState.score === "number" ? `${currentState.score >= 0 ? "+" : ""}${currentState.score.toFixed(2)}` : "0.00"
-				let stateLine = `Prior State: score=${scoreStr}`
-				if (drivers.length > 0) {
-					stateLine += ` | Active Drivers: ${drivers.join("; ")}`
-				} else if (thesis) {
-					const shortThesis = thesis.length > 200 ? `${thesis.slice(0, 197)}...` : thesis
-					stateLine += ` | Thesis: ${shortThesis}`
-				}
-				lines.push(stateLine)
-			}
+	_buildStateText(article) {
+		const content = (article?.content || "").trim()
+		const lines = [
+			`Title: ${article?.title || ""}`,
+			`Source: ${article?.source || ""}`
+		]
+		if (article?.author) {
+			lines.push(`Author: ${article.author}`)
 		}
-		if (Array.isArray(recentLogs) && recentLogs.length > 0) {
-			const shiftLines = []
-			for (const log of recentLogs.slice(0, 5)) {
-				if (!log) continue
-				const deltaNum = typeof log.score_delta === "number" ? log.score_delta : 0
-				const deltaStr = `${deltaNum >= 0 ? "+" : ""}${deltaNum.toFixed(2)}`
-				const title = (log.article_title || log.title || log.reason || "prior event").trim()
-				const reason = (log.reason && log.article_title && log.reason !== log.article_title) ? ` (${log.reason.trim()})` : ""
-				shiftLines.push(`- [${deltaStr}] "${title}"${reason}`)
-			}
-			if (shiftLines.length > 0) {
-				lines.push(`Recent Catalysts:\n${shiftLines.join("\n")}`)
-			}
-		}
-		if (lines.length === 0) return ""
-		return `\n${lines.join("\n")}\nDirective: Score ONLY net-new developments. If this article is follow-up commentary or rehashed coverage of an event already reflected in Prior State or Recent Catalysts, score it as neutral (0.0).`
+		lines.push(`Published At: ${article?.published_at ? new Date(article.published_at).toISOString() : ""}`)
+		lines.push(`Content: ${content}`)
+		return lines.join("\n")
 	}
 
 	async evaluateArticleMultiTopic(article, topicsContextList = []) {
 		if (!article || !Array.isArray(topicsContextList) || topicsContextList.length === 0) {
 			return new Map()
 		}
-		const maxWords = getScorerMaxWords(article, this.engineConfig)
-		const snippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
-		const stateText = `Title: ${article.title || ""}\nSource: ${article.source || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${snippet}`
+		const stateText = this._buildStateText(article)
 		const allQuestions = {}
 		const specs = []
 		for (let i = 0; i < topicsContextList.length; i++) {
@@ -111,14 +89,9 @@ export class JevScorer extends BaseScorer {
 			}
 			if (hasScoring) {
 				const rubric = scoreDeltaRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
-				let recentLogs = item.recentLogs || null
-				if (!recentLogs && item.db && typeof item.db.getMaterialLogsForTopic === "function") {
-					recentLogs = item.db.getMaterialLogsForTopic(parsed.id, parsed.owner_id, 7 * 86400000, 5)
-				}
-				const priorContext = this._buildPriorContextBlock(item.currentState || null, recentLogs || [])
 				allQuestions[scoreKey] = {
 					type: "score",
-					instructions: `${topicLabel} Scoring Rubric: ${rubric}${priorContext}`,
+					instructions: `${topicLabel} Scoring Rubric: ${rubric}\n${CREDIBILITY_DIRECTIVE}`,
 					criteria: JEV_SCORE_CRITERIA
 				}
 			}
@@ -245,7 +218,6 @@ export class JevScorer extends BaseScorer {
 			topicRef: qualified,
 			topic: topic,
 			currentState: currentThesis,
-			recentLogs: context.recentLogs || null,
 			analysisConfig: analysisConfig,
 			db: context.db || null
 		}])
@@ -255,21 +227,9 @@ export class JevScorer extends BaseScorer {
 	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
 		if (!articles || articles.length === 0) return []
 		const results = []
-		let runningState = currentThesis ? { ...currentThesis } : null
-		const baseLogs = Array.isArray(context.recentLogs) ? [...context.recentLogs] : []
 		for (const article of articles) {
-			const res = await this.evaluateAnalysis(topicRef, runningState, article, analysisConfig, { ...context, recentLogs: baseLogs.length > 0 ? baseLogs : context.recentLogs })
+			const res = await this.evaluateAnalysis(topicRef, currentThesis, article, analysisConfig, context)
 			results.push(res)
-			if (res && res.match && typeof res.score_delta === "number" && res.score_delta !== 0) {
-				const prevScore = runningState && typeof runningState.score === "number" ? runningState.score : 0.0
-				const nextScore = Math.max(-1.0, Math.min(1.0, Math.round((prevScore + res.score_delta) * 10000) / 10000))
-				runningState = { ...(runningState || {}), score: nextScore }
-				baseLogs.unshift({
-					score_delta: res.score_delta,
-					article_title: article.title || "",
-					reason: res.summary || res.reason || ""
-				})
-			}
 		}
 		return results
 	}

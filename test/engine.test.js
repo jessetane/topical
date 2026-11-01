@@ -10,7 +10,7 @@ import { Router } from "../router.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { JevScorer } from "../scorers/jev.js"
 import { JevRouter } from "../routers/jev.js"
-import { getScorerMaxWords, getSourceConfig } from "../config.js"
+import { getSourceConfig } from "../config.js"
 
 test("symbol_metadata lazily creates DB records and stores company names", async function() {
 	const dbPath = "tmp/test_meta.db"
@@ -196,10 +196,11 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 	engine.stop()
 })
 
-test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to provider", async function() {
+test("Scorer passes metadata context and applies asymmetric headroom damping to score_delta", async function() {
 	const dbPath = "tmp/test_context.db"
 	rmSync(dbPath, { force: true })
 	const store = new Store(dbPath)
+	const now = Date.now()
 	store.upsertTopic({
 		id: "AAPL",
 		owner_id: "",
@@ -215,7 +216,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		thesis: "Initial bullish setup",
 		top_drivers: ["Strong iPhone demand"],
 		last_article_id: "art_1",
-		updated_at: Date.now() - 3600000
+		updated_at: now - 1000
 	})
 	store.insertArticle({
 		id: "art_1",
@@ -223,7 +224,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		title: "Apple Reports Strong Services Revenue",
 		content: "Services revenue grew 12%",
 		source: "Bloomberg",
-		published_at: Date.now() - 3600000
+		published_at: now - 1000
 	})
 	store.insertLog({
 		event: "analysis",
@@ -234,7 +235,7 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		new_score: 0.3,
 		score_delta: 0.3,
 		reason: "Services growth confirmed",
-		created_at: Date.now() - 3600000
+		created_at: now - 1000
 	})
 	const recentLogs = store.logs.getRecentForTopic("AAPL", "", 3)
 	assert.equal(recentLogs.length, 1)
@@ -262,13 +263,14 @@ test("Scorer passes enriched context (metadata, recent trajectory, catalysts) to
 		title: "Apple Supplier Foxconn Boosts Output",
 		content: "Foxconn announced overtime shifts",
 		source: "Reuters",
-		published_at: Date.now()
+		published_at: now
 	}
 	const result = await scorer.processArticle(store, "AAPL", newArticle)
 	assert.ok(result.state)
-	assert.equal(result.state.score, 0.5)
+	assert.equal(result.state.score, 0.44)
 	assert.ok(capturedContext)
 	assert.equal(capturedContext.metadata.name, "Apple Inc.")
+	assert.equal(capturedContext.recentLogs, undefined)
 	const logsAfter = store.logs.getRecentForTopic("AAPL", "", 3)
 	assert.equal(logsAfter.length, 2)
 	assert.equal(logsAfter[0].article_id, "art_2")
@@ -375,11 +377,11 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 					messages: [
 						{
 							id: 99999,
-							body: "Check these updates $SPY $QQQ",
+							body: "Federal Reserve policy and tech earnings drive market rally today $SPY $QQQ",
 							created_at: new Date().toISOString(),
 							links: [
-								{ url: "https://example.com/link1", title: "Link 1" },
-								{ url: "https://example.com/link2", title: "Link 2" }
+								{ url: "https://example.com/link1", title: "Federal Reserve policy update boosts broad index sentiment" },
+								{ url: "https://example.com/link2", title: "Nasdaq tech earnings exceed quarterly consensus estimates" }
 							]
 						}
 					]
@@ -421,34 +423,6 @@ test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async
 		global.fetch = originalFetch
 		store.close()
 	}
-})
-
-test("getScorerMaxWords respects article suggestions, source-level JSON config, and engine defaults", function() {
-	// 1. Article-level suggested override
-	const customArticle = { source: "SEC_EDGAR", max_words: 3500 }
-	assert.equal(getScorerMaxWords(customArticle), 3500)
-
-	// 2. Source-level config lookup: SEC (2000 words from config.d/sources/sec.json)
-	const secArticle = { source: "SEC_EDGAR" }
-	assert.equal(getScorerMaxWords(secArticle), 2000)
-
-	const secLowerArticle = { source: "sec" }
-	assert.equal(getScorerMaxWords(secLowerArticle), 2000)
-
-	// 3. Source-level config lookup: StockTwits (200 words from config.d/sources/stocktwits.json)
-	const stocktwitsArticle = { source: "stocktwits" }
-	assert.equal(getScorerMaxWords(stocktwitsArticle), 200)
-
-	// 4. Source-level config lookup: Finnhub General (600 words from config.d/sources/finnhub_general.json)
-	const finnhubArticle = { source: "finnhub_general" }
-	assert.equal(getScorerMaxWords(finnhubArticle), 600)
-
-	// 5. Unknown source falls back to engine default (600 words from engine.json)
-	const unknownArticle = { source: "unregistered_source" }
-	assert.equal(getScorerMaxWords(unknownArticle), 600)
-
-	// 6. Custom engine config fallback
-	assert.equal(getScorerMaxWords(unknownArticle, { default_scorer_max_words: 750 }), 750)
 })
 
 test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when configured", function() {

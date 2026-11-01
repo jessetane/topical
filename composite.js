@@ -1,21 +1,6 @@
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic } from "./topic.js"
 
-export function parseDependencies(topic) {
-	if (!topic || !topic.dependencies) return {}
-	if (typeof topic.dependencies === "string") {
-		try {
-			return JSON.parse(topic.dependencies)
-		} catch (e) {
-			return {}
-		}
-	}
-	return topic.dependencies || {}
-}
-
-export function isCompositeTopic(topic) {
-	if (!topic) return false
-	return Object.keys(parseDependencies(topic)).length > 0
-}
+export { parseDependencies, isCompositeTopic }
 
 export function normalizeWeights(dependencies) {
 	if (!dependencies || typeof dependencies !== "object") return {}
@@ -226,7 +211,6 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 	const modifiedSet = options.modifiedSet || null
 	const articleTimelines = options.articleTimelines || null
 	const compositeEvals = []
-
 	for (const ev of (evals || [])) {
 		const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
 		if (modifiedSet && !modifiedSet.has(qk)) continue
@@ -236,7 +220,6 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		const hasMoved = didMove || isInitialMove
 		const lastArtId = hasMoved ? article.id : (prev ? prev.last_article_id : null)
 		const baseScore = hasMoved ? (prev?.score ?? (typeof ev.old_score === "number" ? ev.old_score : 0.0)) : (prev?.base_score ?? 0.0)
-
 		stateMap.set(qk, {
 			...(prev || {}),
 			topic_id: ev.topic_id,
@@ -251,25 +234,20 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 			touched_article_id: article.id
 		})
 	}
-
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic || compInfo
 		const parsed = parseTopicId(compTopic)
 		const compQualified = toQualifiedTopicId(parsed)
 		const rawDeps = parseDependencies(compTopic)
-
 		const prevComp = stateMap.get(compQualified)
 		const prevScore = prevComp ? prevComp.score : 0.0
 		const lastShiftScore = (prevComp && prevComp.last_shift_score !== undefined && prevComp.last_shift_score !== null) ? prevComp.last_shift_score : 0.0
-
 		const constituentStateMap = new Map()
 		let anyConstituentTouched = false
-
 		for (const depRef of Object.keys(rawDeps)) {
 			const depParsed = parseTopicId(depRef)
 			const depQualified = toQualifiedTopicId(depParsed)
 			const depState = stateMap.get(depQualified)
-
 			if (depState && depState.evaluated !== false) {
 				constituentStateMap.set(depQualified, {
 					score: depState.score,
@@ -283,15 +261,12 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 				}
 			}
 		}
-
 		if (anyConstituentTouched) {
 			const rollup = calculateTier1Rollup(compTopic, constituentStateMap, options)
 			const didRollupMove = Math.abs(rollup.score - prevScore) >= 0.0001
 			const compLastArtId = didRollupMove ? article.id : (prevComp ? prevComp.last_article_id : null)
-
 			let nextShiftScore = lastShiftScore
 			const stepDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
-
 			if (Math.abs(stepDelta) >= shiftThreshold) {
 				const evalLog = {
 					topic_id: parsed.id,
@@ -307,7 +282,6 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 				compositeEvals.push(evalLog)
 				nextShiftScore = rollup.score
 			}
-
 			stateMap.set(compQualified, {
 				...(prevComp || {}),
 				topic_id: parsed.id,
@@ -323,7 +297,6 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 				did_move: didRollupMove,
 				touched_article_id: article.id
 			})
-
 			if (articleTimelines) {
 				if (!articleTimelines.has(compQualified)) {
 					articleTimelines.set(compQualified, new Map())
@@ -336,7 +309,6 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 			}
 		}
 	}
-
 	return compositeEvals
 }
 
@@ -352,7 +324,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 	if (depEntries.length === 0) {
 		throw new Error(`Topic "${qualified}" is not a composite topic (no dependencies configured)`)
 	}
-
 	function detectCycles(currTopic, path = new Set()) {
 		const qk = toQualifiedTopicId(currTopic)
 		if (path.has(qk)) {
@@ -369,18 +340,15 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		}
 	}
 	detectCycles(topic)
-
 	const subtreeComposites = getSubtreeComposites(store, topic)
 	const rankedComposites = subtreeComposites.map(function(c) {
 		return { topic: c, rank: getCompositeRank(c, store), id: toQualifiedTopicId(c) }
 	}).sort(function(a, b) {
 		return a.rank - b.rank
 	})
-
 	for (const compInfo of rankedComposites) {
 		store.resetCompositeRollup(compInfo.topic.id, compInfo.topic.owner_id)
 	}
-
 	const allLeaves = getSubtreeLeaves(store, topic)
 	const byOwner = new Map()
 	for (const leaf of allLeaves) {
@@ -394,7 +362,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		constituentClauses.push(`(l.owner_id = ? AND l.topic_id IN (${placeholders}))`)
 		queryParams.push(ownerId, ...topicIds)
 	}
-
 	let articles = []
 	let evalsStmt = null
 	if (constituentClauses.length > 0) {
@@ -415,7 +382,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		`
 		evalsStmt = store.db.prepare(evalsQuery)
 	}
-
 	const playbackState = new Map()
 	for (const leaf of allLeaves) {
 		const leafQk = toQualifiedTopicId(leaf)
@@ -441,14 +407,11 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			evaluated: false
 		})
 	}
-
 	const shiftThreshold = typeof options.shiftThreshold === "number"
 		? options.shiftThreshold
 		: (options.engineConfig?.composite_shift_threshold ?? options.engineConfig?.shift_threshold ?? 0.02)
-
 	const shiftsEmitted = []
 	const articleTimelines = new Map()
-
 	for (const article of articles) {
 		const evals = evalsStmt ? evalsStmt.all(article.id) : []
 		const shifts = applyArticleToHierarchy(playbackState, article, evals, rankedComposites, {
@@ -474,7 +437,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			}
 		}
 	}
-
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic
 		const cDeps = parseDependencies(compTopic)
@@ -496,7 +458,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		const finalRollup = calculateTier1Rollup(compTopic, cStateMap, options)
 		const compState = playbackState.get(compInfo.id)
 		const lastShiftScore = compState ? compState.last_shift_score : 0.0
-
 		const finalState = {
 			topic_id: compTopic.id,
 			owner_id: compTopic.owner_id,
@@ -519,7 +480,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			factor_attribution: finalRollup.factor_attribution
 		})
 	}
-
 	const rootState = playbackState.get(qualified)
 	const synthFn = options.synthesizer && (options.synthesizer.synthesizeComposite || options.synthesizer.synthesizeCompositeTopic)
 	if (typeof synthFn === "function") {
@@ -527,14 +487,12 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			? (articles[articles.length - 1].published_at || articles[articles.length - 1].ingested_at || Date.now())
 			: Date.now()
 		const baselineCutoff = horizonEnd - 86400000
-
 		for (const compInfo of rankedComposites) {
 			const compTopic = compInfo.topic
 			const cParsed = parseTopicId(compTopic)
 			const cQualified = toQualifiedTopicId(cParsed)
 			const compFinalState = store.getTopicState(cParsed.id, cParsed.owner_id)
 			if (!compFinalState) continue
-
 			try {
 				const cDeps = parseDependencies(compTopic)
 				const baselineScoresMap = new Map()
@@ -574,7 +532,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 			}
 		}
 	}
-
 	const timelineMap = articleTimelines.get(qualified) || new Map()
 	const recomposeResult = {
 		topic: qualified,
@@ -589,7 +546,6 @@ export async function recomposeTopic(store, topicRef, options = {}) {
 		shifts: shiftsEmitted,
 		timeline: Object.fromEntries(timelineMap)
 	}
-
 	if (options.recomposed) {
 		options.recomposed.set(qualified, recomposeResult)
 	}

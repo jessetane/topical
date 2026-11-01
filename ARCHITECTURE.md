@@ -6,14 +6,14 @@ This document details the internal architecture, evaluation pipeline, database s
 
 ## 1. Core Architectural Pillars
 
-* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics can be configured using concise top-level fields (`sources`, `match`, `score_delta`, `score_formula`, `decay`, `extract`, `max_words`, `synthesis`) or nested stage blocks (`routing`, `analysis`, `synthesis`).
+* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics can be configured using concise top-level fields (`sources`, `match`, `score_delta`, `score_formula`, `decay`, `extract`, `synthesis`) or nested stage blocks (`routing`, `analysis`, `synthesis`).
 * **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY` or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
 * **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and adaptive polling intervals (60s–3600s + exponential error backoff).
 * **$O(1)$ Inverted Subscription Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byTemplate`, `byDomain`) maps incoming articles to their subscribed leaf topics in $O(1)$ time with zero SQLite queries, paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
 * **Single-Pass System 1 Evaluation (`Jev`) + Context-Aware Delta Scoring + Conditional System 2 Extraction (`Gemini`):**
   * **System 1 Gate & Context-Aware Rubric Scoring (`Jev`):** Evaluates each incoming article across all $K$ subscribed candidate topics in a single parallel `POST https://api.typesafe.ai/v1/systemone` request (chunked at 50 topics/call), simultaneously answering probabilistic relevance (`type: "noul"`) and 5-point catalyst rubrics (`type: "score"`).
   * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), yielding continuous `score_delta` values (e.g. `+0.38`, `-0.64`) with a $\pm 0.08$ neutral deadband.
-  * **Per-Topic Prior State & Recent Catalyst Injection:** Each topic's `t_i_score.instructions` automatically includes its active `Prior State` (current score and active drivers/thesis) and up to 5 recent material shifts (`Recent Catalysts`) from the last 7 days, instructing `Jev` to score only net-new developments and discount follow-up echo coverage to `0.0`.
+  * **Stateless Source- & Author-Weighted Scoring:** Each article is evaluated statelessly on its own merits given the topic description, `Source`, `Author`, and full `Content`, scaling `score_delta` by source credibility and primary factual depth (regulatory filings and institutional financial journalism vs. retail social posts and soundbites).
   * **System 2 Structured Extraction (`Gemini`):** Only for the small fraction of articles confirmed as matches (`noul >= threshold`) on topics that define an `extract` schema, `GeminiScorer` (`gemini-3.1-flash-lite`) extracts structured JSON entity fields (`entities`) and evaluates deterministic `score_formula` expressions.
 * **Sparse Routing Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`matched = 1`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
 * **Two-Tiered Hybrid Composite Engine & Lazy Narrative Synthesis:**
@@ -41,7 +41,7 @@ flowchart TD
 	end
 
 	subgraph Evaluation ["3. System 1 + System 2 Evaluation"]
-		JevEval["Jev System 1 (1 Article : K Topics via /v1/systemone + Prior Catalysts)"]
+		JevEval["Jev System 1 (1 Article : K Topics via /v1/systemone)"]
 		Gate{"noul >= threshold?"}
 		CursorAdv["Advance topic_state.last_routed_seq (0 Log Writes)"]
 		GeminiExt["Conditional Gemini System 2 (Structured extract & score_formula)"]
@@ -108,7 +108,7 @@ PRAGMA foreign_keys = ON;
   * `sources`: JSON array of concrete RSS/Atom URLs, parameterized URL templates (`{tickers}`, `{keywords}`), or registered source IDs
   * `meta`: JSON object of template parameters and metadata
   * `dependencies`: JSON weighted map for composite topics (`{"SUBTOPIC_A": 0.6, "SUBTOPIC_B": -0.4}`)
-  * `routing` / `analysis` / `synthesis`: Pipeline configuration JSON objects (synchronized automatically with top-level `match`, `score_delta`, `score_formula`, `decay`, `extract`, `max_words`)
+  * `routing` / `analysis` / `synthesis`: Pipeline configuration JSON objects (synchronized automatically with top-level `match`, `score_delta`, `score_formula`, `decay`, `extract`)
 * **`topic_state`**: Current runtime state, cursor, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key
   * `score`: Normalized $[-1.0 \dots +1.0]$
@@ -138,14 +138,16 @@ PRAGMA foreign_keys = ON;
 
 ## 4. State Accumulation, Time Decay & Composite Math
 
-### Leaf Score Accumulation & Exponential Time Decay
+### Leaf Score Accumulation, Dynamic Frequency Decay & Asymmetric Headroom Damping
 
-Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$. When a new article arrives at timestamp $t_{\text{new}}$ after the previous state update at $t_{\text{prev}}$:
+Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
 
-1. **Exponential Decay (`decay`):** If the topic defines a half-life $H$ (e.g. `"3d"`, `"14d"`), the prior score decays toward `0.0` before the new delta is applied:
+1. **Dynamic Frequency Half-Life ($H$):** If a topic defines an explicit `decay` duration (e.g. `"3d"`, `"14d"`), $H$ uses that duration. Otherwise, $H$ adapts automatically to the topic's matched article frequency $k$ over the lookback window $W = 7\text{d}$ ($N = 10$ target articles per half-life), clamped to $[6\text{h}, 14\text{d}]$:
+   $$H = \text{clamp}\left(\frac{N}{k} \cdot W,\; 6\text{h},\; 14\text{d}\right)$$
+2. **Exponential Decay (`decayScore`):** On read (`getTopicState` / `listTopicStates`) and before applying a new article delta at timestamp $t_{\text{new}}$ after previous state update $t_{\text{prev}}$:
    $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$
-2. **Delta Accumulation:** The net-new `score_delta` ($\Delta \in [-1.0, +1.0]$) is added and clamped:
-   $$S_{\text{new}} = \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0)$$
+3. **Asymmetric Headroom Damping (`applyScoreDelta`):** Reinforcing same-sign deltas scale by remaining headroom $(1 - |S_{\text{base}}|)$ so scores approach $\pm 1.0$ asymptotically without saturating, while opposite-sign reversals apply full linear force $\Delta$:
+   $$S_{\text{new}} = \begin{cases} \text{clamp}(S_{\text{base}} + \Delta \cdot (1 - |S_{\text{base}}|), -1.0, +1.0) & \text{if } S_{\text{base}} \neq 0 \text{ and } \text{sign}(\Delta) = \text{sign}(S_{\text{base}}) \\ \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0) & \text{otherwise} \end{cases}$$
 
 ### Deterministic Composite Rollup (Tier 1)
 

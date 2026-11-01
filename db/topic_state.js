@@ -1,4 +1,8 @@
-import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, parseDecayDurationMs, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
+import { get as getTopic } from "./topics.js"
+import { countMatchedArticlesInWindow } from "./logs.js"
+import { resolveEffectiveTopic, resolveTopicRef } from "../resolver.js"
+import { calculateTier1Rollup } from "../composite.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -46,13 +50,14 @@ export function createTopicState (db) {
 	return {
 		normalizeKey: normalizeKey,
 		hydrate: hydrate,
+		resolveTopicHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
 		upsert: function(state) { return upsert(db, state) },
 		updateScoreAtLastSynthesis: function(topicId, ownerId, score) { return updateScoreAtLastSynthesis(db, topicId, ownerId, score) },
 		updateScoreAtLastShift: function(topicId, ownerId, score) { return updateScoreAtLastShift(db, topicId, ownerId, score) },
 		updateLastRoutedSeq: function(topicId, ownerId, seq) { return updateLastRoutedSeq(db, topicId, ownerId, seq) },
 		setLastRoutedSeq: function(topicId, ownerId, seq) { return setLastRoutedSeq(db, topicId, ownerId, seq) },
-		get: function(topicId, ownerId) { return get(db, topicId, ownerId) },
-		list: function() { return list(db) },
+		get: function(topicId, ownerId, options) { return get(db, topicId, ownerId, options) },
+		list: function(options) { return list(db, options) },
 		deleteState: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
 	}
 }
@@ -129,15 +134,84 @@ export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, sc
 	db.prepare("UPDATE topic_state SET score_at_last_shift = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
-export function get (db, topicId, ownerId = DEFAULT_OWNER) {
-	const parsed = normalizeKey(topicId, ownerId)
-	const row = db.prepare("SELECT * FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
-	return hydrate(row)
+export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now()) {
+	if (!topic) return null
+	const explicitDecay = topic?.analysis?.decay ?? topic?.decay
+	if (explicitDecay !== undefined && explicitDecay !== null && explicitDecay !== "") {
+		const parsed = parseDecayDurationMs(explicitDecay)
+		if (parsed) return parsed
+	}
+	const validRefTime = typeof refTime === "number" && !isNaN(refTime) && refTime > 0 ? refTime : Date.now()
+	const matchedCount = countMatchedArticlesInWindow(db, topic.id, topic.owner_id ?? DEFAULT_OWNER, validRefTime - DECAY_LOOKBACK_WINDOW_MS, validRefTime)
+	return computeDynamicHalfLifeMs(matchedCount)
 }
 
-export function list (db) {
+function applyOnDemandDecay (db, state, options = {}) {
+	if (!state || options?.raw === true) return state
+	const now = typeof options?.now === "number" && !isNaN(options.now) ? options.now : Date.now()
+	const updatedAt = typeof state.updated_at === "number" ? state.updated_at : new Date(state.updated_at).getTime()
+	const elapsedMs = Math.max(0, now - (updatedAt || now))
+	if (elapsedMs <= 0) return state
+	const rawTopic = getTopic(db, state.topic_id, state.owner_id)
+	const topic = rawTopic ? resolveEffectiveTopic(rawTopic, db) : null
+	if (!topic || !isScoredTopic(topic)) return state
+	if (isCompositeTopic(topic)) {
+		const rawDeps = parseDependencies(topic)
+		const constituentStateMap = new Map()
+		const dampingOptions = {}
+		for (const depRef of Object.keys(rawDeps)) {
+			const depParsed = resolveTopicRef(depRef, { id: state.owner_id }, db) || parseTopicId(depRef)
+			const depQk = toQualifiedTopicId(depParsed)
+			const depState = get(db, depParsed.id, depParsed.owner_id, options)
+			if (depState) {
+				const priorAttr = state.factor_attribution && (state.factor_attribution[depQk] || state.factor_attribution[depRef])
+				const baseScore = (priorAttr && typeof priorAttr.base_score === "number" && typeof priorAttr.score === "number" && priorAttr.score !== 0 && depState.score !== 0)
+					? Math.round((priorAttr.base_score * (depState.score / priorAttr.score)) * 10000) / 10000
+					: (priorAttr && typeof priorAttr.base_score === "number" ? priorAttr.base_score : 0.0)
+				if (priorAttr && priorAttr.damping_factor !== undefined && priorAttr.damping_factor < 1.0) {
+					dampingOptions.damping = true
+				}
+				const mapped = { ...depState, base_score: baseScore }
+				constituentStateMap.set(depQk, mapped)
+				constituentStateMap.set(depRef, mapped)
+			}
+		}
+		const rollup = calculateTier1Rollup(topic, constituentStateMap, dampingOptions)
+		if (rollup.coverage_ratio > 0) {
+			return {
+				...state,
+				score: rollup.score,
+				confidence: rollup.confidence,
+				factor_attribution: rollup.factor_attribution
+			}
+		}
+		return state
+	}
+	if (typeof state.score !== "number" || state.score === 0) return state
+	const halfLifeMs = resolveTopicHalfLifeMs(db, topic, now)
+	if (!halfLifeMs) return state
+	return {
+		...state,
+		score: decayScore(state.score, elapsedMs, halfLifeMs)
+	}
+}
+
+export function get (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {
+	if (ownerId && typeof ownerId === "object") {
+		options = ownerId
+		ownerId = DEFAULT_OWNER
+	}
+	const parsed = normalizeKey(topicId, ownerId)
+	const row = db.prepare("SELECT * FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
+	const state = hydrate(row)
+	return applyOnDemandDecay(db, state, options)
+}
+
+export function list (db, options = {}) {
 	const rows = db.prepare("SELECT * FROM topic_state ORDER BY updated_at DESC").all()
-	return rows.map(hydrate)
+	return rows.map(function(row) {
+		return applyOnDemandDecay(db, hydrate(row), options)
+	})
 }
 
 export function deleteState (db, topicId, ownerId = DEFAULT_OWNER) {

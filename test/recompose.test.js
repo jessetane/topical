@@ -629,11 +629,12 @@ test("Engine: live cascade rollup preserves existing damping when an article eva
 			"LEAF_D2": 0.5
 		}
 	})
-	engine.store.upsertTopicState({ topic_id: "LEAF_D1", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: 1000 })
-	engine.store.upsertTopicState({ topic_id: "LEAF_D2", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: 1000 })
-	engine.store.upsertTopicState({ topic_id: "DAMPED_COMP", owner_id: "", score: 0.30, confidence: 0.9, score_at_last_shift: 0.30, updated_at: 1000 })
+	const t0 = Date.now() - 2000
+	engine.store.upsertTopicState({ topic_id: "LEAF_D1", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: t0 })
+	engine.store.upsertTopicState({ topic_id: "LEAF_D2", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "prior_art_1", updated_at: t0 })
+	engine.store.upsertTopicState({ topic_id: "DAMPED_COMP", owner_id: "", score: 0.30, confidence: 0.9, score_at_last_shift: 0.30, updated_at: t0 })
 
-	const artNeutral = { id: "art_neutral_zero", title: "Neutral Noise", published_at: 2000 }
+	const artNeutral = { id: "art_neutral_zero", title: "Neutral Noise", published_at: t0 + 1000 }
 	engine.store.insertArticle(artNeutral)
 	engine.store.insertLog({
 		event: "analysis",
@@ -643,7 +644,7 @@ test("Engine: live cascade rollup preserves existing damping when an article eva
 		old_score: 0.60,
 		new_score: 0.60,
 		score_delta: 0.0,
-		created_at: 2000
+		created_at: t0 + 1000
 	})
 
 	await engine.executeCascadeRollupAndSynthesis(["LEAF_D1"], [artNeutral])

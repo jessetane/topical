@@ -452,7 +452,7 @@ test("RssSource respectSchedule & logs.deleteSince preserving routing logs", asy
 	store.close()
 })
 
-test("JevScorer context-aware scoring: injects Prior State and Recent Catalysts into topic score instructions", async function() {
+test("JevScorer stateless scoring: omits prior state/catalysts, passes full content, and includes Author & Source credibility rubric", async function() {
 	let capturedBody = null
 	const mockFetch = async function(url, opts) {
 		capturedBody = JSON.parse(opts.body)
@@ -485,49 +485,31 @@ test("JevScorer context-aware scoring: injects Prior State and Recent Catalysts 
 		top_drivers: ["Microsoft 100k Blackwell GPU order", "CoWoS capacity expansion"],
 		updated_at: Date.now() - 3600000
 	})
-	store.insertArticle({
-		id: "art_prior_1",
-		url: "https://example.com/prior1",
-		title: "Microsoft signs $10B deal for 100,000 NVIDIA Blackwell GPUs",
-		content: "Microsoft Azure commits to 100,000 GB200 NVL72 GPUs.",
-		source: "RSS",
-		published_at: Date.now() - 3600000
-	})
-	store.insertLog({
-		event: "analysis",
-		article_id: "art_prior_1",
-		topic_id: "NVDA",
-		owner_id: "",
-		matched: 1,
-		old_score: 0.0,
-		new_score: 0.72,
-		score_delta: 0.72,
-		confidence: 0.95,
-		reason: "Major hyperscaler GPU order for Blackwell",
-		created_at: Date.now() - 3600000
-	})
+	const longParagraph = Array.from({ length: 800 }, function(_, i) { return `word${i + 1}` }).join(" ")
 	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
 	const evalRes = await scorer.evaluateArticleAcrossTopics(
 		store,
 		{
-			id: "art_followup_1",
-			url: "https://example.com/followup1",
+			id: "art_stateless_1",
+			url: "https://example.com/stateless1",
 			title: "Wall Street equities rally as cloud capex outlook improves",
-			content: "Wall Street investment banks issued notes reacting to yesterday's cloud infrastructure commitments.",
-			source: "RSS",
+			content: `Wall Street investment banks issued notes reacting to cloud infrastructure commitments. ${longParagraph}`,
+			source: "StockTwits (via Benzinga)",
+			author: "@chartmaster (14200 followers)",
 			published_at: Date.now()
 		},
 		["NVDA"]
 	)
 	assert.ok(capturedBody, "Jev request body should be captured")
+	assert.ok(capturedBody.state.includes("Source: StockTwits (via Benzinga)"), "stateText must include Source")
+	assert.ok(capturedBody.state.includes("Author: @chartmaster (14200 followers)"), "stateText must include Author when present")
+	assert.ok(capturedBody.state.includes("word800"), "stateText must include full untruncated article content")
 	const scoreQ = capturedBody.questions.t_0_score
 	assert.ok(scoreQ, "Score question must be generated for NVDA")
-	assert.ok(scoreQ.instructions.includes("Prior State: score=+0.72"), "Score instructions must include prior score")
-	assert.ok(scoreQ.instructions.includes("Microsoft 100k Blackwell GPU order"), "Score instructions must include active drivers")
-	assert.ok(scoreQ.instructions.includes("Recent Catalysts:"), "Score instructions must include recent catalysts section")
-	assert.ok(scoreQ.instructions.includes("[+0.72] \"Microsoft signs $10B deal for 100,000 NVIDIA Blackwell GPUs\""), "Score instructions must include recent material shift log")
-	assert.ok(scoreQ.instructions.includes("Score ONLY net-new developments"), "Score instructions must instruct Jev to discount rehashed coverage")
+	assert.ok(!scoreQ.instructions.includes("Prior State:"), "Stateless score instructions must NOT include Prior State")
+	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
+	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")
 	assert.equal(evalRes.length, 1)
-	assert.equal(evalRes[0].score_delta, 0.0, "Echo follow-up article evaluated as 2.0 maps to 0.0 delta")
+	assert.equal(evalRes[0].analyzed.score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
 	store.close()
 })

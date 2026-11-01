@@ -387,7 +387,7 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
 			scoringSequence.push(article.id)
-			const currentState = s.getTopicState("ACI", "")
+			const currentState = s.getTopicState("ACI", "", { raw: true })
 			const oldScore = currentState ? currentState.score : 0
 			const delta = article.id === "art_discovered_2d" ? 0.1 : 0.2
 			const newScore = oldScore + delta
@@ -592,7 +592,7 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 	engine.scorer = {
 		provider: { name: "MockScorer" },
 		processArticle: async function(s, topicRef, article) {
-			seenStateAtScoring = s.getTopicState("ACI", "")
+			seenStateAtScoring = s.getTopicState("ACI", "", { raw: true })
 			s.logs.insert({
 				event: "analysis",
 				article_id: article.id,

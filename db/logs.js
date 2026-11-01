@@ -75,6 +75,7 @@ export function createLogs (db) {
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
+		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
 		hasLog: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		getEntitiesForTopic: function(topicId, ownerId, options) { return getEntitiesForTopic(db, topicId, ownerId, options) },
 		getShifts: function(topicId, ownerId, limit, options) { return getShifts(db, topicId, ownerId, limit, options) },
@@ -244,6 +245,18 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, cutoff, limit)
 	return rows.map(hydrate)
+}
+
+export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
+	const parsed = normalizeKey(topicId, ownerId)
+	const row = db.prepare(`
+		SELECT COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt
+		FROM logs l
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.matched = 1 AND l.event IN ('routing', 'analysis')
+		  AND COALESCE(a.published_at, l.created_at) >= ? AND COALESCE(a.published_at, l.created_at) <= ?
+	`).get(parsed.owner_id, parsed.id, sinceMs, untilMs)
+	return row && typeof row.cnt === "number" ? row.cnt : 0
 }
 
 export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {

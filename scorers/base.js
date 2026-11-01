@@ -1,6 +1,6 @@
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 import { resolveEffectiveTopic } from "../resolver.js"
-import { loadEngineConfig, loadPromptTemplate, getScorerMaxWords } from "../config.js"
+import { loadEngineConfig, loadPromptTemplate } from "../config.js"
 
 const engineConfig = loadEngineConfig()
 
@@ -23,7 +23,7 @@ export function evaluateFormula(formula, variables = {}) {
 		throw new Error(`Invalid score_formula syntax: "${formula}"`)
 	}
 	try {
-		const res = Function(`"use strict"; return (${sanitized})`)()
+		const res = Function(`"use strict"\nreturn (${sanitized})`)()
 		const num = Number(res)
 		return isNaN(num) ? 0.0 : Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
 	} catch (err) {
@@ -50,16 +50,12 @@ export class BaseScorer {
 		const topic = (rawTopic && rawTopic.extends) ? resolveEffectiveTopic(rawTopic, context.db || null) : rawTopic
 		const analysisConfig = context.analysisConfig || (topic && topic.analysis) || {}
 		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-
 		const matchCriteria = analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
 		const scoreDeltaRules = (typeof analysisConfig.score_delta === "string" && analysisConfig.score_delta.trim()) ? analysisConfig.score_delta : null
 		const scoreFormula = (typeof analysisConfig.score_formula === "string" && analysisConfig.score_formula.trim()) ? analysisConfig.score_formula : null
 		const extractSchema = analysisConfig.extract || null
 		const hasScoring = Boolean(scoreDeltaRules || scoreFormula)
-
-		let stateSection = ""
 		let scoringSection = ""
-
 		let extractionInstructions = ""
 		let extractionSchemaJson = ""
 		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
@@ -69,60 +65,32 @@ export class BaseScorer {
 			}).join("\n")
 			extractionSchemaJson = `,\n    "entities": ${schemaIndented}`
 		}
-
-		if (hasScoring) {
-			let ageStr = "never"
-			if (currentThesis && currentThesis.updated_at) {
-				const diffMs = Date.now() - currentThesis.updated_at
-				const diffMins = Math.max(0, Math.round(diffMs / 60000))
-				if (diffMins < 60) ageStr = `${diffMins}m ago`
-				else if (diffMins < 1440) ageStr = `${Math.round(diffMins / 60)}h ago`
-				else ageStr = `${Math.round(diffMins / 1440)}d ago`
-			}
-			let topDrivers = []
-			if (currentThesis && currentThesis.top_drivers) {
-				if (Array.isArray(currentThesis.top_drivers)) {
-					topDrivers = currentThesis.top_drivers
-				} else if (typeof currentThesis.top_drivers === "string") {
-					try { topDrivers = JSON.parse(currentThesis.top_drivers) } catch (e) { topDrivers = [] }
-				}
-			}
-			const driversBlock = topDrivers.length > 0
-				? `- Active Catalysts:\n${topDrivers.map(function(d) { return `  * ${d}` }).join("\n")}`
-				: `- Active Catalysts: None registered`
-
-			stateSection = `Current Topic State:\n- Current Score: ${currentThesis ? currentThesis.score : 0.0} (Confidence: ${currentThesis ? currentThesis.confidence : 0.0})\n- Last Updated: ${ageStr}\n- Current Thesis: "${currentThesis ? currentThesis.thesis : "No prior thesis state."}"\n${driversBlock}\n\n`
-			if (scoreDeltaRules) {
-				scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n- Noise & Echo Filter: If the news is immaterial PR, speculative fluff, or already reflected in the current thesis/catalysts, return score_delta 0.0.\n\n`
-			}
+		if (hasScoring && scoreDeltaRules) {
+			scoringSection = `Scoring Rubric:\n${scoreDeltaRules}\n- Source & Author Credibility: Evaluate each article statelessly on its own merits given the topic description, source, and author. Primary regulatory filings (SEC 8-K, 10-Q, 10-K) and institutional journalism (Reuters, Bloomberg, WSJ, CNBC, FT) reporting hard financial figures (revenue/EPS beats or misses, FCF/CapEx surprises, guidance changes) command full deltas, whereas brief social media posts (StockTwits), retail commentary, pundit opinions, and isolated executive pep-talk quotes without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0.\n\n`
 		}
-
 		let targetSchema = ""
 		if (hasScoring && !scoreFormula) {
 			targetSchema = `{\n    "article_index": 0,\n    "match": true,\n    "summary": "1-sentence summary of catalyst or finding",\n    "confidence": number (0.0 to 1.0),\n    "score_delta": number (-1.0 to +1.0 score shift, 0.0 for no shift)${extractionSchemaJson}\n  }`
 		} else {
 			targetSchema = `{\n    "article_index": 0,\n    "match": true,\n    "summary": "1-sentence summary of extracted event",\n    "confidence": number (0.0 to 1.0)${extractionSchemaJson}\n  }`
 		}
-
 		const articleList = Array.isArray(articles) ? articles : [articles]
 		const formattedArticles = articleList.map(function(article, idx) {
-			const maxWords = getScorerMaxWords(article, config)
-			const contentSnippet = (article.content || "").split(/\s+/).slice(0, maxWords).join(" ")
-			return `[ARTICLE ${idx}]\nSource: ${article.source || ""}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${contentSnippet}`
+			const content = (article.content || "").trim()
+			const authorLine = article.author ? `\nAuthor: ${article.author}` : ""
+			return `[ARTICLE ${idx}]\nSource: ${article.source || ""}${authorLine}\nTitle: ${article.title || ""}\nPublished At: ${article.published_at ? new Date(article.published_at).toISOString() : ""}\nContent: ${content}`
 		}).join("\n\n")
-
 		const template = loadPromptTemplate("scorer", config?.configDir)
 		const prompt = template
 			? template
 				.replace("{{topic_label}}", topicLabel)
 				.replace("{{match_criteria}}", matchCriteria)
 				.replace("{{scoring_section}}", scoringSection)
-				.replace("{{state_section}}", stateSection)
+				.replace("{{state_section}}", "")
 				.replace("{{target_schema}}", targetSchema)
 				.replace("{{extraction_instructions}}", extractionInstructions)
 				.replace("{{formatted_articles}}", formattedArticles)
-			: `You are an expert quantitative intelligence analyst and stateful evaluator.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\n${scoringSection}${stateSection}Task:\nEvaluate each incoming article independently against the topic matching criteria and current state.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\n${extractionInstructions}Incoming Articles:\n${formattedArticles}`
-
+			: `You are an expert quantitative intelligence analyst.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\n${scoringSection}Task:\nEvaluate each incoming article statelessly on its own merits against the topic matching criteria, source credibility, and author authority.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\n${extractionInstructions}Incoming Articles:\n${formattedArticles}`
 		return {
 			prompt,
 			qualifiedTopic,

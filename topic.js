@@ -94,6 +94,44 @@ export function parseDecayDurationMs(val) {
 	return (!isNaN(num) && num > 0) ? num : null
 }
 
+export const MIN_HALF_LIFE_MS = 6 * 3600000
+export const MAX_HALF_LIFE_MS = 14 * 86400000
+export const DECAY_LOOKBACK_WINDOW_MS = 7 * 86400000
+export const TARGET_ARTICLES_PER_HALF_LIFE = 10
+
+export function computeDynamicHalfLifeMs(matchedCount) {
+	const k = typeof matchedCount === "number" ? matchedCount : 0
+	if (k <= 0) return MAX_HALF_LIFE_MS
+	const raw = Math.round((TARGET_ARTICLES_PER_HALF_LIFE / k) * DECAY_LOOKBACK_WINDOW_MS)
+	return Math.max(MIN_HALF_LIFE_MS, Math.min(MAX_HALF_LIFE_MS, raw))
+}
+
+export function decayScore(score, elapsedMs, halfLifeMs) {
+	if (typeof score !== "number" || isNaN(score) || score === 0) return 0.0
+	if (typeof elapsedMs !== "number" || isNaN(elapsedMs) || elapsedMs <= 0) return score
+	if (typeof halfLifeMs !== "number" || isNaN(halfLifeMs) || halfLifeMs <= 0) return score
+	const factor = Math.pow(0.5, elapsedMs / halfLifeMs)
+	const decayed = Math.round(score * factor * 10000) / 10000
+	return decayed === 0 ? 0.0 : decayed
+}
+
+export function applyScoreDelta(baseScore, delta) {
+	const base = typeof baseScore === "number" && !isNaN(baseScore) ? baseScore : 0.0
+	const d = typeof delta === "number" && !isNaN(delta) ? delta : 0.0
+	if (d === 0) return base
+	let rawNew
+	if (base === 0) {
+		rawNew = d
+	} else if (Math.sign(d) === Math.sign(base)) {
+		rawNew = base + d * (1 - Math.abs(base))
+	} else {
+		rawNew = base + d
+	}
+	const clamped = Math.max(-1.0, Math.min(1.0, rawNew))
+	const rounded = Math.round(clamped * 10000) / 10000
+	return rounded === 0 ? 0.0 : rounded
+}
+
 export function normalizeFlatTopicFields(t) {
 	if (!t || typeof t !== "object") return t
 	const parseField = function(val) {
@@ -138,13 +176,26 @@ export function normalizeFlatTopicFields(t) {
 		analysis = analysis || {}
 		if (analysis.decay === undefined) analysis.decay = t.decay
 	}
-	if (t.max_words !== undefined && t.max_words !== null) {
-		analysis = analysis || {}
-		if (analysis.max_words === undefined) analysis.max_words = Number(t.max_words)
-	}
 	if (routing && Object.keys(routing).length > 0) t.routing = routing
 	if (analysis && Object.keys(analysis).length > 0) t.analysis = analysis
 	return t
+}
+
+export function parseDependencies(topic) {
+	if (!topic || !topic.dependencies) return {}
+	if (typeof topic.dependencies === "string") {
+		try {
+			return JSON.parse(topic.dependencies)
+		} catch (e) {
+			return {}
+		}
+	}
+	return (typeof topic.dependencies === "object" && topic.dependencies !== null) ? topic.dependencies : {}
+}
+
+export function isCompositeTopic(topic) {
+	if (!topic || typeof topic !== "object") return false
+	return Object.keys(parseDependencies(topic)).length > 0
 }
 
 export function isScoredTopic(t) {
@@ -196,9 +247,6 @@ export function formatTopic(t) {
 	if (t.decay && (!analysis || analysis.decay === undefined)) {
 		analysis = { ...(analysis || {}), decay: t.decay }
 	}
-	if (t.max_words !== undefined && t.max_words !== null && (!analysis || analysis.max_words === undefined)) {
-		analysis = { ...(analysis || {}), max_words: t.max_words }
-	}
 	const out = {
 		id: t.id,
 		owner_id: t.owner_id || "",
@@ -219,7 +267,6 @@ export function formatTopic(t) {
 		if (analysis.score_formula) out.score_formula = analysis.score_formula
 		if (analysis.extract) out.extract = analysis.extract
 		if (analysis.decay) out.decay = analysis.decay
-		if (analysis.max_words !== undefined) out.max_words = analysis.max_words
 	} else if (routing && routing.match) {
 		out.match = routing.match
 	}
