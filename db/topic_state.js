@@ -50,6 +50,7 @@ export function createTopicState (db) {
 	return {
 		normalizeKey: normalizeKey,
 		hydrate: hydrate,
+		resolveHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
 		resolveTopicHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
 		upsert: function(state) { return upsert(db, state) },
 		updateScoreAtLastSynthesis: function(topicId, ownerId, score) { return updateScoreAtLastSynthesis(db, topicId, ownerId, score) },
@@ -58,6 +59,7 @@ export function createTopicState (db) {
 		setLastRoutedSeq: function(topicId, ownerId, seq) { return setLastRoutedSeq(db, topicId, ownerId, seq) },
 		get: function(topicId, ownerId, options) { return get(db, topicId, ownerId, options) },
 		list: function(options) { return list(db, options) },
+		delete: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) },
 		deleteState: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
 	}
 }

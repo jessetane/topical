@@ -108,48 +108,7 @@ export function normalizeFlatTopicFields(t) {
 	if (t.sources !== undefined) t.sources = parseJsonValue(t.sources, null)
 	if (t.themes !== undefined) t.themes = parseJsonValue(t.themes, null)
 	if (t.dependencies !== undefined) t.dependencies = parseJsonValue(t.dependencies, {})
-	if (t.synthesis !== undefined) t.synthesis = parseJsonValue(t.synthesis, null)
-	let routing = parseJsonValue(t.routing, null)
-	let analysis = parseJsonValue(t.analysis, null)
-	if (t.match !== undefined) {
-		if (typeof t.match !== "string" && t.match !== null) {
-			throw new Error("Topic 'match' must be a string")
-		}
-		if (t.match) {
-			routing = routing || {}
-			if (routing.match === undefined) routing.match = t.match
-			analysis = analysis || {}
-			if (analysis.match === undefined) analysis.match = t.match
-		}
-	}
-	if (t.score_delta !== undefined) {
-		if (typeof t.score_delta !== "string" && t.score_delta !== null) {
-			throw new Error("Topic 'score_delta' must be a string")
-		}
-		analysis = analysis || {}
-		if (analysis.score_delta === undefined) analysis.score_delta = t.score_delta
-	}
-	if (t.score_formula !== undefined) {
-		if (typeof t.score_formula !== "string" && t.score_formula !== null) {
-			throw new Error("Topic 'score_formula' must be a string")
-		}
-		analysis = analysis || {}
-		if (analysis.score_formula === undefined) analysis.score_formula = t.score_formula
-	}
-	if (t.extract !== undefined && t.extract !== null) {
-		analysis = analysis || {}
-		if (analysis.extract === undefined) analysis.extract = t.extract
-	}
-	if (routing && Object.keys(routing).length > 0) t.routing = routing
-	if (analysis && Object.keys(analysis).length > 0) {
-		t.analysis = analysis
-		if (analysis.match && !t.match) t.match = analysis.match
-		if (analysis.score_delta && !t.score_delta) t.score_delta = analysis.score_delta
-		if (analysis.score_formula && !t.score_formula) t.score_formula = analysis.score_formula
-		if (analysis.extract && !t.extract) t.extract = analysis.extract
-	} else if (routing && routing.match && !t.match) {
-		t.match = routing.match
-	}
+	if (t.extract !== undefined) t.extract = parseJsonValue(t.extract, null)
 	return t
 }
 
@@ -163,23 +122,30 @@ export function isCompositeTopic(topic) {
 	return Object.keys(parseDependencies(topic)).length > 0
 }
 
-export function isScoredTopic(t) {
+export function isScoredTopic(t, db = null, depth = 0) {
 	if (!t || typeof t !== "object") return false
-	if (t.is_template) return false
-	if (t.dependencies && typeof t.dependencies === "object" && Object.keys(t.dependencies).length > 0) return true
-	const tickers = t.meta && Array.isArray(t.meta.tickers) ? t.meta.tickers : null
-	if (tickers && tickers.length > 0) return true
-	if (typeof t.score_delta === "string" && t.score_delta.trim()) return true
-	if (typeof t.score_formula === "string" && t.score_formula.trim()) return true
-	const analysis = parseJsonValue(t.analysis, null)
-	if (analysis && typeof analysis.score_delta === "string" && analysis.score_delta.trim()) return true
-	if (analysis && typeof analysis.score_formula === "string" && analysis.score_formula.trim()) return true
-	if (t.extends && (!analysis || analysis.score_delta !== null) && t.score_delta !== null) return true
-	if ((!analysis || (!analysis.extract && !analysis.match)) && !t.extract && !t.match) return true
+	if (t.is_template || t.isTemplate) return false
+	let effective = normalizeFlatTopicFields({ ...t })
+	if (effective.extends && depth < 5 && !(typeof effective.score === "string" && effective.score.trim()) && !(typeof effective.score_formula === "string" && effective.score_formula.trim())) {
+		const tpl = getTemplate(effective.extends, db)
+		if (tpl) {
+			effective = {
+				...tpl,
+				...effective,
+				score: effective.score || tpl.score || null,
+				score_formula: effective.score_formula || tpl.score_formula || null,
+				meta: { ...(tpl.meta || {}), ...(effective.meta || {}) }
+			}
+		}
+	}
+	if (typeof effective.score === "string" && effective.score.trim().length > 0) return true
+	if (typeof effective.score_formula === "string" && effective.score_formula.trim().length > 0) return true
+	if (isCompositeTopic(effective)) return true
+	if (Array.isArray(effective.meta?.tickers) && effective.meta.tickers.length > 0) return true
 	return false
 }
 
-export function formatTopic(t) {
+export function formatTopic(t, db = null) {
 	if (!t) return null
 	const norm = normalizeFlatTopicFields({ ...t })
 	const out = {
@@ -195,22 +161,15 @@ export function formatTopic(t) {
 	if (Array.isArray(norm.sources) && norm.sources.length > 0) out.sources = norm.sources
 	if (Array.isArray(norm.themes) && norm.themes.length > 0) out.themes = norm.themes
 	if (norm.dependencies && typeof norm.dependencies === "object" && Object.keys(norm.dependencies).length > 0) out.dependencies = norm.dependencies
-	if (norm.routing && typeof norm.routing === "object" && Object.keys(norm.routing).length > 0) out.routing = norm.routing
-	if (norm.analysis && typeof norm.analysis === "object" && Object.keys(norm.analysis).length > 0) {
-		out.analysis = norm.analysis
-		if (norm.analysis.match) out.match = norm.analysis.match
-		if (norm.analysis.score_delta) out.score_delta = norm.analysis.score_delta
-		if (norm.analysis.score_formula) out.score_formula = norm.analysis.score_formula
-		if (norm.analysis.extract) out.extract = norm.analysis.extract
-	} else if (norm.routing && norm.routing.match) {
-		out.match = norm.routing.match
-	}
-	if (norm.synthesis && typeof norm.synthesis === "object" && Object.keys(norm.synthesis).length > 0) out.synthesis = norm.synthesis
+	if (norm.match !== undefined && norm.match !== null && norm.match !== "") out.match = norm.match
+	if (norm.score !== undefined && norm.score !== null && norm.score !== "") out.score = norm.score
+	if (norm.score_formula !== undefined && norm.score_formula !== null && norm.score_formula !== "") out.score_formula = norm.score_formula
+	if (norm.extract !== undefined && norm.extract !== null) out.extract = norm.extract
+	if (norm.synthesize !== undefined && norm.synthesize !== null && norm.synthesize !== "") out.synthesize = norm.synthesize
 	out.created_at = norm.created_at || norm.updated_at || Date.now()
 	out.updated_at = norm.updated_at || Date.now()
-	if (isScoredTopic(out)) {
-		if (norm.score !== undefined && norm.score !== null) out.score = norm.score
-		if (norm.confidence !== undefined && norm.confidence !== null) out.confidence = norm.confidence
+	if (norm.state && typeof norm.state === "object" && isScoredTopic(out, db)) {
+		out.state = norm.state
 	}
 	return out
 }
@@ -239,17 +198,6 @@ export function validateTopicDefinition(topic, db = null) {
 	if (!/^[A-Za-z0-9_.-]+$/.test(topic.id.trim())) {
 		throw new Error(`Invalid topic ID: "${topic.id}". Topic IDs may only contain alphanumeric characters, underscores, hyphens, and periods.`)
 	}
-	const rawRouting = topic.routing
-	const rawAnalysis = topic.analysis
-	const rawSynthesis = topic.synthesis
-	for (const [stage, rawVal] of [["routing", rawRouting], ["analysis", rawAnalysis], ["synthesis", rawSynthesis]]) {
-		if (rawVal !== undefined && rawVal !== null) {
-			const st = typeof rawVal === "string" ? parseJsonValue(rawVal, null) : rawVal
-			if (typeof st !== "object" || st === null || Array.isArray(st)) {
-				throw new Error(`Topic '${stage}' stage must be an object`)
-			}
-		}
-	}
 	normalizeFlatTopicFields(topic)
 	if (topic.extends !== undefined && topic.extends !== null) {
 		if (typeof topic.extends !== "string" || !topic.extends.trim()) {
@@ -263,54 +211,43 @@ export function validateTopicDefinition(topic, db = null) {
 			throw new Error("Composite topics cannot declare direct tickers; they aggregate constituents.")
 		}
 	}
-	const stages = ["routing", "analysis", "synthesis"]
-	for (const stage of stages) {
-		if (topic[stage] !== undefined && topic[stage] !== null) {
-			const st = topic[stage]
-			if (typeof st !== "object" || st === null) {
-				throw new Error(`Topic '${stage}' stage must be an object`)
+	if (topic.match !== undefined && topic.match !== null && typeof topic.match !== "string") {
+		throw new Error("Topic 'match' must be a string")
+	}
+	if (topic.score !== undefined && topic.score !== null && typeof topic.score !== "string") {
+		throw new Error("Topic 'score' must be a string")
+	}
+	if (topic.score_formula !== undefined && topic.score_formula !== null && typeof topic.score_formula !== "string") {
+		throw new Error("Topic 'score_formula' must be a string")
+	}
+	if (topic.score_formula && typeof topic.score_formula === "string" && topic.extract) {
+		const formulaVars = (topic.score_formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []).filter(function(t) {
+			return !new Set(["min", "max", "abs", "round", "floor", "ceil", "log", "sqrt", "pow", "exp", "sin", "cos", "tan", "true", "false", "null"]).has(t.toLowerCase())
+		})
+		const extractedFields = new Set()
+		if (Array.isArray(topic.extract)) {
+			for (const item of topic.extract) {
+				if (typeof item === "string") extractedFields.add(item)
+				else if (item && typeof item === "object" && item.name) extractedFields.add(item.name)
 			}
-			if (st.match !== undefined && typeof st.match !== "string") {
-				throw new Error(`Topic '${stage}.match' must be a string`)
+		} else if (typeof topic.extract === "object") {
+			const props = topic.extract.properties || topic.extract
+			for (const key of Object.keys(props)) {
+				extractedFields.add(key)
 			}
-			if (stage === "analysis") {
-				if (st.score_delta !== undefined && typeof st.score_delta !== "string") {
-					throw new Error("Topic 'analysis.score_delta' must be a string")
-				}
-				if (st.score_formula !== undefined && typeof st.score_formula !== "string") {
-					throw new Error("Topic 'analysis.score_formula' must be a string")
-				}
-				if (st.score_formula && typeof st.score_formula === "string" && st.extract) {
-					const formulaVars = (st.score_formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []).filter(function(t) {
-						return !new Set(["min", "max", "abs", "round", "floor", "ceil", "log", "sqrt", "pow", "exp", "sin", "cos", "tan", "true", "false", "null"]).has(t.toLowerCase())
-					})
-					const extractedFields = new Set()
-					if (Array.isArray(st.extract)) {
-						for (const item of st.extract) {
-							if (typeof item === "string") extractedFields.add(item)
-							else if (item && typeof item === "object" && item.name) extractedFields.add(item.name)
-						}
-					} else if (typeof st.extract === "object") {
-						const props = st.extract.properties || st.extract
-						for (const key of Object.keys(props)) {
-							extractedFields.add(key)
-						}
-					}
-					for (const v of formulaVars) {
-						if (extractedFields.size > 0 && !extractedFields.has(v)) {
-							throw new Error(`Topic analysis.score_formula references variable "${v}" which is not defined in analysis.extract`)
-						}
-					}
-				}
+		}
+		for (const v of formulaVars) {
+			if (extractedFields.size > 0 && !extractedFields.has(v)) {
+				throw new Error(`Topic score_formula references variable "${v}" which is not defined in extract`)
 			}
-			if (stage === "synthesis") {
-				if (st.prompt !== undefined && typeof st.prompt !== "string") {
-					throw new Error("Topic 'synthesis.prompt' must be a string")
-				}
-				if (!topic.is_template && !isScoredTopic(topic)) {
-					throw new Error("Cannot configure synthesis on an unscored topic (synthesis requires score_delta, score_formula, dependencies, or a scored template archetype)")
-				}
-			}
+		}
+	}
+	if (topic.synthesize !== undefined && topic.synthesize !== null) {
+		if (typeof topic.synthesize !== "string") {
+			throw new Error("Topic 'synthesize' must be a string")
+		}
+		if (!topic.is_template && !isScoredTopic(topic, db)) {
+			throw new Error("Cannot configure synthesize on an unscored topic (synthesize requires score, score_formula, dependencies, or a scored template archetype)")
 		}
 	}
 	let resolvedSources = topic.sources
@@ -392,9 +329,11 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 				themes: raw.themes || null,
 				meta: meta,
 				dependencies: raw.dependencies || {},
-				routing: raw.routing || null,
-				analysis: raw.analysis || null,
-				synthesis: raw.synthesis || null,
+				match: raw.match || null,
+				score: raw.score || null,
+				score_formula: raw.score_formula || null,
+				extract: raw.extract || null,
+				synthesize: raw.synthesize || null,
 				created_at: raw.created_at || Date.now(),
 				updated_at: raw.updated_at || Date.now()
 			}
@@ -412,7 +351,7 @@ export function getTemplate(id, db = null) {
 	const canonical = String(id).toLowerCase().trim()
 	if (db && db.topics && typeof db.topics.get === "function") {
 		const found = db.topics.get(canonical, "") || db.topics.get(String(id).trim(), "")
-		if (found && found.is_template) return found
+		if (found) return found
 	}
 	try {
 		const templatePath = `config.d/topics/templates/${canonical}.json`

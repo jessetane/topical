@@ -24,11 +24,14 @@ export async function up ({ sqlite, db }) {
 			owner_id: t.owner_id || "",
 			is_template: Boolean(t.is_template),
 			extends: t.extends || null,
-			tickers: Array.isArray(tickers) ? tickers : [],
+			meta: t.meta ? (typeof t.meta === "string" ? JSON.parse(t.meta) : t.meta) : { tickers: Array.isArray(tickers) ? tickers : [] },
 			dependencies: dependencies || {},
-			analysis: analysis || null
+			match: t.match || (analysis && analysis.match) || null,
+			score: t.score || (analysis && (analysis.score || analysis.score_delta)) || null,
+			score_formula: t.score_formula || (analysis && analysis.score_formula) || null,
+			extract: t.extract ? (typeof t.extract === "string" ? JSON.parse(t.extract) : t.extract) : (analysis && analysis.extract) || null
 		}
-		if (!isScoredTopic(topicObj)) {
+		if (!isScoredTopic(topicObj, db)) {
 			nonScoredTopics.push({ id: t.id, owner_id: t.owner_id || "" })
 		}
 	}

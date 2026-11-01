@@ -82,12 +82,19 @@ export function hydrateArticleRow (row) {
 
 export function createArticles (db) {
 	init(db)
+	const stmts = {
+		findArticleById: db.prepare("SELECT rowid AS seq, id FROM articles WHERE id = ?"),
+		findArticleByUrlHash: db.prepare("SELECT rowid AS seq, id FROM articles WHERE url_hash = ?"),
+		findArticleByFingerprint: db.prepare("SELECT rowid AS seq, id FROM articles WHERE fingerprint = ?")
+	}
 	return {
+		stmts: stmts,
 		normalizeTitle: normalizeTitle,
 		computeFingerprint: computeFingerprint,
 		computeUrlHash: computeUrlHash,
 		insert: function(article) { return insert(db, article) },
 		get: function(id) { return get(db, id) },
+		getById: function(id) { return get(db, id) },
 		getMaxSeq: function() { return getMaxSeq(db) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
@@ -192,7 +199,7 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 		let query = `
 			SELECT DISTINCT a.rowid AS seq, a.*
 			FROM articles a
-			JOIN logs l ON a.id = l.article_id AND l.owner_id = ? AND l.topic_id = ? AND ((l.event = 'routing' AND l.matched = 1) OR l.event = 'analysis')
+			JOIN logs l ON a.id = l.article_id AND l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		`
 		const params = [parsed.owner_id, parsed.id]
 		if (since !== null) {

@@ -43,7 +43,21 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	function close () {
 		sqlite.close()
 	}
-	return {
+	function resetTopic (topicId, ownerId = "") {
+		const parsed = topics.normalizeKey(topicId, ownerId)
+		const logsRes = logs.deleteForTopic(parsed.id, parsed.owner_id)
+		const stateRes = topicState.deleteState(parsed.id, parsed.owner_id)
+		return {
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			logs_deleted: logsRes.changes,
+			state_deleted: stateRes.changes
+		}
+	}
+	function resetCompositeRollup (topicId, ownerId = "") {
+		return resetTopic(topicId, ownerId)
+	}
+	const bundle = {
 		sqlite,
 		users,
 		sessions,
@@ -57,8 +71,16 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		watchlists,
 		sourceHealth,
 		feeds,
+		resetTopic,
+		resetCompositeRollup,
+		runMigrations: async function () {
+			await runMigrations({ sqlite, db: bundle })
+			topics.seedStandardTopics()
+		},
 		close
 	}
+	logs.setDb(bundle)
+	return bundle
 }
 
 const defaultBundle = createDb()
@@ -78,6 +100,8 @@ export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists
 export const sourceHealth = defaultBundle.sourceHealth
 export const feeds = defaultBundle.feeds
+export const resetTopic = defaultBundle.resetTopic
+export const resetCompositeRollup = defaultBundle.resetCompositeRollup
 export const close = defaultBundle.close
 export const openDb = createDb
 export { runMigrations }

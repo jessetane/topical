@@ -191,7 +191,7 @@ export async function up ({ sqlite, db }) {
 	}
 
 	const topicCols = sqlite.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
-	if (topicCols.includes("prompts_json") || !topicCols.includes("routing")) {
+	if (topicCols.includes("prompts_json") || (!topicCols.includes("routing") && !topicCols.includes("match"))) {
 		const existingTopics = sqlite.prepare("SELECT * FROM topics").all()
 		sqlite.exec(`
 			CREATE TABLE topics_new (

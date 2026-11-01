@@ -4,7 +4,10 @@ import { resolveTopicSources, interpolateTopicTemplate } from "../../resolver.js
 export async function up ({ sqlite, db }) {
 	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function(t) { return t.name })
 	if (tables.includes("logs")) {
-		sqlite.exec("DELETE FROM logs WHERE event = 'routing' AND matched = 0;")
+		const logCols = sqlite.prepare("PRAGMA table_info(logs)").all().map(function(c) { return c.name })
+		if (logCols.includes("matched")) {
+			sqlite.exec("DELETE FROM logs WHERE event = 'routing' AND matched = 0;")
+		}
 	}
 	if (tables.includes("topic_state")) {
 		const cols = sqlite.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })

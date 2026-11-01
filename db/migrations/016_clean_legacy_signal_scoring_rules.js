@@ -1,6 +1,8 @@
 export async function up ({ sqlite, db }) {
 	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function(t) { return t.name })
 	if (!tables.includes("topics")) return
+	const topicCols = sqlite.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	if (!topicCols.includes("analysis")) return
 
 	const rows = sqlite.prepare("SELECT id, owner_id, analysis FROM topics WHERE analysis IS NOT NULL").all()
 	const updateTopic = sqlite.prepare("UPDATE topics SET analysis = ? WHERE id = ? AND owner_id = ?")

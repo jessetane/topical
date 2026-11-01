@@ -1,6 +1,6 @@
 import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
-import { isArticleSourceAllowedForTopic, resolveTopicSources, resolveEffectiveTopic, interpolateTopicTemplate, extractDomainDescriptors } from "../resolver.js"
+import { isArticleSourceAllowedForTopic, resolveEffectiveTopic } from "../resolver.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -18,7 +18,6 @@ export function init (db) {
 			topic_id TEXT NOT NULL,
 			owner_id TEXT NOT NULL DEFAULT '',
 			article_id TEXT,
-			matched INTEGER,
 			old_score REAL,
 			new_score REAL,
 			score_delta REAL,
@@ -28,12 +27,20 @@ export function init (db) {
 			metadata_json TEXT,
 			created_at INTEGER NOT NULL
 		);
-		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_article ON logs(article_id);
-		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
-		CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_routing ON logs(article_id, owner_id, topic_id) WHERE event = 'routing' AND article_id IS NOT NULL;
-		CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analysis ON logs(article_id, owner_id, topic_id) WHERE event = 'analysis' AND article_id IS NOT NULL;
 	`)
+	const cols = db.prepare("PRAGMA table_info(logs)").all().map(function(c) { return c.name })
+	if (cols.includes("created_at")) {
+		db.exec(`
+			CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
+			CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
+		`)
+	}
+	if (!cols.includes("matched")) {
+		db.exec(`
+			CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event = 'analyzed' AND article_id IS NOT NULL;
+		`)
+	}
 }
 
 export function hydrate (row) {
@@ -57,25 +64,25 @@ export function hydrate (row) {
 	} else {
 		out.metadata_json = null
 	}
-	if (out.matched !== undefined && out.matched !== null) {
-		out.matched = Boolean(out.matched)
-	}
 	return out
 }
 
-export function createLogs (db) {
+export function createLogs (db, bundleRef = null) {
 	init(db)
+	let bundle = bundleRef
 	return {
 		normalizeKey: normalizeKey,
 		hydrate: hydrate,
+		setDb: function(b) { bundle = b },
 		insert: function(log) { return insert(db, log) },
 		insertBatch: function(logs) { return insertBatch(db, logs) },
 		getLogs: function(options) { return getLogs(db, options) },
-		getIncompleteArticlesForTopic: function(topic, stage, options) { return getIncompleteArticlesForTopic(db, topic, stage, options) },
+		getIncompleteArticlesForTopic: function(topic, stage, options) { return getIncompleteArticlesForTopic(db, topic, stage, options, bundle) },
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
 		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
+		has: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		hasLog: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		getEntitiesForTopic: function(topicId, ownerId, options) { return getEntitiesForTopic(db, topicId, ownerId, options) },
 		getShifts: function(topicId, ownerId, limit, options) { return getShifts(db, topicId, ownerId, limit, options) },
@@ -99,17 +106,15 @@ export function insert (db, log) {
 	const metaStr = log.metadata_json !== undefined && log.metadata_json !== null
 		? (typeof log.metadata_json === "string" ? log.metadata_json : JSON.stringify(log.metadata_json))
 		: (log.meta_json !== undefined && log.meta_json !== null ? (typeof log.meta_json === "string" ? log.meta_json : JSON.stringify(log.meta_json)) : null)
-	const event = log.event || (log.article_id ? "analysis" : "synthesis")
-	const matchedVal = log.matched !== undefined && log.matched !== null ? (log.matched ? 1 : 0) : null
+	const event = log.event || (log.article_id ? "analyzed" : "synthesized")
 	const res = db.prepare(`
-		INSERT INTO logs (event, article_id, topic_id, owner_id, matched, old_score, new_score, score_delta, confidence, reason, entities, metadata_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO logs (event, article_id, topic_id, owner_id, old_score, new_score, score_delta, confidence, reason, entities, metadata_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`).run(
 		event,
 		log.article_id || null,
 		parsed.id,
 		parsed.owner_id,
-		matchedVal,
 		log.old_score !== undefined ? log.old_score : null,
 		log.new_score !== undefined ? log.new_score : null,
 		log.score_delta !== undefined ? log.score_delta : null,
@@ -136,7 +141,7 @@ export function insertBatch (db, logs) {
 	}
 }
 
-export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analysis") {
+export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analyzed") {
 	if (!articleId) return false
 	const parsed = normalizeKey(topicId, ownerId)
 	const row = db.prepare("SELECT id FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
@@ -162,7 +167,7 @@ export function getLogs (db, options = {}) {
 		conditions.push("l.article_id = ?")
 		params.push(options.articleId)
 	}
-	const eventFilter = options.event || options.stage
+	const eventFilter = options.event
 	if (eventFilter && eventFilter !== "all") {
 		conditions.push("l.event = ?")
 		params.push(eventFilter)
@@ -170,10 +175,6 @@ export function getLogs (db, options = {}) {
 	if (options.minDelta !== undefined && options.minDelta !== null) {
 		conditions.push("ABS(l.score_delta) >= ?")
 		params.push(Math.abs(Number(options.minDelta)))
-	}
-	if (options.matched !== undefined && options.matched !== null) {
-		conditions.push("l.matched = ?")
-		params.push(options.matched ? 1 : 0)
 	}
 	if (options.since) {
 		conditions.push("l.created_at >= ?")
@@ -207,7 +208,6 @@ export function getLogs (db, options = {}) {
 			article_source: hydrated.article_source || null,
 			topic_id: hydrated.topic_id,
 			owner_id: hydrated.owner_id,
-			matched: hydrated.matched !== undefined ? hydrated.matched : null,
 			old_score: hydrated.old_score,
 			new_score: hydrated.new_score,
 			score_delta: hydrated.score_delta,
@@ -221,12 +221,16 @@ export function getLogs (db, options = {}) {
 }
 
 export function getRecentForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 5) {
+	if (typeof ownerId === "number") {
+		limit = ownerId
+		ownerId = DEFAULT_OWNER
+	}
 	const parsed = normalizeKey(topicId, ownerId)
 	const rows = db.prepare(`
 		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analysis'
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		ORDER BY l.created_at DESC
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, limit)
@@ -240,7 +244,7 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analysis' AND l.created_at >= ? AND ABS(COALESCE(l.score_delta, 0)) >= 0.05
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.created_at >= ? AND ABS(COALESCE(l.score_delta, 0)) >= 0.05
 		ORDER BY l.created_at DESC
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, cutoff, limit)
@@ -253,7 +257,7 @@ export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWN
 		SELECT COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.owner_id = ? AND l.topic_id = ? AND l.matched = 1 AND l.event IN ('routing', 'analysis')
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		  AND COALESCE(a.published_at, l.created_at) >= ? AND COALESCE(a.published_at, l.created_at) <= ?
 	`).get(parsed.owner_id, parsed.id, sinceMs, untilMs)
 	return row && typeof row.cnt === "number" ? row.cnt : 0
@@ -378,13 +382,13 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	const artRow = db.prepare(`
 		SELECT article_id FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND article_id IS NOT NULL AND (event = 'analysis' OR matched = 1)
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND article_id IS NOT NULL AND event = 'analyzed'
 		ORDER BY created_at DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	const synthRow = db.prepare(`
 		SELECT new_score, confidence, metadata_json, created_at FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'synthesis'
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'synthesized'
 		ORDER BY created_at DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
@@ -421,102 +425,44 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	}
 }
 
-export function getIncompleteArticlesForTopic (db, topic, stage = "routing", options = {}) {
+export function getIncompleteArticlesForTopic (db, topic, stage = "analyzed", options = {}, bundle = null) {
+	if (stage && typeof stage === "object") {
+		options = stage
+		stage = "analyzed"
+	}
 	const parsed = normalizeKey(topic.id, topic.owner_id)
 	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
-	let raw = []
-	const effective = resolveEffectiveTopic(topic, db) || topic
+	const ignoreWatermark = Boolean(typeof options === "object" && options.ignoreWatermark)
+	const effective = resolveEffectiveTopic(topic, bundle) || topic
 	const rawThemes = Array.isArray(effective.themes) ? effective.themes : []
 	const parsedThemes = rawThemes.filter(function(th) { return typeof th === "string" && th.trim() }).map(function(th) { return parseTopicId(th.trim()) })
-	if (stage === "routing") {
-		const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
-		const lastRoutedSeq = stateRow && stateRow.last_routed_seq ? Number(stateRow.last_routed_seq) : 0
-		const sources = resolveTopicSources(effective, db)
-		const params = [parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff]
-		let sourceClause = ""
-		const sourceConditions = []
-		if (sources.length > 0) {
-			for (const src of sources) {
-				if (typeof src !== "string" || !src.trim()) continue
-				const isTemplated = src.includes("{")
-				const expanded = isTemplated ? interpolateTopicTemplate(src, effective) : [src]
-				for (const item of expanded) {
-					const s = item.trim().toLowerCase()
-					if (!s) continue
-					if (isTemplated) {
-						sourceConditions.push("LOWER(a.source_instance) = ?")
-						params.push(s)
-					} else if (s.startsWith("http://") || s.startsWith("https://")) {
-						let hasQuery = false
-						try { hasQuery = Boolean(new URL(s).search) } catch {}
-						if (!hasQuery) {
-							const domains = extractDomainDescriptors(s)
-							for (const d of domains) {
-								sourceConditions.push("(LOWER(a.url) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
-								const term = `%${d}%`
-								params.push(term, term)
-							}
-						}
-						sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ? OR LOWER(a.url) LIKE ?)")
-						const term = `%${s}%`
-						params.push(term, term, term)
-					} else {
-						sourceConditions.push("(LOWER(a.source_template) LIKE ? OR LOWER(a.source_instance) LIKE ?)")
-						const term = `%${s}%`
-						params.push(term, term)
-					}
-				}
-			}
-		}
-		for (const pt of parsedThemes) {
-			sourceConditions.push("EXISTS (SELECT 1 FROM logs tl WHERE tl.article_id = a.id AND tl.owner_id = ? AND tl.topic_id = ? AND tl.event IN ('routing', 'analysis') AND tl.matched = 1)")
-			params.push(pt.owner_id, pt.id)
-		}
-		if (sourceConditions.length > 0) {
-			sourceClause = `AND (${sourceConditions.join(" OR ")})`
-		} else if (sources.length > 0 || parsedThemes.length > 0) {
-			return []
-		}
-		params.push(maxArticles)
-		raw = db.prepare(`
-			SELECT a.rowid AS seq, a.* FROM articles a
-			LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('routing', 'analysis', 'error')
-			WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
-			${sourceClause}
-			ORDER BY a.published_at DESC
-			LIMIT ?
-		`).all(...params)
-	} else if (stage === "evaluation" || stage === "analysis") {
-		raw = db.prepare(`
-			SELECT a.rowid AS seq, a.* FROM articles a
-			JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event = 'routing' AND r.matched = 1
-			LEFT JOIN logs e ON a.id = e.article_id AND e.owner_id = ? AND e.topic_id = ? AND e.event = 'analysis'
-			LEFT JOIN logs err ON a.id = err.article_id AND err.owner_id = ? AND err.topic_id = ? AND err.event = 'error'
-			WHERE a.published_at >= ? AND e.id IS NULL AND err.id IS NULL
-			ORDER BY a.published_at DESC
-			LIMIT ?
-		`).all(parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, parsed.owner_id, parsed.id, lookbackCutoff, maxArticles)
-	}
+	const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
+	const lastRoutedSeq = (!ignoreWatermark && stateRow && stateRow.last_routed_seq) ? Number(stateRow.last_routed_seq) : 0
+	const raw = db.prepare(`
+		SELECT a.rowid AS seq, a.* FROM articles a
+		LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'error')
+		WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
+		ORDER BY a.published_at DESC
+	`).all(parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff)
 	let articles = raw.map(hydrateArticleRow)
-	if (stage === "routing") {
-		const themeMatchedArticleIds = new Set()
-		if (parsedThemes.length > 0 && articles.length > 0) {
-			const checkStmt = db.prepare("SELECT 1 FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event IN ('routing', 'analysis') AND matched = 1 LIMIT 1")
-			for (const art of articles) {
-				for (const pt of parsedThemes) {
-					if (checkStmt.get(art.id, pt.owner_id, pt.id)) {
-						themeMatchedArticleIds.add(art.id)
-						break
-					}
+	const themeMatchedArticleIds = new Set()
+	if (parsedThemes.length > 0 && articles.length > 0) {
+		const checkStmt = db.prepare("SELECT 1 FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = 'analyzed' LIMIT 1")
+		for (const art of articles) {
+			for (const pt of parsedThemes) {
+				if (checkStmt.get(art.id, pt.owner_id, pt.id)) {
+					themeMatchedArticleIds.add(art.id)
+					break
 				}
 			}
 		}
-		articles = articles.filter(function(art) {
-			return themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, db)
-		})
 	}
-	return articles.reverse()
+	const isThemeTopic = effective.extends && String(effective.extends).toLowerCase().trim() === "theme"
+	articles = articles.filter(function(art) {
+		return isThemeTopic || themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)
+	})
+	return articles.slice(0, maxArticles).reverse()
 }
 
 export function getMatchedArticlesForTopic (db, topic, options = {}) {
@@ -525,7 +471,7 @@ export function getMatchedArticlesForTopic (db, topic, options = {}) {
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 3 * 24 * 3600000)
 	const raw = db.prepare(`
 		SELECT a.rowid AS seq, a.* FROM articles a
-		JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event = 'routing' AND r.matched = 1
+		JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event = 'analyzed'
 		WHERE a.published_at >= ?
 		ORDER BY a.published_at DESC
 		LIMIT ?
@@ -540,7 +486,7 @@ export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 
 export function deleteSince (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0) {
 	const parsed = normalizeKey(topicId, ownerId)
-	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ? AND event != 'routing'").run(parsed.owner_id, parsed.id, sinceMs)
+	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ?").run(parsed.owner_id, parsed.id, sinceMs)
 }
 
 export function deleteForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = null) {

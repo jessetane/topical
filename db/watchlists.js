@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { parseTopicId, toQualifiedTopicId } from "../topic.js"
 
 export const MAX_TOPICS_PER_WATCHLIST = 100
-export const VALID_WATCHLIST_EVENTS = new Set(["routed", "analyzed", "synthesized"])
+export const VALID_WATCHLIST_EVENTS = new Set(["analyzed", "synthesized"])
 
 export function validateWatchlistEvents (events) {
 	if (events === undefined || events === null) return
@@ -11,7 +11,7 @@ export function validateWatchlistEvents (events) {
 	}
 	for (const e of events) {
 		if (typeof e !== "string" || !VALID_WATCHLIST_EVENTS.has(e.trim())) {
-			throw new Error(`Invalid watchlist event: "${e}". Valid events are: 'routed', 'analyzed', 'synthesized'.`)
+			throw new Error(`Invalid watchlist event: "${e}". Valid events are: 'analyzed', 'synthesized'.`)
 		}
 	}
 }

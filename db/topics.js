@@ -11,6 +11,8 @@ export function normalizeKey (id, ownerId) {
 }
 
 function seedBuiltinTemplates(db) {
+	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	if (topicCols.includes("routing") || !topicCols.includes("match")) return
 	const templatesDir = "config.d/topics/templates"
 	if (!existsSync(templatesDir)) return
 	const files = readdirSync(templatesDir).filter(function(f) { return f.endsWith(".json") })
@@ -41,11 +43,12 @@ export function init (db) {
 			sources TEXT,
 			themes TEXT,
 			meta TEXT,
-			tickers TEXT,
 			dependencies TEXT,
-			routing TEXT,
-			analysis TEXT,
-			synthesis TEXT,
+			match TEXT,
+			score TEXT,
+			score_formula TEXT,
+			extract TEXT,
+			synthesize TEXT,
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL,
 			PRIMARY KEY (owner_id, id)
@@ -53,11 +56,29 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_topics_owner ON topics(owner_id, is_public);
 	`)
 	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	const hasLegacyRouting = topicCols.includes("routing") || topicCols.includes("analysis") || topicCols.includes("synthesis")
 	if (!topicCols.includes("meta")) {
 		db.exec("ALTER TABLE topics ADD COLUMN meta TEXT;")
 	}
 	if (!topicCols.includes("themes")) {
 		db.exec("ALTER TABLE topics ADD COLUMN themes TEXT;")
+	}
+	if (!hasLegacyRouting) {
+		if (!topicCols.includes("match")) {
+			db.exec("ALTER TABLE topics ADD COLUMN match TEXT;")
+		}
+		if (!topicCols.includes("score")) {
+			db.exec("ALTER TABLE topics ADD COLUMN score TEXT;")
+		}
+		if (!topicCols.includes("score_formula")) {
+			db.exec("ALTER TABLE topics ADD COLUMN score_formula TEXT;")
+		}
+		if (!topicCols.includes("extract")) {
+			db.exec("ALTER TABLE topics ADD COLUMN extract TEXT;")
+		}
+		if (!topicCols.includes("synthesize")) {
+			db.exec("ALTER TABLE topics ADD COLUMN synthesize TEXT;")
+		}
 	}
 	if (topicCols.includes("is_template")) {
 		db.exec("CREATE INDEX IF NOT EXISTS idx_topics_template ON topics(is_template);")
@@ -72,9 +93,11 @@ export function hydrate (row) {
 	out.themes = Array.isArray(out.themes) ? out.themes : null
 	out.meta = (out.meta && typeof out.meta === "object") ? out.meta : {}
 	out.dependencies = (out.dependencies && typeof out.dependencies === "object") ? out.dependencies : {}
-	out.routing = (out.routing && typeof out.routing === "object") ? out.routing : null
-	out.analysis = (out.analysis && typeof out.analysis === "object") ? out.analysis : null
-	out.synthesis = (out.synthesis && typeof out.synthesis === "object") ? out.synthesis : null
+	out.match = typeof out.match === "string" ? out.match : null
+	out.score = typeof out.score === "string" ? out.score : null
+	out.score_formula = typeof out.score_formula === "string" ? out.score_formula : null
+	out.extract = (out.extract && typeof out.extract === "object") ? out.extract : null
+	out.synthesize = typeof out.synthesize === "string" ? out.synthesize : null
 	out.is_template = out.is_template === 1 || out.is_template === true
 	out.is_public = out.is_public === 1 || out.is_public === true
 	return out
@@ -89,6 +112,7 @@ export function createTopics (db) {
 		get: function(id, ownerId) { return get(db, id, ownerId) },
 		getPublic: function(id) { return getPublic(db, id) },
 		list: function(filter) { return list(db, filter) },
+		delete: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
 		deleteTopic: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
 		seedStandardTopics: function(topicsDir) { return seedStandardTopics(db, topicsDir) }
 	}
@@ -104,18 +128,18 @@ export function upsert (db, topic) {
 	const themesStr = topic.themes !== undefined && topic.themes !== null ? JSON.stringify(topic.themes) : null
 	const metaObj = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const metaStr = JSON.stringify(metaObj)
-	const tickersArr = (metaObj && Array.isArray(metaObj.tickers)) ? metaObj.tickers : []
-	const tickersStr = JSON.stringify(tickersArr)
 	const depsStr = JSON.stringify(topic.dependencies || {})
-	const routingStr = topic.routing !== undefined && topic.routing !== null ? (typeof topic.routing === "string" ? topic.routing : JSON.stringify(topic.routing)) : null
-	const analysisStr = topic.analysis !== undefined && topic.analysis !== null ? (typeof topic.analysis === "string" ? topic.analysis : JSON.stringify(topic.analysis)) : null
-	const synthesisStr = topic.synthesis !== undefined && topic.synthesis !== null ? (typeof topic.synthesis === "string" ? topic.synthesis : JSON.stringify(topic.synthesis)) : null
+	const matchVal = topic.match !== undefined && topic.match !== null ? String(topic.match) : null
+	const scoreVal = topic.score !== undefined && topic.score !== null ? String(topic.score) : null
+	const scoreFormulaVal = topic.score_formula !== undefined && topic.score_formula !== null ? String(topic.score_formula) : null
+	const extractStr = topic.extract !== undefined && topic.extract !== null ? (typeof topic.extract === "string" ? topic.extract : JSON.stringify(topic.extract)) : null
+	const synthesizeVal = topic.synthesize !== undefined && topic.synthesize !== null ? String(topic.synthesize) : null
 	const now = Date.now()
 	const createdAt = topic.created_at || now
 	const updatedAt = topic.updated_at || now
 	db.prepare(`
-		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, themes, meta, tickers, dependencies, routing, analysis, synthesis, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, themes, meta, dependencies, match, score, score_formula, extract, synthesize, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(owner_id, id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
@@ -125,11 +149,12 @@ export function upsert (db, topic) {
 			sources = excluded.sources,
 			themes = excluded.themes,
 			meta = excluded.meta,
-			tickers = excluded.tickers,
 			dependencies = excluded.dependencies,
-			routing = excluded.routing,
-			analysis = excluded.analysis,
-			synthesis = excluded.synthesis,
+			match = excluded.match,
+			score = excluded.score,
+			score_formula = excluded.score_formula,
+			extract = excluded.extract,
+			synthesize = excluded.synthesize,
 			updated_at = excluded.updated_at
 	`).run(
 		parsed.id,
@@ -142,11 +167,12 @@ export function upsert (db, topic) {
 		sourcesStr,
 		themesStr,
 		metaStr,
-		tickersStr,
 		depsStr,
-		routingStr,
-		analysisStr,
-		synthesisStr,
+		matchVal,
+		scoreVal,
+		scoreFormulaVal,
+		extractStr,
+		synthesizeVal,
 		createdAt,
 		updatedAt
 	)
@@ -224,7 +250,7 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 
 export function seedStandardTopics (db, topicsDir = undefined) {
 	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
-	if (!topicCols.includes("routing")) {
+	if (topicCols.includes("routing") || !topicCols.includes("match")) {
 		return
 	}
 	const loaded = topicsDir ? loadTopicsFromDir(topicsDir) : loadTopicsFromDir()

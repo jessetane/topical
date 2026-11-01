@@ -31,9 +31,5 @@
 		"CVX": 0.01,
 		"COP": 0.01
 	},
-	"synthesis": {
-		"prompt": "Analyze broad equity index sentiment by weighing macro monetary policy (rates, inflation), volatility shocks (VIX), geopolitical risk, and energy costs against constituent earnings drivers across tech, financials, healthcare, industrials, and energy. Detail index concentration vs broad participation.",
-		"drift_threshold": 0.1,
-		"ttl_ms": 86400000
-	}
+	"synthesize": "Analyze broad equity index sentiment by weighing macro monetary policy (rates, inflation), volatility shocks (VIX), geopolitical risk, and energy costs against constituent earnings drivers across tech, financials, healthcare, industrials, and energy. Detail index concentration vs broad participation."
 }

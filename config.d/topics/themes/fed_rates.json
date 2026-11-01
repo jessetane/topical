@@ -4,9 +4,7 @@
 	"description": "Federal Reserve monetary policy decisions, FOMC interest rate trajectory, federal funds benchmark rate hikes or cuts, Jerome Powell press conferences, quantitative tightening/easing, and central bank balance sheet policy.",
 	"is_public": true,
 	"extends": "theme",
-	"analysis": {
-		"score_delta": "Score intrinsically for the interest rate trajectory: +1.0 indicates hawkish policy, rising discount rates, higher-for-longer guidance, or rate hikes; -1.0 indicates dovish policy, rate cuts, or quantitative easing."
-	},
+	"score": "Score intrinsically for the interest rate trajectory: +1.0 indicates hawkish policy, rising discount rates, higher-for-longer guidance, or rate hikes; -1.0 indicates dovish policy, rate cuts, or quantitative easing.",
 	"meta": {
 		"keywords": [
 			"Federal Reserve",
