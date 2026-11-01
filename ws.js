@@ -137,36 +137,15 @@ export function createWsServer (options = {}) {
 				handler(ev.detail || ev)
 			})
 		}
-		subscribe("routed", function(d) {
-			const topicRef = d.topic || (d.topic_id ? (d.owner_id ? `${d.owner_id}/${d.topic_id}` : d.topic_id) : null)
-			const art = d.article || null
-			const msg = {
-				event: "routed",
-				topic: toQualifiedTopicId(topicRef),
-				confidence: d.confidence !== undefined ? d.confidence : 1.0,
-				threshold: d.threshold !== undefined ? d.threshold : null,
-				rule: d.rule || null,
-				match: true,
-				article: art ? {
-					id: art.id,
-					title: art.title,
-					url: art.url || null,
-					source: art.source,
-					published_at: art.published_at || null
-				} : null,
-				created_at: Date.now()
-			}
-			broadcast(topicRef, msg)
-		})
 		subscribe("analyzed", function(d) {
 			const topicRef = d.topic || (d.result?.topicId ? (d.result.ownerId ? `${d.result.ownerId}/${d.result.topicId}` : d.result.topicId) : null)
 			const res = d.result || d
 			const art = d.article || null
-			const st = d.state || d.thesis || null
+			const st = d.state || null
 			const msg = {
 				event: "analyzed",
 				topic: toQualifiedTopicId(topicRef),
-				score_delta: d.score_delta !== undefined ? d.score_delta : (res.score_delta !== undefined ? res.score_delta : 0.0),
+				score_delta: d.score_delta !== undefined ? d.score_delta : (res.score_delta !== undefined ? res.score_delta : null),
 				score: st ? st.score : (res.score !== undefined ? res.score : null),
 				confidence: res.confidence !== undefined ? res.confidence : (st ? st.confidence : null),
 				reason: res.reason || "",
@@ -185,7 +164,7 @@ export function createWsServer (options = {}) {
 		})
 		subscribe("synthesized", function(d) {
 			const topicRef = (d.owner_id && !String(d.topic_id).includes("/")) ? `${d.owner_id}/${d.topic_id}` : (d.topic_id || d.topic)
-			const st = d.state || d.thesis || {}
+			const st = d.state || {}
 			const msg = {
 				event: "synthesized",
 				topic: toQualifiedTopicId(topicRef),

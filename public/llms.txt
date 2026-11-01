@@ -14,11 +14,11 @@ Base URL: {{APP_URL}}
 
 * **Two-Stage Source & Theme Subscription Matching (`sources` & `themes`)**:
   Every non-template leaf topic declares its `sources` (RSS/Atom feed URLs, parameterized source templates like `sec`, `finnhub_company`, `stocktwits`, or global streams like `finnhub_general`) and/or `themes` (subscribed theme topics such as `oil_energy`, `geopolitics`, `fed_rates`). Incoming articles are matched in Stage 1 to direct source subscribers and active theme topics, and Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics.
-* **System 1 Gate & Context-Aware Rubric Scoring (`match` & `score_delta`)**:
-  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score_delta`, -1.0 to +1.0, or deterministic `score_formula`) with dynamic frequency-based exponential time-decay (`6h` to `14d`).
+* **System 1 Gate & Context-Aware Rubric Scoring (`match` & `score`)**:
+  Evaluates candidate articles against each subscribed topic's relevance criteria (`match`) and qualitative scoring rubric (`score`, -1.0 to +1.0, or deterministic `score_formula`) with dynamic frequency-based exponential time-decay (`6h` to `14d`).
 * **System 2 Structured Entity Extraction (`extract`)**:
   For matched articles on topics that define an `extract` schema, extracts structured key/value entity fields (supporting both scored topics and unscored entity-radar / lead-gen topics).
-* **Narrative Synthesis & Composite Rollups (`synthesis`)**:
+* **Narrative Synthesis & Composite Rollups (`synthesize`)**:
   Maintains living qualitative narratives (`thesis`), active catalysts (`top_drivers`), and multi-factor attribution (`factor_attribution`) across leaf and composite DAG topics when score drift exceeds `drift_threshold` or when `ttl_ms` expires.
 
 ### 2. Topic Architecture & Composite Intelligence
@@ -35,13 +35,12 @@ Base URL: {{APP_URL}}
 ### 3. Consumption, Alerting & Streaming via Watchlists
 Watchlists are persistent database objects that bind monitored topics to alert rules and delivery channels:
 * **Lifecycle Events**:
-  - `routed`: Triggered when an article matches Stage 1 routing criteria.
-  - `analyzed`: Triggered when an article is scored or entities are extracted in Stage 2.
-  - `synthesized`: Triggered when a narrative thesis or composite rollup updates in Stage 3.
+  - `analyzed`: Triggered when an article matches and is evaluated/scored or entities are extracted.
+  - `synthesized`: Triggered when a narrative thesis or composite rollup updates.
 * **Triggers**:
   - `min_delta`: Minimum absolute score change required to trigger an alert.
   - `min_confidence`: Minimum confidence score (0.0 to 1.0) required.
-  - `events`: Array of lifecycle events to listen for (default: `["analyzed", "synthesized"]`, optional `"routed"` for raw triage).
+  - `events`: Array of lifecycle events to listen for (default: `["analyzed", "synthesized"]`).
 * **Delivery Destinations & Channels**:
   - `emails`: Recipient email addresses (dispatched with debounced digest summaries).
   - `webhooks`: HTTP webhook endpoints (signed with HMAC SHA-256 signatures).
@@ -131,14 +130,15 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `GET`  
 - **Path:** `/api/topics/<topic_id>` (e.g. `/api/topics/CLEAN_ENERGY_MARKETS` or `/api/topics/SOLAR_EQUITIES`)  
 - **Headers:** `Authorization: Bearer <token>`  
-- **Query Parameters:** `include=state` (optional, return joined `{ topic, state }` response).  
-- **Response:** Registered topic configuration and pipeline parameters:
+- **Query Parameters:** `include=state` (optional, attach runtime `state` onto the topic object).  
+- **Response:** Registered topic configuration and imperative pipeline fields:
   ```json
   {
     "id": "CLEAN_ENERGY_MARKETS",
     "name": "Global Clean Energy Market Basket",
-    "routing": { "match": "Clean tech market performance, quarterly earnings, corporate capex guidance, and project financing." },
-    "analysis": { "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance." },
+    "match": "Clean tech market performance, quarterly earnings, corporate capex guidance, and project financing.",
+    "score": "Score revenue growth momentum, balance sheet strength, and forward guidance.",
+    "synthesize": "Synthesize weekly clean energy market sentiment, valuation trends, and sector earnings momentum.",
     "dependencies": { "SOLAR_EQUITIES": 0.45, "GRID_INFRASTRUCTURE": 0.35, "STORAGE_BATTERIES": -0.20 }
   }
   ```
@@ -164,7 +164,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Path:** `/api/topics/<topic_id>/entities`  
 - **Headers:** `Authorization: Bearer <token>`  
 - **Query Parameters:** `since` (timestamp ms), `limit` (default: 20, max: 100).  
-- **Response:** List of structured entities extracted during Stage 2 document analysis.
+- **Response:** List of structured entities extracted during document analysis.
 
 #### Recent Score Shifts
 - **Method:** `GET`  
@@ -184,7 +184,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `POST`  
 - **Path:** `/api/topics`  
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
-- **Body (Flat or Nested Pipeline Schema):**
+- **Body (Flat Imperative Schema):**
   ```json
   {
     "id": "CLEAN_ENERGY_MARKETS",
@@ -200,16 +200,14 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
     ],
     "description": "Monitors market sentiment, quarterly earnings, and order backlogs across clean energy equities.",
     "match": "Articles reporting quarterly financial results, revenue revisions, or major commercial project funding in clean energy.",
-    "score_delta": "Score revenue growth momentum, balance sheet strength, and forward guidance (+1.0 for major beat/expansion, -1.0 for guidance cut/cancellation).",
+    "score": "Score revenue growth momentum, balance sheet strength, and forward guidance (+1.0 for major beat/expansion, -1.0 for guidance cut/cancellation).",
     "extract": {
       "company": "Company ticker or name",
       "revenue_growth": "Reported revenue growth percentage",
       "guidance_stance": "Forward guidance outlook (Raised, Maintained, Lowered)",
       "order_backlog_usd": "Total reported order backlog in millions"
     },
-    "synthesis": {
-      "prompt": "Synthesize weekly clean energy market sentiment, valuation trends, and sector earnings momentum."
-    }
+    "synthesize": "Synthesize weekly clean energy market sentiment, valuation trends, and sector earnings momentum."
   }
   ```
 
@@ -247,14 +245,14 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Method:** `GET`  
 - **Path:** `/api/logs`  
 - **Headers:** `Authorization: Bearer <token>`  
-- **Query Parameters:** `topic`, `event` (or `stage`: `routing`|`analysis`|`synthesis`|`error`|`all`), `article_id`, `min_delta`, `matched`, `since`, `until`, `limit` (default: 50), `offset` (default: 0).  
+- **Query Parameters:** `topic`, `event` (`analyzed`|`synthesized`|`error`|`all`), `article_id`, `min_delta`, `since`, `until`, `limit` (default: 50), `offset` (default: 0).  
 - **Response:** Chronological execution records across pipeline stages.
 
 #### Query Execution Errors
 - **Method:** `GET`  
 - **Path:** `/api/errors`  
 - **Headers:** `Authorization: Bearer <token>`  
-- **Query Parameters:** `topic`, `stage`, `article_id`, `limit` (default: 50), `offset` (default: 0).  
+- **Query Parameters:** `topic`, `article_id`, `limit` (default: 50), `offset` (default: 0).  
 - **Response:** Quarantined execution errors for inspecting failed processing or LLM invocations.
 
 ---
@@ -472,6 +470,5 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 - **Authentication**: Send `{ "action": "auth", "token": "<bearer-token>" }`.  
 - **Subscribe**: Send `{ "action": "subscribe", "topics": ["CLEAN_ENERGY_MARKETS", "BRAND_REPUTATION", "CAMPAIGN_TRAIL", "SEMICONDUCTOR_SUPPLY"] }`.  
 - **Stream Events**:
-  - `routed`: Topic match confirmation.  
   - `analyzed`: Quantitative sentiment scores, deltas, and extracted entities.  
   - `synthesized`: Qualitative macro narratives and top catalysts.

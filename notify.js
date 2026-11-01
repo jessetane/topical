@@ -147,74 +147,6 @@ function formatArticleSnippet (article) {
 }
 
 export const defaultEventHandlers = {
-	routed: {
-		extractTopic: function(event) {
-			const rawTopic = event.topic || event.topic_id || event.symbol
-			const owner = event.owner_id
-			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
-			const parsed = parseTopicId(topicRef)
-			return {
-				qualified: toQualifiedTopicId(parsed),
-				bare: parsed.id,
-				owner: parsed.owner_id
-			}
-		},
-		shouldNotify: function(event, targetConfig, defaults) {
-			if (event.match === false) return false
-			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
-			if (minConfidence !== null && minConfidence !== undefined && event.confidence !== undefined) {
-				if (event.confidence < minConfidence) return false
-			}
-			return true
-		},
-		formatEmail: function(event, ctx) {
-			const parsed = parseTopicId(ctx.topicRef)
-			const bareTopic = parsed.id
-			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-			const subject = `[${tagHeader}] ${bareTopic} - Article Routed`
-			const article = event.article || null
-			const articleSection = formatArticleSnippet(article)
-			const routedTopics = Array.isArray(event.topics) ? event.topics : (Array.isArray(event.matched_topics) ? event.matched_topics : (event.topic ? [event.topic] : []))
-			let routedSection = ""
-			if (routedTopics.length > 0) {
-				routedSection = `\n\nRouted To:\n${routedTopics.join(", ")}`
-			}
-			const confLine = (event.confidence !== undefined && event.confidence !== null) ? `\nConfidence:   ${Math.round(event.confidence * 100)}%` : ""
-			const body = `
-${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
-
-Topic:        ${qualifiedTopic}
-Event:        routed${confLine}
-Timestamp:    ${new Date(event.timestamp || (article && article.published_at) || Date.now()).toISOString()}${routedSection}${articleSection}
-`.trim()
-			return { subject, text: body }
-		},
-		formatWebhook: function(event, ctx) {
-			const topicLabel = toQualifiedTopicId(ctx.topicRef)
-			const payload = {
-				event: "routed",
-				topic: topicLabel,
-				confidence: event.confidence !== undefined ? event.confidence : 1.0,
-				threshold: event.threshold || null,
-				rule: event.rule || null,
-				timestamp: event.timestamp || Date.now()
-			}
-			if (event.article) {
-				payload.article = {
-					id: event.article.id,
-					title: event.article.title,
-					url: event.article.url,
-					source: event.article.source,
-					published_at: event.article.published_at
-				}
-			}
-			if (ctx.watchlist) {
-				payload.watchlist = { id: ctx.watchlist.id, name: ctx.watchlist.name }
-			}
-			return payload
-		}
-	},
 	analyzed: {
 		extractTopic: function(event) {
 			const rawTopic = event.topic || event.topic_id || event.symbol
@@ -233,7 +165,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : (targetConfig.minDelta !== undefined && targetConfig.minDelta !== null ? targetConfig.minDelta : defaults?.minDelta)
 			if (minDelta !== null && minDelta !== undefined && minDelta > 0) {
 				const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
-				if (delta !== undefined && Math.abs(delta) < minDelta) return false
+				if (delta !== undefined && delta !== null && Math.abs(delta) < minDelta) return false
 			}
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
 			if (minConfidence !== null && minConfidence !== undefined) {
@@ -247,10 +179,10 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const delta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : 0)
-			const deltaFormatted = (delta > 0 ? "+" : "") + Number(delta).toFixed(2)
+			const deltaFormatted = (delta > 0 ? "+" : "") + Number(delta || 0).toFixed(2)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
 			const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
-			const isSignalOnly = delta === 0 && conf !== null
+			const isSignalOnly = (delta === 0 || delta === null) && conf !== null
 			const subject = isSignalOnly
 				? `[${tagHeader}] ${bareTopic} - Signal Detected (${Math.round(conf * 100)}% Conf)`
 				: `[${tagHeader}] ${bareTopic} - Analysis Update (${deltaFormatted})`
@@ -260,7 +192,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 			} else if (typeof event.trigger_article_ids === "string") {
 				try {
 					triggerIds = JSON.parse(event.trigger_article_ids)
-				} catch (e) {
+				} catch {
 					triggerIds = []
 				}
 			}
@@ -270,7 +202,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 			let scoreShiftLine = ""
 			const oldScore = event.old_score !== undefined ? event.old_score : (event.result && event.result.old_score !== undefined ? event.result.old_score : null)
 			const newScore = event.new_score !== undefined ? event.new_score : (event.result && event.result.new_score !== undefined ? event.result.new_score : (event.state ? event.state.score : null))
-			if (delta !== 0 || (oldScore !== null && newScore !== null)) {
+			if ((delta !== 0 && delta !== null) || (oldScore !== null && newScore !== null)) {
 				if (oldScore !== null && newScore !== null) {
 					const oldStr = (oldScore > 0 ? "+" : "") + Number(oldScore).toFixed(2)
 					const newStr = (newScore > 0 ? "+" : "") + Number(newScore).toFixed(2)
@@ -325,8 +257,8 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 				event: "analyzed",
 				topic: topicLabel,
 				score_delta: event.score_delta !== undefined ? event.score_delta : res.score_delta,
-				score: event.state ? event.state.score : (event.thesis ? event.thesis.score : (res.score !== undefined ? res.score : null)),
-				confidence: res.confidence !== undefined ? res.confidence : (event.state ? event.state.confidence : (event.thesis ? event.thesis.confidence : null)),
+				score: event.state ? event.state.score : (res.score !== undefined ? res.score : null),
+				confidence: res.confidence !== undefined ? res.confidence : (event.state ? event.state.confidence : null),
 				reason: res.reason || "",
 				entities: res.entities || event.entities || null,
 				timestamp: event.timestamp || Date.now()
@@ -361,7 +293,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 		shouldNotify: function(event, targetConfig, defaults) {
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
 			if (minConfidence !== null && minConfidence !== undefined) {
-				const st = event.state || event.thesis || {}
+				const st = event.state || {}
 				if (st.confidence !== undefined && st.confidence < minConfidence) return false
 			}
 			return true
@@ -371,7 +303,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-			const th = event.state || event.thesis || {}
+			const th = event.state || {}
 			const subject = `[${tagHeader}] ${bareTopic} - Narrative Synthesized`
 			let constituentSection = ""
 			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, { all: true })
@@ -399,7 +331,7 @@ ${th.thesis || "No synthesis narrative available."}${topDriversSection}${constit
 		},
 		formatWebhook: function(event, ctx) {
 			const topicLabel = toQualifiedTopicId(ctx.topicRef)
-			const th = event.state || event.thesis || {}
+			const th = event.state || {}
 			const payload = {
 				event: "synthesized",
 				topic: topicLabel,
@@ -433,7 +365,6 @@ export function formatCoalescedEmail (events, ctx) {
 
 	const analyzedEvents = events.filter(function(e) { return e.eventType === "analyzed" })
 	const synthesizedEvents = events.filter(function(e) { return e.eventType === "synthesized" })
-	const routedEvents = events.filter(function(e) { return e.eventType === "routed" })
 
 	let totalDelta = 0
 	let hasDelta = false
@@ -457,17 +388,14 @@ export function formatCoalescedEmail (events, ctx) {
 	} else if (synthesizedEvents.length > 0) {
 		subjectAction = "Narrative Synthesized"
 		eventLabel = "synthesized"
-	} else if (routedEvents.length > 0) {
-		subjectAction = `Articles Routed [${routedEvents.length}]`
-		eventLabel = "routed"
 	}
 	const subject = `[${tagHeader}] ${bareTopic} - ${subjectAction}`
 
 	let latestState = null
 	if (synthesizedEvents.length > 0) {
-		latestState = synthesizedEvents[synthesizedEvents.length - 1].eventData.state || synthesizedEvents[synthesizedEvents.length - 1].eventData.thesis
+		latestState = synthesizedEvents[synthesizedEvents.length - 1].eventData.state
 	} else if (analyzedEvents.length > 0) {
-		latestState = analyzedEvents[analyzedEvents.length - 1].eventData.state || analyzedEvents[analyzedEvents.length - 1].eventData.thesis
+		latestState = analyzedEvents[analyzedEvents.length - 1].eventData.state
 	}
 
 	let oldScore = null
@@ -944,9 +872,6 @@ export function createNotifier (options = {}) {
 
 	function attachToEngine (engine) {
 		if (!engine || typeof engine.addEventListener !== "function") return
-		engine.addEventListener("routed", function(event) {
-			handleEvent("routed", event.detail || event)
-		})
 		engine.addEventListener("analyzed", function(event) {
 			handleEvent("analyzed", event.detail || event)
 		})
@@ -957,7 +882,6 @@ export function createNotifier (options = {}) {
 
 	return {
 		handleEvent,
-		handleRouted: function(e) { handleEvent("routed", e) },
 		handleAnalyzed: function(e) { handleEvent("analyzed", e) },
 		handleSynthesized: function(e) { handleEvent("synthesized", e) },
 		formatWatchlistWelcomeEmail: function(wl, opts) { return formatWatchlistWelcomeEmail(wl, Object.assign({ db, appName }, opts)) },

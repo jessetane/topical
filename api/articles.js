@@ -106,7 +106,7 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 	let routedCount = 0
 	if (engine && typeof engine.ingestArticles === "function") {
 		const result = await engine.ingestArticles(normalizedArticles)
-		routedCount = result?.routedCount || (Array.isArray(result) ? result.length : normalizedArticles.length)
+		routedCount = typeof result?.ingested === "number" ? result.ingested : (Array.isArray(result) ? result.length : normalizedArticles.length)
 	} else if (db.articles) {
 		for (const art of normalizedArticles) {
 			db.articles.insert(art)

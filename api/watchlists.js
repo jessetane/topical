@@ -20,15 +20,17 @@ function enrichWatchlist (listObj, db, { stateMap = null, topicMap = null, owner
 		const itemOwnerUsername = resolveOwnerUsername(normalized.owner_id, db, ownerUsernameMap)
 		const baseItem = itemOwnerUsername ? { ...normalized, owner_username: itemOwnerUsername } : normalized
 		const top = topicMap ? topicMap.get(normalized.topic) : (db.topics && typeof db.topics.get === "function" ? db.topics.get(normalized.id, normalized.owner_id) : null)
-		if (top && !isScoredTopic(top)) {
+		if (top && !isScoredTopic(top, db)) {
 			return baseItem
 		}
 		const st = stateMap ? stateMap.get(normalized.topic) : (db.topicState && typeof db.topicState.get === "function" ? db.topicState.get(normalized.id, normalized.owner_id) : null)
 		return {
 			...baseItem,
-			score: st ? st.score : 0.0,
-			confidence: st ? st.confidence : 0.0,
-			thesis: st ? st.thesis : null
+			state: {
+				score: st ? st.score : 0.0,
+				confidence: st ? st.confidence : 0.0,
+				thesis: st ? st.thesis : null
+			}
 		}
 	})
 	const out = { ...listObj, topics: enrichedTopics }

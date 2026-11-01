@@ -825,12 +825,12 @@ class XTopics extends HTMLElement {
 					</thead>
 					<tbody>
 						${this.topics.map(function (t) {
-							const hasScore = t.score !== undefined && t.score !== null
-							const s = hasScore ? Number(t.score) : 0
+							const hasScore = t.state && t.state.score !== undefined && t.state.score !== null
+							const s = hasScore ? Number(t.state.score) : 0
 							const cls = hasScore ? (s > 0.05 ? "score-pos" : (s < -0.05 ? "score-neg" : "")) : "muted"
 							const sign = hasScore && s > 0 ? "+" : ""
 							const scoreText = hasScore ? `${sign}${s.toFixed(2)}` : "-"
-							const confText = hasScore ? Number(t.confidence || 0).toFixed(2) : "-"
+							const confText = hasScore ? Number(t.state.confidence || 0).toFixed(2) : "-"
 							const confCls = hasScore ? "" : "muted"
 							const topicKey = formatTopicKey(t)
 							return `

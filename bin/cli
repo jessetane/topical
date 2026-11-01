@@ -2,9 +2,9 @@
 process.loadEnvFile()
 
 import { Engine } from "../index.js"
-import { Store } from "../store.js"
+import { createDb } from "../db/index.js"
 import { createServer } from "../server.js"
-import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, isCompositeTopic, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
+import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, isCompositeTopic, isScoredTopic, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
 import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
 import { loadEngineConfig } from "../config.js"
 import { resolveTopic, resolveEffectiveTopic, extractTopicTickers } from "../resolver.js"
@@ -137,6 +137,7 @@ function parseArgs() {
 		ownerUser: null,
 		notify: [],
 		users: false,
+		watchlistId: null,
 		updateWatchlist: null,
 		grantCapability: null,
 		revokeCapability: null,
@@ -252,6 +253,11 @@ function parseArgs() {
 			i++
 		} else if (arg === "--watchlists") {
 			flags.watchlists = true
+		} else if (arg.startsWith("--watchlist=")) {
+			flags.watchlistId = arg.split("=")[1].trim()
+		} else if (arg === "--watchlist" && args[i + 1]) {
+			flags.watchlistId = args[i + 1].trim()
+			i++
 		} else if (arg === "--add-watchlist") {
 			flags.addWatchlist = true
 		} else if (arg.startsWith("--update-watchlist=")) {
@@ -346,10 +352,9 @@ if (flags.showTypes) {
 		for (const t of templates) {
 			console.log(`\n[Template: ${t.id}] - ${t.name || ""}`)
 			if (t.description) console.log(`  Description:  ${t.description}`)
-			if (t.routing?.match) console.log(`  Routing Match: ${t.routing.match}`)
-			if (t.analysis?.match) console.log(`  Analysis Match: ${t.analysis.match}`)
-			if (t.analysis?.score_delta) console.log(`  Analysis Rubric: ${t.analysis.score_delta}`)
-			if (t.synthesis?.prompt) console.log(`  Synthesis:    ${t.synthesis.prompt}`)
+			if (t.match) console.log(`  Match:        ${t.match}`)
+			if (t.score) console.log(`  Score Rubric: ${t.score}`)
+			if (t.synthesize) console.log(`  Synthesize:   ${t.synthesize}`)
 		}
 	}
 	process.exit(0)
@@ -363,20 +368,52 @@ if (flags.setTopicJson) {
 		console.error("[CLI Error] Invalid JSON in --set-topic argument:", err.message)
 		process.exit(1)
 	}
-	const store = new Store()
-	const res = store.upsertTopic(parsed)
+	const db = createDb()
+	const res = db.topics.upsert(parsed)
 	if (flags.json) {
 		console.log(JSON.stringify(res))
 	} else {
 		console.log(`[CLI] Topic registered in local DB: ${toQualifiedTopicId(res)}`)
 	}
-	store.close()
+	db.close()
+	process.exit(0)
+}
+
+if (flags.watchlistId) {
+	const db = createDb()
+	const l = db.watchlists.get(flags.watchlistId)
+	if (!l) {
+		console.error(`[CLI Error] Watchlist not found: ${flags.watchlistId}`)
+		db.close()
+		process.exit(1)
+	}
+	if (flags.json) {
+		console.log(JSON.stringify(l, null, 2))
+	} else {
+		const emails = l.destinations?.emails || []
+		const webhooks = (l.destinations?.webhooks || []).map(function(w) { return typeof w === "string" ? w : w.url }).filter(Boolean)
+		const minDelta = l.triggers?.min_delta
+		const minConf = l.triggers?.min_confidence
+		const events = l.triggers?.events || []
+		const cadence = l.delivery?.cadence || "realtime"
+		console.log(`\n=== WATCHLIST: ${l.name} (${l.id}) ===`)
+		console.log(`Owner:       ${l.user_id}`)
+		console.log(`Active:      ${l.is_active ? "YES" : "NO"}`)
+		console.log(`Cadence:     ${cadence}`)
+		console.log(`Min Delta:   ${minDelta !== null && minDelta !== undefined ? `±${Number(minDelta).toFixed(2)}` : "-"}`)
+		console.log(`Min Conf:    ${minConf !== null && minConf !== undefined ? `${(Number(minConf) * 100).toFixed(0)}%` : "-"}`)
+		console.log(`Events:      ${events.join(", ") || "-"}`)
+		console.log(`Emails:      ${emails.join(", ") || "-"}`)
+		console.log(`Webhooks:    ${webhooks.join(", ") || "-"}`)
+		console.log(`Topics:      [${(l.topics || []).map(function(t) { return typeof t === "object" ? `${t.topic}${t.triggers?.min_delta !== undefined && t.triggers?.min_delta !== null ? `(±${t.triggers.min_delta})` : ""}` : t }).join(", ")}]`)
+	}
+	db.close()
 	process.exit(0)
 }
 
 if (flags.watchlists) {
-	const store = new Store()
-	const lists = store.watchlists.listActive()
+	const db = createDb()
+	const lists = db.watchlists.listActive()
 	if (flags.json) {
 		console.log(JSON.stringify(lists, null, 2))
 	} else {
@@ -384,20 +421,22 @@ if (flags.watchlists) {
 		console.log("ID                                     Name                            Emails                          Topics  MinDelta  Active")
 		console.log("-".repeat(115))
 		for (const l of lists) {
-			const emailsStr = l.emails.join(", ") || "-"
-			const topicsCount = `${l.topics.length} topics`
-			const minDeltaStr = `±${Number(l.min_delta).toFixed(2)}`
+			const emails = l.destinations?.emails || []
+			const emailsStr = emails.join(", ") || "-"
+			const topicsCount = `${(l.topics || []).length} topics`
+			const minDelta = l.triggers?.min_delta
+			const minDeltaStr = minDelta !== null && minDelta !== undefined ? `±${Number(minDelta).toFixed(2)}` : "-"
 			console.log(`${l.id.padEnd(38)} ${l.name.padEnd(31)} ${emailsStr.padEnd(31)} ${topicsCount.padEnd(7)} ${minDeltaStr.padEnd(9)} ${l.is_active ? "YES" : "NO"}`)
-			console.log(`   Topics: [${l.topics.map(t => typeof t === "object" ? `${t.topic}(±${t.min_delta})` : t).join(", ")}]`)
+			console.log(`   Topics: [${(l.topics || []).map(function(t) { return typeof t === "object" ? `${t.topic}${t.triggers?.min_delta !== undefined && t.triggers?.min_delta !== null ? `(±${t.triggers.min_delta})` : ""}` : t }).join(", ")}]`)
 		}
 		console.log("")
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
 if (flags.setWatchlistJson || flags.addWatchlist) {
-	const store = new Store()
+	const db = createDb()
 	let payload = {}
 	if (flags.setWatchlistJson) {
 		try {
@@ -415,182 +454,191 @@ if (flags.setWatchlistJson || flags.addWatchlist) {
 			console.error("[CLI Error] --owner <email_or_user_id> is required for --add-watchlist")
 			process.exit(1)
 		}
-
-		let user = store.users.get(flags.ownerUser) || store.users.getByEmail(flags.ownerUser)
+		let user = db.users.get(flags.ownerUser) || db.users.getByEmail(flags.ownerUser)
 		if (!user) {
-			user = store.users.findOrCreateByEmail(flags.ownerUser.includes("@") ? flags.ownerUser : `${flags.ownerUser}@localhost`)
+			user = db.users.findOrCreateByEmail(flags.ownerUser.includes("@") ? flags.ownerUser : `${flags.ownerUser}@localhost`)
 		}
-
 		const notifyItems = flags.notify.length > 0 ? flags.notify : (flags.emails || (flags.email ? [flags.email] : []))
 		const emails = []
-		let webhookUrl = flags.webhookUrl || null
-		const channels = new Set()
-
+		const webhooks = []
+		if (flags.webhookUrl) {
+			webhooks.push({ url: flags.webhookUrl })
+		}
 		for (const item of notifyItems) {
 			const trimmed = item.trim()
 			if (trimmed.startsWith("email:")) {
 				emails.push(trimmed.slice(6).trim())
-				channels.add("email")
 			} else if (trimmed.startsWith("webhook:")) {
-				webhookUrl = trimmed.slice(8).trim()
-				channels.add("webhook")
+				webhooks.push({ url: trimmed.slice(8).trim() })
 			} else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-				webhookUrl = trimmed
-				channels.add("webhook")
+				webhooks.push({ url: trimmed })
 			} else if (trimmed.includes("@")) {
 				emails.push(trimmed)
-				channels.add("email")
 			}
 		}
-
-		if (emails.length === 0 && !webhookUrl) {
+		if (emails.length === 0 && webhooks.length === 0) {
 			emails.push(user.email)
-			channels.add("email")
 		}
-
 		payload = {
 			user_id: user.id,
 			name: flags.name,
 			topics: flags.watchList || (flags.topicRef ? [flags.topicRef] : []),
-			emails: emails,
-			channels: Array.from(channels),
-			webhook_url: webhookUrl,
-			min_delta: flags.minDelta !== null && flags.minDelta !== undefined ? flags.minDelta : 0.05,
-			debounce_ms: flags.debounce !== null && flags.debounce !== undefined ? flags.debounce : 15000
+			triggers: {
+				min_delta: flags.minDelta !== null && flags.minDelta !== undefined ? flags.minDelta : 0.05,
+				min_confidence: 0.0,
+				events: ["analyzed", "synthesized"]
+			},
+			destinations: {
+				emails: emails,
+				webhooks: webhooks
+			},
+			delivery: {
+				cadence: "realtime",
+				debounce_ms: flags.debounce !== null && flags.debounce !== undefined ? flags.debounce : 15000
+			}
 		}
 	}
-
 	if (!payload.user_id) {
-		const ownerRef = payload.owner || payload.email || (payload.emails && payload.emails[0]) || "admin@localhost"
-		let user = store.users.get(ownerRef) || store.users.getByEmail(ownerRef)
+		const ownerRef = payload.owner || payload.email || (payload.destinations?.emails && payload.destinations.emails[0]) || (payload.emails && payload.emails[0]) || "admin@localhost"
+		let user = db.users.get(ownerRef) || db.users.getByEmail(ownerRef)
 		if (!user) {
-			user = store.users.findOrCreateByEmail(ownerRef.includes("@") ? ownerRef : `${ownerRef}@localhost`)
+			user = db.users.findOrCreateByEmail(ownerRef.includes("@") ? ownerRef : `${ownerRef}@localhost`)
 		}
 		payload.user_id = user.id
 	}
-
 	let res
 	let isNew = true
 	let existingBefore = null
-	if (payload.id && store.watchlists.get(payload.id)) {
+	if (payload.id && db.watchlists.get(payload.id)) {
 		isNew = false
-		existingBefore = store.watchlists.get(payload.id)
-		res = store.watchlists.update(payload.id, payload)
+		existingBefore = db.watchlists.get(payload.id)
+		res = db.watchlists.update(payload.id, payload)
 	} else {
-		res = store.watchlists.create(payload)
+		res = db.watchlists.create(payload)
 	}
-
 	try {
 		if (isNew) {
-			await handleWatchlistCreate(res, { db: store })
+			await handleWatchlistCreate(res, { db: db })
 		} else {
-			await handleWatchlistUpdate(existingBefore, res, { db: store })
+			await handleWatchlistUpdate(existingBefore, res, { db: db })
 		}
 	} catch (notifyErr) {
 		console.error(`[CLI] Notification channel confirmation error: ${notifyErr.message}`)
 	}
-
-	const ownerUser = store.users.get(res.user_id)
+	const ownerUser = db.users.get(res.user_id)
 	const ownerDisplay = ownerUser ? ownerUser.email : res.user_id
-
 	if (flags.json) {
 		console.log(JSON.stringify(res, null, 2))
 	} else {
 		const notifyTargets = []
-		if (res.emails && res.emails.length > 0) notifyTargets.push(...res.emails.map(function(e) { return `email:${e}` }))
-		if (res.webhook_url) notifyTargets.push(`webhook:${res.webhook_url}`)
-		console.log(`[CLI] Watchlist saved: "${res.name}" (ID: ${res.id}, Owner: ${ownerDisplay}, Topics: ${res.topics.length}, Notify: ${notifyTargets.join(", ") || "-"})`)
+		const resEmails = res.destinations?.emails || []
+		const resWebhooks = res.destinations?.webhooks || []
+		if (resEmails.length > 0) notifyTargets.push(...resEmails.map(function(e) { return `email:${e}` }))
+		for (const wh of resWebhooks) {
+			const whUrl = typeof wh === "string" ? wh : wh?.url
+			if (whUrl) notifyTargets.push(`webhook:${whUrl}`)
+		}
+		console.log(`[CLI] Watchlist saved: "${res.name}" (ID: ${res.id}, Owner: ${ownerDisplay}, Topics: ${(res.topics || []).length}, Notify: ${notifyTargets.join(", ") || "-"})`)
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
 if (flags.updateWatchlist) {
-	const store = new Store()
-	const existing = store.watchlists.get(flags.updateWatchlist)
+	const db = createDb()
+	const existing = db.watchlists.get(flags.updateWatchlist)
 	if (!existing) {
 		console.error(`[CLI Error] Watchlist not found: ${flags.updateWatchlist}`)
-		store.close()
+		db.close()
 		process.exit(1)
 	}
-
 	const updatePayload = {}
 	if (flags.name) updatePayload.name = flags.name
 	if (flags.watchList) updatePayload.topics = flags.watchList
 	else if (flags.topicRef) updatePayload.topics = [flags.topicRef]
-
 	const notifyItems = flags.notify.length > 0 ? flags.notify : (flags.emails || (flags.email ? [flags.email] : []))
 	if (notifyItems.length > 0 || flags.webhookUrl) {
 		const emails = []
-		let webhookUrl = flags.webhookUrl || null
-		const channels = new Set()
-
+		const webhooks = []
+		if (flags.webhookUrl) {
+			webhooks.push({ url: flags.webhookUrl })
+		}
 		for (const item of notifyItems) {
 			const trimmed = item.trim()
 			if (trimmed.startsWith("email:")) {
 				emails.push(trimmed.slice(6).trim())
-				channels.add("email")
 			} else if (trimmed.startsWith("webhook:")) {
-				webhookUrl = trimmed.slice(8).trim()
-				channels.add("webhook")
+				webhooks.push({ url: trimmed.slice(8).trim() })
 			} else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-				webhookUrl = trimmed
-				channels.add("webhook")
+				webhooks.push({ url: trimmed })
 			} else if (trimmed.includes("@")) {
 				emails.push(trimmed)
-				channels.add("email")
 			}
 		}
-		if (emails.length > 0) updatePayload.emails = emails
-		if (webhookUrl !== null) updatePayload.webhook_url = webhookUrl
-		if (channels.size > 0) updatePayload.channels = Array.from(channels)
+		updatePayload.destinations = {
+			...(existing.destinations || {}),
+			...(emails.length > 0 ? { emails: emails } : {}),
+			...(webhooks.length > 0 ? { webhooks: webhooks } : {})
+		}
 	}
-
-	if (flags.minDelta !== null && flags.minDelta !== undefined) updatePayload.min_delta = flags.minDelta
-	if (flags.debounce !== null && flags.debounce !== undefined) updatePayload.debounce_ms = flags.debounce
-
+	if (flags.minDelta !== null && flags.minDelta !== undefined) {
+		updatePayload.triggers = {
+			...(existing.triggers || {}),
+			min_delta: flags.minDelta
+		}
+	}
+	if (flags.debounce !== null && flags.debounce !== undefined) {
+		updatePayload.delivery = {
+			...(existing.delivery || {}),
+			debounce_ms: flags.debounce
+		}
+	}
 	let updated
 	try {
-		updated = store.watchlists.update(flags.updateWatchlist, updatePayload)
+		updated = db.watchlists.update(flags.updateWatchlist, updatePayload)
 	} catch (err) {
 		console.error(`[CLI Error] ${err.message}`)
-		store.close()
+		db.close()
 		process.exit(1)
 	}
-
 	try {
-		await handleWatchlistUpdate(existing, updated, { db: store })
+		await handleWatchlistUpdate(existing, updated, { db: db })
 	} catch (notifyErr) {
 		console.error(`[CLI] Notification channel confirmation error: ${notifyErr.message}`)
 	}
-
-	store.close()
+	db.close()
 	if (flags.json) {
 		console.log(JSON.stringify(updated, null, 2))
 	} else {
 		const notifyTargets = []
-		if (updated.emails && updated.emails.length > 0) notifyTargets.push(...updated.emails.map(function(e) { return `email:${e}` }))
-		if (updated.webhook_url) notifyTargets.push(`webhook:${updated.webhook_url}`)
-		console.log(`[CLI] Watchlist updated: "${updated.name}" (ID: ${updated.id}, Topics: ${updated.topics.length}, Channels: [${updated.channels.join(", ")}], Notify: ${notifyTargets.join(", ") || "-"})`)
+		const updEmails = updated.destinations?.emails || []
+		const updWebhooks = updated.destinations?.webhooks || []
+		if (updEmails.length > 0) notifyTargets.push(...updEmails.map(function(e) { return `email:${e}` }))
+		for (const wh of updWebhooks) {
+			const whUrl = typeof wh === "string" ? wh : wh?.url
+			if (whUrl) notifyTargets.push(`webhook:${whUrl}`)
+		}
+		const cadence = updated.delivery?.cadence || "realtime"
+		console.log(`[CLI] Watchlist updated: "${updated.name}" (ID: ${updated.id}, Topics: ${(updated.topics || []).length}, Cadence: ${cadence}, Notify: ${notifyTargets.join(", ") || "-"})`)
 	}
 	process.exit(0)
 }
 
 if (flags.deleteWatchlist) {
-	const store = new Store()
-	const ok = store.watchlists.delete(flags.deleteWatchlist)
+	const db = createDb()
+	const ok = db.watchlists.delete(flags.deleteWatchlist)
 	if (flags.json) {
 		console.log(JSON.stringify({ deleted: flags.deleteWatchlist, success: ok }))
 	} else {
 		console.log(ok ? `[CLI] Deleted watchlist: ${flags.deleteWatchlist}` : `[CLI] Watchlist not found: ${flags.deleteWatchlist}`)
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
 if (flags.users) {
-	const store = new Store()
-	const allUsers = store.users.list()
+	const db = createDb()
+	const allUsers = db.users.list()
 	if (flags.json) {
 		console.log(JSON.stringify(allUsers, null, 2))
 	} else {
@@ -604,7 +652,7 @@ if (flags.users) {
 		}
 		console.log("")
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
@@ -613,11 +661,11 @@ if (flags.grantCapability) {
 		console.error("[CLI Error] --user <email_or_id> is required for --grant")
 		process.exit(1)
 	}
-	const store = new Store()
-	const updated = store.users.grantCapability(flags.ownerUser, flags.grantCapability)
+	const db = createDb()
+	const updated = db.users.grantCapability(flags.ownerUser, flags.grantCapability)
 	if (!updated) {
 		console.error(`[CLI Error] User not found: ${flags.ownerUser}`)
-		store.close()
+		db.close()
 		process.exit(1)
 	}
 	if (flags.json) {
@@ -625,7 +673,7 @@ if (flags.grantCapability) {
 	} else {
 		console.log(`[CLI] Granted capability "${flags.grantCapability}" to ${updated.email} (${updated.id}). Capabilities: [${updated.capabilities.join(", ")}]`)
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
@@ -634,11 +682,11 @@ if (flags.revokeCapability) {
 		console.error("[CLI Error] --user <email_or_id> is required for --revoke")
 		process.exit(1)
 	}
-	const store = new Store()
-	const updated = store.users.revokeCapability(flags.ownerUser, flags.revokeCapability)
+	const db = createDb()
+	const updated = db.users.revokeCapability(flags.ownerUser, flags.revokeCapability)
 	if (!updated) {
 		console.error(`[CLI Error] User not found: ${flags.ownerUser}`)
-		store.close()
+		db.close()
 		process.exit(1)
 	}
 	if (flags.json) {
@@ -646,46 +694,46 @@ if (flags.revokeCapability) {
 	} else {
 		console.log(`[CLI] Revoked capability "${flags.revokeCapability}" from ${updated.email} (${updated.id}). Capabilities: [${updated.capabilities.join(", ")}]`)
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
 if (flags.watchList) {
-	const store = new Store()
+	const db = createDb()
 	const resolved = []
 	for (const ref of flags.watchList) {
-		const topic = await resolveTopic(ref, store)
+		const topic = await resolveTopic(ref, db)
 		if (topic) resolved.push(toQualifiedTopicId(topic))
 	}
 	if (flags.json) console.log(JSON.stringify({ watched: resolved }))
 	else console.log(`[CLI] Monitored topics in DB: [${resolved.join(", ")}]`)
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
 if (flags.unwatchList) {
-	const store = new Store()
+	const db = createDb()
 	const unwatched = []
 	for (const ref of flags.unwatchList) {
-		store.watchlists.removeTopicFromAll(ref)
+		db.watchlists.removeTopicFromAll(ref)
 		const parsed = parseTopicId(ref)
 		unwatched.push(toQualifiedTopicId(parsed))
 	}
 	if (flags.json) console.log(JSON.stringify({ unwatched: unwatched }))
 	else console.log(`[CLI] Unwatched topics from active watchlists: [${unwatched.join(", ")}]`)
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
 if (flags.deleteTopics) {
-	const store = new Store()
+	const db = createDb()
 	const deleted = []
 	const errors = []
 	for (const ref of flags.deleteTopics) {
 		const parsed = parseTopicId(ref)
 		const qualified = toQualifiedTopicId(parsed)
 		try {
-			store.deleteTopic(parsed.id, parsed.owner_id, { force: flags.force })
+			db.topics.delete(parsed.id, parsed.owner_id, { force: flags.force })
 			deleted.push(qualified)
 		} catch (err) {
 			errors.push({ topic: qualified, error: err.message })
@@ -699,17 +747,16 @@ if (flags.deleteTopics) {
 			console.error(`[CLI Error] ${err.error}`)
 		}
 	}
-	store.close()
+	db.close()
 	process.exit(errors.length > 0 && deleted.length === 0 ? 1 : 0)
 }
 
 if (flags.pruneTopics) {
-	const { loadTopicsFromDir } = await import("../topic.js")
-	const store = new Store()
+	const db = createDb()
 	const builtInTopics = loadTopicsFromDir()
 	const builtInKeys = new Set(builtInTopics.map(toQualifiedTopicId))
-	const allTopics = store.listTopics()
-	const activeWatchlists = store.watchlists.listActive()
+	const allTopics = db.topics.list()
+	const activeWatchlists = db.watchlists.listActive()
 	const watchedKeys = new Set()
 	for (const wl of activeWatchlists) {
 		for (const item of (wl.normalized_topics || [])) {
@@ -746,7 +793,7 @@ if (flags.pruneTopics) {
 		const deleted = []
 		for (const c of candidates) {
 			try {
-				store.deleteTopic(c.id, c.owner_id, { force: true })
+				db.topics.delete(c.id, c.owner_id, { force: true })
 				deleted.push(toQualifiedTopicId(c))
 			} catch (e) {}
 		}
@@ -756,7 +803,7 @@ if (flags.pruneTopics) {
 			console.log(`[CLI] Pruned ${deleted.length} unreferenced topic(s) from DB: [${deleted.join(", ")}]`)
 		}
 	}
-	store.close()
+	db.close()
 	process.exit(0)
 }
 
@@ -881,10 +928,10 @@ if (flags.serve && !flags.noEngine) {
 } else if (flags.recomposeTopic) {
 	const parsed = parseTopicId(flags.recomposeTopic)
 	const qualified = toQualifiedTopicId(parsed)
-	const store = new Store()
+	const db = createDb()
 	try {
 		const synthesizer = createDefaultSynthesizer()
-		const res = await recomposeTopic(store, flags.recomposeTopic, {
+		const res = await recomposeTopic(db, flags.recomposeTopic, {
 			synthesizer: synthesizer,
 			shiftThreshold: (typeof flags.minDelta === "number" && !isNaN(flags.minDelta)) ? flags.minDelta : undefined
 		})
@@ -897,23 +944,23 @@ if (flags.serve && !flags.noEngine) {
 			console.log(`  Final Score:          ${res.final_score > 0 ? "+" : ""}${res.final_score.toFixed(4)}`)
 			console.log(`  Confidence:           ${(res.final_confidence * 100).toFixed(1)}%`)
 			console.log(`  Coverage Ratio:       ${(res.coverage_ratio * 100).toFixed(1)}%`)
-			if (res.thesis && res.thesis.thesis) {
-				console.log(`  Thesis:               ${res.thesis.thesis}`)
+			if (res.state && res.state.thesis) {
+				console.log(`  Thesis:               ${res.state.thesis}`)
 			}
 		}
 	} catch (err) {
 		console.error(`\n[${appName}] Recomposition error for ${qualified}:`, err.message)
 		process.exit(1)
 	} finally {
-		store.close()
+		db.close()
 	}
 	process.exit(0)
 } else if (flags.resetTopic) {
 	const parsed = parseTopicId(flags.resetTopic)
 	const qualified = toQualifiedTopicId(parsed)
-	const store = new Store()
-	const resetData = store.resetTopic(parsed.id, parsed.owner_id)
-	store.close()
+	const db = createDb()
+	const resetData = db.resetTopic(parsed.id, parsed.owner_id)
+	db.close()
 	if (flags.json) {
 		console.log(JSON.stringify({ success: true, topic: qualified, direct_db: true, ...resetData }))
 	} else {
@@ -924,11 +971,10 @@ if (flags.serve && !flags.noEngine) {
 	}
 	process.exit(0)
 } else {
-	const store = new Store()
-
+	const db = createDb()
 	if (flags.articles) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const articles = store.getArticles({ topicId: parsed?.id, ownerId: parsed?.owner_id, limit: 20 })
+		const articles = db.articles.getArticles({ topicId: parsed?.id, ownerId: parsed?.owner_id, limit: 20 })
 		if (flags.json) {
 			console.log(JSON.stringify(articles))
 		} else {
@@ -949,10 +995,10 @@ if (flags.serve && !flags.noEngine) {
 				}
 			}
 		}
-		store.close()
+		db.close()
 	} else if (flags.shifts) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const shifts = parsed ? store.getShifts(parsed.id, parsed.owner_id, 20) : store.getShifts(null, null, 20)
+		const shifts = parsed ? db.logs.getShifts(parsed.id, parsed.owner_id, 20) : db.logs.getShifts(null, null, 20)
 		if (flags.json) {
 			console.log(JSON.stringify(shifts))
 		} else {
@@ -968,23 +1014,21 @@ if (flags.serve && !flags.noEngine) {
 				}
 			}
 		}
-		store.close()
+		db.close()
 	} else if (flags.topicRef) {
 		const parsed = parseTopicId(flags.topicRef)
 		const qualified = toQualifiedTopicId(parsed)
-		let topic = store.getTopic(parsed.id, parsed.owner_id)
+		let topic = db.topics.get(parsed.id, parsed.owner_id)
 		if (!topic) {
-			topic = await resolveTopic(qualified, store)
+			topic = await resolveTopic(qualified, db)
 		}
-
 		if (flags.config) {
 			if (!topic) {
 				console.log(`\nTopic "${flags.topicRef}" could not be found or resolved.`)
-				store.close()
+				db.close()
 				process.exit(0)
 			}
-			const effectiveTopic = resolveEffectiveTopic(topic, store.db)
-			const isComposite = Boolean(effectiveTopic.dependencies && Object.keys(effectiveTopic.dependencies).length > 0)
+			const effectiveTopic = resolveEffectiveTopic(topic, db)
 			if (flags.json) {
 				console.log(JSON.stringify(effectiveTopic, null, 2))
 			} else {
@@ -996,9 +1040,6 @@ if (flags.serve && !flags.noEngine) {
 				const topicTickers = extractTopicTickers(effectiveTopic)
 				if (topicTickers.length > 0) {
 					console.log(`Tickers:               ${topicTickers.join(", ")}`)
-				}
-				if (effectiveTopic.keywords && effectiveTopic.keywords.length > 0) {
-					console.log(`Keywords:              ${effectiveTopic.keywords.join(", ")}`)
 				}
 				if (effectiveTopic.sources && effectiveTopic.sources.length > 0) {
 					console.log(`Sources:               ${effectiveTopic.sources.join(", ")}`)
@@ -1021,60 +1062,39 @@ if (flags.serve && !flags.noEngine) {
 						console.log(`  ${qualifiedDep.padEnd(28)} ${rawStr} ${normStr}`)
 					}
 				}
-				console.log(`\n[Pipeline Stages]`)
-				if (effectiveTopic.routing) {
-					console.log(`  Routing:`)
-					if (effectiveTopic.routing.match) console.log(`    Match:     ${effectiveTopic.routing.match}`)
-					if (effectiveTopic.routing.threshold !== undefined) console.log(`    Threshold: ${effectiveTopic.routing.threshold}`)
-				}
-				if (effectiveTopic.analysis) {
-					console.log(`  Analysis:`)
-					if (effectiveTopic.analysis.match) console.log(`    Match:     ${effectiveTopic.analysis.match}`)
-					if (effectiveTopic.analysis.score_delta) console.log(`    Rubric:    ${effectiveTopic.analysis.score_delta}`)
-					if (effectiveTopic.analysis.extract) console.log(`    Extract:   ${JSON.stringify(effectiveTopic.analysis.extract)}`)
-					if (effectiveTopic.analysis.score_formula) console.log(`    Formula:   ${effectiveTopic.analysis.score_formula}`)
-				}
-				if (effectiveTopic.synthesis) {
-					console.log(`  Synthesis:`)
-					if (effectiveTopic.synthesis.prompt) console.log(`    Prompt:    ${effectiveTopic.synthesis.prompt}`)
-					if (effectiveTopic.synthesis.drift_threshold !== undefined) console.log(`    Drift:     ${effectiveTopic.synthesis.drift_threshold}`)
-					if (effectiveTopic.synthesis.ttl_ms !== undefined) console.log(`    TTL:       ${effectiveTopic.synthesis.ttl_ms}ms`)
-				}
+				console.log(`\n[Pipeline Fields]`)
+				if (effectiveTopic.match) console.log(`  Match:         ${effectiveTopic.match}`)
+				if (effectiveTopic.score) console.log(`  Score Rubric:  ${effectiveTopic.score}`)
+				if (effectiveTopic.score_formula) console.log(`  Score Formula: ${effectiveTopic.score_formula}`)
+				if (effectiveTopic.extract) console.log(`  Extract:       ${JSON.stringify(effectiveTopic.extract)}`)
+				if (effectiveTopic.synthesize) console.log(`  Synthesize:    ${effectiveTopic.synthesize}`)
 				console.log("")
 			}
-
-			store.close()
+			db.close()
 			process.exit(0)
 		}
-
-		const thesis = store.getTopicState(parsed.id, parsed.owner_id)
-
+		const state = db.topicState.get(parsed.id, parsed.owner_id)
 		if (flags.json) {
-			console.log(JSON.stringify({ topic: topic, state: thesis, thesis: thesis }))
-			store.close()
+			console.log(JSON.stringify({ topic: topic, state: state }))
+			db.close()
 			process.exit(0)
 		}
-
-		if (!topic && !thesis) {
-			console.log(`\nNo topic or thesis record found for "${flags.topicRef}".`)
-			store.close()
+		if (!topic && !state) {
+			console.log(`\nNo topic or state record found for "${flags.topicRef}".`)
+			db.close()
 			process.exit(0)
 		}
-
 		const isCompositeTopicDef = Boolean(topic?.dependencies && Object.keys(topic.dependencies).length > 0)
 		const type = topic ? (topic.extends || (isCompositeTopicDef ? "COMPOSITE" : "CUSTOM")) : "UNKNOWN"
-		const score = thesis ? thesis.score : 0.0
+		const score = state ? state.score : 0.0
 		const scoreStr = score > 0 ? `+${score.toFixed(2)}` : score.toFixed(2)
-		const confStr = thesis ? `${(thesis.confidence * 100).toFixed(0)}%` : "0%"
-
+		const confStr = state ? `${(state.confidence * 100).toFixed(0)}%` : "0%"
 		console.log(`\n${"=".repeat(80)}`)
 		console.log(`TOPIC: ${qualified} (${type}) | Score: ${scoreStr} (Confidence: ${confStr})`)
 		console.log(`${"=".repeat(80)}`)
-
 		console.log(`Thesis:`)
-		console.log(`  ${thesis && thesis.thesis ? thesis.thesis : "No thesis available."}`)
-
-		const topDrivers = thesis && Array.isArray(thesis.top_drivers) ? thesis.top_drivers : []
+		console.log(`  ${state && state.thesis ? state.thesis : "No thesis available."}`)
+		const topDrivers = state && Array.isArray(state.top_drivers) ? state.top_drivers : []
 		console.log(`\nTop Narrative Catalysts:`)
 		if (topDrivers.length === 0) {
 			console.log(`  • None registered`)
@@ -1083,10 +1103,9 @@ if (flags.serve && !flags.noEngine) {
 				console.log(`  • ${d}`)
 			}
 		}
-
-		if (isCompositeTopicDef && thesis && thesis.factor_attribution) {
+		if (isCompositeTopicDef && state && state.factor_attribution) {
 			const rows = []
-			for (const [constituentId, attr] of Object.entries(thesis.factor_attribution)) {
+			for (const [constituentId, attr] of Object.entries(state.factor_attribution)) {
 				const normWeight = attr.norm_weight || 0.0
 				const currentScore = attr.score || 0.0
 				const dampingFactor = attr.damping_factor !== undefined ? attr.damping_factor : 1.0
@@ -1121,17 +1140,25 @@ if (flags.serve && !flags.noEngine) {
 			console.log(`  ${"-".repeat(75)}`)
 			console.log(`  Composite Score:    ${scoreStr}`)
 		}
-
-		store.close()
+		db.close()
 	} else {
-		// Default / --topics: Tabular listing
-		const allTopics = store.listTopics()
-		const allStates = store.listTopicStates()
+		const allTopics = db.topics.list()
+		const allStates = db.topicState.list()
 		const stateMap = new Map()
 		for (const st of allStates) {
 			stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 		}
-
+		for (const t of allTopics) {
+			const qualified = toQualifiedTopicId(t)
+			const st = stateMap.get(qualified)
+			if (st) {
+				t.state = {
+					score: st.score,
+					confidence: st.confidence,
+					updated_at: st.updated_at
+				}
+			}
+		}
 		if (flags.json) {
 			console.log(JSON.stringify(allTopics))
 		} else {
@@ -1140,7 +1167,7 @@ if (flags.serve && !flags.noEngine) {
 			console.log("-".repeat(88))
 			for (const t of allTopics) {
 				const qualified = toQualifiedTopicId(t)
-				const state = stateMap.get(qualified)
+				const state = t.state
 				const scoreNum = state ? state.score : 0.0
 				const scoreStr = state ? (scoreNum > 0 ? `+${scoreNum.toFixed(2)}` : scoreNum.toFixed(2)) : " 0.00"
 				const confStr = state ? `${(state.confidence * 100).toFixed(0)}%` : "  0%"
@@ -1148,6 +1175,6 @@ if (flags.serve && !flags.noEngine) {
 				console.log(`${qualified.padEnd(24)} ${typeStr.padEnd(12)} ${scoreStr.padEnd(8)} ${confStr.padEnd(8)} ${t.owner_id.padEnd(10)} ${t.name || t.id}`)
 			}
 		}
-		store.close()
+		db.close()
 	}
 }

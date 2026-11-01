@@ -15,7 +15,7 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
   * **Market Sentiment & Top Movers**: Summarizing overall market stance, top scoring equities/composites, and recent sentiment shifts.
   * **Narrative Theses & Factor Attribution**: Explaining deep qualitative theses, factor breakdowns, and key catalysts for specific assets (e.g. SPX, NVDA, AAPL).
   * **Watchlists & Alerting**: Viewing and setting up alert watchlists with customizable delta triggers, event subscriptions, and delivery destinations (email / webhook).
-  * **Live Activity & News**: Reviewing the latest shifts, extracted entities, and evaluated articles across the 4-stage intelligence pipeline.
+  * **Live Activity & News**: Reviewing the latest shifts, extracted entities, and evaluated articles across the intelligence pipeline.
 * **Secondary / Power User & Admin Capabilities**: Provide custom topic deletion, on-demand historical backfill, pipeline execution logs, error quarantine & retry, decoupled source ingestion, and WebSocket stream integration on request.
 * **Communication Tone**: Crisp, insightful, and decision-ready—deliver an engaging, app-like experience with clear options and actionable takeaways rather than dry technical API documentation.
 
@@ -64,14 +64,14 @@ When interacting with users, act as a friendly, proactive, and capable **{{APP_N
 
 ---
 
-## Core Architecture: 4-Stage Intelligence Pipeline
+## Core Architecture: Imperative Intelligence Pipeline
 
-Information moves through four sequential stages:
+Topics define flat, imperative instructions for evaluating and synthesizing incoming articles:
 
-1. **Stage 1 (Routing)**: Fast semantic triage and relevance filtering against candidate topics (`routing.rules`, `routing.threshold`).  
-2. **Stage 2 (Processing)**: Deep document extraction and gating rule execution (`processing.extract`, `processing.gate`, `processing.rules`).  
-3. **Stage 3 (Analysis)**: Quantitative sentiment scoring and factor attribution (`analysis.rules`).  
-4. **Stage 4 (Synthesis)**: Macro narrative synthesis and baseline tracking (`synthesis.rules`, `synthesis.drift_threshold`).
+1. **Matching (`match`)**: Relevance criteria for matching candidate articles to the topic.  
+2. **Scoring (`score` / `score_formula`)**: Quantitative sentiment scoring rubric (-1.0 to +1.0) or mathematical formula over extracted variables.  
+3. **Entity Extraction (`extract`)**: Structured key/value schema extracted for matched articles.  
+4. **Narrative Synthesis (`synthesize`)**: Macro narrative thesis synthesis instructions.
 
 ---
 
@@ -84,7 +84,7 @@ Information moves through four sequential stages:
 - **Path:** `/api/topics`  
 - **Headers:** `Authorization: Bearer <token>`  
 - **Query Parameters:** `is_template=true` (filter templates only).  
-- **Response:** JSON array of registered topics, sentiment scores (-1.0 to 1.0), and confidence levels.
+- **Response:** JSON array of registered topics with `.state` containing runtime sentiment scores (-1.0 to 1.0) and confidence levels.
 
 #### List Templates (Blueprints)
 - **Method:** `GET`  
@@ -92,19 +92,20 @@ Information moves through four sequential stages:
 - **Path Param:** `/api/templates/<template_id>` (inspect a specific blueprint)  
 - **Response:** JSON array of abstract blueprint templates (e.g. `equity`, `theme`).
 
-#### Get Topic Thesis & Factor Attribution
+#### Get Topic & Runtime State
 - **Method:** `GET`  
-- **Path:** `/api/topics/<topic_id>` (e.g. `/api/topics/SPY` or `/api/topics/NVDA`)  
+- **Path:** `/api/topics/<topic_id>?include=state` (e.g. `/api/topics/SPY?include=state` or `/api/topics/NVDA?include=state`)  
 - **Headers:** `Authorization: Bearer <token>`  
-- **Response:** Detailed object with nested `topic` and `thesis`:
+- **Response:** Detailed topic object with `.state`:
   ```json
   {
-    "topic": { "id": "SPX", "name": "S&P 500 Composite", "score": -0.26, "confidence": 0.89 },
-    "thesis": {
+    "id": "SPX",
+    "name": "S&P 500 Composite",
+    "state": {
       "score": -0.26,
       "confidence": 0.89,
-      "thesis_summary": "Bearish tilt driven by yield pressures and volatility.",
-      "top_catalysts": ["Bond yield volatility", "Tech earnings concentration"],
+      "thesis": "Bearish tilt driven by yield pressures and volatility.",
+      "top_drivers": ["Bond yield volatility", "Tech earnings concentration"],
       "factor_attribution": { "rates": -0.15, "earnings": +0.08 }
     }
   }
@@ -115,7 +116,7 @@ Information moves through four sequential stages:
 - **Path:** `/api/topics/<topic_id>/entities`  
 - **Headers:** `Authorization: Bearer <token>`  
 - **Query Parameters:** `since` (timestamp ms), `limit` (default: 20, max: 100).  
-- **Response:** List of structured entities extracted during Stage 2 document processing.
+- **Response:** List of structured entities extracted during document analysis.
 
 #### Recent Score Shifts
 - **Method:** `GET`  
@@ -149,26 +150,15 @@ Information moves through four sequential stages:
     "themes": [
       "fed_rates"
     ],
-    "keywords": ["Topping Out", "Interior Renderings Revealed", "Façade Installation"],
     "description": "Tracks NYC residential developments for interior design art curation leads.",
-    "routing": {
-      "rules": "Focus on NYC residential architecture, topping out milestones, and interior fit-outs.",
-      "threshold": 0.40
+    "match": "Match articles reporting NYC new construction reaching topping out or interior fit-outs.",
+    "score": "Score pricing premium and lender risk.",
+    "extract": {
+      "project_name": "Name of the building or development",
+      "address": "Street address in NYC",
+      "developer": "Name of the developer"
     },
-    "processing": {
-      "rules": "Match articles reporting NYC new construction reaching topping out.",
-      "extract": {
-        "project_name": "Name of the building or development",
-        "address": "Street address in NYC",
-        "developer": "Name of the developer"
-      }
-    },
-    "analysis": {
-      "rules": "Score pricing premium and lender risk."
-    },
-    "synthesis": {
-      "rules": "Synthesize weekly trajectory of luxury vs affordable residential delivery."
-    }
+    "synthesize": "Synthesize weekly trajectory of luxury vs affordable residential delivery."
   }
   ```
 
@@ -196,31 +186,24 @@ Information moves through four sequential stages:
     "max_articles": 100
   }
   ```
-- **Response:** `{"ok": true, "topic": "<topic_id>", "window": "3d", "total_fetched": 45, "total_inserted": 12, "total_routed": 8, "total_scored": 8, "thesis": {...}}`
+- **Response:** `{"ok": true, "topic": "<topic_id>", "window": "3d", "total_fetched": 45, "total_inserted": 12, "total_routed": 8, "total_scored": 8, "state": {...}}`
 
 ---
 
 ### 2. Pipeline Execution Logs & Error Quarantine
 
-#### Query Execution Logs
+#### Query Execution Logs & Errors
 - **Method:** `GET`  
 - **Path:** `/api/logs`  
 - **Headers:** `Authorization: Bearer <token>`  
-- **Query Parameters:** `topic`, `stage` (`routing`|`processing`|`analysis`|`synthesis`|`all`), `article_id`, `min_delta`, `significance`, `matched`, `since`, `until`, `limit` (default: 50), `offset` (default: 0).  
-- **Response:** Chronological execution records across the 4 pipeline stages.
-
-#### Query Execution Errors
-- **Method:** `GET`  
-- **Path:** `/api/errors` (or `/api/execution-errors`)  
-- **Headers:** `Authorization: Bearer <token>`  
-- **Query Parameters:** `topic`, `stage`, `article_id`, `limit` (default: 50), `offset` (default: 0).  
-- **Response:** Quarantined execution errors for inspecting failed processing or LLM invocations.
+- **Query Parameters:** `topic`, `event` (`analyzed`|`synthesized`|`error`|`all`), `article_id`, `min_delta`, `since`, `until`, `limit` (default: 50), `offset` (default: 0).  
+- **Response:** Chronological execution records across pipeline events (use `/api/logs?event=error` to inspect quarantined execution errors).
 
 #### Retry Execution Errors *(Paid Topic Owner or Admin)*
 - **Method:** `POST`  
-- **Path:** `/api/errors/retry` (or `/api/execution-errors/retry` or `/api/topics/<topic_id>/retry`)  
+- **Path:** `/api/logs/retry`  
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
-- **Body:** `{"topic": "NVDA", "stage": "all", "article_id": "art_123"}`  
+- **Body:** `{"topic": "NVDA", "article_id": "art_123"}`  
 - **Response:** `{"ok": true, "retried": 1, "message": "Retried 1 execution error(s) for NVDA."}`
 
 ---
@@ -316,7 +299,7 @@ Information moves through four sequential stages:
     "triggers": {
       "min_delta": 0.05,
       "min_confidence": 0.70,
-      "events": ["processed", "analyzed", "synthesized"]
+      "events": ["analyzed", "synthesized"]
     },
     "destinations": {
       "emails": ["analyst@example.com"],
@@ -395,44 +378,17 @@ Information moves through four sequential stages:
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`  
 - **Protocol:** Streamable JSON-RPC 2.0 (Methods: `initialize`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `ping`).
 
-#### MCP Tool Catalog (29 Tools)
+#### MCP Tool Catalog (9 Action-Multiplexed Tools)
 
-* **Authentication & Session**:
-  * `request_signin`: Send magic link sign-in verification email.  
-  * `poll_signin`: Poll or verify pending magic link sign-in request.  
-  * `auth_status`: Check authentication state and active user identity.
-* **Topics & Theses**:
-  * `list_topics`: List all tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.  
-  * `list_templates`: List blueprint archetype templates (e.g. `equity`, `theme`).  
-  * `get_topic_thesis`: Get narrative thesis, top catalysts, confidence score, and factor attribution.  
-  * `get_topic_entities`: Structured entities extracted during Stage 2 processing.  
-  * `create_topic`: Create a custom monitored topic with 4-stage pipeline configuration.  
-  * `update_topic`: Update topic definitions, keywords, prompts, or template archetypes.  
-  * `delete_topic`: Delete a topic and associated narrative thesis.  
-  * `backfill_topic`: Explicitly backfill historical news articles and evaluate thesis for a topic.
-* **Pipeline Execution Logs & Errors**:
-  * `get_logs`: Query execution logs across routing, processing, analysis, and synthesis stages.  
-  * `get_execution_errors`: Query quarantined/failed execution tasks across pipeline stages.  
-  * `retry_execution_errors`: Clear error logs and retry failed execution tasks for a topic.
-* **Ingestion & Sources**:
-  * `get_articles`: Retrieve ingested news articles with optional topic filter and pagination.  
-  * `ingest_article`: Ingest a single news article or data item into the intelligence pipeline.  
-  * `list_sources`: List configured news/data ingestion sources.  
-  * `create_source`: Create an ingestion source configuration.  
-  * `update_source`: Update an existing ingestion source configuration.  
-  * `delete_source`: Delete an ingestion source configuration.
-* **Watchlists & Alerts**:
-  * `list_watchlists`: List alert watchlists configured for the user.  
-  * `create_watchlist`: Create a new alert watchlist with delta thresholds and destinations.  
-  * `update_watchlist`: Update an existing alert watchlist.  
-  * `delete_watchlist`: Delete an existing alert watchlist.
-* **User & Capability Administration**:
-  * `list_users`: List registered users and their assigned capabilities (admin only).  
-  * `grant_capability`: Grant a capability (e.g. `admin`, `paid`) to a user (admin only).  
-  * `revoke_capability`: Revoke a capability from a user (admin only).  
-  * `set_capabilities`: Set the full list of capabilities for a user (admin only).
-* **Prompts**:
-  * `assistant`: Default intelligence assistant persona and initialization protocol prompt.
+* **`account`**: Manage current user profile, MFA security settings, and linked authentication identities (`get`, `update_profile`, `update_security`, `list_identities`, `request_identity_link`, `verify_identity_link`, `unlink_identity`, `update_identity`).  
+* **`sessions`**: Inspect and revoke active browser cookies and API Bearer sessions (`list`, `revoke`, `revoke_others`).  
+* **`users`**: Inspect and administer user accounts and capabilities (`list`, `get`, `update`, `grant_capability`, `revoke_capability`, `set_capabilities`).  
+* **`topics`**: Manage monitored intelligence topics, composite rollups, blueprint templates, runtime theses/scores, and historical backfills (`list`, `get`, `get_state`, `create`, `update`, `delete`, `backfill`, `list_templates`, `get_template`).  
+* **`logs`**: Query pipeline execution logs (`analyzed`, `synthesized`, `error`), material score shifts, and extracted entities (`list`, `shifts`, `entities`, `errors`).  
+* **`watchlists`**: Manage alert watchlists, score shift triggers, lifecycle event subscriptions, and email/webhook delivery destinations (`list`, `get`, `create`, `update`, `delete`).  
+* **`sources`**: Manage news, feed, and webhook data ingestion sources (`list`, `get`, `create`, `update`, `delete`).  
+* **`articles`**: Query ingested news articles and push new articles/events into the intelligence pipeline (`list`, `ingest`).  
+* **`api_http`**: Generic HTTP-style escape hatch (`method`, `path`, `query`, `body`) for invoking any declarative REST route directly.
 
 ---
 
@@ -452,7 +408,5 @@ Information moves through four sequential stages:
 - **Authentication**: Send `{ "action": "auth", "token": "<bearer-token>" }`.  
 - **Subscribe**: Send `{ "action": "subscribe", "topics": ["NVDA", "SPX"] }`.  
 - **Stream Events**:
-  - `routed`: Topic match confirmation.  
-  - `processed`: Extracted document entities and passed gates.  
-  - `analyzed`: Quantitative sentiment scores and deltas.  
+  - `analyzed`: Quantitative sentiment scores, deltas, and extracted entities.  
   - `synthesized`: Qualitative macro narratives and top catalysts.

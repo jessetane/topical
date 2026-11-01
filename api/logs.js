@@ -8,7 +8,7 @@ export {
 	getShifts
 }
 
-function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId, min_delta, minDelta, matched, since, until, limit = 50, offset = 0, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
+function list ({ db, actor, topic, topicRef, event, article_id, articleId, min_delta, minDelta, since, until, limit = 50, offset = 0, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
@@ -22,7 +22,7 @@ function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId
 	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
 		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
 	}
-	const chosenEvent = event || stage || "all"
+	const chosenEvent = event || "all"
 	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || "50", 10)))
 	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
 	let effectiveTopicId = null
@@ -46,7 +46,6 @@ function list ({ db, actor, topic, topicRef, event, stage, article_id, articleId
 		event: chosenEvent,
 		articleId: article_id || articleId || null,
 		minDelta: min_delta !== undefined ? min_delta : (minDelta !== undefined ? minDelta : null),
-		matched: matched !== undefined ? matched : null,
 		since: since || null,
 		until: until || null,
 		limit: parsedLimit,

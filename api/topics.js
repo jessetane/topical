@@ -1,6 +1,6 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
-import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
+import { resolveTopicRef, resolveEffectiveTopic, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
 import { isCompositeTopic, calculateTier1Rollup } from "../composite.js"
 
 export {
@@ -32,7 +32,7 @@ function getTemplate ({ db, template, type } = {}) {
 }
 
 function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
-	const formatted = formatTopic(topic)
+	const formatted = formatTopic(topic, db)
 	if (formatted && formatted.owner_id) {
 		const uname = resolveOwnerUsername(formatted.owner_id, db, ownerUsernameMap)
 		if (uname) formatted.owner_username = uname
@@ -40,7 +40,56 @@ function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
 	return formatted
 }
 
-function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
+function resolveTopicRuntimeState (topic, db, stateMap = null) {
+	if (!topic) return null
+	const effective = resolveEffectiveTopic(topic, db) || topic
+	if (!isScoredTopic(effective, db)) return null
+	const parsed = parseTopicId(topic)
+	const qId = toQualifiedTopicId(parsed)
+	let st = stateMap ? stateMap.get(qId) : (db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null)
+	if (st) return st
+	if (isCompositeTopic(effective)) {
+		let map = stateMap
+		if (!map) {
+			const allStates = db.topicState ? db.topicState.list() : []
+			map = new Map()
+			for (const item of allStates) {
+				map.set(toQualifiedTopicId({ id: item.topic_id, owner_id: item.owner_id }), item)
+			}
+		}
+		const rollup = calculateTier1Rollup(effective, map)
+		if (rollup && rollup.coverage_ratio > 0) {
+			return {
+				topic_id: parsed.id,
+				owner_id: parsed.owner_id,
+				score: rollup.score,
+				confidence: rollup.confidence,
+				score_at_last_synthesis: null,
+				score_at_last_shift: null,
+				thesis: "",
+				top_drivers: [],
+				factor_attribution: rollup.factor_attribution,
+				last_article_id: null,
+				updated_at: topic.updated_at || Date.now()
+			}
+		}
+	}
+	return {
+		topic_id: parsed.id,
+		owner_id: parsed.owner_id,
+		score: 0.0,
+		confidence: 0.0,
+		score_at_last_synthesis: null,
+		score_at_last_shift: null,
+		thesis: "Awaiting sufficient signal data to synthesize thesis.",
+		top_drivers: [],
+		factor_attribution: {},
+		last_article_id: null,
+		updated_at: null
+	}
+}
+
+function list ({ db, actor, is_template, isTemplate, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
@@ -54,13 +103,19 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
 		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
 	}
+	const rawIsTemplate = is_template !== undefined ? is_template : isTemplate
+	const parsedIsTemplate = rawIsTemplate === "true" || rawIsTemplate === true ? true : (rawIsTemplate === "false" || rawIsTemplate === false ? false : undefined)
+	const listOpts = {}
+	if (parsedIsTemplate !== undefined) {
+		listOpts.is_template = parsedIsTemplate
+	}
 	let allTopics
 	if (isAdmin && isAll) {
-		allTopics = db.topics.list()
+		allTopics = db.topics.list(listOpts)
 	} else if (isAdmin && targetOwner) {
-		allTopics = db.topics.list({ owner_id: targetOwner })
+		allTopics = db.topics.list({ ...listOpts, owner_id: targetOwner })
 	} else {
-		allTopics = db.topics.list({ owner_id: actor.id })
+		allTopics = db.topics.list({ ...listOpts, owner_id: actor.id })
 	}
 	const allStates = db.topicState ? db.topicState.list() : []
 	const stateMap = new Map()
@@ -69,20 +124,26 @@ function list ({ db, actor, all, all_users, allUsers, owner, owner_id, ownerId, 
 	}
 	const ownerUsernameMap = buildOwnerUsernameMap(db)
 	const results = allTopics.map(function (t) {
+		const effective = resolveEffectiveTopic(t, db) || t
 		const st = stateMap.get(toQualifiedTopicId(t))
 		let score = st ? st.score : 0.0
 		let conf = st ? st.confidence : 0.0
-		if (!st && isCompositeTopic(t)) {
-			const rollup = calculateTier1Rollup(t, stateMap)
+		if (!st && isCompositeTopic(effective)) {
+			const rollup = calculateTier1Rollup(effective, stateMap)
 			if (rollup && rollup.coverage_ratio > 0) {
 				score = rollup.score
 				conf = rollup.confidence
 			}
 		}
-		return {
-			...t,
+		const stateObj = isScoredTopic(effective, db) ? {
+			...(st || {}),
 			score: score,
 			confidence: conf,
+			updated_at: st ? st.updated_at : t.updated_at
+		} : undefined
+		return {
+			...t,
+			state: stateObj,
 			updated_at: st ? st.updated_at : t.updated_at
 		}
 	})
@@ -113,9 +174,8 @@ function get ({ db, actor, topic, topicRef, include } = {}) {
 	}
 	const formatted = formatTopicWithOwner(foundTopic, db)
 	if (include === "state") {
-		const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
-		const finalState = (state && !isScoredTopic(foundTopic)) ? null : state
-		return { topic: formatted, ...(finalState ? { state: finalState } : {}) }
+		const finalState = resolveTopicRuntimeState(foundTopic, db)
+		return { ...formatted, ...(finalState ? { state: finalState } : {}) }
 	}
 	return formatted
 }
@@ -141,7 +201,8 @@ function getState ({ db, engine, actor, topic, topicRef } = {}) {
 	if (!isAllowed) {
 		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
 	}
-	if (foundTopic && !isScoredTopic(foundTopic)) {
+	const effectiveTopic = foundTopic ? (resolveEffectiveTopic(foundTopic, db) || foundTopic) : null
+	if (effectiveTopic && !isScoredTopic(effectiveTopic, db)) {
 		return {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
@@ -160,42 +221,7 @@ function getState ({ db, engine, actor, topic, topicRef } = {}) {
 		return engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
 	}
 	if (!state) {
-		if (foundTopic && isCompositeTopic(foundTopic)) {
-			const allStates = db.topicState ? db.topicState.list() : []
-			const stateMap = new Map()
-			for (const st of allStates) {
-				stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
-			}
-			const rollup = calculateTier1Rollup(foundTopic, stateMap)
-			if (rollup && rollup.coverage_ratio > 0) {
-				return {
-					topic_id: parsed.id,
-					owner_id: parsed.owner_id,
-					score: rollup.score,
-					confidence: rollup.confidence,
-					score_at_last_synthesis: null,
-					score_at_last_shift: null,
-					thesis: "",
-					top_drivers: [],
-					factor_attribution: rollup.factor_attribution,
-					last_article_id: null,
-					updated_at: foundTopic?.updated_at || Date.now()
-				}
-			}
-		}
-		return {
-			topic_id: parsed.id,
-			owner_id: parsed.owner_id,
-			score: 0.0,
-			confidence: 0.0,
-			score_at_last_synthesis: null,
-			score_at_last_shift: null,
-			thesis: "",
-			top_drivers: [],
-			factor_attribution: null,
-			last_article_id: null,
-			updated_at: foundTopic?.updated_at || Date.now()
-		}
+		return resolveTopicRuntimeState(foundTopic || { id: parsed.id, owner_id: parsed.owner_id }, db)
 	}
 	return state
 }
@@ -251,11 +277,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 	} catch (err) {
 		throw createError(`Failed to create topic: ${err.message}`, 400)
 	}
-	const config = (typeof data.config === "object" && data.config !== null) ? data.config : {}
 	const isPublic = data.is_public ? 1 : 0
-	let routing = data.routing !== undefined ? data.routing : null
-	let analysis = data.analysis !== undefined ? data.analysis : null
-	let synthesis = data.synthesis !== undefined ? data.synthesis : null
 	const meta = (data.meta && typeof data.meta === "object") ? data.meta : {}
 	const topicDef = {
 		id: topicId,
@@ -268,15 +290,12 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		meta: meta,
 		sources: sources,
 		themes: themes,
-		routing: routing,
-		analysis: analysis,
-		synthesis: synthesis,
 		match: data.match,
-		score_delta: data.score_delta,
+		score: data.score,
 		score_formula: data.score_formula,
 		extract: data.extract,
+		synthesize: data.synthesize,
 		dependencies: dependencies,
-		config: config,
 		updated_at: Date.now()
 	}
 	try {
@@ -359,15 +378,12 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 		meta: meta,
 		sources: data.sources !== undefined ? (Array.isArray(data.sources) ? data.sources : null) : existing.sources,
 		themes: themes,
-		routing: data.routing !== undefined ? data.routing : existing.routing,
-		analysis: data.analysis !== undefined ? data.analysis : existing.analysis,
-		synthesis: data.synthesis !== undefined ? data.synthesis : existing.synthesis,
-		match: data.match,
-		score_delta: data.score_delta,
-		score_formula: data.score_formula,
-		extract: data.extract,
+		match: data.match !== undefined ? data.match : existing.match,
+		score: data.score !== undefined ? data.score : existing.score,
+		score_formula: data.score_formula !== undefined ? data.score_formula : existing.score_formula,
+		extract: data.extract !== undefined ? data.extract : existing.extract,
+		synthesize: data.synthesize !== undefined ? data.synthesize : existing.synthesize,
 		dependencies: dependencies,
-		config: data.config !== undefined ? data.config : existing.config,
 		updated_at: Date.now()
 	}
 	try {

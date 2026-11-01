@@ -164,7 +164,7 @@ const DOMAIN_DESCRIPTIONS = {
 	watchlists: "Manage alert watchlists, score shift triggers, lifecycle event subscriptions, and email/webhook delivery destinations.",
 	sources: "Manage news, feed, and webhook data ingestion sources.",
 	articles: "Query ingested news articles and push new articles/events into the intelligence pipeline.",
-	logs: "Query 3-stage pipeline execution logs (routing, analysis, synthesis), material score shifts, extracted entities, and error quarantine.",
+	logs: "Query pipeline execution logs (analyzed, synthesized, error), material score shifts, extracted entities, and error quarantine.",
 	account: "Manage current user profile, MFA security settings, and linked authentication identities (email/phone) including account merging.",
 	sessions: "Inspect and revoke active browser cookies and API Bearer sessions.",
 	users: "Inspect and administer user accounts and capabilities (admin, paid)."
@@ -814,6 +814,7 @@ addRoute("GET", "/api/topics", {
 	schema: {
 		type: "object",
 		properties: {
+			is_template: { type: "boolean", description: "Filter by template blueprint status" },
 			all: { type: "boolean", description: "Admin only: list topics across all users" },
 			owner_id: { type: "string", description: "Admin only: filter by owner ID" }
 		}
@@ -842,13 +843,10 @@ addRoute("POST", "/api/topics", {
 			meta: { type: "object" },
 			dependencies: { type: "object" },
 			match: { type: "string" },
-			score_delta: { type: "string" },
+			score: { type: "string" },
 			score_formula: { type: "string" },
 			extract: { type: "object" },
-			routing: { type: "object" },
-			analysis: { type: "object" },
-			synthesis: { type: "object" },
-			config: { type: "object" }
+			synthesize: { type: "string" }
 		},
 		required: ["id"]
 	},
@@ -970,13 +968,10 @@ addRoute("PUT", "/api/topics/:topic", {
 			meta: { type: "object" },
 			dependencies: { type: "object" },
 			match: { type: "string" },
-			score_delta: { type: "string" },
+			score: { type: "string" },
 			score_formula: { type: "string" },
 			extract: { type: "object" },
-			routing: { type: "object" },
-			analysis: { type: "object" },
-			synthesis: { type: "object" },
-			config: { type: "object" }
+			synthesize: { type: "string" }
 		},
 		required: ["topic"]
 	},
@@ -1294,16 +1289,14 @@ addRoute("GET", "/api/logs", {
 	domain: "logs",
 	action: "list",
 	public: false,
-	description: "Query pipeline execution logs across routing, analysis, synthesis, and error events.",
+	description: "Query pipeline execution logs across analyzed, synthesized, and error events.",
 	schema: {
 		type: "object",
 		properties: {
 			topic: { type: "string" },
-			event: { type: "string", enum: ["all", "routing", "analysis", "synthesis", "error"] },
-			stage: { type: "string", enum: ["all", "routing", "analysis", "synthesis", "error"] },
+			event: { type: "string", enum: ["all", "analyzed", "synthesized", "error"] },
 			article_id: { type: "string" },
 			min_delta: { type: "number" },
-			matched: { type: "boolean" },
 			since: { type: "number" },
 			until: { type: "number" },
 			limit: { type: "number" },
