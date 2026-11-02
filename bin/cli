@@ -166,8 +166,16 @@ function parseArgs() {
 		} else if (arg === "--host" && args[i + 1]) {
 			flags.host = args[i + 1].trim()
 			i++
+		} else if (arg.startsWith("--topics=") || arg.startsWith("--symbols=")) {
+			flags.topics = true
+			const list = arg.split("=")[1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+			if (list.length > 0) flags.watchList = list
 		} else if (arg === "--topics" || arg === "--symbols") {
 			flags.topics = true
+			if (args[i + 1] && !args[i + 1].startsWith("-")) {
+				flags.watchList = args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean)
+				i++
+			}
 		} else if (arg === "--config" || arg === "--dump-config") {
 			flags.config = true
 		} else if (arg === "--articles") {
@@ -698,7 +706,7 @@ if (flags.revokeCapability) {
 	process.exit(0)
 }
 
-if (flags.watchList) {
+if (flags.watchList && !flags.serve && !flags.daemon && !flags.backfill && !flags.evaluate) {
 	const db = createDb()
 	const resolved = []
 	for (const ref of flags.watchList) {
@@ -811,7 +819,9 @@ if (flags.pruneTopics) {
 const appName = process.env.APP_NAME || ""
 
 if (flags.serve && !flags.noEngine) {
-	const initTopics = flags.topicRef ? [flags.topicRef] : []
+	const initTopics = []
+	if (flags.topicRef) initTopics.push(flags.topicRef)
+	if (flags.watchList) initTopics.push(...flags.watchList)
 	if (!flags.quiet) console.log(`[CLI] Launching All-in-One Service (initial topics: [${initTopics.join(", ")}])...`)
 	const engine = new Engine({ topics: initTopics })
 	engine.start()
@@ -849,7 +859,9 @@ if (flags.serve && !flags.noEngine) {
 	process.on("SIGINT", shutdown)
 	process.on("SIGTERM", shutdown)
 } else if (flags.daemon) {
-	const initTopics = flags.topicRef ? [flags.topicRef] : []
+	const initTopics = []
+	if (flags.topicRef) initTopics.push(flags.topicRef)
+	if (flags.watchList) initTopics.push(...flags.watchList)
 	if (!flags.quiet) console.log(`[CLI] Launching Background Daemon (initial topics: [${initTopics.join(", ")}])...`)
 	const engine = new Engine({ topics: initTopics })
 	engine.start()
