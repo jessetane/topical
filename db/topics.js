@@ -1,6 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, STANDARD_TOPICS, DEFAULT_OWNER } from "../topic.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -10,19 +8,14 @@ export function normalizeKey (id, ownerId) {
 	return parseTopicId(String(id))
 }
 
-function seedBuiltinTemplates(db) {
-	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+function seedBuiltinTemplates (db) {
+	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function (c) { return c.name })
 	if (topicCols.includes("routing") || !topicCols.includes("match")) return
-	const templatesDir = "config.d/topics/templates"
-	if (!existsSync(templatesDir)) return
-	const files = readdirSync(templatesDir).filter(function(f) { return f.endsWith(".json") })
-	for (const file of files) {
-		const fullPath = join(templatesDir, file)
-		const content = JSON.parse(readFileSync(fullPath, "utf8"))
-		if (!content || !content.id) continue
+	for (const topic of STANDARD_TOPICS) {
+		if (!topic.is_template) continue
 		upsert(db, {
-			...content,
-			id: String(content.id).toLowerCase().trim(),
+			...topic,
+			id: String(topic.id).toLowerCase().trim(),
 			owner_id: "",
 			is_template: 1,
 			is_public: 1
@@ -236,10 +229,10 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 }
 
 export function seedStandardTopics (db, topicsDir = undefined) {
-	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
+	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function (c) { return c.name })
 	if (topicCols.includes("routing") || !topicCols.includes("match")) return
-	const loaded = topicsDir ? loadTopicsFromDir(topicsDir) : loadTopicsFromDir()
+	const loaded = topicsDir ? loadTopicsFromDir(topicsDir) : STANDARD_TOPICS
 	for (const topic of loaded) {
-		upsert(db, topic)
+		upsert(db, { ...topic })
 	}
 }

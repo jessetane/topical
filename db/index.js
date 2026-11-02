@@ -75,8 +75,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 }
 
 const defaultBundle = createDb()
-await runMigrations({ sqlite: defaultBundle.sqlite, db: defaultBundle })
-defaultBundle.topics.seedStandardTopics()
+await defaultBundle.runMigrations()
 
 export const sqlite = defaultBundle.sqlite
 export const users = defaultBundle.users

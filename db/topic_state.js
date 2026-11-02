@@ -67,14 +67,16 @@ export function upsert (db, state) {
 	const factorAttrStr = typeof state.factor_attribution === "object" ? JSON.stringify(state.factor_attribution) : (state.factor_attribution || null)
 	const now = state.updated_at || Date.now()
 	const lastRoutedSeq = state.last_routed_seq !== undefined && state.last_routed_seq !== null ? Number(state.last_routed_seq) : null
+	const hasSynthesisScore = Object.prototype.hasOwnProperty.call(state, "score_at_last_synthesis") ? 1 : 0
+	const hasShiftScore = Object.prototype.hasOwnProperty.call(state, "score_at_last_shift") ? 1 : 0
 	db.prepare(`
 		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis, top_drivers, factor_attribution, last_article_id, last_routed_seq, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, 0), ?)
 		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
 			score = excluded.score,
 			confidence = excluded.confidence,
-			score_at_last_synthesis = coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis),
-			score_at_last_shift = coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift),
+			score_at_last_synthesis = CASE WHEN ? = 1 THEN excluded.score_at_last_synthesis ELSE coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis) END,
+			score_at_last_shift = CASE WHEN ? = 1 THEN excluded.score_at_last_shift ELSE coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift) END,
 			thesis = excluded.thesis,
 			top_drivers = excluded.top_drivers,
 			factor_attribution = excluded.factor_attribution,
@@ -94,6 +96,8 @@ export function upsert (db, state) {
 		state.last_article_id || null,
 		lastRoutedSeq,
 		now,
+		hasSynthesisScore,
+		hasShiftScore,
 		lastRoutedSeq
 	)
 }
