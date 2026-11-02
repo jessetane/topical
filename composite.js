@@ -1,6 +1,7 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import { DAGResolver } from "./dag.js"
+import Queue from "queue"
 
 export { parseDependencies, isCompositeTopic }
 
@@ -379,6 +380,283 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 	return compositeEvals
 }
 
+export function hydrateCompositeMath(db, compositeTopic, options = {}) {
+	const parsed = parseTopicId(compositeTopic)
+	const constituentStateMap = buildConstituentStateMap(compositeTopic, db, db)
+	const rollup = calculateTier1Rollup(compositeTopic, constituentStateMap, options)
+	const existingState = db.topicState.get(parsed.id, parsed.owner_id)
+	const updatedState = {
+		topic_id: parsed.id,
+		owner_id: parsed.owner_id,
+		score: rollup.score,
+		confidence: rollup.confidence,
+		score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
+		score_at_last_shift: existingState ? existingState.score_at_last_shift : null,
+		thesis: existingState ? existingState.thesis : `Composite rolled up score: ${rollup.score}`,
+		top_drivers: existingState ? existingState.top_drivers : [],
+		factor_attribution: rollup.factor_attribution,
+		last_article_id: null,
+		updated_at: Date.now()
+	}
+	db.topicState.upsert(updatedState)
+	return updatedState
+}
+
+export async function runCompositeWavePipeline({
+	db,
+	rankedComposites,
+	articles = [],
+	initialStateMap = null,
+	modifiedSet = null,
+	preserveExistingState = true,
+	shiftReason = null,
+	shiftThreshold = 0.02,
+	emitTerminalShifts = false,
+	synthesizer = null,
+	lazySynthesis = false,
+	forceSynthesize = false,
+	baselineCutoffMs = null,
+	engineConfig = {},
+	damping,
+	damping_enabled,
+	onShift = null,
+	onSynthesized = null
+} = {}) {
+	const stateMap = initialStateMap instanceof Map ? initialStateMap : new Map()
+	const sortedArticles = [...(articles || [])].sort(function(a, b) {
+		const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
+		const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
+		if (timeA !== timeB) return timeA - timeB
+		const idA = String(a.id || "")
+		const idB = String(b.id || "")
+		return idA < idB ? -1 : (idA > idB ? 1 : 0)
+	})
+	const batchArticleIds = new Set(sortedArticles.map(function(a) { return a.id }))
+	for (const compInfo of rankedComposites) {
+		const parsed = parseTopicId(compInfo.id)
+		if (!stateMap.has(compInfo.id)) {
+			const compState = preserveExistingState ? db.topicState.get(parsed.id, parsed.owner_id) : null
+			stateMap.set(compInfo.id, {
+				topic_id: parsed.id,
+				owner_id: parsed.owner_id,
+				score: compState ? compState.score : 0.0,
+				confidence: compState ? compState.confidence : 0.0,
+				last_article_id: compState ? compState.last_article_id : null,
+				last_shift_score: (compState && compState.score_at_last_shift !== null && compState.score_at_last_shift !== undefined)
+					? compState.score_at_last_shift
+					: (compState ? compState.score : 0.0),
+				score_at_last_synthesis: compState ? compState.score_at_last_synthesis : null,
+				thesis: compState ? compState.thesis : null,
+				factor_attribution: compState ? compState.factor_attribution : null,
+				top_drivers: compState ? compState.top_drivers : [],
+				evaluated: compState !== null && compState !== undefined,
+				updated_at: compState ? compState.updated_at : 0
+			})
+		}
+		const rawDeps = parseDependencies(compInfo.topic)
+		for (const depRef of Object.keys(rawDeps)) {
+			const depParsed = resolveTopicRef(depRef, { id: compInfo.topic.owner_id }, db) || parseTopicId(depRef)
+			const depQualified = toQualifiedTopicId(depParsed)
+			if (!stateMap.has(depQualified)) {
+				const depState = db.topicState.get(depParsed.id, depParsed.owner_id)
+				const stateObj = preserveExistingState
+					? {
+						topic_id: depParsed.id,
+						owner_id: depParsed.owner_id,
+						score: depState ? depState.score : 0.0,
+						confidence: depState ? depState.confidence : 0.8,
+						last_article_id: depState ? depState.last_article_id : null,
+						thesis: depState ? depState.thesis : null,
+						evaluated: depState !== null && depState !== undefined
+					}
+					: {
+						topic_id: depParsed.id,
+						owner_id: depParsed.owner_id,
+						score: 0.0,
+						confidence: depState?.confidence !== undefined && depState?.confidence !== null ? depState.confidence : 0.8,
+						last_article_id: null,
+						thesis: depState?.thesis || null,
+						evaluated: false
+					}
+				stateMap.set(depQualified, stateObj)
+				if (depRef !== depQualified) {
+					stateMap.set(depRef, stateObj)
+				}
+			}
+		}
+	}
+	if (preserveExistingState && sortedArticles.length > 0) {
+		for (const article of sortedArticles) {
+			const evals = db.logs ? db.logs.getLogs({ articleId: article.id, event: "analyzed" }) : []
+			for (const ev of evals) {
+				const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
+				if (modifiedSet && !modifiedSet.has(qk)) continue
+				const curr = stateMap.get(qk)
+				if (!curr || !curr._preBatchInitialized) {
+					const depState = db.topicState.get(ev.topic_id, ev.owner_id)
+					const hasBatchArt = depState && depState.last_article_id && batchArticleIds.has(depState.last_article_id)
+					stateMap.set(qk, {
+						...(curr || {}),
+						topic_id: ev.topic_id,
+						owner_id: ev.owner_id,
+						score: ev.old_score !== undefined && ev.old_score !== null ? ev.old_score : (depState ? depState.score : 0.0),
+						confidence: depState ? depState.confidence : 0.8,
+						last_article_id: hasBatchArt ? null : (depState ? depState.last_article_id : null),
+						thesis: depState ? depState.thesis : null,
+						evaluated: true,
+						_preBatchInitialized: true
+					})
+				}
+			}
+		}
+	}
+	const emittedShiftsCompSet = new Set()
+	const allShifts = []
+	const articleTimelines = new Map()
+	const rollupOpts = {
+		...engineConfig,
+		damping: damping !== undefined ? damping : engineConfig.damping,
+		damping_enabled: damping_enabled !== undefined ? damping_enabled : engineConfig.damping_enabled
+	}
+	for (const article of sortedArticles) {
+		const evals = db.logs ? db.logs.getLogs({ articleId: article.id, event: "analyzed" }) : []
+		const shifts = applyArticleToHierarchy(stateMap, article, evals, rankedComposites, {
+			...rollupOpts,
+			shiftThreshold: shiftThreshold,
+			modifiedSet: modifiedSet,
+			articleTimelines: articleTimelines
+		})
+		for (const shift of shifts) {
+			const reason = shiftReason || shift.reason || "Rollup"
+			db.logs.insert({
+				event: "analyzed",
+				article_id: null,
+				topic_id: shift.topic_id,
+				owner_id: shift.owner_id,
+				old_score: shift.old_score,
+				new_score: shift.new_score,
+				score_delta: shift.score_delta,
+				reason: reason,
+				created_at: shift.created_at || Date.now()
+			})
+			const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
+			emittedShiftsCompSet.add(shiftQk)
+			allShifts.push(shift)
+			if (typeof onShift === "function") {
+				onShift(shift, article)
+			}
+		}
+	}
+	const dirtyComposites = []
+	for (const compInfo of rankedComposites) {
+		const compTopic = compInfo.topic
+		const parsed = parseTopicId(compInfo.id)
+		const compQualified = toQualifiedTopicId(parsed)
+		const compState = stateMap.get(compInfo.id)
+		const constituentStateMap = buildConstituentStateMap(compTopic, stateMap, db)
+		const finalRollup = calculateTier1Rollup(compTopic, constituentStateMap, rollupOpts)
+		const lastShiftScore = compState && compState.last_shift_score !== undefined ? compState.last_shift_score : 0.0
+		const cumulativeDelta = Math.round((finalRollup.score - lastShiftScore) * 10000) / 10000
+		if (emitTerminalShifts && !emittedShiftsCompSet.has(compQualified) && Math.abs(cumulativeDelta) >= shiftThreshold) {
+			const termReason = shiftReason || "Rollup"
+			db.logs.insert({
+				event: "analyzed",
+				article_id: null,
+				topic_id: parsed.id,
+				owner_id: parsed.owner_id,
+				old_score: lastShiftScore,
+				new_score: finalRollup.score,
+				score_delta: cumulativeDelta,
+				reason: termReason,
+				created_at: Date.now()
+			})
+			if (compState) compState.last_shift_score = finalRollup.score
+			const termShift = {
+				topic_id: parsed.id,
+				owner_id: parsed.owner_id,
+				old_score: lastShiftScore,
+				new_score: finalRollup.score,
+				score_delta: cumulativeDelta,
+				confidence: finalRollup.confidence,
+				reason: termReason
+			}
+			allShifts.push(termShift)
+			if (typeof onShift === "function") {
+				onShift(termShift, null)
+			}
+		}
+		const previousState = preserveExistingState ? db.topicState.get(parsed.id, parsed.owner_id) : null
+		const compNeedsSynth = forceSynthesize || needsSynthesis(previousState, engineConfig, { score: finalRollup.score })
+		const updatedState = {
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			score: finalRollup.score,
+			confidence: finalRollup.confidence,
+			score_at_last_synthesis: previousState ? previousState.score_at_last_synthesis : null,
+			score_at_last_shift: compState ? compState.last_shift_score : 0.0,
+			thesis: previousState ? previousState.thesis : `Composite rolled up score: ${finalRollup.score}`,
+			top_drivers: previousState ? previousState.top_drivers : [],
+			factor_attribution: finalRollup.factor_attribution,
+			last_article_id: null,
+			updated_at: Date.now()
+		}
+		db.topicState.upsert(updatedState)
+		stateMap.set(compQualified, {
+			...(compState || {}),
+			score: finalRollup.score,
+			base_score: preserveExistingState ? finalRollup.score : (compState ? compState.base_score : 0.0),
+			confidence: finalRollup.confidence,
+			coverage_ratio: finalRollup.coverage_ratio,
+			factor_attribution: finalRollup.factor_attribution,
+			evaluated: true
+		})
+		if (compNeedsSynth && !lazySynthesis && typeof synthesizer?.synthesizeComposite === "function") {
+			dirtyComposites.push({ topic: compTopic, state: updatedState, rank: compInfo.rank })
+		}
+	}
+	if (dirtyComposites.length > 0) {
+		const cutoff = baselineCutoffMs !== null && baselineCutoffMs !== undefined
+			? baselineCutoffMs
+			: (Date.now() - 86400000)
+		const waves = new Map()
+		for (const item of dirtyComposites) {
+			const r = item.rank || 1
+			if (!waves.has(r)) waves.set(r, [])
+			waves.get(r).push(item)
+		}
+		const sortedRanks = Array.from(waves.keys()).sort(function(a, b) { return a - b })
+		for (const rank of sortedRanks) {
+			const waveItems = waves.get(rank)
+			const synthConcurrency = synthesizer?.concurrency || (synthesizer?.provider === "native" ? 1 : 3)
+			const waveQueue = new Queue({
+				concurrency: synthConcurrency,
+				autostart: false
+			})
+			for (const item of waveItems) {
+				waveQueue.push(async function() {
+					const compTopic = item.topic
+					const compState = item.state
+					const compQualified = toQualifiedTopicId(compTopic)
+					try {
+						const synthResult = await synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, cutoff, "Composite wave narrative synthesis")
+						if (synthResult && !synthResult.failed && typeof onSynthesized === "function") {
+							onSynthesized(compTopic, compState)
+						}
+					} catch (err) {
+						console.error(`[Composite] Wave synthesis error for ${compQualified}:`, err.message)
+					}
+				})
+			}
+			await waveQueue.start()
+		}
+	}
+	return {
+		stateMap,
+		shifts: allShifts,
+		articleTimelines
+	}
+}
+
 export async function recomposeTopic(db, topicRef, options = {}) {
 	const parsed = parseTopicId(topicRef)
 	const qualified = toQualifiedTopicId(parsed)
@@ -417,7 +695,6 @@ export async function recomposeTopic(db, topicRef, options = {}) {
 		queryParams.push(ownerId, ...topicIds)
 	}
 	let articles = []
-	let evalsStmt = null
 	if (constituentClauses.length > 0) {
 		const whereClause = constituentClauses.join(" OR ")
 		const articlesQuery = `
@@ -428,117 +705,32 @@ export async function recomposeTopic(db, topicRef, options = {}) {
 			ORDER BY COALESCE(a.published_at, a.ingested_at, 0) ASC, a.id ASC
 		`
 		articles = db.sqlite.prepare(articlesQuery).all(...queryParams)
-		const evalsQuery = `
-			SELECT l.topic_id, l.owner_id, l.old_score, l.new_score, l.score_delta, l.reason, l.created_at
-			FROM logs l
-			WHERE l.article_id = ? AND l.event = 'analyzed'
-			ORDER BY l.created_at ASC, l.id ASC
-		`
-		evalsStmt = db.sqlite.prepare(evalsQuery)
-	}
-	const playbackState = new Map()
-	for (const leaf of allLeaves) {
-		const leafQk = toQualifiedTopicId(leaf)
-		const existingState = db.topicState.get(leaf.id, leaf.owner_id)
-		playbackState.set(leafQk, {
-			topic_id: leaf.id,
-			owner_id: leaf.owner_id,
-			score: 0.0,
-			confidence: existingState?.confidence !== undefined && existingState?.confidence !== null ? existingState.confidence : 0.8,
-			last_article_id: null,
-			thesis: existingState?.thesis || null,
-			evaluated: false
-		})
-	}
-	for (const compInfo of rankedComposites) {
-		playbackState.set(compInfo.id, {
-			topic_id: compInfo.topic.id,
-			owner_id: compInfo.topic.owner_id,
-			score: 0.0,
-			confidence: 0.0,
-			last_article_id: null,
-			last_shift_score: 0.0,
-			evaluated: false
-		})
 	}
 	const shiftThreshold = typeof options.shiftThreshold === "number"
 		? options.shiftThreshold
 		: (options.engineConfig?.composite_shift_threshold ?? options.engineConfig?.shift_threshold ?? 0.02)
-	const shiftsEmitted = []
-	const articleTimelines = new Map()
-	for (const article of articles) {
-		const evals = evalsStmt ? evalsStmt.all(article.id) : []
-		const shifts = applyArticleToHierarchy(playbackState, article, evals, rankedComposites, {
-			...options,
-			shiftThreshold: shiftThreshold,
-			articleTimelines: articleTimelines
-		})
-		for (const s of shifts) {
-			db.logs.insert({
-				event: "analyzed",
-				article_id: null,
-				topic_id: s.topic_id,
-				owner_id: s.owner_id,
-				old_score: s.old_score,
-				new_score: s.new_score,
-				score_delta: s.score_delta,
-				reason: s.reason || s.summary || "Composite DAG rollup",
-				entities: null,
-				created_at: s.created_at || Date.now()
-			})
-			if (s.topic_id === parsed.id && s.owner_id === parsed.owner_id) {
-				shiftsEmitted.push(s)
-			}
-		}
-	}
-	for (const compInfo of rankedComposites) {
-		const compTopic = compInfo.topic
-		const cStateMap = buildConstituentStateMap(compTopic, playbackState, db)
-		const finalRollup = calculateTier1Rollup(compTopic, cStateMap, options)
-		const compState = playbackState.get(compInfo.id)
-		const lastShiftScore = compState ? compState.last_shift_score : 0.0
-		const finalState = {
-			topic_id: compTopic.id,
-			owner_id: compTopic.owner_id,
-			score: finalRollup.score,
-			confidence: finalRollup.confidence,
-			score_at_last_synthesis: null,
-			score_at_last_shift: lastShiftScore,
-			thesis: `Composite rolled up score: ${finalRollup.score}`,
-			top_drivers: [],
-			factor_attribution: finalRollup.factor_attribution,
-			last_article_id: null,
-			updated_at: Date.now()
-		}
-		db.topicState.upsert(finalState)
-		playbackState.set(compInfo.id, {
-			...(compState || {}),
-			score: finalRollup.score,
-			confidence: finalRollup.confidence,
-			coverage_ratio: finalRollup.coverage_ratio,
-			factor_attribution: finalRollup.factor_attribution
-		})
-	}
-	const rootState = playbackState.get(qualified)
-	if (typeof options.synthesizer?.synthesizeComposite === "function") {
-		const horizonEnd = articles.length > 0
-			? (articles[articles.length - 1].published_at || articles[articles.length - 1].ingested_at || Date.now())
-			: Date.now()
-		const baselineCutoff = horizonEnd - 86400000
-		for (const compInfo of rankedComposites) {
-			const compTopic = compInfo.topic
-			const cParsed = parseTopicId(compTopic)
-			const cQualified = toQualifiedTopicId(cParsed)
-			const compFinalState = db.topicState.get(cParsed.id, cParsed.owner_id)
-			if (!compFinalState) continue
-			try {
-				await synthesizeAndPersistComposite(db, options.synthesizer, compTopic, compFinalState, baselineCutoff, "Composite wave narrative synthesis")
-			} catch (err) {
-				console.error(`[Recompose] Wave synthesis error for ${cQualified}:`, err.message)
-			}
-		}
-	}
-	const timelineMap = articleTimelines.get(qualified) || new Map()
+	const horizonEnd = articles.length > 0
+		? (articles[articles.length - 1].published_at || articles[articles.length - 1].ingested_at || Date.now())
+		: Date.now()
+	const pipelineRes = await runCompositeWavePipeline({
+		db: db,
+		rankedComposites: rankedComposites,
+		articles: articles,
+		preserveExistingState: false,
+		shiftThreshold: shiftThreshold,
+		emitTerminalShifts: false,
+		synthesizer: options.synthesizer || null,
+		forceSynthesize: true,
+		baselineCutoffMs: horizonEnd - 86400000,
+		engineConfig: options.engineConfig || {},
+		damping: options.damping,
+		damping_enabled: options.damping_enabled
+	})
+	const rootState = pipelineRes.stateMap.get(qualified)
+	const shiftsEmitted = pipelineRes.shifts.filter(function(s) {
+		return s.topic_id === parsed.id && s.owner_id === parsed.owner_id
+	})
+	const timelineMap = pipelineRes.articleTimelines.get(qualified) || new Map()
 	const recomposeResult = {
 		topic: qualified,
 		articles_processed: articles.length,
