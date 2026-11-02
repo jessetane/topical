@@ -9,7 +9,6 @@ import * as topicStateModule from "./topic_state.js"
 import * as articlesModule from "./articles.js"
 import * as logsModule from "./logs.js"
 import * as sourcesModule from "./sources.js"
-import * as cacheModule from "./cache.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
 import * as sourceHealthModule from "./source_health.js"
@@ -34,7 +33,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const articles = articlesModule.createArticles(sqlite)
 	const logs = logsModule.createLogs(sqlite)
 	const sources = sourcesModule.createSources(sqlite)
-	const cache = cacheModule.createCache(sqlite)
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
 	const sourceHealth = sourceHealthModule.createSourceHealth(sqlite)
@@ -54,9 +52,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 			state_deleted: stateRes.changes
 		}
 	}
-	function resetCompositeRollup (topicId, ownerId = "") {
-		return resetTopic(topicId, ownerId)
-	}
 	const bundle = {
 		sqlite,
 		users,
@@ -66,13 +61,11 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		articles,
 		logs,
 		sources,
-		cache,
 		kv,
 		watchlists,
 		sourceHealth,
 		feeds,
 		resetTopic,
-		resetCompositeRollup,
 		runMigrations: async function () {
 			await runMigrations({ sqlite, db: bundle })
 			topics.seedStandardTopics()
@@ -96,13 +89,10 @@ export const topicState = defaultBundle.topicState
 export const articles = defaultBundle.articles
 export const logs = defaultBundle.logs
 export const sources = defaultBundle.sources
-export const cache = defaultBundle.cache
 export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists
 export const sourceHealth = defaultBundle.sourceHealth
 export const feeds = defaultBundle.feeds
 export const resetTopic = defaultBundle.resetTopic
-export const resetCompositeRollup = defaultBundle.resetCompositeRollup
 export const close = defaultBundle.close
-export const openDb = createDb
 export { runMigrations }

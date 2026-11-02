@@ -1,10 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { openDb, users, sessions, topics, topicState, articles, logs, sources, cache, kv, runMigrations } from "../db/index.js"
-import { init as initCache } from "../db/cache.js"
+import { createDb, users, sessions, topics, topicState, articles, logs, sources, kv, runMigrations } from "../db/index.js"
 
 test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
-	const testDb = openDb(":memory:")
+	const testDb = createDb(":memory:")
 	const user = testDb.users.findOrCreateByEmail("trader@example.com")
 	assert.ok(user.id)
 	assert.equal(user.email, "trader@example.com")
@@ -13,7 +12,7 @@ test("db/users and db/sessions - user creation, username derivation, and unified
 	const byName = testDb.users.getByUsername("trader")
 	assert.ok(byName)
 	assert.equal(byName.id, user.id)
-	const renamed = testDb.users.updateUsername(user.id, "pro_trader")
+	const renamed = testDb.users.updateProfile(user.id, { username: "pro_trader" })
 	assert.equal(renamed.username, "pro_trader")
 	const updatedUser = testDb.users.grantCapability("trader@example.com", "admin")
 	assert.deepEqual(updatedUser.capabilities, ["admin"])
@@ -93,7 +92,7 @@ test("db/sources - source registration and CRUD operations", function () {
 })
 
 test("db/logs - unified logs, shifts, entities, and baseline score", function () {
-	const testDb = openDb(":memory:")
+	const testDb = createDb(":memory:")
 	testDb.logs.insert({
 		event: "analyzed",
 		article_id: "art-test-1",
@@ -130,47 +129,8 @@ test("db/logs - unified logs, shifts, entities, and baseline score", function ()
 	testDb.close()
 })
 
-test("db/cache - sec_cik_map handles multi-ticker CIKs, duplicate tickers, and legacy migration", function () {
-	cache.upsertCikMapping("0001652044", "GOOG", "Alphabet Inc.")
-	cache.upsertCikMapping("0001652044", "GOOGL", "Alphabet Inc.")
-	assert.equal(cache.getCikForTicker("GOOG"), "0001652044")
-	assert.equal(cache.getCikForTicker("GOOGL"), "0001652044")
-	cache.upsertCikMappingsBatch([
-		{ cik: "0001111111", ticker: "TEST_DUP", title: "Old Entity" },
-		{ cik: "0002222222", ticker: "TEST_DUP", title: "New Entity" },
-		{ cik: "0003333333", ticker: "TEST_OTHER", title: "Other Entity" }
-	])
-	const dupRow = cache.getCikRowByTicker("TEST_DUP")
-	assert.equal(dupRow.cik, "0002222222")
-	assert.equal(dupRow.title, "New Entity")
-	assert.equal(cache.getCikForTicker("TEST_OTHER"), "0003333333")
-	const testDb = openDb(":memory:")
-	testDb.sqlite.exec("DROP TABLE sec_cik_map;")
-	testDb.sqlite.exec(`
-		CREATE TABLE sec_cik_map (
-			cik TEXT PRIMARY KEY,
-			ticker TEXT UNIQUE,
-			title TEXT,
-			updated_at INTEGER
-		);
-		INSERT INTO sec_cik_map (cik, ticker, title, updated_at) VALUES ('0000320193', 'AAPL', 'Apple Inc.', 1000);
-	`)
-	initCache(testDb.sqlite)
-	const tableInfo = testDb.sqlite.prepare("PRAGMA table_info(sec_cik_map)").all()
-	const tickerCol = tableInfo.find(function(c) { return c.name === "ticker" })
-	const cikCol = tableInfo.find(function(c) { return c.name === "cik" })
-	assert.equal(tickerCol.pk, 1)
-	assert.equal(cikCol.pk, 0)
-	assert.equal(testDb.cache.getCikForTicker("AAPL"), "0000320193")
-	testDb.cache.upsertCikMapping("0001652044", "GOOG", "Alphabet Inc.")
-	testDb.cache.upsertCikMapping("0001652044", "GOOGL", "Alphabet Inc.")
-	assert.equal(testDb.cache.getCikForTicker("GOOG"), "0001652044")
-	assert.equal(testDb.cache.getCikForTicker("GOOGL"), "0001652044")
-	testDb.close()
-})
-
 test("db/migrations - migration system runs migrations in sequence and tracks applied state", async function () {
-	const testDb = openDb(":memory:")
+	const testDb = createDb(":memory:")
 	// Insert state before running migrations
 	testDb.topicState.upsert({
 		topic_id: "HTGC",
@@ -254,7 +214,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 })
 
 test("db/users multi-identity, MFA required_factors, and mergeUsers domain migration", function () {
-	const testDb = openDb(":memory:")
+	const testDb = createDb(":memory:")
 	const alice = testDb.users.ensureUserAndIdentity("email", "alice@example.com")
 	const bob = testDb.users.ensureUserAndIdentity("email", "bob@example.com")
 	testDb.users.grantCapability(bob.id, "paid")

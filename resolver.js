@@ -1,20 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
-import { parseTopicId, toQualifiedTopicId, normalizeFlatTopicFields, getTemplate, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
 
 export { resolveEffectiveTopic }
-
-export function cleanCompanyName(rawName) {
-	if (!rawName) return ""
-	const cleaned = rawName
-		.replace(/\b(INC|INCORRECT|CORP|CORPORATION|CO|COMPANY|PLC|LTD|LIMITED|LLC|CLASS [A-Z]|HLDG|HOLDINGS|HOLDING|DE|USA)\b/gi, "")
-		.replace(/[\/,\.-]/g, " ")
-		.replace(/\s+/g, " ")
-		.trim()
-	return cleaned.split(" ").map(function(word) {
-		if (word.includes("&") || (word.length <= 1 && word !== "a" && word !== "A")) return word.toUpperCase()
-		return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()
-	}).join(" ")
-}
 
 export function hasAdminCapability(user) {
 	if (!user) return false
@@ -241,16 +228,6 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 	return out
 }
 
-export async function resolveTopic(topicRef, db = null) {
-	if (!topicRef) return null
-	const parsed = parseTopicId(topicRef)
-	if (db && db.topics) {
-		const existing = db.topics.get(parsed.id, parsed.owner_id)
-		if (existing) return existing
-	}
-	return null
-}
-
 export function resolveTopicSources(topic, db = null) {
 	if (!topic) return []
 	const effective = resolveEffectiveTopic(topic, db)
@@ -434,86 +411,6 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		}
 	}
 	return false
-}
-
-export async function resolveSymbolMetadata(symbol, db = null) {
-	let topic = await resolveTopic(symbol, db)
-	if (!topic && db && db.cache) {
-		const cikRow = db.cache.getCikRowByTicker(symbol)
-		if (cikRow && cikRow.title) {
-			const cleaned = cleanCompanyName(cikRow.title)
-			topic = {
-				id: symbol,
-				owner_id: DEFAULT_OWNER,
-				name: cleaned || symbol,
-				extends: "equity",
-				meta: { tickers: [symbol], cik: cikRow.cik }
-			}
-			if (db.topics) {
-				topic = db.topics.upsert(topic)
-			}
-		}
-	}
-	if (!topic) return null
-	const name = topic.name && topic.name !== topic.id ? topic.name : null
-	return {
-		symbol: topic.id,
-		company_name: topic.name || topic.id,
-		search_query: name ? `"${name}" OR "$${topic.id}"` : `"$${topic.id}"`
-	}
-}
-
-export async function buildSearchQuery(symbol, db = null) {
-	const meta = await resolveSymbolMetadata(symbol, db)
-	return meta ? meta.search_query : `"$${symbol}"`
-}
-
-export async function formatSymbolLabel(symbol, db = null) {
-	const topic = await resolveTopic(symbol, db)
-	if (topic && topic.name && topic.name !== topic.id) {
-		return `${topic.id} (${topic.name})`
-	}
-	return symbol
-}
-
-function escapeRegex(str) {
-	return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-export function isArticleRelevantToTopic(article, topic) {
-	if (!article || (!article.title && !article.content)) return false
-	if (!topic) return false
-	const text = `${article.title || ""} ${article.content || ""}`
-	const tickers = extractTopicTickers(topic).map(function(t) { return t.toUpperCase() })
-	if (topic.name && topic.name.trim()) {
-		const name = topic.name.trim()
-		const nameRegex = new RegExp(`\\b${escapeRegex(name)}\\b`, "i")
-		if (nameRegex.test(text)) return true
-	}
-	for (const ticker of tickers) {
-		const cashtagRegex = new RegExp(`\\$${escapeRegex(ticker)}\\b`, "i")
-		const exchangeTagRegex = new RegExp(`\\b(NYSE|NASDAQ|AMEX):\\s*${escapeRegex(ticker)}\\b`, "i")
-		const parenTagRegex = new RegExp(`\\(${escapeRegex(ticker)}\\)`, "i")
-		if (cashtagRegex.test(text) || exchangeTagRegex.test(text) || parenTagRegex.test(text)) {
-			return true
-		}
-	}
-	return false
-}
-
-export function isArticleRelevantToSymbol(article, symbol, db = null) {
-	let topic = null
-	if (db && db.topics) {
-		topic = db.topics.get(symbol, DEFAULT_OWNER)
-	}
-	if (!topic) {
-		topic = {
-			id: symbol,
-			owner_id: DEFAULT_OWNER,
-			meta: { tickers: [symbol] }
-		}
-	}
-	return isArticleRelevantToTopic(article, topic)
 }
 
 export class SubscriptionIndex {

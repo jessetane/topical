@@ -5,7 +5,7 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
-import { resolveTopic, resolveTopicRef, resolveEffectiveTopic, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
+import { resolveTopicRef, resolveEffectiveTopic, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
 import { calculateTier1Rollup, applyArticleToHierarchy, buildConstituentStateMap, needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite } from "./composite.js"
 import { parseDurationMs, normalizeArticle, fetchAndIngestFromSources, backfillHistoricalArticles } from "./backfill.js"
@@ -256,42 +256,21 @@ export class Engine extends EventTarget {
 	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic) {
 		if (!candidates || candidates.length === 0) return []
 		let results = []
-		if (typeof this.scorer?.evaluateArticleAcrossTopics === "function") {
-			try {
-				results = await this.scorer.evaluateArticleAcrossTopics(this.db, art, candidates, inMemoryByTopic)
-			} catch (err) {
-				if (candidates.length === 1) {
-					const qTopic = toQualifiedTopicId(candidates[0])
-					this._handleEvaluationError(qTopic, art, err)
-				} else {
-					for (const topic of candidates) {
-						const qTopic = toQualifiedTopicId(topic)
-						try {
-							const singleRes = await this.scorer.evaluateArticleAcrossTopics(this.db, art, [topic], inMemoryByTopic)
-							if (Array.isArray(singleRes)) results.push(...singleRes)
-						} catch (topicErr) {
-							this._handleEvaluationError(qTopic, art, topicErr)
-						}
+		try {
+			results = await this.scorer.evaluateArticleAcrossTopics(this.db, art, candidates, inMemoryByTopic)
+		} catch (err) {
+			if (candidates.length === 1) {
+				const qTopic = toQualifiedTopicId(candidates[0])
+				this._handleEvaluationError(qTopic, art, err)
+			} else {
+				for (const topic of candidates) {
+					const qTopic = toQualifiedTopicId(topic)
+					try {
+						const singleRes = await this.scorer.evaluateArticleAcrossTopics(this.db, art, [topic], inMemoryByTopic)
+						if (Array.isArray(singleRes)) results.push(...singleRes)
+					} catch (topicErr) {
+						this._handleEvaluationError(qTopic, art, topicErr)
 					}
-				}
-			}
-		} else if (typeof this.scorer?.evaluateArticle === "function") {
-			for (const topic of candidates) {
-				const qTopic = toQualifiedTopicId(topic)
-				const topicInMemory = inMemoryByTopic.get(qTopic) || []
-				if (!inMemoryByTopic.has(qTopic)) inMemoryByTopic.set(qTopic, topicInMemory)
-				try {
-					const res = await this.scorer.evaluateArticle(this.db, qTopic, art, topicInMemory)
-					if (res) {
-						results.push({
-							...res,
-							article: art,
-							qualifiedId: res.qualifiedId || qTopic,
-							match: res.match !== false
-						})
-					}
-				} catch (err) {
-					this._handleEvaluationError(qTopic, art, err)
 				}
 			}
 		}
@@ -753,13 +732,13 @@ export class Engine extends EventTarget {
 		const leafTopics = []
 		for (const ref of leafRefs) {
 			const lParsed = parseTopicId(ref)
-			const resolved = this.db.topics.get(lParsed.id, lParsed.owner_id) || await resolveTopic(ref, this.db)
+			const resolved = this.db.topics.get(lParsed.id, lParsed.owner_id)
 			if (resolved && !isCompositeTopic(resolved) && !resolved.is_template) {
 				leafTopics.push(resolved)
 			}
 		}
 		if (leafTopics.length === 0) {
-			const topTopic = this.db.topics.get(parsed.id, parsed.owner_id) || await resolveTopic(qualified, this.db)
+			const topTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 			if (topTopic && !isCompositeTopic(topTopic) && !topTopic.is_template) {
 				leafTopics.push(topTopic)
 			}
@@ -829,7 +808,7 @@ export class Engine extends EventTarget {
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles)
 		}
-		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id) || await resolveTopic(qualified, this.db)
+		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
 			await this.hydrateCompositeMath(targetTopic)
 		}
@@ -849,35 +828,6 @@ export class Engine extends EventTarget {
 		}
 	}
 
-	async backfillNetworkArticles(newLeaves, options = {}) {
-		if (!newLeaves || newLeaves.length === 0) return
-		const startMs = Date.now()
-		const lookbackMs = options.lookbackMs || (3 * 24 * 3600000)
-		const topicRefs = newLeaves.map(toQualifiedTopicId).join(", ")
-		console.log(`[Engine] Starting historical backfill from feeds for [${topicRefs}]...`)
-		const { totalInserted } = await fetchAndIngestFromSources({
-			db: this.db,
-			sources: this.sources,
-			leafTopics: newLeaves,
-			lookbackMs: lookbackMs,
-			maxTickers: newLeaves.length,
-			forceFetch: true,
-			onArticleIngested: function(id, art) {
-				this.broadcastEvent("article_ingested", { article_id: id, title: art.title, source: art.source })
-			}.bind(this),
-			onSourceComplete: function(source, info) {
-				if (info.inserted > 0) {
-					console.log(`[Engine] [${source.name}] Ingested ${info.inserted} historical article(s) for [${topicRefs}]`)
-				}
-			},
-			onSourceError: function(source, err) {
-				console.error(`[Engine] Error running network backfill for ${source.name}:`, err.message)
-			}
-		})
-		const elapsedMs = Date.now() - startMs
-		console.log(`[Engine] Historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${totalInserted} new article(s) ingested).`)
-	}
-
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return { evaluated: 0 }
@@ -887,7 +837,7 @@ export class Engine extends EventTarget {
 		for (const t of rawTopics) {
 			if (typeof t === "string") {
 				const parsed = parseTopicId(t)
-				const resolved = this.db.topics.get(parsed.id, parsed.owner_id) || await resolveTopic(t, this.db)
+				const resolved = this.db.topics.get(parsed.id, parsed.owner_id)
 				if (resolved) topicsToCheck.push(resolved)
 			} else if (t && t.id) {
 				const parsed = parseTopicId(t)

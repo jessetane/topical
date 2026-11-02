@@ -19,7 +19,7 @@ export async function up ({ sqlite }) {
 	}
 
 	const cikCols = sqlite.prepare("PRAGMA table_info(sec_cik_map)").all().map(function(c) { return c.name })
-	if (!cikCols.includes("title")) {
+	if (cikCols.length > 0 && !cikCols.includes("title")) {
 		sqlite.exec("ALTER TABLE sec_cik_map ADD COLUMN title TEXT;")
 	}
 

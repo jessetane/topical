@@ -7,7 +7,7 @@ import { createServer } from "../server.js"
 import { parseTopicId, formatTopicDisplay, toQualifiedTopicId, isCompositeTopic, isScoredTopic, DEFAULT_OWNER, listTemplates, loadTopicsFromDir } from "../topic.js"
 import { calculateNetImpact, normalizeWeights, recomposeTopic } from "../composite.js"
 import { loadEngineConfig } from "../config.js"
-import { resolveTopic, resolveEffectiveTopic, extractTopicTickers } from "../resolver.js"
+import { resolveEffectiveTopic, extractTopicTickers } from "../resolver.js"
 import { backfillHistoricalArticles } from "../backfill.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
@@ -702,7 +702,8 @@ if (flags.watchList) {
 	const db = createDb()
 	const resolved = []
 	for (const ref of flags.watchList) {
-		const topic = await resolveTopic(ref, db)
+		const parsed = parseTopicId(ref)
+		const topic = db.topics.get(parsed.id, parsed.owner_id)
 		if (topic) resolved.push(toQualifiedTopicId(topic))
 	}
 	if (flags.json) console.log(JSON.stringify({ watched: resolved }))
@@ -1018,10 +1019,7 @@ if (flags.serve && !flags.noEngine) {
 	} else if (flags.topicRef) {
 		const parsed = parseTopicId(flags.topicRef)
 		const qualified = toQualifiedTopicId(parsed)
-		let topic = db.topics.get(parsed.id, parsed.owner_id)
-		if (!topic) {
-			topic = await resolveTopic(qualified, db)
-		}
+		const topic = db.topics.get(parsed.id, parsed.owner_id)
 		if (flags.config) {
 			if (!topic) {
 				console.log(`\nTopic "${flags.topicRef}" could not be found or resolved.`)

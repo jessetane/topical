@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { createDb } from "../db/index.js"
-import { resolveSymbolMetadata, isArticleRelevantToSymbol, buildSearchQuery, formatSymbolLabel } from "../resolver.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 import { Engine } from "../index.js"
@@ -10,77 +9,7 @@ import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { JevScorer } from "../scorers/jev.js"
 import { getSourceConfig } from "../config.js"
 
-test("symbol_metadata lazily creates DB records and stores company names", async function() {
-	const dbPath = "tmp/test_meta.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
-
-	db.cache.upsertCikMapping("0000072333", "WU", "WESTERN UNION CO")
-
-	const meta = await resolveSymbolMetadata("WU", db)
-	assert.equal(meta.symbol, "WU")
-	assert.equal(meta.company_name, "Western Union")
-
-	const query = await buildSearchQuery("WU", db)
-	assert.equal(query, '"Western Union" OR "$WU"')
-
-	const label = await formatSymbolLabel("WU", db)
-	assert.equal(label, "WU (Western Union)")
-
-	db.close()
-})
-
-test("isArticleRelevantToSymbol filters false positive names and matches real company news", function() {
-	const dbPath = "tmp/test_relevance.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
-	db.topics.upsert({
-		id: "WU",
-		owner_id: "",
-		name: "Western Union",
-		meta: { tickers: ["WU"] }
-	})
-
-	const falsePositives = [
-		{ title: "Jasper Wu Seeks Rezoning For 214-Unit Astoria Project - The Real Deal", content: "Developer Jasper Wu has submitted plans..." },
-		{ title: "GLP powers Wu-Tang Clan’s Final Chamber European Tour - CX Magazine", content: "Wu-Tang Clan announced their tour..." },
-		{ title: "Forests, Seas, Craftsmanship: Wu Ming-yi on Taiwanese Literature", content: "Author Wu Ming-yi speaks about..." },
-		{ title: "Olympic champion Wu named China short track head coach", content: "China short track speed skater Wu..." },
-		{ title: "World Snooker China Open: Chinese rising star Wu Yize knocked out", content: "Snooker star Wu Yize..." },
-		{ title: "Mayor Wu says she keeps trying to get info from the feds", content: "Boston Mayor Michelle Wu addressed..." }
-	]
-
-	for (const art of falsePositives) {
-		const rel = isArticleRelevantToSymbol(art, "WU", db)
-		assert.equal(rel, false, `Expected false for: "${art.title}"`)
-	}
-
-	const truePositives = [
-		{ title: "Western Union Reports Second Quarter 2026 Results", content: "The Western Union Company announced revenue of..." },
-		{ title: "$WU Stock Rises on Remittance Surge", content: "Western Union stock ticker WU gained 3% today." },
-		{ title: "Global Money Transfer Industry Updates: Western Union (NYSE: WU)", content: "Western Union expands its cross-border services." }
-	]
-
-	for (const art of truePositives) {
-		const rel = isArticleRelevantToSymbol(art, "WU", db)
-		assert.equal(rel, true, `Expected true for: "${art.title}"`)
-	}
-
-	db.close()
-})
-
-test("RssSource uses resolver queries and pre-filters false positives", async function() {
-	const dbPath = "tmp/test_rss.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
-	db.topics.upsert({
-		id: "WU",
-		owner_id: "",
-		name: "Western Union",
-		extends: "equity",
-		meta: { tickers: ["WU"] }
-	})
-
+test("RssSource parses RSS items cleanly", async function() {
 	const source = new RssSource()
 	const nowUtc = new Date().toUTCString()
 	const xml = `
@@ -103,17 +32,8 @@ test("RssSource uses resolver queries and pre-filters false positives", async fu
 			</channel>
 		</rss>
 	`
-
 	const parsed = source.parseXml(xml)
 	assert.equal(parsed.length, 2)
-
-	const item1Rel = isArticleRelevantToSymbol({ title: parsed[0].title, content: parsed[0].description }, "WU", db)
-	const item2Rel = isArticleRelevantToSymbol({ title: parsed[1].title, content: parsed[1].description }, "WU", db)
-
-	assert.equal(item1Rel, false)
-	assert.equal(item2Rel, true)
-
-	db.close()
 })
 
 test("Engine backfillUnevaluatedArticles filters out false positives before scoring", async function() {
@@ -658,12 +578,10 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 		}
 	})
 
-	// Watching new topic should trigger the 7-day network history backfill and evaluation backfill
-	const leaf = engine.db.topics.get("TSLA", "")
-	await engine.backfillNetworkArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
-	await engine.backfillUnevaluatedArticles([leaf], { lookbackMs: 7 * 24 * 3600000, maxArticles: 10 })
+	// Backfill topic should trigger network history fetch and evaluation backfill
+	await engine.backfillTopic("TSLA", { lookbackMs: 5 * 24 * 3600000, maxArticles: 10 })
 
-	assert.equal(capturedLookbackMs, 7 * 24 * 3600000)
+	assert.equal(capturedLookbackMs, 5 * 24 * 3600000)
 	assert.equal(scoredArticles.length, 10, "Should only score the latest 10 historical articles")
 	assert.ok(scoredArticles.includes("art_remote_tsla_15"), "Should include latest article")
 	assert.ok(!scoredArticles.includes("art_remote_tsla_1"), "Should exclude oldest overflow article")

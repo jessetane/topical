@@ -1,7 +1,6 @@
 import { createDb } from "./db/index.js"
 import { DAGResolver } from "./dag.js"
-import { parseTopicId, toQualifiedTopicId, DEFAULT_OWNER } from "./topic.js"
-import { resolveTopic } from "./resolver.js"
+import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
@@ -156,10 +155,7 @@ export async function backfillHistoricalArticles(options = {}) {
 		const leafObjects = []
 		for (const ref of leafRefs) {
 			const parsed = parseTopicId(ref)
-			let topic = db.topics.get(parsed.id, parsed.owner_id)
-			if (!topic && parsed.owner_id === DEFAULT_OWNER) {
-				topic = await resolveTopic(parsed.id, db)
-			}
+			const topic = db.topics.get(parsed.id, parsed.owner_id)
 			if (topic) leafObjects.push(topic)
 		}
 		if (leafObjects.length === 0) {
