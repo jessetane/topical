@@ -69,14 +69,17 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		watchlists,
 		feeds,
 		resetTopic,
-		runMigrations: async function () {
-			await runMigrations({ sqlite, db: bundle })
+		runMigrations: function () {
+			runMigrations({ sqlite, db: bundle })
 			topics.seedStandardTopics()
 		},
 		close
 	}
 	logs.setDb(bundle)
 	topicState.setDb(bundle)
+	if (dbPath !== ":memory:") {
+		bundle.runMigrations()
+	}
 	return bundle
 }
 

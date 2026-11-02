@@ -160,6 +160,7 @@ export async function up ({ sqlite, db }) {
 
 	const artCols = sqlite.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
 	if (artCols.includes("sources_json") || artCols.includes("raw_json")) {
+		const authorColExpr = artCols.includes("author") ? "author" : "NULL"
 		const sourcesColExpr = artCols.includes("sources_json") ? "COALESCE(sources_json, '[]')" : (artCols.includes("sources") ? "COALESCE(sources, '[]')" : "'[]'")
 		const rawColExpr = artCols.includes("raw_json") ? "COALESCE(raw_json, '{}')" : (artCols.includes("raw") ? "COALESCE(raw, '{}')" : "'{}'")
 		sqlite.exec(`
@@ -171,13 +172,15 @@ export async function up ({ sqlite, db }) {
 				title TEXT,
 				content TEXT,
 				source TEXT,
+				author TEXT,
 				sources TEXT,
 				published_at INTEGER,
 				ingested_at INTEGER,
 				raw TEXT
 			);
-			INSERT INTO articles_new (id, url, url_hash, fingerprint, title, content, source, sources, published_at, ingested_at, raw)
+			INSERT INTO articles_new (id, url, url_hash, fingerprint, title, content, source, author, sources, published_at, ingested_at, raw)
 			SELECT id, url, url_hash, fingerprint, title, content, source,
+			       ${authorColExpr},
 			       ${sourcesColExpr},
 			       published_at, ingested_at,
 			       ${rawColExpr}

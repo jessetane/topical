@@ -53,6 +53,10 @@ export async function up ({ sqlite, db }) {
 		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
 	`)
 	if (tables.includes("routing_logs")) {
+		const logCols = sqlite.prepare("PRAGMA table_info(logs)").all().map(function(c) { return c.name })
+		if (!logCols.includes("matched")) {
+			sqlite.exec("ALTER TABLE logs ADD COLUMN matched INTEGER;")
+		}
 		sqlite.exec(`
 			INSERT INTO logs (event, topic_id, owner_id, article_id, matched, metadata_json, created_at)
 			SELECT 'routing', topic_id, owner_id, article_id, matched, meta_json, created_at
