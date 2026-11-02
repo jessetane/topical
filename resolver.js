@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
-import { parseTopicId, toQualifiedTopicId, normalizeFlatTopicFields, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, normalizeFlatTopicFields, getTemplate, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+
+export { resolveEffectiveTopic }
 
 export function cleanCompanyName(rawName) {
 	if (!rawName) return ""
@@ -137,74 +139,6 @@ export function formatTopicDisplay(topicRef, db = null, ownerUsernameMap = null)
 		return `${uname}/${parsed.id}`
 	}
 	return `${parsed.owner_id}/${parsed.id}`
-}
-
-export function resolveEffectiveTopic(topic, db = null, depth = 0) {
-	if (!topic) return topic
-	let rawObj = topic
-	if (typeof topic === "string") {
-		const parsed = parseTopicId(topic)
-		rawObj = { id: parsed.id, owner_id: parsed.owner_id }
-	}
-	let cloned = normalizeFlatTopicFields({ ...rawObj })
-	if (depth === 0 && cloned.id && db && db.topics && typeof db.topics.get === "function") {
-		const parsedSelf = parseTopicId(cloned)
-		const storedSelf = db.topics.get(parsedSelf.id, parsedSelf.owner_id)
-		if (storedSelf) {
-			const mergedSources = (Array.isArray(cloned.sources) && cloned.sources.length > 0) ? cloned.sources : storedSelf.sources
-			const mergedThemes = (Array.isArray(cloned.themes) && cloned.themes.length > 0) ? cloned.themes : storedSelf.themes
-			const mergedMeta = { ...(storedSelf.meta || {}), ...(cloned.meta || {}) }
-			cloned = normalizeFlatTopicFields({
-				...storedSelf,
-				...cloned,
-				sources: mergedSources,
-				themes: mergedThemes,
-				meta: mergedMeta
-			})
-		}
-	}
-	if (!cloned.extends) {
-		return cloned
-	}
-	if (depth >= 5) {
-		throw new Error(`Cyclic or excessive template inheritance detected for topic "${cloned.id}" (extends: "${cloned.extends}")`)
-	}
-	const parentRef = resolveTopicRef(cloned.extends, null, db)
-	if (!parentRef) return cloned
-	const canonicalId = String(parentRef.id).toLowerCase().trim()
-	let parent = (db && db.topics && typeof db.topics.get === "function")
-		? (db.topics.get(canonicalId, parentRef.owner_id) || db.topics.get(parentRef.id, parentRef.owner_id))
-		: null
-	if (!parent) {
-		try {
-			const templatePath = `config.d/topics/templates/${canonicalId}.json`
-			if (existsSync(templatePath)) {
-				parent = JSON.parse(readFileSync(templatePath, "utf8"))
-			}
-		} catch {}
-	}
-	if (!parent) return cloned
-	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
-	const childSources = Array.isArray(cloned.sources) && cloned.sources.length > 0 ? cloned.sources : null
-	const effectiveSources = childSources || resolvedParent.sources || null
-	const parentThemes = Array.isArray(resolvedParent.themes) ? resolvedParent.themes : []
-	const childThemes = Array.isArray(cloned.themes) ? cloned.themes : []
-	const mergedThemes = Array.from(new Set([...parentThemes, ...childThemes]))
-	const effectiveThemes = mergedThemes.length > 0 ? mergedThemes : null
-	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(cloned.meta || {}) }
-	return {
-		...resolvedParent,
-		...cloned,
-		match: cloned.match || resolvedParent.match || null,
-		score: cloned.score || resolvedParent.score || null,
-		score_formula: cloned.score_formula || resolvedParent.score_formula || null,
-		extract: cloned.extract || resolvedParent.extract || null,
-		synthesize: cloned.synthesize || resolvedParent.synthesize || null,
-		meta: effectiveMeta,
-		sources: effectiveSources,
-		themes: effectiveThemes,
-		is_template: Boolean(cloned.is_template)
-	}
 }
 
 export function validateAndQualifyWatchlistTopics(topics, user = null, db = null) {
@@ -346,15 +280,13 @@ export function resolveTopicSources(topic, db = null) {
 				resolvedUrl = sourceRow.url
 			}
 		} else {
-			try {
-				const diskPath = `config.d/sources/${s}.json`
-				if (existsSync(diskPath)) {
-					const cfg = JSON.parse(readFileSync(diskPath, "utf8"))
-					if (cfg && cfg.url) {
-						resolvedUrl = cfg.url
-					}
+			const diskPath = `config.d/sources/${s}.json`
+			if (existsSync(diskPath)) {
+				const cfg = JSON.parse(readFileSync(diskPath, "utf8"))
+				if (cfg && cfg.url) {
+					resolvedUrl = cfg.url
 				}
-			} catch {}
+			}
 		}
 		if (resolvedUrl) {
 			addSrc(resolvedUrl)

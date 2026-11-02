@@ -1,5 +1,6 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
+import { DAGResolver } from "./dag.js"
 
 export { parseDependencies, isCompositeTopic }
 
@@ -49,12 +50,52 @@ export function computeCompositeBaselineScores(db, compTopic, cutoffMs) {
 	return baselineScoresMap
 }
 
+export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
+	if (!state) return true
+	const scoreToCheck = options.score !== undefined ? options.score : state.score
+	const isFirst = state.score_at_last_synthesis === null || state.score_at_last_synthesis === undefined || (options.requireThesis && !state.thesis)
+	const drift = Math.abs(scoreToCheck - (state.score_at_last_synthesis !== null && state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : scoreToCheck))
+	const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
+	const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
+	const isStale = (Date.now() - (state.updated_at || 0)) > ttlMs
+	return isFirst || drift >= driftThresh || isStale
+}
+
+export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis") {
+	if (!synthesizer || !leafState || typeof synthesizer.synthesizeLeafTopic !== "function") return null
+	const parsed = parseTopicId(leafTopic)
+	const materialLogs = db.logs.getMaterialForTopic(parsed.id, parsed.owner_id, 14 * 86400000, 15)
+	const synthRes = await synthesizer.synthesizeLeafTopic(leafTopic, leafState, materialLogs)
+	if (synthRes && !synthRes.failed) {
+		leafState.thesis = synthRes.thesis
+		leafState.top_drivers = synthRes.top_drivers
+		leafState.score_at_last_synthesis = leafState.score
+		leafState.updated_at = Date.now()
+		db.topicState.upsert(leafState)
+		db.logs.insert({
+			event: "synthesized",
+			topic_id: parsed.id,
+			owner_id: parsed.owner_id,
+			old_score: leafState.score,
+			new_score: leafState.score,
+			score_delta: 0,
+			confidence: leafState.confidence,
+			reason: reason,
+			metadata_json: {
+				thesis: synthRes.thesis,
+				top_drivers: synthRes.top_drivers,
+				factor_attribution: leafState.factor_attribution
+			},
+			created_at: leafState.updated_at
+		})
+	}
+	return synthRes
+}
+
 export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis") {
-	if (!synthesizer || !compState) return null
-	const synthFn = synthesizer.synthesizeComposite || synthesizer.synthesizeCompositeTopic
-	if (typeof synthFn !== "function") return null
+	if (!synthesizer || !compState || typeof synthesizer.synthesizeComposite !== "function") return null
 	const baselineScoresMap = computeCompositeBaselineScores(db, compTopic, baselineCutoffMs)
-	const synthResult = await synthFn.call(synthesizer, compTopic, compState, baselineScoresMap)
+	const synthResult = await synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
 	if (synthResult && !synthResult.failed) {
 		compState.thesis = synthResult.thesis
 		compState.top_drivers = synthResult.top_drivers
@@ -232,59 +273,6 @@ export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = n
 	return movers
 }
 
-export function getSubtreeComposites(db, compTopic, visited = new Set()) {
-	const qualified = toQualifiedTopicId(compTopic)
-	if (visited.has(qualified)) return []
-	visited.add(qualified)
-	const composites = []
-	const rawDeps = parseDependencies(compTopic)
-	for (const depRef of Object.keys(rawDeps)) {
-		const parsed = parseTopicId(depRef)
-		const depTopic = db.topics.get(parsed.id, parsed.owner_id)
-		if (depTopic && isCompositeTopic(depTopic)) {
-			composites.push(...getSubtreeComposites(db, depTopic, visited))
-		}
-	}
-	composites.push(compTopic)
-	return composites
-}
-
-export function getCompositeRank(topic, db, cache = new Map()) {
-	const qk = toQualifiedTopicId(topic)
-	if (cache.has(qk)) return cache.get(qk)
-	const rawDeps = parseDependencies(topic)
-	let maxChildRank = 0
-	for (const depRef of Object.keys(rawDeps)) {
-		const parsed = parseTopicId(depRef)
-		const depTopic = db.topics.get(parsed.id, parsed.owner_id)
-		if (depTopic && isCompositeTopic(depTopic)) {
-			const r = getCompositeRank(depTopic, db, cache)
-			if (r > maxChildRank) maxChildRank = r
-		}
-	}
-	const rank = 1 + maxChildRank
-	cache.set(qk, rank)
-	return rank
-}
-
-export function getSubtreeLeaves(db, compTopic, visited = new Set()) {
-	const leaves = []
-	const rawDeps = parseDependencies(compTopic)
-	for (const depRef of Object.keys(rawDeps)) {
-		const parsed = parseTopicId(depRef)
-		const depQualified = toQualifiedTopicId(parsed)
-		if (visited.has(depQualified)) continue
-		visited.add(depQualified)
-		const depTopic = db.topics.get(parsed.id, parsed.owner_id)
-		if (depTopic && isCompositeTopic(depTopic)) {
-			leaves.push(...getSubtreeLeaves(db, depTopic, visited))
-		} else {
-			leaves.push(parsed)
-		}
-	}
-	return leaves
-}
-
 export function applyArticleToHierarchy(stateMap, article, evals, rankedComposites, options = {}) {
 	const shiftThreshold = typeof options.shiftThreshold === "number" ? options.shiftThreshold : 0.02
 	const modifiedSet = options.modifiedSet || null
@@ -403,25 +391,11 @@ export async function recomposeTopic(db, topicRef, options = {}) {
 	if (depEntries.length === 0) {
 		throw new Error(`Topic "${qualified}" is not a composite topic (no dependencies configured)`)
 	}
-	function detectCycles(currTopic, path = new Set()) {
-		const qk = toQualifiedTopicId(currTopic)
-		if (path.has(qk)) {
-			throw new Error(`Cyclic composite dependency detected at ${qk}`)
-		}
-		path.add(qk)
-		const rDeps = parseDependencies(currTopic)
-		for (const depRef of Object.keys(rDeps)) {
-			const depP = parseTopicId(depRef)
-			const depT = db.topics.get(depP.id, depP.owner_id)
-			if (depT && isCompositeTopic(depT)) {
-				detectCycles(depT, new Set(path))
-			}
-		}
-	}
-	detectCycles(topic)
-	const subtreeComposites = getSubtreeComposites(db, topic)
+	const dag = new DAGResolver()
+	dag.checkAcyclic(qualified, rawDeps, db, [qualified])
+	const subtreeComposites = dag.getSubtreeComposites(topic, db)
 	const rankedComposites = subtreeComposites.map(function(c) {
-		return { topic: c, rank: getCompositeRank(c, db), id: toQualifiedTopicId(c) }
+		return { topic: c, rank: dag.getTopologicalRank(c, db), id: toQualifiedTopicId(c) }
 	}).sort(function(a, b) {
 		return a.rank - b.rank
 	})
@@ -429,7 +403,7 @@ export async function recomposeTopic(db, topicRef, options = {}) {
 		db.topicState.delete(compInfo.topic.id, compInfo.topic.owner_id)
 		db.logs.deleteForTopic(compInfo.topic.id, compInfo.topic.owner_id)
 	}
-	const allLeaves = getSubtreeLeaves(db, topic)
+	const allLeaves = dag.getSubtreeLeaves(topic, db)
 	const byOwner = new Map()
 	for (const leaf of allLeaves) {
 		if (!byOwner.has(leaf.owner_id)) byOwner.set(leaf.owner_id, [])
@@ -546,8 +520,7 @@ export async function recomposeTopic(db, topicRef, options = {}) {
 		})
 	}
 	const rootState = playbackState.get(qualified)
-	const synthFn = options.synthesizer && (options.synthesizer.synthesizeComposite || options.synthesizer.synthesizeCompositeTopic)
-	if (typeof synthFn === "function") {
+	if (typeof options.synthesizer?.synthesizeComposite === "function") {
 		const horizonEnd = articles.length > 0
 			? (articles[articles.length - 1].published_at || articles[articles.length - 1].ingested_at || Date.now())
 			: Date.now()

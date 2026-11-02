@@ -1,4 +1,5 @@
-import { parseTopicId, toQualifiedTopicId, getTemplate, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
+import { resolveEffectiveTopic } from "./resolver.js"
 
 export class DAGResolver {
 	constructor(options = {}) {
@@ -9,37 +10,25 @@ export class DAGResolver {
 		this.rankCache.clear()
 	}
 
-	async resolveTopic(topicRef, getTopicFn) {
+	resolveTopic(topicRef, db) {
 		const parsed = parseTopicId(topicRef)
-		const topic = await getTopicFn(parsed.id, parsed.owner_id)
-		if (topic) return topic
+		if (db && db.topics && typeof db.topics.get === "function") {
+			return db.topics.get(parsed.id, parsed.owner_id) || null
+		}
 		return null
 	}
 
-	parseDependencies(topic) {
-		if (!topic || !topic.dependencies) return {}
-		if (typeof topic.dependencies === "string") {
-			try {
-				return JSON.parse(topic.dependencies)
-			} catch (err) {
-				return {}
-			}
-		}
-		return topic.dependencies
-	}
-
-	async validateRegistration(newTopic, getTopicFn, callerOwnerId = DEFAULT_OWNER) {
+	validateRegistration(newTopic, db, callerOwnerId = DEFAULT_OWNER) {
 		const parsedNew = parseTopicId(newTopic)
 		const newQualified = toQualifiedTopicId(parsedNew)
-		const deps = this.parseDependencies(newTopic)
-
+		const deps = parseDependencies(newTopic)
 		for (const [depRef] of Object.entries(deps)) {
 			const parsedDep = parseTopicId(depRef)
 			const depQualified = toQualifiedTopicId(parsedDep)
 			if (depQualified === newQualified) {
 				throw new Error(`Self-referential dependency detected: ${newQualified} cannot depend on itself`)
 			}
-			const depTopic = await this.resolveTopic(depQualified, getTopicFn)
+			const depTopic = this.resolveTopic(depQualified, db)
 			if (!depTopic) {
 				throw new Error(`Dependent topic "${depQualified}" does not exist`)
 			}
@@ -47,40 +36,39 @@ export class DAGResolver {
 				throw new Error(`Unauthorized dependency: Topic "${newQualified}" cannot depend on private topic "${depQualified}" owned by "${depTopic.owner_id}"`)
 			}
 		}
-
-		await this.checkAcyclic(newQualified, deps, getTopicFn, [newQualified])
+		this.checkAcyclic(newQualified, deps, db, [newQualified])
 		this.clearCache()
 		return true
 	}
 
-	async checkAcyclic(targetQualified, currentDeps, getTopicFn, path = []) {
+	checkAcyclic(targetQualified, currentDeps, db, path = []) {
 		for (const depRef of Object.keys(currentDeps)) {
 			const parsedDep = parseTopicId(depRef)
 			const depQualified = toQualifiedTopicId(parsedDep)
 			if (path.includes(depQualified)) {
 				throw new Error(`Cyclic dependency detected: ${[...path, depQualified].join(" -> ")}`)
 			}
-			const depTopic = await this.resolveTopic(depQualified, getTopicFn)
+			const depTopic = this.resolveTopic(depQualified, db)
 			if (depTopic) {
-				const nestedDeps = this.parseDependencies(depTopic)
+				const nestedDeps = parseDependencies(depTopic)
 				if (Object.keys(nestedDeps).length > 0) {
-					await this.checkAcyclic(targetQualified, nestedDeps, getTopicFn, [...path, depQualified])
+					this.checkAcyclic(targetQualified, nestedDeps, db, [...path, depQualified])
 				}
 			}
 		}
 	}
 
-	async getTopologicalRank(topicRef, getTopicFn) {
+	getTopologicalRank(topicRef, db) {
 		const qualified = toQualifiedTopicId(topicRef)
 		if (this.rankCache.has(qualified)) {
 			return this.rankCache.get(qualified)
 		}
-		const topic = await this.resolveTopic(qualified, getTopicFn)
+		const topic = this.resolveTopic(qualified, db)
 		if (!topic) {
 			this.rankCache.set(qualified, 0)
 			return 0
 		}
-		const deps = this.parseDependencies(topic)
+		const deps = parseDependencies(topic)
 		const depKeys = Object.keys(deps)
 		if (depKeys.length === 0) {
 			this.rankCache.set(qualified, 0)
@@ -88,7 +76,7 @@ export class DAGResolver {
 		}
 		let maxSubRank = 0
 		for (const depRef of depKeys) {
-			const subRank = await this.getTopologicalRank(depRef, getTopicFn)
+			const subRank = this.getTopologicalRank(depRef, db)
 			if (subRank > maxSubRank) {
 				maxSubRank = subRank
 			}
@@ -98,76 +86,36 @@ export class DAGResolver {
 		return rank
 	}
 
-	async getFlatLeafDependencies(topicRef, getTopicFn) {
+	getFlatLeafDependencies(topicRef, db) {
 		const leaves = new Set()
 		const visited = new Set()
-		async function traverse(currentRef, self) {
+		function traverse(currentRef, self) {
 			const qualified = toQualifiedTopicId(currentRef)
 			if (visited.has(qualified)) return
 			visited.add(qualified)
-			const topic = await self.resolveTopic(qualified, getTopicFn)
+			const topic = self.resolveTopic(qualified, db)
 			if (!topic) {
 				leaves.add(qualified)
 				return
 			}
-			const deps = self.parseDependencies(topic)
+			const deps = parseDependencies(topic)
 			const depKeys = Object.keys(deps)
 			if (depKeys.length === 0) {
 				leaves.add(qualified)
 				return
 			}
 			for (const depKey of depKeys) {
-				await traverse(depKey, self)
+				traverse(depKey, self)
 			}
 		}
-		await traverse(topicRef, this)
+		traverse(topicRef, this)
 		return Array.from(leaves)
 	}
 
-	parseThemes(topic) {
-		if (!topic || !topic.themes) return []
-		if (Array.isArray(topic.themes)) return topic.themes
-		if (typeof topic.themes === "string") {
-			try {
-				const parsed = JSON.parse(topic.themes)
-				return Array.isArray(parsed) ? parsed : []
-			} catch {
-				return []
-			}
-		}
-		return []
-	}
-
-	async resolveEffectiveThemes(topic, getTopicFn) {
-		const themes = new Set()
-		let curr = topic
-		let depth = 0
-		while (curr && depth < 5) {
-			for (const th of this.parseThemes(curr)) {
-				if (typeof th === "string" && th.trim()) {
-					themes.add(th.trim())
-				}
-			}
-			if (!curr.extends) break
-			const parentParsed = parseTopicId(curr.extends)
-			const canonicalId = String(parentParsed.id).toLowerCase().trim()
-			let parent = await getTopicFn(canonicalId, parentParsed.owner_id)
-			if (!parent && canonicalId !== parentParsed.id) {
-				parent = await getTopicFn(parentParsed.id, parentParsed.owner_id)
-			}
-			if (!parent) {
-				parent = getTemplate(canonicalId)
-			}
-			curr = parent
-			depth++
-		}
-		return Array.from(themes)
-	}
-
-	async getActiveLeaves(watchedTopicRefs, getTopicFn) {
+	getActiveLeaves(watchedTopicRefs, db) {
 		const leafUnion = new Set()
 		for (const ref of watchedTopicRefs) {
-			const leaves = await this.getFlatLeafDependencies(ref, getTopicFn)
+			const leaves = this.getFlatLeafDependencies(ref, db)
 			for (const leaf of leaves) {
 				leafUnion.add(leaf)
 			}
@@ -175,11 +123,11 @@ export class DAGResolver {
 		const queue = Array.from(leafUnion)
 		while (queue.length > 0) {
 			const leafRef = queue.shift()
-			const topic = await this.resolveTopic(leafRef, getTopicFn)
+			const topic = this.resolveTopic(leafRef, db)
 			if (!topic) continue
-			const effectiveThemes = await this.resolveEffectiveThemes(topic, getTopicFn)
+			const effectiveThemes = resolveEffectiveTopic(topic, db)?.themes || []
 			for (const themeRef of effectiveThemes) {
-				const themeLeaves = await this.getFlatLeafDependencies(themeRef, getTopicFn)
+				const themeLeaves = this.getFlatLeafDependencies(themeRef, db)
 				for (const tl of themeLeaves) {
 					if (!leafUnion.has(tl)) {
 						leafUnion.add(tl)
@@ -191,30 +139,30 @@ export class DAGResolver {
 		return Array.from(leafUnion)
 	}
 
-	async getAncestorComposites(leafRefs, scopeTopics, getTopicFn) {
+	getAncestorComposites(leafRefs, scopeTopics, db) {
 		const leafSet = new Set(leafRefs.map(toQualifiedTopicId))
 		const affectedComposites = new Set()
 		const compositeCandidates = new Set()
 		const topicList = Array.isArray(scopeTopics) ? scopeTopics : []
 		for (const item of topicList) {
 			const qualified = toQualifiedTopicId(item)
-			const topic = await this.resolveTopic(qualified, getTopicFn)
+			const topic = this.resolveTopic(qualified, db)
 			if (!topic) continue
-			const deps = this.parseDependencies(topic)
+			const deps = parseDependencies(topic)
 			if (Object.keys(deps).length > 0) {
 				compositeCandidates.add(qualified)
 				const visited = new Set([qualified])
 				const queue = [topic]
 				while (queue.length > 0) {
 					const curr = queue.shift()
-					const currDeps = this.parseDependencies(curr)
+					const currDeps = parseDependencies(curr)
 					for (const depRef of Object.keys(currDeps)) {
 						const depQualified = toQualifiedTopicId(depRef)
 						if (visited.has(depQualified)) continue
 						visited.add(depQualified)
-						const depTopic = await this.resolveTopic(depQualified, getTopicFn)
+						const depTopic = this.resolveTopic(depQualified, db)
 						if (depTopic) {
-							const depDeps = this.parseDependencies(depTopic)
+							const depDeps = parseDependencies(depTopic)
 							if (Object.keys(depDeps).length > 0) {
 								compositeCandidates.add(depQualified)
 								queue.push(depTopic)
@@ -225,7 +173,7 @@ export class DAGResolver {
 			}
 		}
 		for (const compQualified of compositeCandidates) {
-			const leaves = await this.getFlatLeafDependencies(compQualified, getTopicFn)
+			const leaves = this.getFlatLeafDependencies(compQualified, db)
 			const touches = leaves.some(function(leaf) {
 				return leafSet.has(leaf)
 			})
@@ -235,12 +183,46 @@ export class DAGResolver {
 		}
 		const ranked = []
 		for (const compQualified of affectedComposites) {
-			const rank = await this.getTopologicalRank(compQualified, getTopicFn)
+			const rank = this.getTopologicalRank(compQualified, db)
 			ranked.push({ id: compQualified, rank: rank })
 		}
 		ranked.sort(function(a, b) {
 			return a.rank - b.rank
 		})
 		return ranked
+	}
+
+	getSubtreeComposites(compTopic, db, visited = new Set()) {
+		const qualified = toQualifiedTopicId(compTopic)
+		if (visited.has(qualified)) return []
+		visited.add(qualified)
+		const composites = []
+		const rawDeps = parseDependencies(compTopic)
+		for (const depRef of Object.keys(rawDeps)) {
+			const depTopic = this.resolveTopic(depRef, db)
+			if (depTopic && isCompositeTopic(depTopic)) {
+				composites.push(...this.getSubtreeComposites(depTopic, db, visited))
+			}
+		}
+		composites.push(compTopic)
+		return composites
+	}
+
+	getSubtreeLeaves(compTopic, db, visited = new Set()) {
+		const leaves = []
+		const rawDeps = parseDependencies(compTopic)
+		for (const depRef of Object.keys(rawDeps)) {
+			const parsed = parseTopicId(depRef)
+			const depQualified = toQualifiedTopicId(parsed)
+			if (visited.has(depQualified)) continue
+			visited.add(depQualified)
+			const depTopic = this.resolveTopic(depQualified, db)
+			if (depTopic && isCompositeTopic(depTopic)) {
+				leaves.push(...this.getSubtreeLeaves(depTopic, db, visited))
+			} else {
+				leaves.push(parsed)
+			}
+		}
+		return leaves
 	}
 }

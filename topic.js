@@ -122,22 +122,11 @@ export function isCompositeTopic(topic) {
 	return Object.keys(parseDependencies(topic)).length > 0
 }
 
-export function isScoredTopic(t, db = null, depth = 0) {
+export function isScoredTopic(t, db = null) {
 	if (!t || typeof t !== "object") return false
 	if (t.is_template || t.isTemplate) return false
-	let effective = normalizeFlatTopicFields({ ...t })
-	if (effective.extends && depth < 5 && !(typeof effective.score === "string" && effective.score.trim()) && !(typeof effective.score_formula === "string" && effective.score_formula.trim())) {
-		const tpl = getTemplate(effective.extends, db)
-		if (tpl) {
-			effective = {
-				...tpl,
-				...effective,
-				score: effective.score || tpl.score || null,
-				score_formula: effective.score_formula || tpl.score_formula || null,
-				meta: { ...(tpl.meta || {}), ...(effective.meta || {}) }
-			}
-		}
-	}
+	const effective = resolveEffectiveTopic(t, db)
+	if (!effective) return false
 	if (typeof effective.score === "string" && effective.score.trim().length > 0) return true
 	if (typeof effective.score_formula === "string" && effective.score_formula.trim().length > 0) return true
 	if (isCompositeTopic(effective)) return true
@@ -276,13 +265,13 @@ export function validateTopicDefinition(topic, db = null) {
 		}
 	}
 	if (topic.extends) {
-		const tpl = getTemplate(topic.extends, db)
-		if (tpl) {
-			if ((!resolvedSources || resolvedSources.length === 0) && tpl.sources) {
-				resolvedSources = tpl.sources
+		const effective = resolveEffectiveTopic(topic, db)
+		if (effective) {
+			if ((!resolvedSources || resolvedSources.length === 0) && effective.sources) {
+				resolvedSources = effective.sources
 			}
-			if ((!resolvedThemes || resolvedThemes.length === 0) && tpl.themes) {
-				resolvedThemes = tpl.themes
+			if ((!resolvedThemes || resolvedThemes.length === 0) && effective.themes) {
+				resolvedThemes = effective.themes
 			}
 		}
 	}
@@ -348,18 +337,82 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 
 export function getTemplate(id, db = null) {
 	if (!id) return null
-	const canonical = String(id).toLowerCase().trim()
-	if (db && db.topics && typeof db.topics.get === "function") {
-		const found = db.topics.get(canonical, "") || db.topics.get(String(id).trim(), "")
-		if (found) return found
+	const parsed = parseTopicId(id)
+	let ownerId = parsed.owner_id
+	if (ownerId && db && db.users) {
+		const u = (typeof db.users.getByUsername === "function" ? db.users.getByUsername(ownerId) : null) ||
+			(typeof db.users.get === "function" ? db.users.get(ownerId) : null)
+		if (u && u.id) ownerId = u.id
 	}
-	try {
-		const templatePath = `config.d/topics/templates/${canonical}.json`
-		if (existsSync(templatePath)) {
-			return JSON.parse(readFileSync(templatePath, "utf-8"))
+	const canonical = String(parsed.id).toLowerCase().trim()
+	if (db && db.topics && typeof db.topics.get === "function") {
+		if (ownerId) {
+			const owned = db.topics.get(canonical, ownerId) || db.topics.get(parsed.id, ownerId)
+			if (owned) return owned
 		}
-	} catch {}
+		const shared = db.topics.get(canonical, "") || db.topics.get(parsed.id, "")
+		if (shared) return shared
+	}
+	const templatePath = join(DEFAULT_TOPICS_DIR, "templates", `${canonical}.json`)
+	if (existsSync(templatePath)) {
+		return JSON.parse(readFileSync(templatePath, "utf-8"))
+	}
 	return null
+}
+
+export function resolveEffectiveTopic(topic, db = null, depth = 0) {
+	if (!topic) return topic
+	let rawObj = topic
+	if (typeof topic === "string") {
+		const parsed = parseTopicId(topic)
+		rawObj = { id: parsed.id, owner_id: parsed.owner_id }
+	}
+	let cloned = normalizeFlatTopicFields({ ...rawObj })
+	if (depth === 0 && cloned.id && db && db.topics && typeof db.topics.get === "function") {
+		const parsedSelf = parseTopicId(cloned)
+		const storedSelf = db.topics.get(parsedSelf.id, parsedSelf.owner_id)
+		if (storedSelf) {
+			const mergedSources = (Array.isArray(cloned.sources) && cloned.sources.length > 0) ? cloned.sources : storedSelf.sources
+			const mergedThemes = (Array.isArray(cloned.themes) && cloned.themes.length > 0) ? cloned.themes : storedSelf.themes
+			const mergedMeta = { ...(storedSelf.meta || {}), ...(cloned.meta || {}) }
+			cloned = normalizeFlatTopicFields({
+				...storedSelf,
+				...cloned,
+				sources: mergedSources,
+				themes: mergedThemes,
+				meta: mergedMeta
+			})
+		}
+	}
+	if (!cloned.extends) {
+		return cloned
+	}
+	if (depth >= 5) {
+		throw new Error(`Cyclic or excessive template inheritance detected for topic "${cloned.id}" (extends: "${cloned.extends}")`)
+	}
+	const parent = getTemplate(cloned.extends, db)
+	if (!parent) return cloned
+	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
+	const childSources = Array.isArray(cloned.sources) && cloned.sources.length > 0 ? cloned.sources : null
+	const effectiveSources = childSources || resolvedParent.sources || null
+	const parentThemes = Array.isArray(resolvedParent.themes) ? resolvedParent.themes : []
+	const childThemes = Array.isArray(cloned.themes) ? cloned.themes : []
+	const mergedThemes = Array.from(new Set([...parentThemes, ...childThemes]))
+	const effectiveThemes = mergedThemes.length > 0 ? mergedThemes : null
+	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(cloned.meta || {}) }
+	return {
+		...resolvedParent,
+		...cloned,
+		match: cloned.match || resolvedParent.match || null,
+		score: cloned.score || resolvedParent.score || null,
+		score_formula: cloned.score_formula || resolvedParent.score_formula || null,
+		extract: cloned.extract || resolvedParent.extract || null,
+		synthesize: cloned.synthesize || resolvedParent.synthesize || null,
+		meta: effectiveMeta,
+		sources: effectiveSources,
+		themes: effectiveThemes,
+		is_template: Boolean(cloned.is_template)
+	}
 }
 
 export function validateTemplateRequirements(topicDef, db = null) {
