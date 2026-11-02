@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import ecstatic from "ecstatic"
 import * as defaultDb from "./db/index.js"
 import { parseJsonBody } from "./util.js"
 import { resolveActorFromRequest } from "./api/auth.js"
@@ -9,22 +10,18 @@ import { createMcpHandler } from "./mcp.js"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PUBLIC_DIR = path.join(__dirname, "public")
+const indexTemplate = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8")
 
-const MIME_TYPES = {
-	".html": "text/html; charset=utf-8",
-	".css": "text/css; charset=utf-8",
-	".js": "application/javascript; charset=utf-8",
-	".mjs": "application/javascript; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".txt": "text/plain; charset=utf-8",
-	".md": "text/markdown; charset=utf-8",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".ico": "image/x-icon"
-}
+const statics = ecstatic(PUBLIC_DIR, {
+	cache: "no-cache",
+	mime: {
+		"application/javascript": ["js", "mjs"]
+	}
+})
 
 const SPA_ROUTES = new Set([
 	"/",
+	"/index.html",
 	"/login",
 	"/login/verify",
 	"/auth",
@@ -80,9 +77,22 @@ export function createHttpHandler (options = {}) {
 		function sendJson (status, data) {
 			res.statusCode = status
 			res.setHeader("Content-Type", "application/json; charset=utf-8")
+			if (method === "HEAD") {
+				res.end()
+				return
+			}
 			res.end(JSON.stringify(data))
 		}
-		// 1. MCP JSON-RPC Streamable HTTP (POST /mcp or POST /)
+		function sendIndexHtml () {
+			const html = interpolateTemplate(indexTemplate, { appName, appUrl: baseUrl })
+			res.statusCode = 200
+			res.setHeader("Content-Type", "text/html; charset=utf-8")
+			if (method === "HEAD") {
+				res.end()
+				return
+			}
+			res.end(html)
+		}
 		if (pathname === "/mcp" || (method === "POST" && pathname === "/")) {
 			const actor = resolveActorFromRequest(req, { db, adminKey })
 			if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
@@ -135,37 +145,16 @@ export function createHttpHandler (options = {}) {
 			sendJson(200, rpcRes)
 			return
 		}
-		// 2. OpenAPI spec endpoint
-		if (method === "GET" && (pathname === "/api/spec" || pathname === "/api/openapi.json")) {
+		if ((method === "GET" || method === "HEAD") && (pathname === "/api/spec" || pathname === "/api/openapi.json")) {
 			sendJson(200, getApiSpec({ appName, appUrl: baseUrl }))
 			return
 		}
-		// 3. Skill / llms.txt documentation
-		if (method === "GET" && (pathname === "/skill" || pathname === "/skill.md" || pathname === "/llms" || pathname === "/llms.txt")) {
-			const llmsPath = path.join(PUBLIC_DIR, "llms.txt")
-			if (fs.existsSync(llmsPath)) {
-				const raw = fs.readFileSync(llmsPath, "utf8")
-				const rendered = interpolateTemplate(raw, { appName, appUrl: baseUrl })
-				res.statusCode = 200
-				res.setHeader("Content-Type", pathname.endsWith(".txt") ? "text/plain; charset=utf-8" : "text/markdown; charset=utf-8")
-				res.end(rendered)
-				return
-			}
-		}
-		// 4. Browser SPA navigation check for /oauth/authorize unless Accept: application/json
 		const accept = (req.headers && req.headers.accept) || ""
 		const isJsonApiRequest = accept.includes("application/json")
-		if (method === "GET" && pathname === "/oauth/authorize" && !isJsonApiRequest) {
-			const indexPath = path.join(PUBLIC_DIR, "index.html")
-			if (fs.existsSync(indexPath)) {
-				const html = interpolateTemplate(fs.readFileSync(indexPath, "utf8"), { appName, appUrl: baseUrl })
-				res.statusCode = 200
-				res.setHeader("Content-Type", "text/html; charset=utf-8")
-				res.end(html)
-				return
-			}
+		if ((method === "GET" || method === "HEAD") && pathname === "/oauth/authorize" && !isJsonApiRequest) {
+			sendIndexHtml()
+			return
 		}
-		// 5. Declarative API Router
 		const matched = matchRoute(method, pathname)
 		if (matched) {
 			const actor = resolveActorFromRequest(req, { db, adminKey })
@@ -229,44 +218,18 @@ export function createHttpHandler (options = {}) {
 			}
 			return
 		}
-		// 7. Content negotiation on `/` for markdown/skill
-		if (method === "GET" && pathname === "/" && accept.includes("text/markdown") && !accept.includes("text/html")) {
-			const llmsPath = path.join(PUBLIC_DIR, "llms.txt")
-			if (fs.existsSync(llmsPath)) {
-				const rendered = interpolateTemplate(fs.readFileSync(llmsPath, "utf8"), { appName, appUrl: baseUrl })
-				res.statusCode = 200
-				res.setHeader("Content-Type", "text/markdown; charset=utf-8")
-				res.end(rendered)
-				return
+		if (method === "GET" || method === "HEAD") {
+			if (res.setHeader) {
+				res.setHeader("Link", `<${baseUrl}/.well-known/oauth-protected-resource>; rel="oauth-protected-resource", <${baseUrl}/mcp>; rel="mcp-server"`)
 			}
-		}
-		// 8. Static Assets & SPA History Fallback
-		if (method === "GET") {
 			if (SPA_ROUTES.has(pathname)) {
-				const indexPath = path.join(PUBLIC_DIR, "index.html")
-				if (fs.existsSync(indexPath)) {
-					const html = interpolateTemplate(fs.readFileSync(indexPath, "utf8"), { appName, appUrl: baseUrl })
-					res.statusCode = 200
-					res.setHeader("Content-Type", "text/html; charset=utf-8")
-					res.end(html)
-					return
-				}
-			}
-			const safeRel = path.normalize(pathname).replace(/^(\.\.(\/|\\|$))+/, "")
-			const filePath = path.join(PUBLIC_DIR, safeRel)
-			if (filePath.startsWith(PUBLIC_DIR) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-				const ext = path.extname(filePath).toLowerCase()
-				const mime = MIME_TYPES[ext] || "application/octet-stream"
-				res.statusCode = 200
-				res.setHeader("Content-Type", mime)
-				if (ext === ".html" || ext === ".txt" || ext === ".md") {
-					const text = fs.readFileSync(filePath, "utf8")
-					res.end(interpolateTemplate(text, { appName, appUrl: baseUrl }))
-				} else {
-					res.end(fs.readFileSync(filePath))
-				}
+				sendIndexHtml()
 				return
 			}
+			statics(req, res, function() {
+				sendJson(404, { error: "Not Found" })
+			})
+			return
 		}
 		sendJson(404, { error: "Not Found" })
 	}
