@@ -1,6 +1,6 @@
 import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
-import { isArticleSourceAllowedForTopic, resolveEffectiveTopic } from "../resolver.js"
+import { isArticleSourceAllowedForTopic, resolveEffectiveTopic, resolveTopicRef } from "../resolver.js"
 
 export function normalizeKey (id, ownerId) {
 	if (!id) throw new Error("Topic ID is required")
@@ -38,7 +38,7 @@ export function init (db) {
 	}
 	if (!cols.includes("matched")) {
 		db.exec(`
-			CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event = 'analyzed' AND article_id IS NOT NULL;
+			CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 		`)
 	}
 }
@@ -435,12 +435,15 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "analyzed", op
 	const ignoreWatermark = Boolean(typeof options === "object" && options.ignoreWatermark)
 	const effective = resolveEffectiveTopic(topic, bundle) || topic
 	const rawThemes = Array.isArray(effective.themes) ? effective.themes : []
-	const parsedThemes = rawThemes.filter(function(th) { return typeof th === "string" && th.trim() }).map(function(th) { return parseTopicId(th.trim()) })
+	const ownerCtx = effective.owner_id ? { id: effective.owner_id } : null
+	const parsedThemes = rawThemes.filter(function(th) { return typeof th === "string" && th.trim() }).map(function(th) {
+		return resolveTopicRef(th.trim(), ownerCtx, bundle) || parseTopicId(th.trim())
+	})
 	const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	const lastRoutedSeq = (!ignoreWatermark && stateRow && stateRow.last_routed_seq) ? Number(stateRow.last_routed_seq) : 0
 	const raw = db.prepare(`
 		SELECT a.rowid AS seq, a.* FROM articles a
-		LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'error')
+		LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'duplicate', 'error')
 		WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
 		ORDER BY a.published_at DESC
 	`).all(parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff)

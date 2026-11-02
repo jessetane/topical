@@ -80,7 +80,7 @@ export class JevScorer extends BaseScorer {
 			const scoreRules = topic.score || null
 			const scoreFormula = topic.score_formula || null
 			const extractSchema = topic.extract || null
-			const hasScoring = isScoredTopic(topic) || Boolean(scoreRules || scoreFormula)
+			const hasScoring = isScoredTopic(topic, item.db || null) || Boolean(scoreRules || scoreFormula)
 			const matchKey = `t_${i}_match`
 			const scoreKey = `t_${i}_score`
 			allQuestions[matchKey] = {

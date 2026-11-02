@@ -52,7 +52,7 @@ export class Scorer {
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList) {
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
 		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
-		const hasScoring = isScoredTopic(effectiveTopic)
+		const hasScoring = isScoredTopic(effectiveTopic, db)
 		if (!hasScoring) {
 			if (article.id) {
 				db.logs.insert({
@@ -162,10 +162,10 @@ export class Scorer {
 			const rawTopic = typeof rawCandidate === "object" && rawCandidate.id ? rawCandidate : db.topics.get(parsed.id, parsed.owner_id)
 			const effective = resolveEffectiveTopic(rawTopic || { id: parsed.id, owner_id: parsed.owner_id, name: parsed.id }, db)
 			if (!effective || effective.is_template) continue
-			const hasScoring = isScoredTopic(effective)
+			const hasScoring = isScoredTopic(effective, db)
 			const topicInMemory = inMemoryByTopic.get(qTopic) || []
 			if (!inMemoryByTopic.has(qTopic)) inMemoryByTopic.set(qTopic, topicInMemory)
-			if (article.id && typeof db.logs?.has === "function" && db.logs.has(article.id, parsed.id, parsed.owner_id, "analyzed")) {
+			if (article.id && typeof db.logs?.has === "function" && (db.logs.has(article.id, parsed.id, parsed.owner_id, "analyzed") || db.logs.has(article.id, parsed.id, parsed.owner_id, "duplicate"))) {
 				const currentState = db.topicState.get(parsed.id, parsed.owner_id)
 				results.push({
 					article: article,
@@ -188,7 +188,7 @@ export class Scorer {
 					const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
 					if (article.id) {
 						db.logs.insert({
-							event: "analyzed",
+							event: "duplicate",
 							article_id: article.id,
 							topic_id: parsed.id,
 							owner_id: parsed.owner_id,

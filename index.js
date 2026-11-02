@@ -56,10 +56,12 @@ export class Engine extends EventTarget {
 			const topics = new Set(this.staticTopics || [])
 			for (const list of activeLists) {
 				if (!Array.isArray(list.topics)) continue
+				const ownerCtx = list.user_id ? { id: list.user_id } : null
 				for (const item of list.topics) {
 					const tRef = typeof item === "object" && item !== null ? item.topic : item
 					if (tRef && typeof tRef === "string") {
-						topics.add(toQualifiedTopicId(tRef))
+						const resolved = resolveTopicRef(tRef, ownerCtx, this.db) || parseTopicId(tRef)
+						topics.add(toQualifiedTopicId(resolved))
 					}
 				}
 			}
@@ -235,7 +237,7 @@ export class Engine extends EventTarget {
 		this.scheduleNextPoll()
 	}
 
-	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic) {
+	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic) {
 		if (!candidates || candidates.length === 0) return []
 		let results = []
 		try {
@@ -258,10 +260,23 @@ export class Engine extends EventTarget {
 		}
 		const artSeq = Number(art.seq || 0)
 		if (artSeq > 0) {
+			const succeededIds = new Set()
 			for (const res of results) {
 				if (!res || !res.qualifiedId) continue
+				succeededIds.add(res.qualifiedId)
 				const prevMax = maxSeqByTopic.get(res.qualifiedId) || 0
 				if (artSeq > prevMax) maxSeqByTopic.set(res.qualifiedId, artSeq)
+			}
+			if (minFailedSeqByTopic) {
+				for (const topic of candidates) {
+					const qTopic = toQualifiedTopicId(topic)
+					if (!succeededIds.has(qTopic)) {
+						const prevFail = minFailedSeqByTopic.get(qTopic)
+						if (prevFail === undefined || artSeq < prevFail) {
+							minFailedSeqByTopic.set(qTopic, artSeq)
+						}
+					}
+				}
 			}
 		}
 		return results
@@ -280,6 +295,8 @@ export class Engine extends EventTarget {
 			return idA < idB ? -1 : (idA > idB ? 1 : 0)
 		})
 		const maxSeqByTopic = new Map()
+		const minFailedSeqByTopic = new Map()
+		const maxSeqBeforeFailureByTopic = new Map()
 		const modifiedLeaves = new Set()
 		const inMemoryByTopic = new Map()
 		let totalEvaluated = 0
@@ -296,7 +313,7 @@ export class Engine extends EventTarget {
 					return isArticleSourceAllowedForTopic(t, art, this.db) || t.extends === "theme"
 				}.bind(this))
 			}
-			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic)
+			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic)
 			let stage2Candidates = []
 			let stage2Results = []
 			if (!hasTargetIds && subIndex && typeof subIndex.matchStage2 === "function") {
@@ -315,7 +332,7 @@ export class Engine extends EventTarget {
 					const stage1EvaluatedIds = new Set(stage1Candidates.map(toQualifiedTopicId))
 					stage2Candidates = subIndex.matchStage2(matchedStage1Ids, stage1EvaluatedIds)
 					if (stage2Candidates.length > 0) {
-						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, inMemoryByTopic, maxSeqByTopic)
+						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic)
 					}
 				}
 			}
@@ -340,10 +357,22 @@ export class Engine extends EventTarget {
 						if (succeededIds.has(qTopic)) {
 							const prevMax = maxSeqByTopic.get(qTopic) || 0
 							if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
+							if (!minFailedSeqByTopic.has(qTopic)) {
+								const prevSafe = maxSeqBeforeFailureByTopic.get(qTopic) || 0
+								if (artSeq > prevSafe) maxSeqBeforeFailureByTopic.set(qTopic, artSeq)
+							}
+						} else if (!minFailedSeqByTopic.has(qTopic) || artSeq < minFailedSeqByTopic.get(qTopic)) {
+							minFailedSeqByTopic.set(qTopic, artSeq)
 						}
 					} else if (!anyThemeAttemptFailed) {
 						const prevMax = maxSeqByTopic.get(qTopic) || 0
 						if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
+						if (!minFailedSeqByTopic.has(qTopic)) {
+							const prevSafe = maxSeqBeforeFailureByTopic.get(qTopic) || 0
+							if (artSeq > prevSafe) maxSeqBeforeFailureByTopic.set(qTopic, artSeq)
+						}
+					} else if (!minFailedSeqByTopic.has(qTopic) || artSeq < minFailedSeqByTopic.get(qTopic)) {
+						minFailedSeqByTopic.set(qTopic, artSeq)
 					}
 				}
 			}
@@ -378,9 +407,11 @@ export class Engine extends EventTarget {
 			}
 		}
 		for (const [qTopic, maxSeq] of maxSeqByTopic.entries()) {
+			const safeSeq = minFailedSeqByTopic.has(qTopic) ? (maxSeqBeforeFailureByTopic.get(qTopic) || 0) : maxSeq
+			if (safeSeq <= 0) continue
 			const parsed = parseTopicId(qTopic)
 			if (typeof this.db.topicState?.updateLastRoutedSeq === "function") {
-				this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, maxSeq)
+				this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, safeSeq)
 			}
 		}
 		return { modifiedLeaves, totalEvaluated, sortedArticles }

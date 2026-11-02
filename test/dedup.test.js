@@ -70,11 +70,13 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	assert.strictEqual(res2.duplicate, true)
 	assert.strictEqual(res2.state.score, 0.50)
 
-	// Verify evaluation log exists for duplicate
-	const evalLogs = db.logs.getLogs({ articleId: "art_2", event: "analyzed" })
+	// Verify evaluation log exists for duplicate and does not inflate matched article counts
+	const evalLogs = db.logs.getLogs({ articleId: "art_2", event: "duplicate" })
 	assert.strictEqual(evalLogs.length, 1)
 	assert.strictEqual(evalLogs[0].score_delta, 0)
 	assert.ok(evalLogs[0].reason.includes("Duplicate coverage of"))
+	const matchedCount = db.logs.countMatchedArticlesInWindow("MSFT", "", now - 60000, now + 60000)
+	assert.strictEqual(matchedCount, 1, "Duplicate article must not inflate matched article count in window")
 
 	// 3. Genuinely distinct new story arrives -> LLM should be called
 	const art3 = {
@@ -222,7 +224,7 @@ test("Semantic Deduplication - In-memory queue deduplication suppresses duplicat
 	}
 
 	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
-	const evalLogs = db.logs.getRecentForTopic("geopolitics", 10, "")
+	const evalLogs = db.logs.getLogs({ topicId: "geopolitics", ownerId: "", limit: 10 })
 	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
 
 	db.close()

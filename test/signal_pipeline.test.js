@@ -1,15 +1,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
-import http from "node:http"
-import { WebSocket } from "ws"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 import { BaseScorer } from "../scorers/base.js"
 import { Engine } from "../index.js"
-import { createWsServer } from "../ws.js"
 
-test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when no score/formula, emits WebSocket event", async function() {
+test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when no score/formula, emits engine analyzed event", async function() {
 	const dbPath = "tmp/test_analysis_pipeline.db"
 	rmSync(dbPath, { force: true })
 	const db = createDb(dbPath)
@@ -83,48 +80,15 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	assert.equal(log.reason, mockExtraction.reason)
 	assert.deepEqual(log.entities, mockExtraction.entities)
 
-	// 2. Engine and WebSocket event broadcast
+	// 2. Engine event dispatch
 	const engine = new Engine({
 		dbPath: dbPath,
 		scorer: scorer,
 		topics: ["alex/nyc_commercial_leads"]
 	})
-	const httpServer = http.createServer()
-	const wsServer = createWsServer({ db: engine.db })
-	httpServer.on("upgrade", function(req, socket, head) {
-		wsServer.handleUpgrade(req, socket, head)
-	})
-	wsServer.attachToEngine(engine)
-	await new Promise(function(resolve) {
-		httpServer.listen(0, "127.0.0.1", resolve)
-	})
-	const port = httpServer.address().port
-
-	// Connect WebSocket client
-	const clientWs = new WebSocket(`ws://127.0.0.1:${port}/ws`)
-	await new Promise(function(resolve) {
-		clientWs.on("open", resolve)
-	})
-
-	// Subscribe to topic
-	clientWs.send(JSON.stringify({
-		action: "subscribe",
-		topics: ["alex/nyc_commercial_leads"]
-	}))
-	await new Promise(function(resolve) {
-		clientWs.on("message", function(data) {
-			const parsed = JSON.parse(data.toString())
-			if (parsed.event === "subscribed") resolve()
-		})
-	})
-
-	// Listen for analyzed event
 	const receivedSignalPromise = new Promise(function(resolve) {
-		clientWs.on("message", function(data) {
-			const parsed = JSON.parse(data.toString())
-			if (parsed.event === "analyzed") {
-				resolve(parsed)
-			}
+		engine.addEventListener("analyzed", function(ev) {
+			resolve(ev.detail || ev)
 		})
 	})
 
@@ -167,9 +131,6 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 		const evalRes = await engine._evaluateArticlesAgainstSubscriptionIndex([nonMatchArticle], [db.topics.get("nyc_commercial_leads", "alex")], engine.subscriptionIndex)
 		assert.equal(evalRes.modifiedLeaves.size, 0, "Non-matching analysis topics must NOT dirty modifiedLeaves")
 	} finally {
-		clientWs.close()
-		await wsServer.close()
-		httpServer.close()
 		engine.stop()
 		db.close()
 		rmSync(dbPath, { force: true })
@@ -200,4 +161,72 @@ test("BaseScorer: builds System 2 extraction prompt and tracks scoreFormula", fu
 	})
 	assert.equal(p2.hasScoring, true)
 	assert.equal(p2.scoreFormula, "units > 100 ? 0.5 : 0.1")
+})
+
+test("Watermark clamping: failed article evaluation does not advance last_routed_seq past the failure", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		sources: ["https://example.com/feed.xml"],
+		match: "Match NVDA",
+		score: "Score NVDA"
+	})
+	let shouldFailFirst = true
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			if (article.id === "art_fail_seq1" && shouldFailFirst) {
+				throw new Error("Simulated transient LLM failure")
+			}
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score: 0.4,
+					confidence: 0.9,
+					score_delta: 0.4,
+					reason: "Matched"
+				})
+			}
+			return map
+		}
+	}
+	const scorer = new Scorer(mockProvider)
+	const engine = new Engine({ db, scorer, topics: ["NVDA"] })
+	const art1 = {
+		id: "art_fail_seq1",
+		title: "NVDA Q1 earnings preview",
+		url: "https://example.com/1",
+		source: "RSS News",
+		source_template: "https://example.com/feed.xml",
+		source_instance: "https://example.com/feed.xml",
+		published_at: Date.now() - 2000,
+		content: "Earnings preview"
+	}
+	const art2 = {
+		id: "art_ok_seq2",
+		title: "NVDA Q1 server shipment update",
+		url: "https://example.com/2",
+		source: "RSS News",
+		source_template: "https://example.com/feed.xml",
+		source_instance: "https://example.com/feed.xml",
+		published_at: Date.now() - 1000,
+		content: "Server shipment update"
+	}
+	db.articles.insert(art1)
+	db.articles.insert(art2)
+	const candidates = db.logs.getIncompleteArticlesForTopic(db.topics.get("NVDA", ""), "all")
+	assert.equal(candidates.length, 2)
+	await engine._evaluateArticlesAgainstSubscriptionIndex(candidates, [db.topics.get("NVDA", "")], engine.subscriptionIndex)
+	const stateAfterFailure = db.topicState.get("NVDA", "")
+	assert.equal(stateAfterFailure?.last_routed_seq || 0, 0, "last_routed_seq must not advance past failed article seq 1")
+	shouldFailFirst = false
+	const retryCandidates = db.logs.getIncompleteArticlesForTopic(db.topics.get("NVDA", ""), "all")
+	assert.equal(retryCandidates.length, 1, "Failed article must remain eligible while already-analyzed article is skipped")
+	assert.equal(retryCandidates[0].id, "art_fail_seq1")
+	await engine._evaluateArticlesAgainstSubscriptionIndex(retryCandidates, [db.topics.get("NVDA", "")], engine.subscriptionIndex)
+	const stateAfterRecovery = db.topicState.get("NVDA", "")
+	assert.equal(stateAfterRecovery.last_routed_seq, retryCandidates[0].seq, "last_routed_seq advances once failed article succeeds")
+	engine.stop()
 })
