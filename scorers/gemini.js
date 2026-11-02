@@ -46,7 +46,7 @@ export class GeminiScorer extends BaseScorer {
 	async evaluateAnalysisBatch(topicRef, currentThesis, articles, analysisConfig = {}, context = {}) {
 		if (!articles || articles.length === 0) return []
 		this.ensureAi()
-		const ctx = { ...context, analysisConfig: analysisConfig }
+		const ctx = { ...context, topic: context.topic || analysisConfig }
 		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, articles, ctx, this.engineConfig || engineConfig)
 		console.log(`[GeminiScorer] Calling AI model (${this.model}) for analysis on topic ${qualifiedTopic} (${articles.length} article(s))...`)
 		let attempts = 0
@@ -66,7 +66,6 @@ export class GeminiScorer extends BaseScorer {
 				const rawResults = Array.isArray(parsedJson.results) ? parsedJson.results : (Array.isArray(parsedJson) ? parsedJson : [parsedJson])
 				const latencyMs = Date.now() - startTime
 				const usageStr = this.formatUsageSummary(response.usageMetadata, latencyMs)
-
 				const results = []
 				for (let i = 0; i < articles.length; i++) {
 					const matchedObj = rawResults.find(function(r) { return r && (r.article_index === i || r.index === i) }) || rawResults[i] || { match: false, reason: "No result returned for article index" }
@@ -76,7 +75,6 @@ export class GeminiScorer extends BaseScorer {
 					cloned._usage = response.usageMetadata
 					results.push(cloned)
 				}
-
 				console.log(`[GeminiScorer] AI analysis complete for ${qualifiedTopic} (${articles.length} article(s)) | ${usageStr}`)
 				return results
 			} catch (err) {

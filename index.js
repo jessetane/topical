@@ -7,67 +7,12 @@ import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopic, resolveTopicRef, resolveEffectiveTopic, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
-import { calculateTier1Rollup, applyArticleToHierarchy, buildConstituentStateMap, synthesizeAndPersistComposite } from "./composite.js"
-import { parseDurationMs, backfillHistoricalArticles } from "./backfill.js"
+import { calculateTier1Rollup, applyArticleToHierarchy, buildConstituentStateMap, needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite } from "./composite.js"
+import { parseDurationMs, normalizeArticle, fetchAndIngestFromSources, backfillHistoricalArticles } from "./backfill.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
 
 const engineConfig = loadEngineConfig()
-
-function normalizeArticle(raw) {
-	if (!raw || typeof raw !== "object") return null
-	if (raw.specversion || (raw.type && raw.data && typeof raw.data === "object")) {
-		const data = raw.data || {}
-		const publishedTime = raw.time ? (typeof raw.time === "number" ? raw.time : Date.parse(raw.time)) : (data.published_at ? (typeof data.published_at === "number" ? data.published_at : Date.parse(data.published_at)) : Date.now())
-		return {
-			id: raw.id || data.id,
-			url: data.url || data.link || null,
-			title: data.title || raw.subject || data.headline || "",
-			content: data.content || data.content_text || data.content_html || data.summary || data.text || data.body || "",
-			source: raw.source || data.source || "cloudevent",
-			sources: raw.sources || data.sources || (raw.source ? [raw.source] : (data.source ? [data.source] : [])),
-			source_instance: raw.source_instance || data.source_instance || null,
-			source_template: raw.source_template || data.source_template || null,
-			published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
-			author: data.author || (Array.isArray(data.authors) ? data.authors.map(function(a) { return a.name || a }).join(", ") : null),
-			metadata: data.metadata || null,
-			raw: raw.raw || data.raw || raw
-		}
-	}
-	if (raw.content_text || raw.content_html || raw.date_published) {
-		const publishedTime = raw.date_published ? Date.parse(raw.date_published) : (typeof raw.published_at === "number" ? raw.published_at : Date.now())
-		return {
-			id: raw.id ? String(raw.id) : undefined,
-			url: raw.url || raw.external_url || null,
-			title: raw.title || "",
-			content: raw.content_text || raw.content_html || raw.summary || "",
-			source: raw.source || "json_feed",
-			sources: raw.sources || (raw.source ? [raw.source] : []),
-			source_instance: raw.source_instance || null,
-			source_template: raw.source_template || null,
-			published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
-			author: raw.authors ? (Array.isArray(raw.authors) ? raw.authors.map(function(a) { return a.name || a }).join(", ") : String(raw.authors)) : (raw.author || null),
-			metadata: raw.metadata || null,
-			raw: raw.raw || raw
-		}
-	}
-	const publishedTime = raw.published_at ? (typeof raw.published_at === "number" ? raw.published_at : Date.parse(raw.published_at)) : Date.now()
-	return {
-		id: raw.id ? String(raw.id) : undefined,
-		url: raw.url || null,
-		title: raw.title || "",
-		content: raw.content || raw.summary || raw.text || raw.body || "",
-		source: raw.source || "unknown",
-		sources: raw.sources || (raw.source ? [raw.source] : []),
-		source_instance: raw.source_instance || null,
-		source_template: raw.source_template || null,
-		published_at: isNaN(publishedTime) ? Date.now() : publishedTime,
-		author: raw.author || (raw.raw && typeof raw.raw === "object" ? raw.raw.author : null) || null,
-		metadata: raw.metadata || null,
-		raw: raw.raw || null,
-		target_topic_ids: Array.isArray(raw.target_topic_ids) ? raw.target_topic_ids : (raw.target_symbols || raw.symbols || null)
-	}
-}
 
 export class Engine extends EventTarget {
 	constructor(options = {}) {
@@ -222,10 +167,7 @@ export class Engine extends EventTarget {
 
 	async getActiveLeafTopics() {
 		this.loadActiveWatchlistTopics()
-		const self = this
-		const leafRefs = await this.dagResolver.getActiveLeaves(Array.from(this.watchedTopics), function(id, owner) {
-			return self.db.topics.get(id, owner)
-		})
+		const leafRefs = this.dagResolver.getActiveLeaves(Array.from(this.watchedTopics), this.db)
 		const leafObjects = []
 		for (const ref of leafRefs) {
 			const parsed = parseTopicId(ref)
@@ -333,13 +275,13 @@ export class Engine extends EventTarget {
 					}
 				}
 			}
-		} else if (typeof this.scorer?.processArticle === "function") {
+		} else if (typeof this.scorer?.evaluateArticle === "function") {
 			for (const topic of candidates) {
 				const qTopic = toQualifiedTopicId(topic)
 				const topicInMemory = inMemoryByTopic.get(qTopic) || []
 				if (!inMemoryByTopic.has(qTopic)) inMemoryByTopic.set(qTopic, topicInMemory)
 				try {
-					const res = await this.scorer.processArticle(this.db, qTopic, art, topicInMemory)
+					const res = await this.scorer.evaluateArticle(this.db, qTopic, art, topicInMemory)
 					if (res) {
 						results.push({
 							...res,
@@ -513,7 +455,6 @@ export class Engine extends EventTarget {
 	}
 
 	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = []) {
-		const self = this
 		const effectiveConfig = this.engineConfig || engineConfig
 		const lazySynthesis = Boolean(effectiveConfig.lazy_synthesis)
 		if (!lazySynthesis) {
@@ -521,50 +462,18 @@ export class Engine extends EventTarget {
 				const leafParsed = parseTopicId(leafRef)
 				const leafTopic = this.db.topics.get(leafParsed.id, leafParsed.owner_id)
 				const leafState = this.db.topicState.get(leafParsed.id, leafParsed.owner_id)
-				const effectiveLeaf = leafTopic ? await resolveEffectiveTopic(leafTopic, this.db) : null
-				if (effectiveLeaf && leafState && effectiveLeaf.synthesize) {
-					const isFirst = leafState.score_at_last_synthesis === null || leafState.score_at_last_synthesis === undefined
-					const drift = Math.abs(leafState.score - (leafState.score_at_last_synthesis !== null ? leafState.score_at_last_synthesis : leafState.score))
-					const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
-					const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
-					const isStale = (Date.now() - (leafState.updated_at || 0)) > ttlMs
-					const needsSynth = isFirst || drift >= driftThresh || isStale
-					if (needsSynth && typeof this.synthesizer?.synthesizeLeafTopic === "function") {
-						const materialLogs = this.db.logs.getMaterialForTopic(leafParsed.id, leafParsed.owner_id, 14 * 86400000, 15)
-						const synthRes = await this.synthesizer.synthesizeLeafTopic(effectiveLeaf, leafState, materialLogs)
-						if (synthRes && !synthRes.failed) {
-							leafState.thesis = synthRes.thesis
-							leafState.top_drivers = synthRes.top_drivers
-							leafState.score_at_last_synthesis = leafState.score
-							leafState.updated_at = Date.now()
-							this.db.topicState.upsert(leafState)
-							this.db.logs.insert({
-								event: "synthesized",
-								topic_id: leafParsed.id,
-								owner_id: leafParsed.owner_id,
-								old_score: leafState.score,
-								new_score: leafState.score,
-								score_delta: 0,
-								confidence: leafState.confidence,
-								reason: "Leaf narrative synthesis",
-								metadata_json: {
-									thesis: synthRes.thesis,
-									top_drivers: synthRes.top_drivers,
-									factor_attribution: leafState.factor_attribution
-								},
-								created_at: leafState.updated_at
-							})
-							console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
-							this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, state: leafState })
-						}
+				const effectiveLeaf = leafTopic ? resolveEffectiveTopic(leafTopic, this.db) : null
+				if (effectiveLeaf && leafState && effectiveLeaf.synthesize && needsSynthesis(leafState, effectiveConfig)) {
+					const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, effectiveLeaf, leafState, "Leaf narrative synthesis")
+					if (synthRes && !synthRes.failed) {
+						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
+						this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, state: leafState })
 					}
 				}
 			}
 		}
 		const scopeTopics = this.watchedTopics && this.watchedTopics.size > 0 ? Array.from(this.watchedTopics) : this.db.topics.list()
-		const ancestorComposites = await this.dagResolver.getAncestorComposites(modifiedLeafRefs, scopeTopics, function(id, owner) {
-			return self.db.topics.get(id, owner)
-		})
+		const ancestorComposites = this.dagResolver.getAncestorComposites(modifiedLeafRefs, scopeTopics, this.db)
 		if (ancestorComposites.length === 0) return
 		const dirtyComposites = []
 		const modifiedSet = new Set((modifiedLeafRefs || []).map(toQualifiedTopicId))
@@ -733,12 +642,7 @@ export class Engine extends EventTarget {
 				})
 			}
 			const previousState = this.db.topicState.get(parsed.id, parsed.owner_id)
-			const isFirstSynthesis = previousState === null || previousState.score_at_last_synthesis === null || previousState.score_at_last_synthesis === undefined
-			const drift = Math.abs(finalRollup.score - ((previousState && previousState.score_at_last_synthesis !== null && previousState.score_at_last_synthesis !== undefined) ? previousState.score_at_last_synthesis : finalRollup.score))
-			const compTtlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
-			const compDriftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
-			const isStale = previousState && (Date.now() - (previousState.updated_at || 0)) > compTtlMs
-			const needsSynthesis = isFirstSynthesis || drift >= compDriftThresh || isStale
+			const compNeedsSynth = needsSynthesis(previousState, effectiveConfig, { score: finalRollup.score })
 			const updatedState = {
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
@@ -768,7 +672,7 @@ export class Engine extends EventTarget {
 				factor_attribution: finalRollup.factor_attribution,
 				evaluated: true
 			})
-			if (needsSynthesis && !lazySynthesis) {
+			if (compNeedsSynth && !lazySynthesis) {
 				dirtyComposites.push({ topic: compTopic, state: updatedState, rank: compInfo.rank })
 			}
 		}
@@ -820,43 +724,15 @@ export class Engine extends EventTarget {
 		}
 		if (!state) return null
 		const effectiveConfig = this.engineConfig || engineConfig
-		const isFirst = state.score_at_last_synthesis === null || state.score_at_last_synthesis === undefined || !state.thesis
-		const drift = Math.abs(state.score - (state.score_at_last_synthesis !== null && state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : state.score))
-		const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
-		const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
-		const isStale = (Date.now() - (state.updated_at || 0)) > ttlMs
-		const needsSynth = isFirst || drift >= driftThresh || isStale
-		if (!needsSynth) return state
-		if (isCompositeTopic(effective) && typeof this.synthesizer?.synthesizeComposite === "function") {
+		if (!needsSynthesis(state, effectiveConfig, { requireThesis: true })) return state
+		if (isCompositeTopic(effective)) {
 			const synthRes = await synthesizeAndPersistComposite(this.db, this.synthesizer, effective, state, Date.now() - 86400000, "Lazy on-read composite synthesis")
 			if (synthRes && !synthRes.failed) {
 				this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, state: state })
 			}
-		} else if (effective.synthesize && typeof this.synthesizer?.synthesizeLeafTopic === "function") {
-			const materialLogs = this.db.logs.getMaterialForTopic(parsed.id, parsed.owner_id, 14 * 86400000, 15)
-			const synthRes = await this.synthesizer.synthesizeLeafTopic(effective, state, materialLogs)
+		} else if (effective.synthesize) {
+			const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, effective, state, "Lazy on-read leaf synthesis")
 			if (synthRes && !synthRes.failed) {
-				state.thesis = synthRes.thesis
-				state.top_drivers = synthRes.top_drivers
-				state.score_at_last_synthesis = state.score
-				state.updated_at = Date.now()
-				this.db.topicState.upsert(state)
-				this.db.logs.insert({
-					event: "synthesized",
-					topic_id: parsed.id,
-					owner_id: parsed.owner_id,
-					old_score: state.score,
-					new_score: state.score,
-					score_delta: 0,
-					confidence: state.confidence,
-					reason: "Lazy on-read leaf synthesis",
-					metadata_json: {
-						thesis: synthRes.thesis,
-						top_drivers: synthRes.top_drivers,
-						factor_attribution: state.factor_attribution
-					},
-					created_at: state.updated_at
-				})
 				this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, state: state })
 			}
 		}
@@ -873,10 +749,7 @@ export class Engine extends EventTarget {
 		const maxArticles = Number.isInteger(options.maxArticles) && options.maxArticles > 0 ? Math.min(options.maxArticles, 100) : 100
 		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : (options.networkFetch !== undefined ? Boolean(options.networkFetch) : true)
 		const lookbackCutoff = Date.now() - lookbackMs
-		const self = this
-		const leafRefs = await this.dagResolver.getActiveLeaves([qualified], function(id, owner) {
-			return self.db.topics.get(id, owner)
-		})
+		const leafRefs = this.dagResolver.getActiveLeaves([qualified], this.db)
 		const leafTopics = []
 		for (const ref of leafRefs) {
 			const lParsed = parseTopicId(ref)
@@ -894,33 +767,21 @@ export class Engine extends EventTarget {
 		let totalFetched = 0
 		let totalInserted = 0
 		if (fetchFeeds && leafTopics.length > 0) {
-			for (const source of this.sources) {
-				try {
-					const articles = await source.fetchArticles({
-						db: this.db,
-						leafTopics: leafTopics,
-						lookbackMs: lookbackMs,
-						forceFetch: true
-					})
-					for (const art of articles) {
-						if (!art || (!art.title && !art.url && !art.id)) continue
-						totalFetched++
-						const res = this.db.articles.insert(art)
-						if (res.inserted) {
-							totalInserted++
-							this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
-						} else if (res.id && Array.isArray(art.sources) && art.sources.length > 0 && typeof this.db.articles.updateSources === "function") {
-							const existingDb = this.db.articles.get(res.id)
-							if (existingDb) {
-								const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
-								this.db.articles.updateSources(res.id, combined)
-							}
-						}
-					}
-				} catch (err) {
+			const fetchRes = await fetchAndIngestFromSources({
+				db: this.db,
+				sources: this.sources,
+				leafTopics: leafTopics,
+				lookbackMs: lookbackMs,
+				forceFetch: true,
+				onArticleIngested: function(id, art) {
+					this.broadcastEvent("article_ingested", { article_id: id, title: art.title, source: art.source })
+				}.bind(this),
+				onSourceError: function(source, err) {
 					console.error(`[Engine] Error running backfill network fetch for ${source.name}:`, err.message)
 				}
-			}
+			})
+			totalFetched = fetchRes.totalFetched
+			totalInserted = fetchRes.totalInserted
 		}
 		const scopedIndex = new SubscriptionIndex()
 		scopedIndex.rebuild(leafTopics, this.db)
@@ -994,43 +855,27 @@ export class Engine extends EventTarget {
 		const lookbackMs = options.lookbackMs || (3 * 24 * 3600000)
 		const topicRefs = newLeaves.map(toQualifiedTopicId).join(", ")
 		console.log(`[Engine] Starting historical backfill from feeds for [${topicRefs}]...`)
-		let totalIngested = 0
-		for (const source of this.sources) {
-			try {
-				const articles = await source.fetchArticles({
-					db: this.db,
-					leafTopics: newLeaves,
-					lookbackMs: lookbackMs,
-					maxTickers: newLeaves.length,
-					forceFetch: true
-				})
-				let srcCount = 0
-				for (const art of articles) {
-					if (!art || (!art.title && !art.url && !art.id)) continue
-					const res = this.db.articles.insert(art)
-					if (res.inserted) {
-						srcCount++
-						totalIngested++
-						this.broadcastEvent("article_ingested", { article_id: res.id, title: art.title, source: art.source })
-					} else if (res.id && Array.isArray(art.sources) && art.sources.length > 0) {
-						if (this.db?.articles && typeof this.db.articles.get === "function" && typeof this.db.articles.updateSources === "function") {
-							const existingDb = this.db.articles.get(res.id)
-							if (existingDb) {
-								const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
-								this.db.articles.updateSources(res.id, combined)
-							}
-						}
-					}
+		const { totalInserted } = await fetchAndIngestFromSources({
+			db: this.db,
+			sources: this.sources,
+			leafTopics: newLeaves,
+			lookbackMs: lookbackMs,
+			maxTickers: newLeaves.length,
+			forceFetch: true,
+			onArticleIngested: function(id, art) {
+				this.broadcastEvent("article_ingested", { article_id: id, title: art.title, source: art.source })
+			}.bind(this),
+			onSourceComplete: function(source, info) {
+				if (info.inserted > 0) {
+					console.log(`[Engine] [${source.name}] Ingested ${info.inserted} historical article(s) for [${topicRefs}]`)
 				}
-				if (srcCount > 0) {
-					console.log(`[Engine] [${source.name}] Ingested ${srcCount} historical article(s) for [${topicRefs}]`)
-				}
-			} catch (err) {
+			},
+			onSourceError: function(source, err) {
 				console.error(`[Engine] Error running network backfill for ${source.name}:`, err.message)
 			}
-		}
+		})
 		const elapsedMs = Date.now() - startMs
-		console.log(`[Engine] Historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${totalIngested} new article(s) ingested).`)
+		console.log(`[Engine] Historical backfill completed for [${topicRefs}] in ${elapsedMs}ms (${totalInserted} new article(s) ingested).`)
 	}
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {

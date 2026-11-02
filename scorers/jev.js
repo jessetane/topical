@@ -75,12 +75,11 @@ export class JevScorer extends BaseScorer {
 			const topic = rawTopic.extends ? resolveEffectiveTopic(rawTopic, item.db || null) : rawTopic
 			const parsed = parseTopicId(item.topicRef || topic)
 			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const analysisConfig = item.analysisConfig || {}
 			const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-			const matchCriteria = topic.match || analysisConfig.match || topic.description || `Articles directly relevant to ${topicLabel}.`
-			const scoreRules = topic.score || analysisConfig.score || null
-			const scoreFormula = topic.score_formula || analysisConfig.score_formula || null
-			const extractSchema = topic.extract || analysisConfig.extract || null
+			const matchCriteria = topic.match || topic.description || `Articles directly relevant to ${topicLabel}.`
+			const scoreRules = topic.score || null
+			const scoreFormula = topic.score_formula || null
+			const extractSchema = topic.extract || null
 			const hasScoring = isScoredTopic(topic) || Boolean(scoreRules || scoreFormula)
 			const matchKey = `t_${i}_match`
 			const scoreKey = `t_${i}_score`
@@ -102,7 +101,6 @@ export class JevScorer extends BaseScorer {
 				topic,
 				topicLabel,
 				currentState: item.currentState || null,
-				analysisConfig,
 				hasScoring,
 				scoreFormula,
 				extractSchema,
@@ -184,7 +182,7 @@ export class JevScorer extends BaseScorer {
 					spec.qualifiedTopic,
 					spec.currentState,
 					article,
-					{ ...spec.analysisConfig, extract: spec.extractSchema, score_formula: spec.scoreFormula },
+					{ ...spec.topic, extract: spec.extractSchema, score_formula: spec.scoreFormula },
 					{ topic: spec.topic }
 				)
 				if (gemRes) {
@@ -219,7 +217,6 @@ export class JevScorer extends BaseScorer {
 			topicRef: qualified,
 			topic: topic,
 			currentState: currentThesis,
-			analysisConfig: analysisConfig,
 			db: context.db || null
 		}])
 		return map.get(qualified) || { match: false, score_delta: 0.0, confidence: 0.0, reason: "No evaluation result", summary: "No evaluation result" }

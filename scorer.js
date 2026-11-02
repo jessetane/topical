@@ -41,16 +41,12 @@ export class Scorer {
 		}
 	}
 
-	async processArticle(db, topicRef, article, inMemoryArticles = []) {
+	async evaluateArticle(db, topicRef, article, inMemoryArticles = []) {
 		if (!article || !topicRef) return null
 		const qTopic = toQualifiedTopicId(parseTopicId(topicRef))
 		const inMemoryByTopic = new Map([[qTopic, inMemoryArticles]])
 		const results = await this.evaluateArticleAcrossTopics(db, article, [topicRef], inMemoryByTopic)
 		return results.length > 0 ? results[0] : null
-	}
-
-	async evaluateArticle(db, topicRef, article, inMemoryArticles = []) {
-		return this.processArticle(db, topicRef, article, inMemoryArticles)
 	}
 
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList) {
@@ -227,7 +223,6 @@ export class Scorer {
 				qualifiedTopic: qTopic,
 				topic: effective,
 				currentState: currentState,
-				analysisConfig: effective,
 				db: db
 			})
 		}

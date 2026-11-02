@@ -13,7 +13,7 @@ export class MockScorer extends BaseScorer {
 	}
 
 	async evaluateAnalysis(topicRef, currentThesis, article, analysisConfig = {}, context = {}) {
-		const formula = analysisConfig?.score_formula || context.topic?.score_formula || null
+		const formula = context.topic?.score_formula || analysisConfig?.score_formula || null
 		if (this.customEvaluator) {
 			const res = await this.customEvaluator(topicRef, currentThesis, article, context)
 			this.validateAnalysisOutput(res, { scoreFormula: formula })
