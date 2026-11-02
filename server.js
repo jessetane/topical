@@ -1,6 +1,5 @@
 import http from "node:http"
 import { createHttpHandler } from "./http.js"
-import { createWsServer } from "./ws.js"
 import { createNotifier } from "./notify.js"
 import * as dbModule from "./db/index.js"
 
@@ -13,16 +12,8 @@ export function createServer (options = {}) {
 	const httpServer = http.createServer()
 	const notifier = createNotifier(Object.assign({ db, appName, appUrl }, options.notifier))
 	const httpHandler = createHttpHandler({ db, appName, appUrl, engine: options.engine, notifier, adminKey: options.adminKey, authProviders: options.authProviders })
-	const wsServer = createWsServer({ db, appName, adminKey: options.adminKey })
 	httpServer.on("request", httpHandler)
-	httpServer.on("upgrade", function(req, socket, head) {
-		const handled = wsServer.handleUpgrade(req, socket, head)
-		if (!handled) {
-			socket.destroy()
-		}
-	})
 	if (options.engine) {
-		wsServer.attachToEngine(options.engine)
 		notifier.attachToEngine(options.engine)
 	}
 	function listen (overridePort = null, overrideHost = null) {
@@ -35,7 +26,7 @@ export function createServer (options = {}) {
 				const addr = httpServer.address()
 				const actualPort = typeof addr === "object" ? addr.port : p
 				const displayHost = h.includes(":") ? `[${h}]` : h
-				console.log(`[Server] HTTP & WebSocket server listening on http://${displayHost}:${actualPort}`)
+				console.log(`[Server] HTTP server listening on http://${displayHost}:${actualPort}`)
 				resolve({ port: actualPort, host: h })
 			})
 		})
@@ -43,9 +34,6 @@ export function createServer (options = {}) {
 	async function close () {
 		if (notifier && typeof notifier.clear === "function") {
 			notifier.clear()
-		}
-		if (wsServer && typeof wsServer.close === "function") {
-			await wsServer.close()
 		}
 		if (typeof httpServer.closeAllConnections === "function") {
 			httpServer.closeAllConnections()
@@ -58,7 +46,6 @@ export function createServer (options = {}) {
 	}
 	return {
 		httpServer,
-		wsServer,
 		notifier,
 		listen,
 		close

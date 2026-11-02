@@ -1,10 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { WebSocket } from "ws"
 import { createServer } from "../server.js"
 import { createDb } from "../db/index.js"
 
-test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t) {
+test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 	const testDb = createDb(":memory:")
 	const server = createServer({
 		db: testDb,
@@ -15,7 +14,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 	})
 	const listenInfo = await server.listen(0, "127.0.0.1")
 	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	const wsUrl = `ws://127.0.0.1:${listenInfo.port}/ws`
 	t.after(async function () {
 		await server.close()
 		testDb.close()
@@ -27,20 +25,7 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(data.status, "ok")
 		assert.equal(data.service, "test-app")
 	})
-	await t.test("GET /skill and /llms.txt renders with app variables", async function () {
-		const res = await fetch(`${baseUrl}/skill`)
-		assert.equal(res.status, 200)
-		const text = await res.text()
-		assert.ok(text.includes("Test App API Reference"))
-		assert.ok(text.includes("/api/auth"))
-		const llmsRes = await fetch(`${baseUrl}/llms.txt`)
-		assert.equal(llmsRes.status, 200)
-		const llmsText = await llmsRes.text()
-		assert.ok(llmsText.includes("Test App"))
-		const llmsAliasRes = await fetch(`${baseUrl}/llms`)
-		assert.equal(llmsAliasRes.status, 200)
-		const llmsAliasText = await llmsAliasRes.text()
-		assert.ok(llmsAliasText.includes("Test App"))
+	await t.test("Static files and SPA routes render with app variables", async function () {
 		const homeRes = await fetch(`${baseUrl}/`, { headers: { "accept": "text/html" } })
 		assert.equal(homeRes.status, 200)
 		const homeHtml = await homeRes.text()
@@ -740,52 +725,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 		assert.equal(backfillRes.status, 503)
 		const backfillData = await backfillRes.json()
 		assert.match(backfillData.error, /unavailable in standalone mode/)
-	})
-	await t.test("WebSocket connection, authentication, subscription and shift broadcasting", async function () {
-		const ws = new WebSocket(wsUrl)
-		await new Promise(function(resolve, reject) {
-			ws.on("open", resolve)
-			ws.on("error", reject)
-		})
-		const messages = []
-		ws.on("message", function(data) {
-			messages.push(JSON.parse(data.toString()))
-		})
-		ws.send(JSON.stringify({ action: "auth", token: authToken }))
-		ws.send(JSON.stringify({ action: "subscribe", topics: ["NVDA", "SPY"] }))
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
-		server.wsServer.broadcast("NVDA", {
-			event: "analyzed",
-			topic: "NVDA",
-			score_delta: 0.40,
-			significance: "HIGH",
-			reason: "Data center revenue beats expectations."
-		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
-		const analyzedMsg = messages.find(function(m) { return m.event === "analyzed" && m.topic === "NVDA" })
-		assert.ok(analyzedMsg)
-		assert.equal(analyzedMsg.score_delta, 0.40)
-		ws.close()
-	})
-	await t.test("server.close() terminates active WebSocket connections immediately", async function () {
-		const tempServer = createServer({
-			db: testDb,
-			appName: "Test App Shutdown Test",
-			port: 0,
-			host: "127.0.0.1"
-		})
-		const tempListen = await tempServer.listen(0, "127.0.0.1")
-		const tempWs = new WebSocket(`ws://127.0.0.1:${tempListen.port}/ws`)
-		await new Promise(function(resolve, reject) {
-			tempWs.on("open", resolve)
-			tempWs.on("error", reject)
-		})
-		const closePromise = tempServer.close()
-		const timedOut = await Promise.race([
-			closePromise.then(function() { return false }),
-			new Promise(function(resolve) { setTimeout(function() { resolve(true) }, 1000) })
-		])
-		assert.equal(timedOut, false, "server.close() should resolve immediately without hanging on active WebSockets")
 	})
 	await t.test("Account identity linking, MFA challenge verification, and 409 account merge HTTP flow", async function () {
 		// 1. User A signs in

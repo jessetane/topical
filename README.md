@@ -23,10 +23,10 @@ Because everything in Topical is just a topic configuration, the same engine sup
 1. **Ingest:** Topical polls RSS/Atom feeds on an adaptive schedule (or accepts push webhooks) and deduplicates stories by URL, content hash, and text similarity.
 2. **Match & Evaluate:** Each new article is evaluated in two stages against direct source subscribers and active theme topics (cross-pollinating matched themes to subscribed downstream topics):
    * **Filter (`match`):** Checks whether the article actually meets the topic's relevance criteria.
-   * **Score (`score_delta` / `score_formula`):** *(Optional)* Scores net-new developments from `-1.0` to `+1.0`. Scores naturally decay toward neutral over a dynamic half-life (`6h` to `14d`) scaled to the topic's matched article velocity.
+   * **Score (`score` / `score_formula`):** *(Optional)* Scores net-new developments from `-1.0` to `+1.0`. Scores naturally decay toward neutral over a dynamic half-life (`6h` to `14d`) scaled to the topic's matched article velocity.
    * **Extract (`extract`):** *(Optional)* Pulls structured JSON fields (names, dates, locations, amounts) out of matching articles.
 3. **Synthesize & Roll Up:** When a topic's score shifts materially, Topical updates its human-readable narrative (`thesis` and `top_drivers`) and immediately recalculates any parent **Composite Topics** that depend on it.
-4. **Deliver:** Query state anytime via the Web UI, REST API, CLI, or Model Context Protocol (MCP), or subscribe via **Watchlists** for real-time WebSocket events, email digests, and signed webhooks.
+4. **Deliver:** Query state anytime via the Web UI, REST API, CLI, or Model Context Protocol (MCP), or subscribe via **Watchlists** for email digests and signed webhooks.
 
 > For a deep dive into the single-pass `Jev` System 1 + `Gemini` System 2 pipeline, SQLite WAL schema, $O(1)$ subscription index, and composite math, see **[`ARCHITECTURE.md`](./ARCHITECTURE.md)**.
 
@@ -38,7 +38,7 @@ Topics can be created via the CLI, REST API, or MCP tools using simple top-level
 
 ### Example 1: Structured Entity Radar (No Scoring Needed)
 
-Omit `score_delta` when you just want a semantic filter that turns unstructured articles into structured records:
+Omit `score` when you just want a semantic filter that turns unstructured articles into structured records:
 
 ```json
 {
@@ -61,7 +61,7 @@ Omit `score_delta` when you just want a semantic filter that turns unstructured 
 
 ### Example 2: Scored Topic (Directional Trend & Narrative)
 
-Add `score_delta` (and optional `themes` subscriptions) when you want to track whether conditions for a topic are improving or deteriorating over time:
+Add `score` (and optional `themes` subscriptions) when you want to track whether conditions for a topic are improving or deteriorating over time:
 
 ```json
 {
@@ -74,10 +74,8 @@ Add `score_delta` (and optional `themes` subscriptions) when you want to track w
 		"oil_energy"
 	],
 	"match": "Reports on transmission capacity, grid interconnect queues, transformer supply, or blackout risks.",
-	"score_delta": "Score +1.0 for major new transmission approvals or capacity additions; +0.5 for moderate grid upgrades; 0 for routine commentary; -0.5 for interconnection delays; -1.0 for severe outages or capacity shortfalls.",
-	"synthesis": {
-		"prompt": "Summarize the current state of regional grid reliability and the primary infrastructure bottlenecks or upgrades driving it."
-	}
+	"score": "Score +1.0 for major new transmission approvals or capacity additions; +0.5 for moderate grid upgrades; 0 for routine commentary; -0.5 for interconnection delays; -1.0 for severe outages or capacity shortfalls.",
+	"synthesize": "Summarize the current state of regional grid reliability and the primary infrastructure bottlenecks or upgrades driving it."
 }
 ```
 
@@ -107,7 +105,7 @@ Combine existing topics using weighted `dependencies` to track a broader theme w
 bin/cli --serve --port 8080
 ```
 
-This starts the HTTP server, WebSocket stream (`/ws`), MCP endpoint (`/mcp`), and background feed ingestion loop.
+This starts the HTTP server, MCP endpoint (`/mcp`), and background feed ingestion loop.
 
 ### 2. Create or Update a Topic
 
@@ -118,7 +116,7 @@ bin/cli --set-topic '{
 	"sources": ["https://www.utilitydive.com/feeds/news/"],
 	"themes": ["oil_energy"],
 	"match": "Reports on transmission capacity, grid interconnect queues, or blackout risks.",
-	"score_delta": "Score +1.0 for major capacity additions; -1.0 for severe outages or bottlenecks."
+	"score": "Score +1.0 for major capacity additions; -1.0 for severe outages or bottlenecks."
 }'
 ```
 
@@ -139,28 +137,9 @@ bin/cli --templates
 
 ## Interfaces & Integrations
 
-* **Web Dashboard & Assistant Guide:** Visit `http://localhost:8080` (or `/llms.txt` for AI agents) for interactive documentation and live status.
-* **REST API (`/api/*`):** Full CRUD for `/api/topics`, `/api/watchlists`, `/api/sources`, `/api/articles`, `/api/shifts`, and `/api/logs`.
-* **Model Context Protocol (`/mcp`):** Streamable HTTP MCP server exposing 34 tools (`list_topics`, `get_topic_state`, `create_topic`, `get_entities`, `get_shifts`, `create_watchlist`, etc.) so AI assistants can create and query topics directly.
-* **Real-Time WebSocket (`/ws`):** Subscribe to live `routed`, `analyzed`, and `synthesized` events as articles are processed.
-
-```javascript
-import { WebSocket } from "ws"
-
-const ws = new WebSocket("ws://localhost:8080/ws")
-
-ws.on("open", function () {
-	ws.send(JSON.stringify({ action: "auth", token: process.env.ADMIN_API_KEY }))
-	ws.send(JSON.stringify({ action: "subscribe", topics: ["GRID_RELIABILITY"] }))
-})
-
-ws.on("message", function (data) {
-	const msg = JSON.parse(data.toString())
-	if (msg.event === "analyzed" || msg.event === "synthesized") {
-		console.log(`[${msg.topic}] Score: ${msg.score} (${msg.reason || msg.thesis})`)
-	}
-})
-```
+* **Web Dashboard:** Visit `http://localhost:8080` for interactive topic intelligence, watchlists, and account management.
+* **REST API (`/api/*`):** Full CRUD for `/api/topics`, `/api/watchlists`, `/api/sources`, `/api/articles`, `/api/shifts`, and `/api/logs` (OpenAPI 3.0 spec at `/api/spec`).
+* **Model Context Protocol (`/mcp`):** Streamable HTTP MCP server exposing 9 action-multiplexed domain tool bags (`topics`, `watchlists`, `sources`, `articles`, `logs`, `account`, `sessions`, `users`, `api_http`) and the `mcp://api/spec` OpenAPI resource.
 
 ---
 

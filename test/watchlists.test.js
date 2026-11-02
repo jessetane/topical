@@ -51,18 +51,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// Update watchlist
 		const updated = db.watchlists.update(list.id, {
 			name: "Updated Core Tech",
+			topics: ["SPX", "fed_rates"],
 			triggers: {
 				min_delta: 0.10
 			}
 		})
 		assert.equal(updated.name, "Updated Core Tech")
 		assert.equal(updated.triggers.min_delta, 0.10)
-		// Test removeTopicFromAll
-		const modified = db.watchlists.removeTopicFromAll("NVDA")
-		assert.equal(modified.length, 1)
-		const refreshed = db.watchlists.get(list.id)
-		assert.equal(refreshed.topics.length, 2)
-		assert.equal(refreshed.topics.some(function(t) { return (typeof t === "object" ? t.topic : t) === "NVDA" }), false)
+		assert.equal(updated.topics.length, 2)
 	})
 	await t.test("Notifier dynamic evaluation with per-topic threshold overrides", async function () {
 		const userB = db.users.findOrCreateByEmail("alex@example.com")
@@ -890,7 +886,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.deepEqual(active[0].normalized_topics[0].triggers.events, ["analyzed"])
 		testDb.close()
 	})
-	await t.test("Multi-tenant isolation: private topic shifts do not leak to other users via bare ID or wildcard watchlists, and removeTopicFromAll respects owner_id", async function () {
+	await t.test("Multi-tenant isolation: private topic shifts do not leak to other users via bare ID or wildcard watchlists", async function () {
 		const testDb = createDb(":memory:")
 		const alice = testDb.users.findOrCreateByEmail("alice@example.com", { capabilities: ["paid"] })
 		const bob = testDb.users.findOrCreateByEmail("bob@example.com", { capabilities: ["paid"] })
@@ -908,14 +904,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			is_public: false,
 			sources: ["https://example.com/bob-feed"]
 		})
-		const aliceWl = testDb.watchlists.create({
+		testDb.watchlists.create({
 			user_id: alice.id,
 			name: "Alice Watch",
 			topics: [`${alice.id}/SECRET_DEAL`],
 			destinations: { emails: ["alice@example.com"] },
 			delivery: { cadence: "realtime", debounce_ms: 10 }
 		})
-		const bobWl = testDb.watchlists.create({
+		testDb.watchlists.create({
 			user_id: bob.id,
 			name: "Bob Watch",
 			topics: ["*", `${bob.id}/SECRET_DEAL`],
@@ -941,11 +937,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		await new Promise(function (resolve) { setTimeout(resolve, 40) })
 		assert.equal(dispatched.length, 1, "Only Alice should receive notification for Alice's private topic")
 		assert.equal(dispatched[0].to, "alice@example.com")
-		testDb.watchlists.removeTopicFromAll(`${alice.id}/SECRET_DEAL`)
-		const bobAfter = testDb.watchlists.get(bobWl.id)
-		assert.equal(bobAfter.topics.length, 2, "Removing Alice's topic must not remove Bob's topic with the same bare ID")
-		const aliceAfter = testDb.watchlists.get(aliceWl.id)
-		assert.equal(aliceAfter.topics.length, 0)
 		testDb.close()
 	})
 })

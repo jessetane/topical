@@ -116,7 +116,6 @@ export function createWatchlists (db) {
 		delete: function(id) { return deleteWatchlist(db, id) },
 		listForUser: function(userId) { return listForUser(db, userId) },
 		listActive: function() { return listActive(db) },
-		removeTopicFromAll: function(topicRef) { return removeTopicFromAll(db, topicRef) },
 		list: function(filter) { return list(db, filter) },
 		normalizeTopicItem: normalizeTopicItem
 	}
@@ -294,32 +293,4 @@ export function listActive (db) {
 		}).filter(Boolean)
 		return hydrated
 	})
-}
-
-export function removeTopicFromAll (db, topicRef) {
-	if (!topicRef) return []
-	const parsed = parseTopicId(topicRef)
-	const qualified = toQualifiedTopicId(parsed)
-	const allRows = db.prepare("SELECT * FROM watchlists").all()
-	const modifiedIds = []
-	for (const row of allRows) {
-		const hydrated = hydrate(row)
-		const originalLen = hydrated.topics.length
-		const remaining = hydrated.topics.filter(function(item) {
-			try {
-				const itemParsed = parseTopicId(typeof item === "object" ? item.topic : item)
-				const itemQualified = toQualifiedTopicId(itemParsed)
-				if (itemQualified === qualified) return false
-				if (!itemParsed.owner_id && itemParsed.id === parsed.id && (!parsed.owner_id || row.user_id === parsed.owner_id)) return false
-				return true
-			} catch (e) {
-				return true
-			}
-		})
-		if (remaining.length !== originalLen) {
-			update(db, row.id, { topics: remaining })
-			modifiedIds.push(row.id)
-		}
-	}
-	return modifiedIds
 }

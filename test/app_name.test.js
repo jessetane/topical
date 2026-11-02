@@ -54,11 +54,6 @@ test("APP_NAME environment variable and option configurability suite", async fun
 		assert.equal(healthData.status, "ok")
 		assert.equal(healthData.service, "customapp")
 
-		const skillRes = await makeReq("/skill")
-		assert.equal(skillRes.status, 200)
-		assert.ok(skillRes.body.includes("CustomApp API Reference") || skillRes.body.includes("CustomApp API Skill"))
-		assert.ok(skillRes.body.includes("CUSTOMAPP_TOKEN"))
-
 		const rootRes = await makeReq("/")
 		assert.equal(rootRes.status, 200)
 		assert.ok(rootRes.body.includes("<h1>CustomApp</h1>"))

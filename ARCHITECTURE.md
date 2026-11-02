@@ -64,7 +64,6 @@ flowchart TD
 	end
 
 	subgraph Distribution ["6. Real-Time Distribution & Clients"]
-		WsServer["WebSocket Server (/ws)"]
 		HttpServer["REST & MCP Server (/api/*, /mcp)"]
 		NotifyService["Notifier (Email & HMAC Webhooks)"]
 		CLI["CLI (bin/cli)"]
@@ -78,7 +77,6 @@ flowchart TD
 	DecayMath --> DB_TopicState
 	LazySynth --> DB_TopicState
 	LazySynth --> DB_Logs
-	DB_TopicState --> WsServer
 	DB_TopicState --> HttpServer
 	DB_TopicState --> NotifyService
 	DB_TopicState --> CLI

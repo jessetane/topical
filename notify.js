@@ -628,9 +628,7 @@ export async function handleWatchlistUpdate (existing, updated, options = {}) {
 
 export function createNotifier (options = {}) {
 	const db = options.db || dbModule
-	const defaultMinDelta = options.minDelta !== undefined ? options.minDelta : 0.05
 	const defaultDebounceMs = options.debounceMs || 15000
-	const staticTargets = options.targets || []
 	const appName = options.appName || process.env.APP_NAME || ""
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const sendMailFn = options.sendMail || sendMail
@@ -800,34 +798,6 @@ export function createNotifier (options = {}) {
 				if (entry.timer.unref) entry.timer.unref()
 			}
 		}
-		for (const target of staticTargets) {
-			const targetTopics = target.topics || []
-			const matches = targetTopics.length === 0 || targetTopics.some(function(t) {
-				const parsed = parseTopicId(t)
-				const targetQualified = toQualifiedTopicId(parsed)
-				return targetQualified === topicQualified || parsed.id === topicBare || t === "*"
-			})
-			if (!matches) continue
-			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: target.min_delta || null, minConfidence: target.min_confidence || null })
-			if (!shouldNotify) continue
-			const emails = target.emails || (target.email ? [target.email] : [])
-			for (const email of emails) {
-				const key = `static:${email}:${topicQualified}`
-				let entry = debouncers.get(key)
-				if (entry) {
-					clearTimeout(entry.timer)
-					entry.buffer.push({ eventType, eventData })
-				} else {
-					entry = { buffer: [{ eventType, eventData }] }
-					debouncers.set(key, entry)
-				}
-				entry.timer = setTimeout(function() {
-					debouncers.delete(key)
-					dispatchCoalescedEmail(email, entry.buffer, null, topicQualified)
-				}, target.debounceMs || defaultDebounceMs)
-				if (entry.timer.unref) entry.timer.unref()
-			}
-		}
 	}
 
 	function attachToEngine (engine) {
@@ -849,7 +819,6 @@ export function createNotifier (options = {}) {
 		attachToEngine,
 		registerEventHandler,
 		eventHandlers,
-		staticTargets,
 		clear
 	}
 }
