@@ -13,17 +13,43 @@ export function normalizeEntities(rawEntities) {
 	return [String(rawEntities)]
 }
 
-export function evaluateFormula(formula, variables = {}) {
+const FORMULA_MATH_CONTEXT = {
+	Math,
+	min: Math.min,
+	max: Math.max,
+	abs: Math.abs,
+	round: Math.round,
+	floor: Math.floor,
+	ceil: Math.ceil,
+	log: Math.log,
+	sqrt: Math.sqrt,
+	pow: Math.pow,
+	exp: Math.exp,
+	sin: Math.sin,
+	cos: Math.cos,
+	tan: Math.tan,
+	avg: function (...args) {
+		return args.length > 0 ? args.reduce(function (a, b) { return a + b }, 0) / args.length : 0
+	}
+}
+
+const FORMULA_KEYWORDS = new Set([...Object.keys(FORMULA_MATH_CONTEXT), "true", "false", "null"])
+
+export function evaluateFormula (formula, variables = {}) {
 	if (!formula || typeof formula !== "string") return 0.0
-	const sanitized = formula.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, function(varName) {
-		const val = variables[varName] !== undefined && variables[varName] !== null ? Number(variables[varName]) : 0.0
+	const sanitized = formula.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, function (varName) {
+		if (Object.prototype.hasOwnProperty.call(FORMULA_MATH_CONTEXT, varName)) {
+			return `_ctx.${varName}`
+		}
+		const val = variables && variables[varName] !== undefined && variables[varName] !== null ? Number(variables[varName]) : 0.0
 		return isNaN(val) ? "0.0" : String(val)
 	})
-	if (!/^[\d\s\+\-\*\/\(\)\.\,]+$/.test(sanitized)) {
+	const stripped = sanitized.replace(/_ctx\.[a-zA-Z_][a-zA-Z0-9_]*/g, "0")
+	if (!/^[\d\s\+\-\*\/\(\)\.\,]+$/.test(stripped)) {
 		throw new Error(`Invalid score_formula syntax: "${formula}"`)
 	}
 	try {
-		const res = Function(`"use strict"\nreturn (${sanitized})`)()
+		const res = Function("_ctx", `"use strict"\nreturn (${sanitized})`)(FORMULA_MATH_CONTEXT)
 		const num = Number(res)
 		return isNaN(num) ? 0.0 : Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
 	} catch (err) {
@@ -31,11 +57,10 @@ export function evaluateFormula(formula, variables = {}) {
 	}
 }
 
-export function extractFormulaVariables(formula) {
+export function extractFormulaVariables (formula) {
 	if (!formula || typeof formula !== "string") return []
 	const matches = formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []
-	const mathKeywords = new Set(["Math", "min", "max", "abs", "round", "floor", "ceil", "avg"])
-	return Array.from(new Set(matches.filter(function(v) { return !mathKeywords.has(v) })))
+	return Array.from(new Set(matches.filter(function (v) { return !FORMULA_KEYWORDS.has(v) })))
 }
 
 export class BaseScorer {

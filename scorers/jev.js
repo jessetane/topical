@@ -185,7 +185,7 @@ export class JevScorer extends BaseScorer {
 					{ ...spec.topic, extract: spec.extractSchema, score_formula: spec.scoreFormula },
 					{ topic: spec.topic }
 				)
-				if (gemRes) {
+				if (gemRes && gemRes.match !== false) {
 					entities = gemRes.entities || null
 					if (gemRes.summary || gemRes.reason) reason = gemRes.summary || gemRes.reason
 					if (spec.scoreFormula && entities) {

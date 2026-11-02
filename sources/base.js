@@ -41,10 +41,9 @@ export class BaseSource {
 	// Conditional HTTP Fetch Helper
 	// Injects If-None-Match (ETag) and If-Modified-Since (Last-Modified) headers
 	// and cleanly short-circuits on HTTP 304 Not Modified without downloading or parsing payloads
-	async fetchWithConditionalCache(url, options = {}) {
+	async fetchWithConditionalCache (url, options = {}) {
 		const cached = this.httpCache.get(url)
 		const headers = { ...(options.headers || {}) }
-
 		if (cached) {
 			if (cached.etag && !headers["If-None-Match"] && !headers["if-none-match"]) {
 				headers["If-None-Match"] = cached.etag
@@ -53,14 +52,11 @@ export class BaseSource {
 				headers["If-Modified-Since"] = cached.lastModified
 			}
 		}
-
 		const res = await fetch(url, { ...options, headers })
-
 		if (res.status === 304) {
-			if (res.body) await res.arrayBuffer().catch(() => {})
+			if (res.body) await res.arrayBuffer().catch(function () {})
 			return { notModified: true, status: 304, response: res }
 		}
-
 		if (res.ok) {
 			const etag = res.headers?.get?.("etag") || null
 			const lastModified = res.headers?.get?.("last-modified") || null
@@ -72,9 +68,8 @@ export class BaseSource {
 				})
 			}
 		} else {
-			if (res.body) await res.arrayBuffer().catch(() => {})
+			if (res.body) await res.arrayBuffer().catch(function () {})
 		}
-
 		return { notModified: false, status: res.status, response: res }
 	}
 
