@@ -253,7 +253,6 @@ test("HTTP, Static Files, Magic Link Auth & WebSocket Suite", async function (t)
 			body: JSON.stringify({
 				id: "NYC_CONSTRUCTION",
 				name: "NYC Construction Leads",
-				extends: "CUSTOM",
 				is_public: false,
 				sources: [
 					"https://newyorkyimby.com/feed",

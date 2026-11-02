@@ -35,7 +35,6 @@ export function createFeeds (db) {
 	return {
 		upsert: function(feed) { return upsert(db, feed) },
 		syncUrls: function(urls, sourceId) { return syncUrls(db, urls, sourceId) },
-		syncFeedUrls: function(urls, sourceId) { return syncUrls(db, urls, sourceId) },
 		getDue: function(now, limit) { return getDue(db, now, limit) },
 		recordFetchResult: function(url, result) { return recordFetchResult(db, url, result) },
 		get: function(url) { return get(db, url) },

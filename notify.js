@@ -149,7 +149,7 @@ function formatArticleSnippet (article) {
 export const defaultEventHandlers = {
 	analyzed: {
 		extractTopic: function(event) {
-			const rawTopic = event.topic || event.topic_id || event.symbol
+			const rawTopic = event.topic || event.topic_id
 			const owner = event.owner_id
 			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
 			const parsed = parseTopicId(topicRef)
@@ -162,12 +162,12 @@ export const defaultEventHandlers = {
 		shouldNotify: function(event, targetConfig, defaults) {
 			const res = event.result || event
 			if (res.match === false) return false
-			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : (targetConfig.minDelta !== undefined && targetConfig.minDelta !== null ? targetConfig.minDelta : defaults?.minDelta)
+			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : defaults?.minDelta
 			if (minDelta !== null && minDelta !== undefined && minDelta > 0) {
 				const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
 				if (delta !== undefined && delta !== null && Math.abs(delta) < minDelta) return false
 			}
-			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
+			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
 			if (minConfidence !== null && minConfidence !== undefined) {
 				const conf = event.confidence !== undefined ? event.confidence : res.confidence
 				if (conf !== undefined && conf < minConfidence) return false
@@ -274,7 +274,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 	},
 	synthesized: {
 		extractTopic: function(event) {
-			const rawTopic = event.topic || event.topic_id || event.symbol
+			const rawTopic = event.topic || event.topic_id
 			const owner = event.owner_id
 			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
 			const parsed = parseTopicId(topicRef)
@@ -285,7 +285,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 			}
 		},
 		shouldNotify: function(event, targetConfig, defaults) {
-			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : (targetConfig.minConfidence !== undefined && targetConfig.minConfidence !== null ? targetConfig.minConfidence : defaults?.minConfidence)
+			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
 			if (minConfidence !== null && minConfidence !== undefined) {
 				const st = event.state || {}
 				if (st.confidence !== undefined && st.confidence < minConfidence) return false
@@ -796,7 +796,7 @@ export function createNotifier (options = {}) {
 				return targetQualified === topicQualified || parsed.id === topicBare || t === "*"
 			})
 			if (!matches) continue
-			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: target.min_delta || target.minDelta || null, minConfidence: target.min_confidence || target.minConfidence || null })
+			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: target.min_delta || null, minConfidence: target.min_confidence || null })
 			if (!shouldNotify) continue
 			const emails = target.emails || (target.email ? [target.email] : [])
 			for (const email of emails) {
@@ -830,8 +830,6 @@ export function createNotifier (options = {}) {
 
 	return {
 		handleEvent,
-		handleAnalyzed: function(e) { handleEvent("analyzed", e) },
-		handleSynthesized: function(e) { handleEvent("synthesized", e) },
 		formatWatchlistWelcomeEmail: function(wl, opts) { return formatWatchlistWelcomeEmail(wl, Object.assign({ db, appName }, opts)) },
 		dispatchWatchlistWelcomeEmail: function(wl, opts) { return dispatchWatchlistWelcomeEmail(wl, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },
 		handleWatchlistCreate: function(wl, opts) { return handleWatchlistCreate(wl, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },

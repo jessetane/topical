@@ -54,35 +54,8 @@ export function init (db) {
 			PRIMARY KEY (owner_id, id)
 		);
 		CREATE INDEX IF NOT EXISTS idx_topics_owner ON topics(owner_id, is_public);
+		CREATE INDEX IF NOT EXISTS idx_topics_template ON topics(is_template);
 	`)
-	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
-	const hasLegacyRouting = topicCols.includes("routing") || topicCols.includes("analysis") || topicCols.includes("synthesis")
-	if (!topicCols.includes("meta")) {
-		db.exec("ALTER TABLE topics ADD COLUMN meta TEXT;")
-	}
-	if (!topicCols.includes("themes")) {
-		db.exec("ALTER TABLE topics ADD COLUMN themes TEXT;")
-	}
-	if (!hasLegacyRouting) {
-		if (!topicCols.includes("match")) {
-			db.exec("ALTER TABLE topics ADD COLUMN match TEXT;")
-		}
-		if (!topicCols.includes("score")) {
-			db.exec("ALTER TABLE topics ADD COLUMN score TEXT;")
-		}
-		if (!topicCols.includes("score_formula")) {
-			db.exec("ALTER TABLE topics ADD COLUMN score_formula TEXT;")
-		}
-		if (!topicCols.includes("extract")) {
-			db.exec("ALTER TABLE topics ADD COLUMN extract TEXT;")
-		}
-		if (!topicCols.includes("synthesize")) {
-			db.exec("ALTER TABLE topics ADD COLUMN synthesize TEXT;")
-		}
-	}
-	if (topicCols.includes("is_template")) {
-		db.exec("CREATE INDEX IF NOT EXISTS idx_topics_template ON topics(is_template);")
-	}
 	seedBuiltinTemplates(db)
 }
 
@@ -249,9 +222,7 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 
 export function seedStandardTopics (db, topicsDir = undefined) {
 	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
-	if (topicCols.includes("routing") || !topicCols.includes("match")) {
-		return
-	}
+	if (topicCols.includes("routing") || !topicCols.includes("match")) return
 	const loaded = topicsDir ? loadTopicsFromDir(topicsDir) : loadTopicsFromDir()
 	for (const topic of loaded) {
 		upsert(db, topic)

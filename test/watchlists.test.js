@@ -98,7 +98,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			source: "MarketNews"
 		})
 		// Eval 1: NVDA delta = +0.15 (should be SKIPPED for Alex because Alex's NVDA min_delta is 0.25)
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.10,
@@ -108,7 +108,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			reason: "Minor chip upgrade"
 		})
 		// Eval 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "ACI",
 			owner_id: "",
 			old_score: 0.00,
@@ -124,7 +124,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("https://example.com/news/aci-q3-results"))
 		assert.ok(dispatched[0].text.includes("Albertsons Reports Strong Q3 Sales"))
 		// Eval 3: NVDA delta = +0.30 (should TRIGGER for Alex because |0.30| >= 0.25)
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.25,
@@ -214,7 +214,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-		notifier.handleSynthesized({
+		notifier.handleEvent("synthesized", {
 			topic_id: "SPX",
 			owner_id: "",
 			state: {
@@ -406,7 +406,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			}
 		})
 		// 1. Positive Signal Match -> triggers notification with watchlist name in subject
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
 			result: {
 				match: true,
@@ -424,7 +424,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			}
 		})
 		// 2. Negative Signal Match (match = false) -> should NOT trigger notification
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
 			result: {
 				match: false,
@@ -501,28 +501,28 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
 			result: { match: true, confidence: 0.80, entities: [] }
 		})
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
 			result: { match: true, confidence: 0.90, entities: [] }
 		})
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic: "boston_leads",
 			result: { match: true, confidence: 0.90, entities: [] }
 		})
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic: "boston_leads",
 			result: { match: true, confidence: 0.96, entities: [] }
 		})
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "SPX",
 			owner_id: "",
 			score_delta: 0.10
 		})
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "SPX",
 			owner_id: "",
 			score_delta: 0.25
@@ -563,7 +563,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			delivery: { cadence: "realtime", debounce_ms: 5 }
 		})
 		const notifier = createNotifier({ db: testDb, debounceMs: 5 })
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "AAPL",
 			owner_id: "",
 			old_score: 0.10,
@@ -625,7 +625,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			}
 		})
 		// 1. Article evaluated
-		notifier.handleAnalyzed({
+		notifier.handleEvent("analyzed", {
 			topic_id: "ABNB",
 			owner_id: "",
 			score_delta: -0.05,
@@ -638,7 +638,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			}
 		})
 		// 2. Synthesis runs immediately after
-		notifier.handleSynthesized({
+		notifier.handleEvent("synthesized", {
 			topic_id: "ABNB",
 			owner_id: "",
 			state: {

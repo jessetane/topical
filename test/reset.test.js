@@ -46,13 +46,13 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 		assert.equal(db.logs.has("art2", "NVDA", "", "analyzed"), true)
 
 		// Check that raw articles are retained
-		assert.ok(db.articles.getById("art1"))
-		assert.ok(db.articles.getById("art2"))
+		assert.ok(db.articles.get("art1"))
+		assert.ok(db.articles.get("art2"))
 
 		// Reset NVDA as well
 		const resultNvda = db.resetTopic("NVDA", "")
 		assert.equal(resultNvda.logs_deleted, 2)
 		assert.equal(db.logs.has("art2", "NVDA", "", "analyzed"), false)
-		assert.ok(db.articles.getById("art2"))
+		assert.ok(db.articles.get("art2"))
 	})
 })

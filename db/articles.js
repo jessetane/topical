@@ -30,18 +30,6 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
 		CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);
-	`)
-	const articleCols = db.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
-	if (!articleCols.includes("source_instance")) {
-		db.exec("ALTER TABLE articles ADD COLUMN source_instance TEXT;")
-	}
-	if (!articleCols.includes("source_template")) {
-		db.exec("ALTER TABLE articles ADD COLUMN source_template TEXT;")
-	}
-	if (!articleCols.includes("author")) {
-		db.exec("ALTER TABLE articles ADD COLUMN author TEXT;")
-	}
-	db.exec(`
 		CREATE INDEX IF NOT EXISTS idx_articles_source_instance ON articles(source_instance);
 		CREATE INDEX IF NOT EXISTS idx_articles_source_template ON articles(source_template);
 	`)
@@ -94,13 +82,11 @@ export function createArticles (db) {
 		computeUrlHash: computeUrlHash,
 		insert: function(article) { return insert(db, article) },
 		get: function(id) { return get(db, id) },
-		getById: function(id) { return get(db, id) },
 		getMaxSeq: function() { return getMaxSeq(db) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
 		getArticlesForTopic: function(topicId, ownerId, limit, since, offset) { return getArticlesForTopic(db, topicId, ownerId, limit, since, offset) },
-		getArticles: function(limitOrOptions, options) { return getArticles(db, limitOrOptions, options) },
-		getRecent: function(limit, options) { return getArticles(db, limit, options) }
+		getArticles: function(limitOrOptions, options) { return getArticles(db, limitOrOptions, options) }
 	}
 }
 
@@ -228,8 +214,4 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 
 export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null, offset = 0) {
 	return getArticles(db, { topicId, ownerId, limit, since, offset })
-}
-
-export function getRecent (db, limit = 50, options = {}) {
-	return getArticles(db, { ...options, limit })
 }

@@ -66,7 +66,7 @@ test("Database Migration 020: backfills last_routed_seq and seeds persistent fee
 test("Persistent feeds table: adaptive interval scheduling and exponential backoff", function() {
 	const db = createDb(":memory:")
 	const url = "https://feeds.example.com/tech.xml"
-	db.feeds.syncFeedUrls([url])
+	db.feeds.syncUrls([url])
 	let feed = db.feeds.get(url)
 	assert.ok(feed)
 	assert.equal(feed.avg_interval_ms, 300000)
@@ -424,7 +424,7 @@ test("JevScorer: engine-level threshold, >50 topics batch chunking, and score_fo
 test("RssSource respectSchedule & logs.deleteSince", async function() {
 	const db = createDb(":memory:")
 	const feedUrl = "https://feeds.example.com/scheduled.xml"
-	db.feeds.syncFeedUrls([feedUrl])
+	db.feeds.syncUrls([feedUrl])
 	const now = Date.now()
 	db.feeds.recordFetchResult(feedUrl, { now: now, status: 200, newItems: 1, etag: "\"etag-123\"" })
 	const freshRss = new RssSource()

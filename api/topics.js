@@ -249,10 +249,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 	if (targetOwner !== actor.id && !hasCapability(actor, "admin")) {
 		throw createError(`Forbidden: Cannot create topic under namespace '${targetOwner}'.`, 403)
 	}
-	let extendsRef = data.extends || (data.type && data.type !== "CUSTOM" ? data.type : null)
-	if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
-		extendsRef = null
-	}
+	const extendsRef = data.extends || null
 	if (extendsRef && !getTemplateUtil(extendsRef, db)) {
 		throw createError(`Invalid template reference: ${extendsRef}`, 400)
 	}
@@ -298,13 +295,7 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 	} catch (err) {
 		throw createError(`Failed to create topic: ${err.message}`, 400)
 	}
-	let resultTopic
-	if (engine && typeof engine.registerTopic === "function") {
-		const reg = await engine.registerTopic(topicDef)
-		resultTopic = reg.topic
-	} else {
-		resultTopic = db.topics.upsert(topicDef)
-	}
+	const resultTopic = db.topics.upsert(topicDef)
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
@@ -333,10 +324,7 @@ async function update ({ db, engine, actor, topic, data = {} } = {}) {
 	if (!existing) {
 		throw createError(`Topic not found: ${targetRef}`, 404)
 	}
-	let extendsRef = data.extends !== undefined ? data.extends : (data.type && data.type !== "CUSTOM" ? data.type : existing.extends)
-	if (extendsRef && (extendsRef === "CUSTOM" || extendsRef === "custom")) {
-		extendsRef = null
-	}
+	const extendsRef = data.extends !== undefined ? data.extends : existing.extends
 	if (extendsRef && !getTemplateUtil(extendsRef, db)) {
 		throw createError(`Invalid template reference: ${extendsRef}`, 400)
 	}
@@ -386,13 +374,7 @@ async function update ({ db, engine, actor, topic, data = {} } = {}) {
 	} catch (err) {
 		throw createError(`Failed to update topic: ${err.message}`, 400)
 	}
-	let resultTopic
-	if (engine && typeof engine.registerTopic === "function") {
-		const reg = await engine.registerTopic(topicDef)
-		resultTopic = reg.topic
-	} else {
-		resultTopic = db.topics.upsert(topicDef)
-	}
+	const resultTopic = db.topics.upsert(topicDef)
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
@@ -420,11 +402,7 @@ async function deleteTopic ({ db, engine, actor, topic, force } = {}) {
 	if (!existing) {
 		throw createError(`Topic not found: ${topic}`, 404)
 	}
-	if (engine && typeof engine.deleteTopic === "function") {
-		await engine.deleteTopic(toQualifiedTopicId(parsed), { force: !!force })
-	} else {
-		db.topics.delete(parsed.id, parsed.owner_id, { force: !!force })
-	}
+	db.topics.delete(parsed.id, parsed.owner_id, { force: !!force })
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}

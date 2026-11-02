@@ -322,18 +322,10 @@ export function rotateRefreshToken (db, refreshToken, { userAgent = null, ip = n
 	}
 }
 
-export const consumeRefreshToken = rotateRefreshToken
-
-export function touchToken (db, id) {
-	return touchSession(db, id)
-}
-
 export function cleanExpired (db) {
 	const nowIso = new Date().toISOString()
 	return db.prepare("DELETE FROM sessions WHERE expires_at IS NOT NULL AND expires_at <= ?").run(nowIso)
 }
-
-export const cleanExpiredSessions = cleanExpired
 
 export function registerOAuthClient (db, { client_id = null, client_secret = null, client_name, redirect_uris, grant_types = ["authorization_code"], response_types = ["code"], token_endpoint_auth_method = "none" }) {
 	const id = client_id || ("client_" + crypto.randomBytes(16).toString("hex"))
@@ -376,7 +368,6 @@ export function createSessions (db) {
 	init(db)
 	return {
 		cleanExpired: function () { return cleanExpired(db) },
-		cleanExpiredSessions: function () { return cleanExpired(db) },
 		getSession: function (sessionId) { return getSession(db, sessionId) },
 		createSession: function (userId, opts) { return createSession(db, userId, opts) },
 		touchSession: function (id) { return touchSession(db, id) },
@@ -389,8 +380,6 @@ export function createSessions (db) {
 		createToken: function (userId, name, clientId, ua, ip, scope) { return createToken(db, userId, name, clientId, ua, ip, scope) },
 		getSessionByRefreshToken: function (rt) { return getSessionByRefreshToken(db, rt) },
 		rotateRefreshToken: function (rt, opts) { return rotateRefreshToken(db, rt, opts) },
-		consumeRefreshToken: function (rt, opts) { return rotateRefreshToken(db, rt, opts) },
-		touchToken: function (id) { return touchToken(db, id) },
 		registerOAuthClient: function (data) { return registerOAuthClient(db, data) },
 		getOAuthClient: function (clientId) { return getOAuthClient(db, clientId) }
 	}

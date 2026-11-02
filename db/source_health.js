@@ -13,10 +13,6 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_source_health_status ON source_health(last_status);
 		CREATE INDEX IF NOT EXISTS idx_source_health_source ON source_health(source);
 	`)
-	const cols = db.prepare("PRAGMA table_info(source_health)").all().map(function(c) { return c.name })
-	if (!cols.includes("last_error_at")) {
-		db.exec("ALTER TABLE source_health ADD COLUMN last_error_at INTEGER;")
-	}
 }
 
 export function createSourceHealth (db) {

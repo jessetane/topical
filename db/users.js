@@ -488,10 +488,6 @@ export function updateProfile (db, userId, { username }) {
 	return get(db, userId)
 }
 
-export function updateUsername (db, userId, username) {
-	return updateProfile(db, userId, { username })
-}
-
 export function list (db) {
 	const rows = db.prepare("SELECT * FROM users ORDER BY created ASC").all()
 	const identityMap = new Map()
@@ -565,7 +561,6 @@ export function createUsers (db) {
 		mergeUsers: function (sourceUserId, targetUserId) { return mergeUsers(db, sourceUserId, targetUserId) },
 		findOrCreateByEmail: function (email, opts) { return findOrCreateByEmail(db, email, opts) },
 		updateProfile: function (id, data) { return updateProfile(db, id, data) },
-		updateUsername: function (id, username) { return updateUsername(db, id, username) },
 		list: function () { return list(db) },
 		setCapabilities: function (id, caps) { return setCapabilities(db, id, caps) },
 		grantCapability: function (id, cap) { return grantCapability(db, id, cap) },

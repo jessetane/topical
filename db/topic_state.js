@@ -30,10 +30,6 @@ export function init (db) {
 			PRIMARY KEY (owner_id, topic_id)
 		);
 	`)
-	const cols = db.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })
-	if (!cols.includes("last_routed_seq")) {
-		db.exec("ALTER TABLE topic_state ADD COLUMN last_routed_seq INTEGER NOT NULL DEFAULT 0;")
-	}
 }
 
 export function hydrate (row) {
