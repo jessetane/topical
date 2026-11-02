@@ -312,18 +312,21 @@ export function applyArticleToHierarchy(stateMap, article, evals, rankedComposit
 		const lastShiftScore = (prevComp && prevComp.last_shift_score !== undefined && prevComp.last_shift_score !== null) ? prevComp.last_shift_score : 0.0
 		const constituentStateMap = new Map()
 		let anyConstituentTouched = false
+		const ownerCtx = { id: compTopic.owner_id }
 		for (const depRef of Object.keys(rawDeps)) {
-			const depParsed = parseTopicId(depRef)
+			const depParsed = (options.db ? resolveTopicRef(depRef, ownerCtx, options.db) : null) || parseTopicId(depRef)
 			const depQualified = toQualifiedTopicId(depParsed)
-			const depState = stateMap.get(depQualified)
+			const depState = stateMap.get(depQualified) || stateMap.get(depRef)
 			if (depState && depState.evaluated !== false) {
-				constituentStateMap.set(depQualified, {
+				const mappedState = {
 					score: depState.score,
 					base_score: depState.base_score !== undefined ? depState.base_score : 0.0,
 					confidence: depState.confidence,
 					last_article_id: depState.last_article_id,
 					thesis: depState.thesis
-				})
+				}
+				constituentStateMap.set(depQualified, mappedState)
+				constituentStateMap.set(depRef, mappedState)
 				if (depState.touched_article_id === article.id && depState.did_move) {
 					anyConstituentTouched = true
 				}
@@ -522,6 +525,7 @@ export async function runCompositeWavePipeline({
 		const evals = db.logs ? db.logs.getLogs({ articleId: article.id, event: "analyzed" }) : []
 		const shifts = applyArticleToHierarchy(stateMap, article, evals, rankedComposites, {
 			...rollupOpts,
+			db: db,
 			shiftThreshold: shiftThreshold,
 			modifiedSet: modifiedSet,
 			articleTimelines: articleTimelines

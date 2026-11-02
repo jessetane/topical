@@ -629,3 +629,60 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 	rmSync(dbPath, { force: true })
 })
 
+test("Scorer records article published_at in logs.created_at and backfillUnevaluatedArticles expands subscribed theme topics", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.topics.upsert({
+		id: "fed_rates",
+		owner_id: "",
+		name: "Fed Rates",
+		extends: "theme",
+		sources: ["https://finnhub.io/api/v1/news?category=general"]
+	})
+	db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		extends: "equity",
+		meta: { tickers: ["NVDA"] },
+		themes: ["fed_rates"]
+	})
+	const pastTime = Date.now() - (2 * 86400000)
+	db.articles.insert({
+		id: "art_macro_fed_1",
+		url: "https://example.com/macro-fed-1",
+		title: "Federal Reserve Signals Rate Cut Supporting Tech Valuations",
+		content: "Fed Chair Jerome Powell indicated lower interest rates ahead, boosting semiconductor and AI infrastructure investment.",
+		source: "finnhub_general",
+		source_template: "https://finnhub.io/api/v1/news?category=general",
+		source_instance: "https://finnhub.io/api/v1/news?category=general",
+		published_at: pastTime
+	})
+	const { Engine } = await import("../index.js")
+	const engine = new Engine({ db: db })
+	engine.scorer.provider = {
+		name: "MockThemeScorer",
+		evaluateArticleMultiTopic: async function(article, topicsContextList) {
+			const out = new Map()
+			for (const item of topicsContextList) {
+				if (item.qualifiedTopic === "fed_rates") {
+					out.set("fed_rates", { match: true, confidence: 0.9, reason: "Fed rate cut signal" })
+				} else if (item.qualifiedTopic === "NVDA") {
+					out.set("NVDA", { match: true, score_delta: 0.4, confidence: 0.85, reason: "Lower rates boost AI capex" })
+				}
+			}
+			return out
+		}
+	}
+	const res = await engine.backfillUnevaluatedArticles(["NVDA"], { lookbackMs: 3 * 86400000 })
+	assert.equal(res.evaluated, 1)
+	const nvdaLogs = db.logs.getLogs({ topicId: "NVDA", ownerId: "", event: "analyzed" })
+	assert.equal(nvdaLogs.length, 1)
+	assert.equal(nvdaLogs[0].created_at, pastTime, "logs.created_at should match article.published_at")
+	const fedLogs = db.logs.getLogs({ topicId: "fed_rates", ownerId: "", event: "analyzed" })
+	assert.equal(fedLogs.length, 1)
+	assert.equal(fedLogs[0].created_at, pastTime)
+	engine.stop()
+})
+
+

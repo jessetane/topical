@@ -449,9 +449,11 @@ export class SubscriptionIndex {
 				this.activeThemes.add(qId)
 			}
 			if (Array.isArray(effective.themes)) {
+				const ownerCtx = { id: effective.owner_id }
 				for (const themeRef of effective.themes) {
 					if (typeof themeRef !== "string" || !themeRef.trim()) continue
-					const themeQId = toQualifiedTopicId(themeRef.trim())
+					const resolvedTheme = (db ? resolveTopicRef(themeRef.trim(), ownerCtx, db) : null) || parseTopicId(themeRef.trim())
+					const themeQId = toQualifiedTopicId(resolvedTheme)
 					if (!this.subscribersByTheme.has(themeQId)) {
 						this.subscribersByTheme.set(themeQId, new Set())
 					}

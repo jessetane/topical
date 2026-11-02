@@ -24,9 +24,9 @@ export class Engine extends EventTarget {
 		this.dagResolver = options.dagResolver || new DAGResolver()
 		this.subscriptionIndex = new SubscriptionIndex()
 		this.sources = options.sources || [
-			new FinnhubSource(undefined, { engineConfig: this.engineConfig }),
-			new StockTwitsSource(undefined, { engineConfig: this.engineConfig }),
-			new RssSource(undefined, { engineConfig: this.engineConfig })
+			new FinnhubSource(undefined, null, { engineConfig: this.engineConfig }),
+			new StockTwitsSource(),
+			new RssSource()
 		]
 		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 10000
 		this.pollConcurrency = options.pollConcurrency || this.engineConfig.poll_concurrency || 2
@@ -297,6 +297,7 @@ export class Engine extends EventTarget {
 				}.bind(this))
 			}
 			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic)
+			let stage2Candidates = []
 			let stage2Results = []
 			if (!hasTargetIds && subIndex && typeof subIndex.matchStage2 === "function") {
 				const matchedStage1Ids = stage1Results.filter(function(r) { return r && r.match }).map(function(r) { return r.qualifiedId })
@@ -312,13 +313,40 @@ export class Engine extends EventTarget {
 				}
 				if (matchedStage1Ids.length > 0) {
 					const stage1EvaluatedIds = new Set(stage1Candidates.map(toQualifiedTopicId))
-					const stage2Candidates = subIndex.matchStage2(matchedStage1Ids, stage1EvaluatedIds)
+					stage2Candidates = subIndex.matchStage2(matchedStage1Ids, stage1EvaluatedIds)
 					if (stage2Candidates.length > 0) {
 						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, inMemoryByTopic, maxSeqByTopic)
 					}
 				}
 			}
 			const evalResults = stage2Results.length > 0 ? [...stage1Results, ...stage2Results] : stage1Results
+			const artSeq = Number(art.seq || 0)
+			if (artSeq > 0) {
+				const succeededIds = new Set()
+				for (const res of evalResults) {
+					if (res && res.qualifiedId) succeededIds.add(res.qualifiedId)
+				}
+				const attemptedIds = new Set([
+					...stage1Candidates.map(toQualifiedTopicId),
+					...stage2Candidates.map(toQualifiedTopicId)
+				])
+				const anyThemeAttemptFailed = stage1Candidates.some(function(t) {
+					const qId = toQualifiedTopicId(t)
+					return (t.extends === "theme" || (subIndex && subIndex.activeThemes && subIndex.activeThemes.has(qId))) && !succeededIds.has(qId)
+				})
+				for (const topic of leafTopics) {
+					const qTopic = toQualifiedTopicId(topic)
+					if (attemptedIds.has(qTopic)) {
+						if (succeededIds.has(qTopic)) {
+							const prevMax = maxSeqByTopic.get(qTopic) || 0
+							if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
+						}
+					} else if (!anyThemeAttemptFailed) {
+						const prevMax = maxSeqByTopic.get(qTopic) || 0
+						if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
+					}
+				}
+			}
 			totalEvaluated += evalResults.length
 			for (const res of evalResults) {
 				if (!res) continue
@@ -631,15 +659,32 @@ export class Engine extends EventTarget {
 		const maxArticles = options.maxArticles || 100
 		const lookbackCutoff = (options.lookbackMs !== undefined && options.lookbackMs !== null && options.lookbackMs > 0) ? (Date.now() - options.lookbackMs) : (Date.now() - (7 * 24 * 3600000))
 		const topicsToCheck = []
-		for (const t of rawTopics) {
-			if (typeof t === "string") {
-				const parsed = parseTopicId(t)
+		if (targetTopics.length > 0) {
+			const expandedRefs = this.dagResolver.getActiveLeaves(targetTopics.map(toQualifiedTopicId), this.db)
+			for (const ref of expandedRefs) {
+				const parsed = parseTopicId(ref)
 				const resolved = this.db.topics.get(parsed.id, parsed.owner_id)
 				if (resolved) topicsToCheck.push(resolved)
-			} else if (t && t.id) {
-				const parsed = parseTopicId(t)
-				const stored = this.db.topics.get(parsed.id, parsed.owner_id)
-				topicsToCheck.push(stored || t)
+			}
+			for (const t of rawTopics) {
+				if (t && typeof t === "object" && t.id) {
+					const q = toQualifiedTopicId(t)
+					if (!topicsToCheck.some(function(existing) { return toQualifiedTopicId(existing) === q })) {
+						topicsToCheck.push(t)
+					}
+				}
+			}
+		} else {
+			for (const t of rawTopics) {
+				if (typeof t === "string") {
+					const parsed = parseTopicId(t)
+					const resolved = this.db.topics.get(parsed.id, parsed.owner_id)
+					if (resolved) topicsToCheck.push(resolved)
+				} else if (t && t.id) {
+					const parsed = parseTopicId(t)
+					const stored = this.db.topics.get(parsed.id, parsed.owner_id)
+					topicsToCheck.push(stored || t)
+				}
 			}
 		}
 		const leafTopics = topicsToCheck.filter(function(t) { return !isCompositeTopic(t) && !t.is_template })
