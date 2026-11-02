@@ -286,7 +286,8 @@ addRoute("POST", "/api/auth", {
 		}
 	},
 	handler: async function (params, ctx) {
-		return await auth.initiateChallenge(ctx, {
+		return await auth.initiateChallenge({
+			...ctx,
 			identifier: params.identifier || params.email || params.phone,
 			channel: params.channel || params.provider,
 			return_to: params.return_to
@@ -307,7 +308,7 @@ addRoute("GET", "/api/auth", {
 		if (!params.id && !params.session_id) {
 			return auth.status(ctx)
 		}
-		return auth.inspectChallenge(ctx, { id: params.id || params.session_id })
+		return auth.inspectChallenge({ ...ctx, id: params.id || params.session_id })
 	}
 })
 
@@ -324,7 +325,8 @@ addRoute("PATCH", "/api/auth", {
 		required: ["id"]
 	},
 	handler: async function (params, ctx) {
-		return await auth.updateOrVerifyChallenge(ctx, {
+		return await auth.updateOrVerifyChallenge({
+			...ctx,
 			id: params.id || params.session_id,
 			code: params.code,
 			factor_id: params.factor_id
@@ -343,7 +345,7 @@ addRoute("DELETE", "/api/auth", {
 		required: ["id"]
 	},
 	handler: function (params, ctx) {
-		return auth.cancelChallenge(ctx, { id: params.id || params.session_id })
+		return auth.cancelChallenge({ ...ctx, id: params.id || params.session_id })
 	}
 })
 
@@ -471,7 +473,7 @@ addRoute("PATCH", "/api/account", {
 		required: ["username"]
 	},
 	handler: function (params, ctx) {
-		return account.updateProfile(ctx, params)
+		return account.updateProfile({ ...ctx, ...params })
 	}
 })
 
@@ -488,7 +490,7 @@ addRoute("PATCH", "/api/account/security", {
 		required: ["required_factors"]
 	},
 	handler: function (params, ctx) {
-		return account.updateSecurity(ctx, params)
+		return account.updateSecurity({ ...ctx, ...params })
 	}
 })
 
@@ -517,7 +519,7 @@ addRoute("POST", "/api/account/identities/request", {
 		required: ["identifier"]
 	},
 	handler: async function (params, ctx) {
-		return await account.requestIdentityLink(ctx, params)
+		return await account.requestIdentityLink({ ...ctx, ...params })
 	}
 })
 
@@ -537,7 +539,7 @@ addRoute("POST", "/api/account/identities/verify", {
 		required: ["id"]
 	},
 	handler: async function (params, ctx) {
-		return await account.verifyIdentityLink(ctx, params)
+		return await account.verifyIdentityLink({ ...ctx, ...params })
 	}
 })
 
@@ -553,7 +555,7 @@ addRoute("DELETE", "/api/account/identities/:identityId", {
 		}
 	},
 	handler: function (params, ctx) {
-		return account.unlinkIdentity(ctx, params)
+		return account.unlinkIdentity({ ...ctx, ...params })
 	}
 })
 
@@ -572,7 +574,7 @@ addRoute("PATCH", "/api/account/identities/:identityId", {
 		}
 	},
 	handler: function (params, ctx) {
-		return account.updateIdentity(ctx, params)
+		return account.updateIdentity({ ...ctx, ...params })
 	}
 })
 
@@ -589,7 +591,7 @@ addRoute("GET", "/api/sessions", {
 		}
 	},
 	handler: function (params, ctx) {
-		return sessions.list(ctx, params)
+		return sessions.list({ ...ctx, ...params })
 	}
 })
 
@@ -616,7 +618,7 @@ addRoute("DELETE", "/api/sessions/:id", {
 		}
 	},
 	handler: function (params, ctx) {
-		return sessions.revoke(ctx, params)
+		return sessions.revoke({ ...ctx, ...params })
 	}
 })
 
@@ -632,7 +634,7 @@ addRoute("DELETE", "/api/sessions", {
 		}
 	},
 	handler: function (params, ctx) {
-		return sessions.revoke(ctx, params)
+		return sessions.revoke({ ...ctx, ...params })
 	}
 })
 

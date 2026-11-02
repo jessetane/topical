@@ -84,36 +84,12 @@ export function init (db) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_user_identities_user_id ON user_identities(user_id);
 		CREATE INDEX IF NOT EXISTS idx_user_identities_lookup ON user_identities(provider, identifier);
-	`)
-	const userCols = db.prepare("PRAGMA table_info(users)").all().map(function (c) { return c.name })
-	if (!userCols.includes("username")) {
-		db.exec("ALTER TABLE users ADD COLUMN username TEXT NOT NULL DEFAULT ''")
-		const existingUsers = db.prepare("SELECT id, email FROM users WHERE username = ''").all()
-		const seenUsernames = new Set()
-		const updateUsernameStmt = db.prepare("UPDATE users SET username = ? WHERE id = ?")
-		for (const u of existingUsers) {
-			const base = generateDefaultUsername(u.id, u.email)
-			let candidate = base
-			let counter = 1
-			while (seenUsernames.has(candidate)) {
-				counter++
-				candidate = `${base}_${counter}`
-			}
-			seenUsernames.add(candidate)
-			updateUsernameStmt.run(candidate, u.id)
-		}
-	}
-	if (!userCols.includes("required_factors")) {
-		db.exec("ALTER TABLE users ADD COLUMN required_factors INTEGER NOT NULL DEFAULT 1")
-	}
-	if (!userCols.includes("created_at")) {
-		db.exec("ALTER TABLE users ADD COLUMN created_at TEXT NOT NULL DEFAULT ''")
-		db.exec("UPDATE users SET created_at = created WHERE created_at = ''")
-	}
-	db.exec(`
-		CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);
 		CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 	`)
+	const userCols = db.prepare("PRAGMA table_info(users)").all().map(function (c) { return c.name })
+	if (userCols.includes("username")) {
+		db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);")
+	}
 }
 
 export function normalizeUser (db, row, preloadedIdentities = null) {

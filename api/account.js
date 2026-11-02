@@ -1,29 +1,21 @@
 import * as defaultDb from "../db/index.js"
 import { initiateChallenge, timingSafeEqualOtp, generateOtp, dispatchChallengeNotification, maskIdentifier } from "./auth.js"
 
-function getDb (ctx) {
-	return (ctx && ctx.db) ? ctx.db : defaultDb
-}
-
-function getSqlite (ctx) {
-	const db = getDb(ctx)
-	return db.sqlite || defaultDb.sqlite
-}
-
-function requireAuthActor (ctx) {
-	const actor = ctx && ctx.actor
-	if (!actor || (!actor.userId && !actor.isAdmin)) {
+function requireAuthActor (actor) {
+	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 		const err = new Error("Authentication required")
 		err.status = 401
 		throw err
 	}
-	return actor
+	return {
+		...actor,
+		userId: actor.userId !== undefined ? actor.userId : (actor.id || "")
+	}
 }
 
-export function getAccount (ctx) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
-	if (actor.isAdmin && !actor.userId) {
+export function getAccount ({ db = defaultDb, actor } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (authActor.isAdmin && !authActor.userId) {
 		return {
 			id: "admin",
 			username: "admin",
@@ -33,7 +25,7 @@ export function getAccount (ctx) {
 			identities: []
 		}
 	}
-	const user = db.users.get(actor.userId)
+	const user = db.users.get(authActor.userId)
 	if (!user) {
 		const err = new Error("User not found")
 		err.status = 404
@@ -46,19 +38,18 @@ export function getAccount (ctx) {
 	}
 }
 
-export function updateProfile (ctx, { username }) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
-	if (!actor.userId) {
+export function updateProfile ({ db = defaultDb, actor, username } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (!authActor.userId) {
 		const err = new Error("Cannot update profile for synthetic admin session")
 		err.status = 400
 		throw err
 	}
 	try {
-		const updated = db.users.updateProfile(actor.userId, { username })
+		const updated = db.users.updateProfile(authActor.userId, { username })
 		return {
 			...updated,
-			identities: db.users.listIdentities(actor.userId)
+			identities: db.users.listIdentities(authActor.userId)
 		}
 	} catch (err) {
 		err.status = err.status || 400
@@ -66,19 +57,18 @@ export function updateProfile (ctx, { username }) {
 	}
 }
 
-export function updateSecurity (ctx, { required_factors }) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
-	if (!actor.userId) {
+export function updateSecurity ({ db = defaultDb, actor, required_factors } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (!authActor.userId) {
 		const err = new Error("Cannot update security settings for synthetic admin session")
 		err.status = 400
 		throw err
 	}
 	try {
-		const updated = db.users.updateSecuritySettings(actor.userId, { required_factors })
+		const updated = db.users.updateSecuritySettings(authActor.userId, { required_factors })
 		return {
 			...updated,
-			identities: db.users.listIdentities(actor.userId)
+			identities: db.users.listIdentities(authActor.userId)
 		}
 	} catch (err) {
 		err.status = err.status || 400
@@ -86,34 +76,38 @@ export function updateSecurity (ctx, { required_factors }) {
 	}
 }
 
-export function listIdentities (ctx) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
-	if (!actor.userId) return { identities: [] }
+export function listIdentities ({ db = defaultDb, actor } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (!authActor.userId) return { identities: [] }
 	return {
-		identities: db.users.listIdentities(actor.userId)
+		identities: db.users.listIdentities(authActor.userId)
 	}
 }
 
-export async function requestIdentityLink (ctx, { identifier, channel, provider }) {
-	const actor = requireAuthActor(ctx)
-	if (!actor.userId) {
+export async function requestIdentityLink ({ db = defaultDb, actor, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, channel, provider } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (!authActor.userId) {
 		const err = new Error("User account required to link identity")
 		err.status = 400
 		throw err
 	}
-	return initiateChallenge(ctx, {
+	return initiateChallenge({
+		db,
+		authProviders,
+		appName,
+		appUrl,
+		notifier,
+		userAgent,
+		ip,
 		identifier,
 		channel: channel || provider,
-		userIdToLink: actor.userId
+		userIdToLink: authActor.userId
 	})
 }
 
-export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id, merge = false }) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
-	const sqlite = getSqlite(ctx)
-	if (!actor.userId) {
+export async function verifyIdentityLink ({ db = defaultDb, actor, appName, appUrl, notifier, id, session_id, code, factor_id, merge = false } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (!authActor.userId) {
 		const err = new Error("User account required to verify identity link")
 		err.status = 400
 		throw err
@@ -125,9 +119,9 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 		throw err
 	}
 	const nowIso = new Date().toISOString()
-	const row = sqlite.prepare("SELECT * FROM sessions WHERE id = ? AND type = 'challenge'").get(challengeId)
-	if (!row || (row.expires_at && row.expires_at <= nowIso)) {
-		if (row) sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(challengeId)
+	const row = db.sessions.getRaw(challengeId)
+	if (!row || row.type !== "challenge" || (row.expires_at && row.expires_at <= nowIso)) {
+		if (row) db.sessions.deleteChallenge(challengeId)
 		const err = new Error("Challenge not found or expired")
 		err.status = 404
 		throw err
@@ -136,7 +130,7 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 	let verifiedList = []
 	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
 	try { verifiedList = row.verified_identities ? JSON.parse(row.verified_identities) : [] } catch (e) { verifiedList = [] }
-	if (!meta.user_id_to_link || meta.user_id_to_link !== actor.userId) {
+	if (!meta.user_id_to_link || meta.user_id_to_link !== authActor.userId) {
 		const err = new Error("Challenge does not belong to current user")
 		err.status = 403
 		throw err
@@ -154,8 +148,8 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 		meta.code = newCode
 		meta.attempts = 0
 		meta.active_factor = { provider: target.provider, identifier: target.identifier }
-		sqlite.prepare("UPDATE sessions SET meta = ? WHERE id = ?").run(JSON.stringify(meta), challengeId)
-		await dispatchChallengeNotification(ctx, {
+		db.sessions.updateChallenge(challengeId, { meta })
+		await dispatchChallengeNotification({ appName, appUrl, notifier }, {
 			provider: target.provider,
 			identifier: target.identifier,
 			code: newCode,
@@ -184,9 +178,9 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 		if (!timingSafeEqualOtp(code, meta.code)) {
 			meta.attempts = (meta.attempts || 0) + 1
 			if (meta.attempts >= 5) {
-				sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(challengeId)
+				db.sessions.deleteChallenge(challengeId)
 			} else {
-				sqlite.prepare("UPDATE sessions SET meta = ? WHERE id = ?").run(JSON.stringify(meta), challengeId)
+				db.sessions.updateChallenge(challengeId, { meta })
 			}
 			const err = new Error("Invalid verification code")
 			err.status = 401
@@ -198,18 +192,17 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 				identifier: activeFactor.identifier,
 				verified_at: nowIso
 			})
-			sqlite.prepare("UPDATE sessions SET verified_identities = ? WHERE id = ?")
-				.run(JSON.stringify(verifiedList), challengeId)
+			db.sessions.updateChallenge(challengeId, { verified_identities: verifiedList })
 		}
 	}
 	const primaryFactor = meta.primary_factor || verifiedList[0] || activeFactor
 	try {
-		const updatedUser = db.users.ensureUserAndIdentity(primaryFactor.provider, primaryFactor.identifier, actor.userId)
-		sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(challengeId)
+		const updatedUser = db.users.ensureUserAndIdentity(primaryFactor.provider, primaryFactor.identifier, authActor.userId)
+		db.sessions.deleteChallenge(challengeId)
 		return {
 			status: "linked",
 			user: updatedUser,
-			identities: db.users.listIdentities(actor.userId)
+			identities: db.users.listIdentities(authActor.userId)
 		}
 	} catch (err) {
 		if (err.code === "IDENTITY_CONFLICT" && err.existingUserId) {
@@ -245,8 +238,10 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 					})
 				meta.conflict_user_id = err.existingUserId
 				meta.primary_factor = primaryFactor
-				sqlite.prepare("UPDATE sessions SET verified_identities = ?, meta = ? WHERE id = ?")
-					.run(JSON.stringify(verifiedList), JSON.stringify(meta), challengeId)
+				db.sessions.updateChallenge(challengeId, {
+					verified_identities: verifiedList,
+					meta
+				})
 				const mfaErr = new Error("Target account requires multi-factor authentication; verify remaining factors before merging")
 				mfaErr.status = 403
 				mfaErr.code = "MFA_REQUIRED"
@@ -255,13 +250,13 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 				mfaErr.available_factors = remaining
 				throw mfaErr
 			}
-			const mergedUser = db.users.mergeUsers(err.existingUserId, actor.userId)
-			sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(challengeId)
+			const mergedUser = db.users.mergeUsers(err.existingUserId, authActor.userId)
+			db.sessions.deleteChallenge(challengeId)
 			return {
 				status: "merged",
 				merged_from: err.existingUserId,
 				user: mergedUser,
-				identities: db.users.listIdentities(actor.userId)
+				identities: db.users.listIdentities(authActor.userId)
 			}
 		}
 		err.status = err.status || 400
@@ -269,9 +264,8 @@ export async function verifyIdentityLink (ctx, { id, session_id, code, factor_id
 	}
 }
 
-export function unlinkIdentity (ctx, { identityId, id }) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
+export function unlinkIdentity ({ db = defaultDb, actor, identityId, id } = {}) {
+	const authActor = requireAuthActor(actor)
 	const targetId = identityId || id
 	if (!targetId) {
 		const err = new Error("identityId is required")
@@ -279,7 +273,7 @@ export function unlinkIdentity (ctx, { identityId, id }) {
 		throw err
 	}
 	try {
-		const deleted = db.users.unlinkIdentity(actor.userId, targetId)
+		const deleted = db.users.unlinkIdentity(authActor.userId, targetId)
 		if (!deleted) {
 			const err = new Error("Identity not found")
 			err.status = 404
@@ -288,7 +282,7 @@ export function unlinkIdentity (ctx, { identityId, id }) {
 		return {
 			ok: true,
 			deleted: targetId,
-			identities: db.users.listIdentities(actor.userId)
+			identities: db.users.listIdentities(authActor.userId)
 		}
 	} catch (err) {
 		err.status = err.status || 400
@@ -296,16 +290,15 @@ export function unlinkIdentity (ctx, { identityId, id }) {
 	}
 }
 
-export function updateIdentity (ctx, { identityId, id, is_contact, is_profile, config }) {
-	const actor = requireAuthActor(ctx)
-	const db = getDb(ctx)
+export function updateIdentity ({ db = defaultDb, actor, identityId, id, is_contact, is_profile, config } = {}) {
+	const authActor = requireAuthActor(actor)
 	const targetId = identityId || id
 	if (!targetId) {
 		const err = new Error("identityId is required")
 		err.status = 400
 		throw err
 	}
-	const updated = db.users.updateIdentity(actor.userId, targetId, { is_contact, is_profile, config })
+	const updated = db.users.updateIdentity(authActor.userId, targetId, { is_contact, is_profile, config })
 	if (!updated) {
 		const err = new Error("Identity not found")
 		err.status = 404
@@ -313,6 +306,6 @@ export function updateIdentity (ctx, { identityId, id, is_contact, is_profile, c
 	}
 	return {
 		identity: updated,
-		identities: db.users.listIdentities(actor.userId)
+		identities: db.users.listIdentities(authActor.userId)
 	}
 }

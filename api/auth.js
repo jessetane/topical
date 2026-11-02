@@ -94,26 +94,16 @@ export async function dispatchChallengeNotification (ctx, { provider, identifier
 	}
 }
 
-function getDb (ctx) {
-	return (ctx && ctx.db) ? ctx.db : defaultDb
-}
-
-function getSqlite (ctx) {
-	const db = getDb(ctx)
-	return db.sqlite || defaultDb.sqlite
-}
-
-export async function initiateChallenge (ctx, { identifier, channel, return_to = null, userIdToLink = null }) {
-	const sqlite = getSqlite(ctx)
-	const db = getDb(ctx)
+export async function initiateChallenge ({ db = defaultDb, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, email, phone, channel, provider: rawProvider, return_to = null, userIdToLink = null } = {}) {
+	const ctx = { db, authProviders, appName, appUrl, notifier, userAgent, ip }
 	const enabledProviders = getConfiguredAuthProviders(ctx)
-	const detected = detectProvider(identifier)
+	const detected = detectProvider(identifier || email || phone)
 	if (!detected) {
 		const err = new Error("Invalid email address or phone number")
 		err.status = 400
 		throw err
 	}
-	const provider = channel ? String(channel).toLowerCase() : detected.provider
+	const provider = (channel || rawProvider) ? String(channel || rawProvider).toLowerCase() : detected.provider
 	if (!enabledProviders.includes(provider)) {
 		const err = new Error(`Authentication provider '${provider}' is not enabled. Enabled providers: ${enabledProviders.join(", ")}`)
 		err.status = 400
@@ -121,10 +111,6 @@ export async function initiateChallenge (ctx, { identifier, channel, return_to =
 	}
 	const normId = detected.identifier
 	const code = generateOtp()
-	const sessionId = crypto.randomBytes(24).toString("hex")
-	const now = new Date()
-	const nowIso = now.toISOString()
-	const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString()
 	const existingUser = db.users.getUserByIdentifier(provider, normId)
 	const safeReturnTo = sanitizeReturnTo(return_to)
 	const meta = {
@@ -134,47 +120,37 @@ export async function initiateChallenge (ctx, { identifier, channel, return_to =
 		user_id_to_link: userIdToLink || null,
 		return_to: safeReturnTo
 	}
-	sqlite.prepare(`
-		INSERT INTO sessions (id, user_id, token, type, channel, identifier, verified_identities, meta, user_agent, ua, ip, created, created_at, expires_at)
-		VALUES (?, ?, ?, 'challenge', ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?)
-	`).run(
-		sessionId,
-		existingUser ? existingUser.id : (userIdToLink || null),
-		sessionId,
-		provider,
-		normId,
-		JSON.stringify(meta),
-		ctx.userAgent || null,
-		ctx.userAgent || null,
-		ctx.ip || null,
-		nowIso,
-		nowIso,
-		expiresAt
-	)
-	await dispatchChallengeNotification(ctx, { provider, identifier: normId, code, sessionId, returnTo: safeReturnTo, isLink: Boolean(userIdToLink) })
+	const created = db.sessions.createChallenge({
+		user_id: existingUser ? existingUser.id : (userIdToLink || null),
+		channel: provider,
+		identifier: normId,
+		meta,
+		user_agent: userAgent || null,
+		ip: ip || null
+	})
+	await dispatchChallengeNotification(ctx, { provider, identifier: normId, code, sessionId: created.id, returnTo: safeReturnTo, isLink: Boolean(userIdToLink) })
 	return {
-		id: sessionId,
-		session_id: sessionId,
+		id: created.id,
+		session_id: created.id,
 		status: "pending",
 		provider,
 		identifier: maskIdentifier(provider, normId),
 		return_to: safeReturnTo || undefined,
-		expires_at: expiresAt,
+		expires_at: created.expires_at,
 		dev_code: process.env.NODE_ENV === "test" || !process.env.MAILGUN_API_KEY ? code : undefined
 	}
 }
 
-export function inspectChallenge (ctx, { id }) {
-	const sqlite = getSqlite(ctx)
-	const db = getDb(ctx)
-	if (!id) {
+export function inspectChallenge ({ db = defaultDb, id, session_id } = {}) {
+	const challengeId = id || session_id
+	if (!challengeId) {
 		const err = new Error("Challenge id is required")
 		err.status = 400
 		throw err
 	}
 	const nowIso = new Date().toISOString()
-	const row = sqlite.prepare("SELECT * FROM sessions WHERE id = ? AND type IN ('challenge', 'cookie', 'bearer')").get(id)
-	if (!row) {
+	const row = db.sessions.getRaw(challengeId)
+	if (!row || !["challenge", "cookie", "bearer"].includes(row.type)) {
 		const err = new Error("Challenge not found or expired")
 		err.status = 404
 		throw err
@@ -193,7 +169,7 @@ export function inspectChallenge (ctx, { id }) {
 		}
 	}
 	if (row.expires_at && row.expires_at <= nowIso) {
-		sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+		db.sessions.deleteChallenge(challengeId)
 		const err = new Error("Challenge expired")
 		err.status = 404
 		throw err
@@ -231,18 +207,18 @@ export function inspectChallenge (ctx, { id }) {
 	}
 }
 
-export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
-	const sqlite = getSqlite(ctx)
-	const db = getDb(ctx)
-	if (!id) {
+export async function updateOrVerifyChallenge ({ db = defaultDb, res, appName, appUrl, notifier, id, session_id, code, factor_id } = {}) {
+	const ctx = { db, res, appName, appUrl, notifier }
+	const challengeId = id || session_id
+	if (!challengeId) {
 		const err = new Error("Challenge id is required")
 		err.status = 400
 		throw err
 	}
 	const nowIso = new Date().toISOString()
-	const row = sqlite.prepare("SELECT * FROM sessions WHERE id = ?").get(id)
+	const row = db.sessions.getRaw(challengeId)
 	if (!row || (row.expires_at && row.expires_at <= nowIso)) {
-		if (row) sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+		if (row) db.sessions.deleteChallenge(challengeId)
 		const err = new Error("Challenge not found or expired")
 		err.status = 404
 		throw err
@@ -279,17 +255,20 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 		meta.code = newCode
 		meta.attempts = 0
 		meta.active_factor = { provider: target.provider, identifier: target.identifier }
-		sqlite.prepare("UPDATE sessions SET channel = ?, identifier = ?, meta = ? WHERE id = ?")
-			.run(target.provider, target.identifier, JSON.stringify(meta), id)
+		db.sessions.updateChallenge(challengeId, {
+			channel: target.provider,
+			identifier: target.identifier,
+			meta
+		})
 		await dispatchChallengeNotification(ctx, {
 			provider: target.provider,
 			identifier: target.identifier,
 			code: newCode,
-			sessionId: id,
+			sessionId: challengeId,
 			returnTo: meta.return_to || null
 		})
 		return {
-			id,
+			id: challengeId,
 			status: "mfa_required",
 			provider: target.provider,
 			identifier: maskIdentifier(target.provider, target.identifier),
@@ -305,12 +284,12 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 	if (!timingSafeEqualOtp(code, meta.code)) {
 		meta.attempts = (meta.attempts || 0) + 1
 		if (meta.attempts >= 5) {
-			sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(id)
+			db.sessions.deleteChallenge(challengeId)
 			const err = new Error("Too many invalid verification attempts; challenge cancelled")
 			err.status = 401
 			throw err
 		}
-		sqlite.prepare("UPDATE sessions SET meta = ? WHERE id = ?").run(JSON.stringify(meta), id)
+		db.sessions.updateChallenge(challengeId, { meta })
 		const err = new Error("Invalid verification code")
 		err.status = 401
 		throw err
@@ -337,10 +316,13 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 		const remaining = allIdentities.filter(function (i) { return !verifiedSet.has(`${i.provider}:${i.identifier}`) })
 		if (remaining.length > 0) {
 			meta.code = null
-			sqlite.prepare("UPDATE sessions SET user_id = ?, verified_identities = ?, meta = ? WHERE id = ?")
-				.run(user.id, JSON.stringify(verifiedIdentities), JSON.stringify(meta), id)
+			db.sessions.updateChallenge(challengeId, {
+				user_id: user.id,
+				verified_identities: verifiedIdentities,
+				meta
+			})
 			return {
-				id,
+				id: challengeId,
 				status: "mfa_required",
 				verified: false,
 				verified_count: verifiedIdentities.length,
@@ -356,20 +338,20 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 			}
 		}
 	}
-	const sessionExpiresAt = new Date(Date.now() + 30 * 86400 * 1000).toISOString()
-	const token = row.token || id
+	const token = row.token || challengeId
 	const returnTo = meta.return_to || undefined
-	sqlite.prepare(`
-		UPDATE sessions
-		SET user_id = ?, token = ?, type = 'cookie', verified = ?, last_active_at = ?, expires_at = ?, verified_identities = ?, meta = '{}'
-		WHERE id = ?
-	`).run(user.id, token, nowIso, nowIso, sessionExpiresAt, JSON.stringify(verifiedIdentities), id)
-	if (ctx.res) {
-		setCookie(ctx.res, "session_id", id, { maxAge: 30 * 86400, path: "/", httpOnly: true, sameSite: "Lax" })
+	db.sessions.promoteChallengeToCookie(challengeId, {
+		user_id: user.id,
+		token,
+		verified_identities: verifiedIdentities,
+		ttlDays: 30
+	})
+	if (res) {
+		setCookie(res, "session_id", challengeId, { maxAge: 30 * 86400, path: "/", httpOnly: true, sameSite: "Lax" })
 	}
 	return {
-		id,
-		session_id: id,
+		id: challengeId,
+		session_id: challengeId,
 		token,
 		status: "authenticated",
 		verified: true,
@@ -378,22 +360,20 @@ export async function updateOrVerifyChallenge (ctx, { id, code, factor_id }) {
 	}
 }
 
-export function cancelChallenge (ctx, { id }) {
-	const sqlite = getSqlite(ctx)
-	if (!id) {
+export function cancelChallenge ({ db = defaultDb, id, session_id } = {}) {
+	const challengeId = id || session_id
+	if (!challengeId) {
 		const err = new Error("Challenge id is required")
 		err.status = 400
 		throw err
 	}
-	sqlite.prepare("DELETE FROM sessions WHERE id = ? AND type = 'challenge'").run(id)
-	return { ok: true, deleted: id }
+	db.sessions.deleteChallenge(challengeId)
+	return { ok: true, deleted: challengeId }
 }
 
-export function status (ctx) {
-	const db = getDb(ctx)
-	const enabledProviders = getConfiguredAuthProviders(ctx)
-	const actor = ctx.actor || null
-	if (!actor || (!actor.userId && !actor.isAdmin)) {
+export function status ({ db = defaultDb, actor = null, authProviders } = {}) {
+	const enabledProviders = getConfiguredAuthProviders({ authProviders })
+	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 		return {
 			authenticated: false,
 			mode: "public",
@@ -401,7 +381,8 @@ export function status (ctx) {
 			providers: enabledProviders
 		}
 	}
-	if (actor.isAdmin && !actor.userId) {
+	const userId = actor.userId || actor.id || ""
+	if (actor.isAdmin && !userId) {
 		return {
 			authenticated: true,
 			isAdmin: true,
@@ -415,7 +396,7 @@ export function status (ctx) {
 			providers: enabledProviders
 		}
 	}
-	const user = db.users.get(actor.userId)
+	const user = db.users.get(userId)
 	return {
 		authenticated: Boolean(user),
 		isAdmin: Boolean(actor.isAdmin || (user && user.capabilities && user.capabilities.includes("admin"))),

@@ -34,31 +34,14 @@ export function init (db) {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
-	const cols = db.prepare("PRAGMA table_info(sessions)").all().map(function (c) { return c.name })
-	const missingCols = [
-		["type", "TEXT NOT NULL DEFAULT 'cookie'"],
-		["name", "TEXT"],
-		["client_id", "TEXT"],
-		["verified_identities", "TEXT DEFAULT '[]'"],
-		["meta", "TEXT DEFAULT '{}'"],
-		["user_agent", "TEXT"],
-		["ua", "TEXT"],
-		["created", "TEXT"],
-		["verified", "TEXT"],
-		["last_active_at", "DATETIME"],
-		["expires_at", "TEXT"],
-		["created_at", "TEXT NOT NULL DEFAULT ''"]
-	]
-	for (const [colName, colDef] of missingCols) {
-		if (!cols.includes(colName)) {
-			db.exec(`ALTER TABLE sessions ADD COLUMN ${colName} ${colDef}`)
-		}
-	}
 	db.exec(`
 		CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
 		CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
-		CREATE INDEX IF NOT EXISTS idx_sessions_type ON sessions(type);
 	`)
+	const cols = db.prepare("PRAGMA table_info(sessions)").all().map(function (c) { return c.name })
+	if (cols.includes("type")) {
+		db.exec("CREATE INDEX IF NOT EXISTS idx_sessions_type ON sessions(type);")
+	}
 }
 
 function hydrateSessionUser (db, row, preloadedIdentities = null) {
@@ -364,6 +347,85 @@ export function getOAuthClient (db, clientId) {
 	}
 }
 
+export function createChallenge (db, { id = null, user_id = null, channel, identifier, meta = {}, user_agent = null, ip = null, expires_at = null } = {}) {
+	const sessionId = id || crypto.randomBytes(24).toString("hex")
+	const now = new Date()
+	const nowIso = now.toISOString()
+	const finalExpiresAt = expires_at || new Date(now.getTime() + 15 * 60 * 1000).toISOString()
+	const metaStr = typeof meta === "string" ? meta : JSON.stringify(meta || {})
+	db.prepare(`
+		INSERT INTO sessions (id, user_id, token, type, channel, identifier, verified_identities, meta, user_agent, ua, ip, created, created_at, expires_at)
+		VALUES (?, ?, ?, 'challenge', ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?)
+	`).run(
+		sessionId,
+		user_id || null,
+		sessionId,
+		channel,
+		identifier,
+		metaStr,
+		user_agent || null,
+		user_agent || null,
+		ip || null,
+		nowIso,
+		nowIso,
+		finalExpiresAt
+	)
+	return { id: sessionId, expires_at: finalExpiresAt }
+}
+
+export function getRaw (db, id) {
+	if (!id) return null
+	return db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) || null
+}
+
+export function updateChallenge (db, id, updates = {}) {
+	if (!id) return null
+	const sets = []
+	const params = []
+	if (updates.user_id !== undefined) {
+		sets.push("user_id = ?")
+		params.push(updates.user_id)
+	}
+	if (updates.channel !== undefined) {
+		sets.push("channel = ?")
+		params.push(updates.channel)
+	}
+	if (updates.identifier !== undefined) {
+		sets.push("identifier = ?")
+		params.push(updates.identifier)
+	}
+	if (updates.verified_identities !== undefined) {
+		sets.push("verified_identities = ?")
+		params.push(typeof updates.verified_identities === "string" ? updates.verified_identities : JSON.stringify(updates.verified_identities))
+	}
+	if (updates.meta !== undefined) {
+		sets.push("meta = ?")
+		params.push(typeof updates.meta === "string" ? updates.meta : JSON.stringify(updates.meta))
+	}
+	if (sets.length === 0) return null
+	params.push(id)
+	return db.prepare(`UPDATE sessions SET ${sets.join(", ")} WHERE id = ?`).run(...params)
+}
+
+export function promoteChallengeToCookie (db, id, { user_id, token, verified_identities = [], ttlDays = 30 } = {}) {
+	const now = new Date()
+	const nowIso = now.toISOString()
+	const expiresAt = new Date(now.getTime() + ttlDays * 86400 * 1000).toISOString()
+	const finalToken = token || id
+	const verifiedStr = typeof verified_identities === "string" ? verified_identities : JSON.stringify(verified_identities)
+	db.prepare(`
+		UPDATE sessions
+		SET user_id = ?, token = ?, type = 'cookie', verified = ?, last_active_at = ?, expires_at = ?, verified_identities = ?, meta = '{}'
+		WHERE id = ?
+	`).run(user_id, finalToken, nowIso, nowIso, expiresAt, verifiedStr, id)
+	return { id, token: finalToken, expires_at: expiresAt }
+}
+
+export function deleteChallenge (db, id) {
+	if (!id) return { changes: 0 }
+	return db.prepare("DELETE FROM sessions WHERE id = ? AND type = 'challenge'").run(id)
+}
+
 export function createSessions (db) {
 	init(db)
 	return {
@@ -375,6 +437,11 @@ export function createSessions (db) {
 		deleteSession: function (sessionId, userId) { return deleteSession(db, sessionId, userId) },
 		deleteOtherSessions: function (userId, currentSessionId) { return deleteOtherSessions(db, userId, currentSessionId) },
 		deleteAllForUser: function (userId) { return deleteAllForUser(db, userId) },
+		createChallenge: function (data) { return createChallenge(db, data) },
+		getRaw: function (id) { return getRaw(db, id) },
+		updateChallenge: function (id, updates) { return updateChallenge(db, id, updates) },
+		promoteChallengeToCookie: function (id, data) { return promoteChallengeToCookie(db, id, data) },
+		deleteChallenge: function (id) { return deleteChallenge(db, id) },
 		createAuthCode: function (data) { return createAuthCode(db, data) },
 		consumeAuthCode: function (code) { return consumeAuthCode(db, code) },
 		createToken: function (userId, name, clientId, ua, ip, scope) { return createToken(db, userId, name, clientId, ua, ip, scope) },

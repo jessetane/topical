@@ -9,22 +9,6 @@ function requireAdmin (actor) {
 	}
 }
 
-function normalizeArgs (arg1 = {}, arg2 = {}) {
-	if (arg1 && (arg1.db || arg1.actor || arg1.engine)) {
-		const { db, actor, engine, ...rest } = arg1
-		return {
-			db: db || arg2.db || defaultDb,
-			actor: actor || arg2.actor || null,
-			params: { ...rest, ...(arg1.data || {}), ...(arg2 || {}) }
-		}
-	}
-	return {
-		db: arg2.db || defaultDb,
-		actor: arg2.actor || null,
-		params: arg1 || {}
-	}
-}
-
 function resolveUserLookup (db, idOrEmailOrUsername) {
 	if (!idOrEmailOrUsername) return null
 	const str = String(idOrEmailOrUsername).trim()
@@ -34,8 +18,7 @@ function resolveUserLookup (db, idOrEmailOrUsername) {
 	return db.users.get(str) || db.users.getByUsername(str)
 }
 
-export function list (arg1 = {}, arg2 = {}) {
-	const { db, actor } = normalizeArgs(arg1, arg2)
+export function list ({ db = defaultDb, actor } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
@@ -45,9 +28,8 @@ export function list (arg1 = {}, arg2 = {}) {
 	return db.users.list()
 }
 
-export function get (arg1 = {}, arg2 = {}) {
-	const { db, actor, params } = normalizeArgs(arg1, arg2)
-	const target = params.id || params.email || params.username
+export function get ({ db = defaultDb, actor, id, email, username } = {}) {
+	const target = id || email || username
 	if (!target) {
 		if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 			const err = new Error("Unauthorized: authentication required")
@@ -92,15 +74,14 @@ export function get (arg1 = {}, arg2 = {}) {
 	return user
 }
 
-export function update (arg1 = {}, arg2 = {}) {
-	const { db, actor, params } = normalizeArgs(arg1, arg2)
+export function update ({ db = defaultDb, actor, id, email, username, data } = {}) {
 	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
 		throw err
 	}
 	const selfId = actor.userId || actor.id
-	const target = params.id || params.email || selfId
+	const target = id || email || data?.id || data?.email || selfId
 	if (!target) {
 		const err = new Error("Missing target user ID")
 		err.status = 400
@@ -117,14 +98,15 @@ export function update (arg1 = {}, arg2 = {}) {
 		err.status = 403
 		throw err
 	}
-	if (params.username === undefined) {
+	const nextUsername = username !== undefined ? username : data?.username
+	if (nextUsername === undefined) {
 		const err = new Error("Missing 'username' field to update")
 		err.status = 400
 		throw err
 	}
 	try {
 		return db.users.updateProfile(user.id, {
-			username: params.username
+			username: nextUsername
 		})
 	} catch (e) {
 		const err = new Error(e.message)
@@ -133,16 +115,14 @@ export function update (arg1 = {}, arg2 = {}) {
 	}
 }
 
-export function grantCapability (arg1 = {}, arg2 = {}) {
-	const { db, actor, params } = normalizeArgs(arg1, arg2)
+export function grantCapability ({ db = defaultDb, actor, id, email, username, capability } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
 		throw err
 	}
 	requireAdmin(actor)
-	const target = params.id || params.email || params.username
-	const capability = params.capability
+	const target = id || email || username
 	if (!target || !capability) {
 		const err = new Error("Both user ('id', 'email', or 'username') and 'capability' are required")
 		err.status = 400
@@ -166,16 +146,14 @@ export function grantCapability (arg1 = {}, arg2 = {}) {
 	}
 }
 
-export function revokeCapability (arg1 = {}, arg2 = {}) {
-	const { db, actor, params } = normalizeArgs(arg1, arg2)
+export function revokeCapability ({ db = defaultDb, actor, id, email, username, capability } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
 		throw err
 	}
 	requireAdmin(actor)
-	const target = params.id || params.email || params.username
-	const capability = params.capability
+	const target = id || email || username
 	if (!target || !capability) {
 		const err = new Error("Both user ('id', 'email', or 'username') and 'capability' are required")
 		err.status = 400
@@ -196,16 +174,14 @@ export function revokeCapability (arg1 = {}, arg2 = {}) {
 	}
 }
 
-export function setCapabilities (arg1 = {}, arg2 = {}) {
-	const { db, actor, params } = normalizeArgs(arg1, arg2)
+export function setCapabilities ({ db = defaultDb, actor, id, email, username, capabilities } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
 		throw err
 	}
 	requireAdmin(actor)
-	const target = params.id || params.email || params.username
-	const capabilities = params.capabilities
+	const target = id || email || username
 	if (!target || !Array.isArray(capabilities)) {
 		const err = new Error("Both user ('id', 'email', or 'username') and 'capabilities' array are required")
 		err.status = 400

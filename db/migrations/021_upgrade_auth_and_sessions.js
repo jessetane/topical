@@ -1,9 +1,27 @@
 import crypto from "node:crypto"
+import { generateDefaultUsername } from "../users.js"
 
 export async function up ({ sqlite }) {
 	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function (t) { return t.name })
 	if (tables.includes("users")) {
 		const userCols = sqlite.prepare("PRAGMA table_info(users)").all().map(function (c) { return c.name })
+		if (!userCols.includes("username")) {
+			sqlite.exec("ALTER TABLE users ADD COLUMN username TEXT NOT NULL DEFAULT ''")
+			const existingUsers = sqlite.prepare("SELECT id, email FROM users WHERE username = ''").all()
+			const seenUsernames = new Set()
+			const updateUsernameStmt = sqlite.prepare("UPDATE users SET username = ? WHERE id = ?")
+			for (const u of existingUsers) {
+				const base = generateDefaultUsername(u.id, u.email)
+				let candidate = base
+				let counter = 1
+				while (seenUsernames.has(candidate)) {
+					counter++
+					candidate = `${base}_${counter}`
+				}
+				seenUsernames.add(candidate)
+				updateUsernameStmt.run(candidate, u.id)
+			}
+		}
 		if (!userCols.includes("required_factors")) {
 			sqlite.exec("ALTER TABLE users ADD COLUMN required_factors INTEGER NOT NULL DEFAULT 1")
 		}
