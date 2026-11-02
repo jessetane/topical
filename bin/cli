@@ -499,7 +499,7 @@ if (flags.setWatchlistJson || flags.addWatchlist) {
 		}
 	}
 	if (!payload.user_id) {
-		const ownerRef = payload.owner || payload.email || (payload.destinations?.emails && payload.destinations.emails[0]) || (payload.emails && payload.emails[0]) || "admin@localhost"
+		const ownerRef = payload.owner || payload.email || (payload.destinations?.emails && payload.destinations.emails[0]) || "admin@localhost"
 		let user = db.users.get(ownerRef) || db.users.getByEmail(ownerRef)
 		if (!user) {
 			user = db.users.findOrCreateByEmail(ownerRef.includes("@") ? ownerRef : `${ownerRef}@localhost`)

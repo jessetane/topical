@@ -198,7 +198,6 @@ export const defaultEventHandlers = {
 			}
 			const article = event.article || (event.result && event.result.article) || resolveTriggerArticle(ctx.db, triggerIds)
 			const articleSection = formatArticleSnippet(article)
-
 			let scoreShiftLine = ""
 			const oldScore = event.old_score !== undefined ? event.old_score : (event.result && event.result.old_score !== undefined ? event.result.old_score : null)
 			const newScore = event.new_score !== undefined ? event.new_score : (event.result && event.result.new_score !== undefined ? event.result.new_score : (event.state ? event.state.score : null))
@@ -211,19 +210,16 @@ export const defaultEventHandlers = {
 					scoreShiftLine = `\nScore Shift:  ${deltaFormatted}`
 				}
 			}
-
 			let confLine = ""
 			if (conf !== null && conf !== undefined) {
 				confLine = `\nConfidence:   ${Math.round(conf * 100)}%`
 			}
-
 			let rawReason = event.reason || (event.result && event.result.reason) || ""
 			if (rawReason === "Analysis completed.") rawReason = ""
 			let summarySection = ""
 			if (rawReason) {
 				summarySection = `\n\nSummary:\n${rawReason}`
 			}
-
 			let entitiesSection = ""
 			const entities = event.entities || (event.result && event.result.entities)
 			if (entities && typeof entities === "object" && Object.keys(entities).length > 0) {
@@ -234,13 +230,11 @@ export const defaultEventHandlers = {
 				}
 				entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
 			}
-
 			let constituentSection = ""
 			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
 			if (movers.length > 0) {
 				constituentSection = formatConstituentDriversSection(movers)
 			}
-
 			const body = `
 ${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 
@@ -357,15 +351,12 @@ export function formatCoalescedEmail (events, ctx) {
 		const handler = ctx.eventHandlers?.[item.eventType] || defaultEventHandlers[item.eventType]
 		return handler ? handler.formatEmail(item.eventData, ctx) : { subject: "", text: "" }
 	}
-
 	const parsed = parseTopicId(ctx.topicRef)
 	const bareTopic = parsed.id
 	const qualifiedTopic = toQualifiedTopicId(parsed)
 	const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-
 	const analyzedEvents = events.filter(function(e) { return e.eventType === "analyzed" })
 	const synthesizedEvents = events.filter(function(e) { return e.eventType === "synthesized" })
-
 	let totalDelta = 0
 	let hasDelta = false
 	for (const a of analyzedEvents) {
@@ -376,7 +367,6 @@ export function formatCoalescedEmail (events, ctx) {
 		}
 	}
 	const deltaFormatted = (totalDelta > 0 ? "+" : "") + totalDelta.toFixed(2)
-
 	let subjectAction = "Activity Update"
 	let eventLabel = "analyzed"
 	if (analyzedEvents.length > 0 && synthesizedEvents.length > 0) {
@@ -390,14 +380,12 @@ export function formatCoalescedEmail (events, ctx) {
 		eventLabel = "synthesized"
 	}
 	const subject = `[${tagHeader}] ${bareTopic} - ${subjectAction}`
-
 	let latestState = null
 	if (synthesizedEvents.length > 0) {
 		latestState = synthesizedEvents[synthesizedEvents.length - 1].eventData.state
 	} else if (analyzedEvents.length > 0) {
 		latestState = analyzedEvents[analyzedEvents.length - 1].eventData.state
 	}
-
 	let oldScore = null
 	let newScore = null
 	if (analyzedEvents.length > 0) {
@@ -407,7 +395,6 @@ export function formatCoalescedEmail (events, ctx) {
 		if (lastA.new_score !== undefined && lastA.new_score !== null) newScore = lastA.new_score
 		else if (latestState && latestState.score !== undefined) newScore = latestState.score
 	}
-
 	let scoreShiftLine = ""
 	if (hasDelta) {
 		if (oldScore !== null && newScore !== null) {
@@ -421,16 +408,12 @@ export function formatCoalescedEmail (events, ctx) {
 		const scoreStr = (latestState.score > 0 ? "+" : "") + Number(latestState.score).toFixed(2)
 		scoreShiftLine = `\nScore:        ${scoreStr}`
 	}
-
 	let confLine = ""
 	if (latestState && latestState.confidence !== undefined) {
 		confLine = `\nConfidence:   ${Math.round(latestState.confidence * 100)}%`
 	}
-
 	let headerText = `${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert\n\nTopic:        ${qualifiedTopic}\nEvent:        ${eventLabel}${scoreShiftLine}${confLine}\nTimestamp:    ${new Date().toISOString()}`
-
 	const sections = [headerText]
-
 	let catalystSummary = ""
 	for (const a of analyzedEvents) {
 		const r = a.eventData.reason || (a.eventData.result && a.eventData.result.reason) || ""
@@ -442,7 +425,6 @@ export function formatCoalescedEmail (events, ctx) {
 	if (catalystSummary) {
 		sections.push(`Summary:\n${catalystSummary}`)
 	}
-
 	const articlesSeen = new Set()
 	const articleSnippets = []
 	for (const a of analyzedEvents) {
@@ -459,7 +441,6 @@ export function formatCoalescedEmail (events, ctx) {
 	if (articleSnippets.length > 0) {
 		sections.push(articleSnippets.join("\n\n"))
 	}
-
 	if (synthesizedEvents.length > 0 || (latestState && latestState.thesis)) {
 		const th = latestState || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.state) || {}
 		if (th.thesis) {
@@ -469,12 +450,10 @@ export function formatCoalescedEmail (events, ctx) {
 			sections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
 		}
 	}
-
 	const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, { all: true })
 	if (movers.length > 0) {
 		sections.push(formatConstituentDriversSection(movers, { title: "Constituents", all: true }).trim())
 	}
-
 	return {
 		subject: subject,
 		text: sections.join("\n\n").trim()
@@ -590,11 +569,7 @@ export async function dispatchWatchlistWelcomeEmail (watchlist, options = {}) {
 	const db = options.db || dbModule
 	const appName = options.appName || process.env.APP_NAME || ""
 	const sendMailFn = options.sendMail || sendMail
-	const destEmails = options.targetEmails || (
-		watchlist.destinations?.emails && watchlist.destinations.emails.length > 0
-			? watchlist.destinations.emails
-			: (Array.isArray(watchlist.emails) ? watchlist.emails : [])
-	)
+	const destEmails = options.targetEmails || (Array.isArray(watchlist.destinations?.emails) ? watchlist.destinations.emails : [])
 	if (!destEmails || destEmails.length === 0) return []
 	const emailContent = formatWatchlistWelcomeEmail(watchlist, {
 		db,
@@ -626,16 +601,8 @@ export async function handleWatchlistCreate (watchlist, options = {}) {
 
 export async function handleWatchlistUpdate (existing, updated, options = {}) {
 	if (!existing || !updated) return []
-	const existingEmails = new Set(
-		existing.destinations?.emails && existing.destinations.emails.length > 0
-			? existing.destinations.emails
-			: (Array.isArray(existing.emails) ? existing.emails : [])
-	)
-	const updatedEmails = (
-		updated.destinations?.emails && updated.destinations.emails.length > 0
-			? updated.destinations.emails
-			: (Array.isArray(updated.emails) ? updated.emails : [])
-	)
+	const existingEmails = new Set(Array.isArray(existing.destinations?.emails) ? existing.destinations.emails : [])
+	const updatedEmails = Array.isArray(updated.destinations?.emails) ? updated.destinations.emails : []
 	const addedEmails = updatedEmails.filter(function(e) { return !existingEmails.has(e) })
 	const existingTopicRefs = new Set((existing.topics || []).map(function(t) {
 		const raw = typeof t === "object" && t !== null ? t.topic : t
@@ -758,8 +725,6 @@ export function createNotifier (options = {}) {
 		const extracted = handler.extractTopic(eventData)
 		const topicQualified = extracted.qualified
 		const topicBare = extracted.bare
-
-		// 1. Evaluate Dynamic DB Watchlists
 		let activeWatchlists = []
 		try {
 			if (db && db.watchlists && typeof db.watchlists.listActive === "function") {
@@ -768,7 +733,6 @@ export function createNotifier (options = {}) {
 		} catch (err) {
 			console.error("[Notifier] Failed to query active watchlists:", err.message)
 		}
-
 		for (const list of activeWatchlists) {
 			if (list.delivery && list.delivery.cadence && list.delivery.cadence !== "realtime") {
 				continue
@@ -778,25 +742,17 @@ export function createNotifier (options = {}) {
 				return t.topic === topicQualified || t.id === topicBare || t.topic === "*" || t.id === "*"
 			})
 			if (!match) continue
-
 			const allowedEvents = match.triggers?.events || list.triggers?.events || null
 			if (Array.isArray(allowedEvents) && allowedEvents.length > 0) {
 				if (!allowedEvents.includes(eventType)) continue
 			}
-
 			const targetTrig = match.triggers || {}
-			const effectiveMinDelta = targetTrig.min_delta !== undefined ? targetTrig.min_delta : (match.min_delta !== undefined ? match.min_delta : (list.triggers?.min_delta !== undefined ? list.triggers.min_delta : list.min_delta))
-			const effectiveMinConf = targetTrig.min_confidence !== undefined ? targetTrig.min_confidence : (match.min_confidence !== undefined ? match.min_confidence : (list.triggers?.min_confidence !== undefined ? list.triggers.min_confidence : list.min_confidence))
-
+			const effectiveMinDelta = targetTrig.min_delta !== undefined ? targetTrig.min_delta : list.triggers?.min_delta
+			const effectiveMinConf = targetTrig.min_confidence !== undefined ? targetTrig.min_confidence : list.triggers?.min_confidence
 			const shouldNotify = handler.shouldNotify(eventData, match, { minDelta: effectiveMinDelta, minConfidence: effectiveMinConf })
 			if (!shouldNotify) continue
-
-			const debounceTime = list.delivery?.debounce_ms !== undefined ? list.delivery.debounce_ms : (list.debounce_ms || defaultDebounceMs)
-
-			// Fan out to emails
-			const destEmails = list.destinations?.emails && list.destinations.emails.length > 0
-				? list.destinations.emails
-				: (Array.isArray(list.emails) && (list.channels ? list.channels.includes("email") : true) ? list.emails : [])
+			const debounceTime = list.delivery?.debounce_ms !== undefined ? list.delivery.debounce_ms : defaultDebounceMs
+			const destEmails = Array.isArray(list.destinations?.emails) ? list.destinations.emails : []
 			for (const email of destEmails) {
 				const key = `email:${list.id}:${email}:${topicQualified}`
 				let entry = debouncers.get(key)
@@ -813,11 +769,7 @@ export function createNotifier (options = {}) {
 				}, debounceTime)
 				if (entry.timer.unref) entry.timer.unref()
 			}
-
-			// Fan out to webhooks
-			const destWebhooks = list.destinations?.webhooks && list.destinations.webhooks.length > 0
-				? list.destinations.webhooks
-				: (list.webhook_url && (list.channels ? list.channels.includes("webhook") : true) ? [list.webhook_url] : [])
+			const destWebhooks = Array.isArray(list.destinations?.webhooks) ? list.destinations.webhooks : []
 			for (const wh of destWebhooks) {
 				const whUrl = typeof wh === "object" && wh !== null ? wh.url : wh
 				const key = `webhook:${list.id}:${whUrl}:${topicQualified}`
@@ -836,8 +788,6 @@ export function createNotifier (options = {}) {
 				if (entry.timer.unref) entry.timer.unref()
 			}
 		}
-
-		// 2. Evaluate Static Config Targets (legacy/fallback)
 		for (const target of staticTargets) {
 			const targetTopics = target.topics || []
 			const matches = targetTopics.length === 0 || targetTopics.some(function(t) {
@@ -846,10 +796,8 @@ export function createNotifier (options = {}) {
 				return targetQualified === topicQualified || parsed.id === topicBare || t === "*"
 			})
 			if (!matches) continue
-
 			const shouldNotify = handler.shouldNotify(eventData, target, { minDelta: target.min_delta || target.minDelta || null, minConfidence: target.min_confidence || target.minConfidence || null })
 			if (!shouldNotify) continue
-
 			const emails = target.emails || (target.email ? [target.email] : [])
 			for (const email of emails) {
 				const key = `static:${email}:${topicQualified}`

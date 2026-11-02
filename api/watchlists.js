@@ -38,14 +38,13 @@ function enrichWatchlist (listObj, db, { stateMap = null, topicMap = null, owner
 	return out
 }
 
-function list ({ db, actor, all, all_users, allUsers, user, user_id, userId, owner, owner_id, ownerId } = {}) {
+function list ({ db, actor, all, user_id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
 	const isAdmin = hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const rawTargetUser = (user || user_id || userId || owner || owner_id || ownerId) || undefined
-	const targetUser = resolveTargetUserId(rawTargetUser, db)
+	const isAll = Boolean(all === true || all === "true")
+	const targetUser = resolveTargetUserId(user_id || undefined, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
@@ -108,12 +107,6 @@ function create ({ db, engine, actor, data = {}, appName = "" } = {}) {
 			triggers: data.triggers,
 			destinations: data.destinations,
 			delivery: data.delivery,
-			emails: data.emails,
-			channels: data.channels,
-			webhook_url: data.webhook_url,
-			min_delta: data.min_delta,
-			min_confidence: data.min_confidence,
-			debounce_ms: data.debounce_ms,
 			is_active: data.is_active !== undefined ? data.is_active : true
 		})
 	} catch (err) {
@@ -152,13 +145,6 @@ function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
 	if (data.triggers !== undefined) updateData.triggers = data.triggers
 	if (data.destinations !== undefined) updateData.destinations = data.destinations
 	if (data.delivery !== undefined) updateData.delivery = data.delivery
-	if (data.emails !== undefined) updateData.emails = data.emails
-	if (data.email !== undefined && data.emails === undefined) updateData.emails = [data.email]
-	if (data.channels !== undefined) updateData.channels = data.channels
-	if (data.webhook_url !== undefined) updateData.webhook_url = data.webhook_url
-	if (data.min_delta !== undefined) updateData.min_delta = data.min_delta
-	if (data.min_confidence !== undefined) updateData.min_confidence = data.min_confidence
-	if (data.debounce_ms !== undefined) updateData.debounce_ms = data.debounce_ms
 	if (data.is_active !== undefined) updateData.is_active = data.is_active
 	let updated
 	try {

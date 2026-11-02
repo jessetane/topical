@@ -8,14 +8,13 @@ export {
 	getShifts
 }
 
-function list ({ db, actor, topic, topicRef, event, article_id, articleId, min_delta, minDelta, since, until, limit = 50, offset = 0, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
+function list ({ db, actor, topic, event, article_id, min_delta, since, until, limit = 50, offset = 0, all, owner_id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
 	const isAdmin = hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
-	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
+	const isAll = Boolean(all === true || all === "true")
+	const targetOwner = resolveTargetUserId(owner_id || undefined, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
@@ -27,13 +26,12 @@ function list ({ db, actor, topic, topicRef, event, article_id, articleId, min_d
 	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
 	let effectiveTopicId = null
 	let effectiveOwnerId = null
-	const targetTopic = topic || topicRef
-	if (targetTopic) {
-		const parsed = resolveTopicRef(targetTopic, actor, db)
+	if (topic) {
+		const parsed = resolveTopicRef(topic, actor, db)
 		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
 		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
 		if (!isAllowed) {
-			throw createError(`Forbidden: Access to private topic denied: ${targetTopic}`, 403)
+			throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
 		}
 		effectiveTopicId = parsed.id
 		effectiveOwnerId = parsed.owner_id
@@ -44,8 +42,8 @@ function list ({ db, actor, topic, topicRef, event, article_id, articleId, min_d
 		topicId: effectiveTopicId,
 		ownerId: effectiveOwnerId,
 		event: chosenEvent,
-		articleId: article_id || articleId || null,
-		minDelta: min_delta !== undefined ? min_delta : (minDelta !== undefined ? minDelta : null),
+		articleId: article_id || null,
+		minDelta: min_delta !== undefined ? min_delta : null,
 		since: since || null,
 		until: until || null,
 		limit: parsedLimit,
@@ -56,35 +54,33 @@ function list ({ db, actor, topic, topicRef, event, article_id, articleId, min_d
 	return db.logs ? db.logs.getLogs(options) : []
 }
 
-function getEntities ({ db, actor, topic, topicRef, limit = 20 } = {}) {
+function getEntities ({ db, actor, topic, limit = 20 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized.", 401)
 	}
-	const targetTopic = topic || topicRef
-	if (!targetTopic) {
+	if (!topic) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(targetTopic, actor, db)
+	const parsed = resolveTopicRef(topic, actor, db)
 	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${targetTopic}`, 400)
+		throw createError(`Invalid topic reference: ${topic}`, 400)
 	}
 	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
 	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
 	if (!isAllowed) {
-		throw createError(`Forbidden. Access to private topic denied: ${targetTopic}`, 403)
+		throw createError(`Forbidden. Access to private topic denied: ${topic}`, 403)
 	}
 	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
 	return db.logs ? db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit: parsedLimit }) : []
 }
 
-function getShifts ({ db, actor, topic, topicRef, limit = 20, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
+function getShifts ({ db, actor, topic, limit = 20, all, owner_id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Provide Authorization: Bearer <token> or X-API-Key.", 401)
 	}
 	const isAdmin = hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
-	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
+	const isAll = Boolean(all === true || all === "true")
+	const targetOwner = resolveTargetUserId(owner_id || undefined, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing shifts for all users is restricted to admin users.", 403)
 	}
@@ -92,16 +88,15 @@ function getShifts ({ db, actor, topic, topicRef, limit = 20, all, all_users, al
 		throw createError("Forbidden: Listing shifts for other users is restricted to admin users.", 403)
 	}
 	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
-	const targetTopic = topic || topicRef
-	if (targetTopic) {
-		const parsed = resolveTopicRef(targetTopic, actor, db)
+	if (topic) {
+		const parsed = resolveTopicRef(topic, actor, db)
 		if (!parsed || !parsed.id) {
-			throw createError(`Invalid topic reference: ${targetTopic}`, 400)
+			throw createError(`Invalid topic reference: ${topic}`, 400)
 		}
 		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
 		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
 		if (!isAllowed) {
-			throw createError(`Forbidden. Access to private topic denied: ${targetTopic}`, 403)
+			throw createError(`Forbidden. Access to private topic denied: ${topic}`, 403)
 		}
 		return db.logs ? db.logs.getShifts(parsed.id, parsed.owner_id, parsedLimit) : []
 	}

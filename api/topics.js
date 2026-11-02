@@ -15,20 +15,19 @@ export {
 	getTemplate
 }
 
-function listTemplates ({ db, template, type } = {}) {
-	const target = template || type
-	if (target && typeof target === "string" && target.trim()) {
-		const result = getTemplateUtil(target.trim(), db)
+function listTemplates ({ db, template } = {}) {
+	if (template && typeof template === "string" && template.trim()) {
+		const result = getTemplateUtil(template.trim(), db)
 		if (!result) {
-			throw createError(`Invalid topic template: ${target}`, 400)
+			throw createError(`Invalid topic template: ${template}`, 400)
 		}
 		return result
 	}
 	return listTemplatesUtil(db)
 }
 
-function getTemplate ({ db, template, type } = {}) {
-	return listTemplates({ db, template, type })
+function getTemplate ({ db, template } = {}) {
+	return listTemplates({ db, template })
 }
 
 function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
@@ -89,22 +88,20 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 	}
 }
 
-function list ({ db, actor, is_template, isTemplate, all, all_users, allUsers, owner, owner_id, ownerId, user, user_id, userId } = {}) {
+function list ({ db, actor, is_template, all, owner_id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
 	const isAdmin = hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true" || all_users === true || all_users === "true" || allUsers === true || allUsers === "true")
-	const rawTargetOwner = (owner || owner_id || ownerId || user || user_id || userId) || undefined
-	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
+	const isAll = Boolean(all === true || all === "true")
+	const targetOwner = resolveTargetUserId(owner_id || undefined, db)
 	if (isAll && !isAdmin) {
 		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
 	}
 	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
 		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
 	}
-	const rawIsTemplate = is_template !== undefined ? is_template : isTemplate
-	const parsedIsTemplate = rawIsTemplate === "true" || rawIsTemplate === true ? true : (rawIsTemplate === "false" || rawIsTemplate === false ? false : undefined)
+	const parsedIsTemplate = is_template === "true" || is_template === true ? true : (is_template === "false" || is_template === false ? false : undefined)
 	const listOpts = {}
 	if (parsedIsTemplate !== undefined) {
 		listOpts.is_template = parsedIsTemplate
@@ -152,25 +149,24 @@ function list ({ db, actor, is_template, isTemplate, all, all_users, allUsers, o
 	})
 }
 
-function get ({ db, actor, topic, topicRef, include } = {}) {
+function get ({ db, actor, topic, include } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
-	const targetRef = topic || topicRef
-	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+	if (!topic || typeof topic !== "string" || !topic.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	const parsed = resolveTopicRef(topic.trim(), actor, db)
 	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+		throw createError(`Invalid topic reference: ${topic}`, 400)
 	}
 	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
 	if (!foundTopic) {
-		throw createError(`Topic not found: ${targetRef}`, 404)
+		throw createError(`Topic not found: ${topic}`, 404)
 	}
 	const isAllowed = Boolean(foundTopic && foundTopic.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
 	if (!isAllowed) {
-		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
+		throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
 	}
 	const formatted = formatTopicWithOwner(foundTopic, db)
 	if (include === "state") {
@@ -180,26 +176,25 @@ function get ({ db, actor, topic, topicRef, include } = {}) {
 	return formatted
 }
 
-function getState ({ db, engine, actor, topic, topicRef } = {}) {
+function getState ({ db, engine, actor, topic } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
-	const targetRef = topic || topicRef
-	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+	if (!topic || typeof topic !== "string" || !topic.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	const parsed = resolveTopicRef(topic.trim(), actor, db)
 	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+		throw createError(`Invalid topic reference: ${topic}`, 400)
 	}
 	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
 	const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
 	if (!foundTopic && !state) {
-		throw createError(`Topic not found: ${targetRef}`, 404)
+		throw createError(`Topic not found: ${topic}`, 404)
 	}
 	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
 	if (!isAllowed) {
-		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
+		throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
 	}
 	const effectiveTopic = foundTopic ? (resolveEffectiveTopic(foundTopic, db) || foundTopic) : null
 	if (effectiveTopic && !isScoredTopic(effectiveTopic, db)) {
@@ -316,14 +311,14 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 	return formatTopicWithOwner(resultTopic, db)
 }
 
-async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
+async function update ({ db, engine, actor, topic, data = {} } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
 	if (!isPaid(actor)) {
 		throw createError("Forbidden: Write operations require a paid account.", 403)
 	}
-	const targetRef = topic || topicRef || data.topic
+	const targetRef = topic || data.topic
 	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
@@ -404,32 +399,31 @@ async function update ({ db, engine, actor, topic, topicRef, data = {} } = {}) {
 	return formatTopicWithOwner(resultTopic, db)
 }
 
-async function deleteTopic ({ db, engine, actor, topic, topicRef, force } = {}) {
+async function deleteTopic ({ db, engine, actor, topic, force } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
 	if (!isPaid(actor)) {
 		throw createError("Forbidden: Write operations require a paid account.", 403)
 	}
-	const targetRef = topic || topicRef
-	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+	if (!topic || typeof topic !== "string" || !topic.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	const parsed = resolveTopicRef(topic.trim(), actor, db)
 	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+		throw createError(`Invalid topic reference: ${topic}`, 400)
 	}
 	if (parsed.owner_id !== actor.id && !hasCapability(actor, "admin")) {
-		throw createError(`Forbidden: Access to delete topic denied: ${targetRef}`, 403)
+		throw createError(`Forbidden: Access to delete topic denied: ${topic}`, 403)
 	}
 	const existing = db.topics.get(parsed.id, parsed.owner_id)
 	if (!existing) {
-		throw createError(`Topic not found: ${targetRef}`, 404)
+		throw createError(`Topic not found: ${topic}`, 404)
 	}
 	if (engine && typeof engine.deleteTopic === "function") {
 		await engine.deleteTopic(toQualifiedTopicId(parsed), { force: !!force })
 	} else {
-		db.topics.deleteTopic(parsed.id, parsed.owner_id, { force: !!force })
+		db.topics.delete(parsed.id, parsed.owner_id, { force: !!force })
 	}
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
@@ -437,24 +431,23 @@ async function deleteTopic ({ db, engine, actor, topic, topicRef, force } = {}) 
 	return { ok: true, deleted: toQualifiedTopicId(parsed) }
 }
 
-async function backfill ({ db, engine, actor, topic, topicRef, duration = "3d", fetch_feeds, fetchFeeds, max_articles, maxArticles } = {}) {
+async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feeds, max_articles } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
 	if (!isPaid(actor)) {
 		throw createError("Forbidden: Write operations require a paid account.", 403)
 	}
-	const targetRef = topic || topicRef
-	if (!targetRef || typeof targetRef !== "string" || !targetRef.trim()) {
+	if (!topic || typeof topic !== "string" || !topic.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(targetRef.trim(), actor, db)
+	const parsed = resolveTopicRef(topic.trim(), actor, db)
 	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${targetRef}`, 400)
+		throw createError(`Invalid topic reference: ${topic}`, 400)
 	}
 	const existing = db.topics.get(parsed.id, parsed.owner_id)
 	if (!existing) {
-		throw createError(`Topic not found: ${targetRef}`, 404)
+		throw createError(`Topic not found: ${topic}`, 404)
 	}
 	const isOwner = parsed.owner_id === actor.id
 	const isAdmin = hasCapability(actor, "admin")
@@ -463,10 +456,10 @@ async function backfill ({ db, engine, actor, topic, topicRef, duration = "3d", 
 			throw createError("Forbidden: Only admins can backfill shared/public topics.", 403)
 		}
 	} else if (!isOwner && !isAdmin) {
-		throw createError(`Forbidden: Access to private topic denied: ${targetRef}`, 403)
+		throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
 	}
-	const resolvedFetchFeeds = fetch_feeds !== undefined ? Boolean(fetch_feeds) : (fetchFeeds !== undefined ? Boolean(fetchFeeds) : true)
-	const resolvedMaxArticles = Math.min(100, Math.max(1, parseInt(max_articles || maxArticles || "100", 10)))
+	const resolvedFetchFeeds = fetch_feeds !== undefined ? Boolean(fetch_feeds) : true
+	const resolvedMaxArticles = Math.min(100, Math.max(1, parseInt(max_articles || "100", 10)))
 	if (engine && typeof engine.backfillTopic === "function") {
 		return await engine.backfillTopic(toQualifiedTopicId(parsed), {
 			duration: duration,

@@ -47,7 +47,7 @@ export function list (arg1 = {}, arg2 = {}) {
 
 export function get (arg1 = {}, arg2 = {}) {
 	const { db, actor, params } = normalizeArgs(arg1, arg2)
-	const target = params.id || params.userId || params.email || params.username
+	const target = params.id || params.email || params.username
 	if (!target) {
 		if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 			const err = new Error("Unauthorized: authentication required")
@@ -100,7 +100,7 @@ export function update (arg1 = {}, arg2 = {}) {
 		throw err
 	}
 	const selfId = actor.userId || actor.id
-	const target = params.id || params.userId || params.email || selfId
+	const target = params.id || params.email || selfId
 	if (!target) {
 		const err = new Error("Missing target user ID")
 		err.status = 400
@@ -141,7 +141,7 @@ export function grantCapability (arg1 = {}, arg2 = {}) {
 		throw err
 	}
 	requireAdmin(actor)
-	const target = params.id || params.userId || params.email || params.username
+	const target = params.id || params.email || params.username
 	const capability = params.capability
 	if (!target || !capability) {
 		const err = new Error("Both user ('id', 'email', or 'username') and 'capability' are required")
@@ -174,7 +174,7 @@ export function revokeCapability (arg1 = {}, arg2 = {}) {
 		throw err
 	}
 	requireAdmin(actor)
-	const target = params.id || params.userId || params.email || params.username
+	const target = params.id || params.email || params.username
 	const capability = params.capability
 	if (!target || !capability) {
 		const err = new Error("Both user ('id', 'email', or 'username') and 'capability' are required")
@@ -204,7 +204,7 @@ export function setCapabilities (arg1 = {}, arg2 = {}) {
 		throw err
 	}
 	requireAdmin(actor)
-	const target = params.id || params.userId || params.email || params.username
+	const target = params.id || params.email || params.username
 	const capabilities = params.capabilities
 	if (!target || !Array.isArray(capabilities)) {
 		const err = new Error("Both user ('id', 'email', or 'username') and 'capabilities' array are required")

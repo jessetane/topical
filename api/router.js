@@ -781,7 +781,7 @@ addRoute("GET", "/api/templates", {
 		}
 	},
 	handler: function (params, ctx) {
-		const res = topics.listTemplates({ db: ctx.db, template: params.template || params.type })
+		const res = topics.listTemplates({ db: ctx.db, template: params.template })
 		if (Array.isArray(res) && ctx.req) {
 			return { count: res.length, templates: res }
 		}
@@ -802,7 +802,7 @@ addRoute("GET", "/api/templates/:template", {
 		required: ["template"]
 	},
 	handler: function (params, ctx) {
-		return topics.getTemplate({ db: ctx.db, template: params.template || params.type })
+		return topics.getTemplate({ db: ctx.db, template: params.template })
 	}
 })
 
@@ -1039,12 +1039,6 @@ addRoute("POST", "/api/watchlists", {
 			triggers: { type: "object", description: "{ min_delta, min_confidence, events }" },
 			destinations: { type: "object", description: "{ emails: [], webhooks: [] }" },
 			delivery: { type: "object", description: "{ cadence, debounce_ms }" },
-			emails: { type: "array", items: { type: "string" } },
-			channels: { type: "array", items: { type: "string" } },
-			webhook_url: { type: "string" },
-			min_delta: { type: "number" },
-			min_confidence: { type: "number" },
-			debounce_ms: { type: "integer" },
 			is_active: { type: "boolean" }
 		},
 		required: ["name"]
@@ -1087,12 +1081,6 @@ addRoute("PUT", "/api/watchlists/:id", {
 			triggers: { type: "object" },
 			destinations: { type: "object" },
 			delivery: { type: "object" },
-			emails: { type: "array", items: { type: "string" } },
-			channels: { type: "array", items: { type: "string" } },
-			webhook_url: { type: ["string", "null"] },
-			min_delta: { type: ["number", "null"] },
-			min_confidence: { type: ["number", "null"] },
-			debounce_ms: { type: "integer" },
 			is_active: { type: "boolean" }
 		},
 		required: ["id"]
@@ -1168,7 +1156,7 @@ addRoute("POST", "/api/sources", {
 		required: ["id", "name"]
 	},
 	handler: function (params, ctx) {
-		const res = sources.create({ db: ctx.db, actor: ctx.actor, data: params, ownerId: params.owner_id })
+		const res = sources.create({ db: ctx.db, actor: ctx.actor, data: params, owner_id: params.owner_id })
 		if (ctx.res) ctx.res.statusCode = 201
 		return res
 	}
@@ -1211,7 +1199,7 @@ addRoute("PUT", "/api/sources/:id", {
 		required: ["id"]
 	},
 	handler: function (params, ctx) {
-		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, ownerId: params.owner_id })
+		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, owner_id: params.owner_id })
 	}
 })
 
@@ -1221,7 +1209,7 @@ addRoute("PATCH", "/api/sources/:id", {
 	public: false,
 	description: "Update an existing ingestion source configuration.",
 	handler: function (params, ctx) {
-		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, ownerId: params.owner_id })
+		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, owner_id: params.owner_id })
 	}
 })
 
@@ -1239,7 +1227,7 @@ addRoute("DELETE", "/api/sources/:id", {
 		required: ["id"]
 	},
 	handler: function (params, ctx) {
-		return sources.deleteSource({ db: ctx.db, actor: ctx.actor, id: params.id, ownerId: params.owner_id })
+		return sources.deleteSource({ db: ctx.db, actor: ctx.actor, id: params.id, owner_id: params.owner_id })
 	}
 })
 

@@ -36,8 +36,8 @@ export function list (ctxOrArg = {}, opts = {}) {
 	const { ctx, params } = normalizeContext(ctxOrArg, opts)
 	const actor = requireAuthActor(ctx)
 	const db = getDb(ctx)
-	const isAll = Boolean(params.scope === "all" || params.all === true || params.all === "true" || params.all_users === true || params.allUsers === true)
-	const rawTargetOwner = params.owner || params.owner_id || params.ownerId || params.user || params.user_id || params.userId
+	const isAll = Boolean(params.scope === "all" || params.all === true || params.all === "true")
+	const rawTargetOwner = params.owner_id || params.user_id || params.owner || params.user
 	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
 	const isAdmin = Boolean(actor.isAdmin || (Array.isArray(actor.capabilities) && actor.capabilities.includes("admin")))
 	if ((isAll || (targetOwner && targetOwner !== actor.userId)) && !isAdmin) {

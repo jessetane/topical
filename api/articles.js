@@ -7,7 +7,7 @@ export {
 	ingest
 }
 
-function list ({ db, actor, topic, topicRef, limit = 20, offset = 0 } = {}) {
+function list ({ db, actor, topic, limit = 20, offset = 0 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
@@ -15,13 +15,12 @@ function list ({ db, actor, topic, topicRef, limit = 20, offset = 0 } = {}) {
 	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
 	let topicId = null
 	let ownerId = null
-	const targetTopic = topic || topicRef
-	if (targetTopic) {
-		const parsed = resolveTopicRef(targetTopic, actor, db)
+	if (topic) {
+		const parsed = resolveTopicRef(topic, actor, db)
 		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
 		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
 		if (!isAllowed) {
-			throw createError(`Forbidden: Access to private topic denied: ${targetTopic}`, 403)
+			throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
 		}
 		topicId = parsed.id
 		ownerId = parsed.owner_id
