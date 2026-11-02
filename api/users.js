@@ -1,4 +1,3 @@
-import * as defaultDb from "../db/index.js"
 import { hasCapability } from "../db/users.js"
 
 function requireAdmin (actor) {
@@ -18,7 +17,7 @@ function resolveUserLookup (db, idOrEmailOrUsername) {
 	return db.users.get(str) || db.users.getByUsername(str)
 }
 
-export function list ({ db = defaultDb, actor } = {}) {
+export function list ({ db, actor } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
@@ -28,7 +27,7 @@ export function list ({ db = defaultDb, actor } = {}) {
 	return db.users.list()
 }
 
-export function get ({ db = defaultDb, actor, id, email, username } = {}) {
+export function get ({ db, actor, id, email, username } = {}) {
 	const target = id || email || username
 	if (!target) {
 		if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
@@ -74,7 +73,7 @@ export function get ({ db = defaultDb, actor, id, email, username } = {}) {
 	return user
 }
 
-export function update ({ db = defaultDb, actor, id, email, username, data } = {}) {
+export function update ({ db, actor, id, email, username, data } = {}) {
 	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
@@ -115,7 +114,7 @@ export function update ({ db = defaultDb, actor, id, email, username, data } = {
 	}
 }
 
-export function grantCapability ({ db = defaultDb, actor, id, email, username, capability } = {}) {
+export function grantCapability ({ db, actor, id, email, username, capability } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
@@ -146,7 +145,7 @@ export function grantCapability ({ db = defaultDb, actor, id, email, username, c
 	}
 }
 
-export function revokeCapability ({ db = defaultDb, actor, id, email, username, capability } = {}) {
+export function revokeCapability ({ db, actor, id, email, username, capability } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401
@@ -174,7 +173,7 @@ export function revokeCapability ({ db = defaultDb, actor, id, email, username, 
 	}
 }
 
-export function setCapabilities ({ db = defaultDb, actor, id, email, username, capabilities } = {}) {
+export function setCapabilities ({ db, actor, id, email, username, capabilities } = {}) {
 	if (!actor) {
 		const err = new Error("Unauthorized: authentication required")
 		err.status = 401

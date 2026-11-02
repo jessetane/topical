@@ -1,4 +1,3 @@
-import * as defaultDb from "../db/index.js"
 import { initiateChallenge, timingSafeEqualOtp, generateOtp, dispatchChallengeNotification, maskIdentifier } from "./auth.js"
 
 function requireAuthActor (actor) {
@@ -13,7 +12,7 @@ function requireAuthActor (actor) {
 	}
 }
 
-export function getAccount ({ db = defaultDb, actor } = {}) {
+export function getAccount ({ db, actor } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (authActor.isAdmin && !authActor.userId) {
 		return {
@@ -38,7 +37,7 @@ export function getAccount ({ db = defaultDb, actor } = {}) {
 	}
 }
 
-export function updateProfile ({ db = defaultDb, actor, username } = {}) {
+export function updateProfile ({ db, actor, username } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) {
 		const err = new Error("Cannot update profile for synthetic admin session")
@@ -57,7 +56,7 @@ export function updateProfile ({ db = defaultDb, actor, username } = {}) {
 	}
 }
 
-export function updateSecurity ({ db = defaultDb, actor, required_factors } = {}) {
+export function updateSecurity ({ db, actor, required_factors } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) {
 		const err = new Error("Cannot update security settings for synthetic admin session")
@@ -76,7 +75,7 @@ export function updateSecurity ({ db = defaultDb, actor, required_factors } = {}
 	}
 }
 
-export function listIdentities ({ db = defaultDb, actor } = {}) {
+export function listIdentities ({ db, actor } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) return { identities: [] }
 	return {
@@ -84,7 +83,7 @@ export function listIdentities ({ db = defaultDb, actor } = {}) {
 	}
 }
 
-export async function requestIdentityLink ({ db = defaultDb, actor, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, channel, provider } = {}) {
+export async function requestIdentityLink ({ db, actor, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, channel, provider } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) {
 		const err = new Error("User account required to link identity")
@@ -105,7 +104,7 @@ export async function requestIdentityLink ({ db = defaultDb, actor, authProvider
 	})
 }
 
-export async function verifyIdentityLink ({ db = defaultDb, actor, appName, appUrl, notifier, id, session_id, code, factor_id, merge = false } = {}) {
+export async function verifyIdentityLink ({ db, actor, appName, appUrl, notifier, id, session_id, code, factor_id, merge = false } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) {
 		const err = new Error("User account required to verify identity link")
@@ -264,7 +263,7 @@ export async function verifyIdentityLink ({ db = defaultDb, actor, appName, appU
 	}
 }
 
-export function unlinkIdentity ({ db = defaultDb, actor, identityId, id } = {}) {
+export function unlinkIdentity ({ db, actor, identityId, id } = {}) {
 	const authActor = requireAuthActor(actor)
 	const targetId = identityId || id
 	if (!targetId) {
@@ -290,7 +289,7 @@ export function unlinkIdentity ({ db = defaultDb, actor, identityId, id } = {}) 
 	}
 }
 
-export function updateIdentity ({ db = defaultDb, actor, identityId, id, is_contact, is_profile, config } = {}) {
+export function updateIdentity ({ db, actor, identityId, id, is_contact, is_profile, config } = {}) {
 	const authActor = requireAuthActor(actor)
 	const targetId = identityId || id
 	if (!targetId) {

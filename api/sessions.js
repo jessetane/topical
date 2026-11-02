@@ -1,4 +1,3 @@
-import * as defaultDb from "../db/index.js"
 import { setCookie } from "../util.js"
 import { resolveTargetUserId } from "../resolver.js"
 
@@ -14,7 +13,7 @@ function requireAuthActor (actor) {
 	}
 }
 
-export function list ({ db = defaultDb, actor, scope, all, owner_id, user_id, owner, user } = {}) {
+export function list ({ db, actor, scope, all, owner_id, user_id, owner, user } = {}) {
 	const authActor = requireAuthActor(actor)
 	const isAll = Boolean(scope === "all" || all === true || all === "true")
 	const rawTargetOwner = owner_id || user_id || owner || user
@@ -27,11 +26,11 @@ export function list ({ db = defaultDb, actor, scope, all, owner_id, user_id, ow
 	}
 	let rawSessions
 	if (isAdmin && (isAll || !authActor.userId)) {
-		rawSessions = db.sessions.listSessions(null, { all: true })
+		rawSessions = db.sessions.list(null, { all: true })
 	} else if (isAdmin && targetOwner) {
-		rawSessions = db.sessions.listSessions(targetOwner)
+		rawSessions = db.sessions.list(targetOwner)
 	} else {
-		rawSessions = db.sessions.listSessions(authActor.userId)
+		rawSessions = db.sessions.list(authActor.userId)
 	}
 	const mapped = rawSessions.map(function (s) {
 		return {
@@ -45,7 +44,7 @@ export function list ({ db = defaultDb, actor, scope, all, owner_id, user_id, ow
 	}
 }
 
-export function revoke ({ db = defaultDb, actor, res, id, session_id } = {}) {
+export function revoke ({ db, actor, res, id, session_id } = {}) {
 	const authActor = requireAuthActor(actor)
 	const targetId = id || session_id || authActor.sessionId || authActor.token
 	if (!targetId) {
@@ -55,8 +54,8 @@ export function revoke ({ db = defaultDb, actor, res, id, session_id } = {}) {
 		return { ok: true, deleted: null }
 	}
 	const info = authActor.isAdmin && !authActor.userId
-		? db.sessions.deleteSession(targetId)
-		: db.sessions.deleteSession(targetId, authActor.userId)
+		? db.sessions.delete(targetId)
+		: db.sessions.delete(targetId, authActor.userId)
 	if (res && (targetId === authActor.sessionId || targetId === authActor.token)) {
 		setCookie(res, "session_id", "", { maxAge: 0, path: "/" })
 	}
@@ -71,13 +70,13 @@ export function revoke ({ db = defaultDb, actor, res, id, session_id } = {}) {
 	return { ok: true, deleted: targetId }
 }
 
-export function revokeOthers ({ db = defaultDb, actor } = {}) {
+export function revokeOthers ({ db, actor } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) {
 		return { ok: true, revoked_count: 0 }
 	}
 	const currentId = authActor.sessionId || authActor.token || null
-	const info = db.sessions.deleteOtherSessions(authActor.userId, currentId)
+	const info = db.sessions.deleteOthers(authActor.userId, currentId)
 	return {
 		ok: true,
 		revoked_count: info ? info.changes : 0

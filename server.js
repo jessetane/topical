@@ -1,10 +1,10 @@
 import http from "node:http"
 import { createHttpHandler } from "./http.js"
 import { createNotifier } from "./notify.js"
-import * as dbModule from "./db/index.js"
+import { createDb } from "./db/index.js"
 
 export function createServer (options = {}) {
-	const db = options.db || dbModule
+	const db = options.db || (options.engine && options.engine.db) || createDb(options.dbPath)
 	const appName = options.appName || process.env.APP_NAME || ""
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const host = options.host || process.env.HOST || "::"

@@ -1,6 +1,6 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
-import { validateAndQualifyWatchlistTopics, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
-import { toQualifiedTopicId, isScoredTopic } from "../topic.js"
+import { validateAndQualifyWatchlistTopics, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
+import { toQualifiedTopicId, isScoredTopic, resolveOwnerUsername } from "../topic.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
 export {
@@ -8,7 +8,7 @@ export {
 	get,
 	create,
 	update,
-	deleteWatchlist
+	remove
 }
 
 function enrichWatchlist (listObj, db, { stateMap = null, topicMap = null, ownerUsernameMap = null } = {}) {
@@ -163,7 +163,7 @@ function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
 	return enrichWatchlist(updated, db)
 }
 
-function deleteWatchlist ({ db, engine, actor, id } = {}) {
+function remove ({ db, engine, actor, id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized.", 401)
 	}

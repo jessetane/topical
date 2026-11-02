@@ -6,7 +6,7 @@ export {
 	get,
 	create,
 	update,
-	deleteSource
+	remove
 }
 
 function list ({ db, actor, mode, is_public, all, owner_id } = {}) {
@@ -26,10 +26,10 @@ function list ({ db, actor, mode, is_public, all, owner_id } = {}) {
 		// No ownerId filter
 	} else if (isAdmin && targetOwner) {
 		filter.ownerId = targetOwner
-		filter.isPublic = true
+		if (is_public === undefined) filter.isPublic = true
 	} else {
 		filter.ownerId = actor ? actor.id : ""
-		filter.isPublic = true
+		if (is_public === undefined) filter.isPublic = true
 	}
 	return db.sources ? db.sources.list(filter) : []
 }
@@ -124,7 +124,7 @@ function update ({ db, actor, id, data = {}, owner_id } = {}) {
 	return updated
 }
 
-function deleteSource ({ db, actor, id, owner_id } = {}) {
+function remove ({ db, actor, id, owner_id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized.", 401)
 	}

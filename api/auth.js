@@ -1,5 +1,4 @@
 import crypto from "node:crypto"
-import * as defaultDb from "../db/index.js"
 import { normalizeEmail, normalizePhone, sendMail, sendSms, setCookie, getCookies } from "../util.js"
 
 export function getConfiguredAuthProviders (ctx = {}) {
@@ -94,7 +93,7 @@ export async function dispatchChallengeNotification (ctx, { provider, identifier
 	}
 }
 
-export async function initiateChallenge ({ db = defaultDb, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, email, phone, channel, provider: rawProvider, return_to = null, userIdToLink = null } = {}) {
+export async function initiateChallenge ({ db, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, email, phone, channel, provider: rawProvider, return_to = null, userIdToLink = null } = {}) {
 	const ctx = { db, authProviders, appName, appUrl, notifier, userAgent, ip }
 	const enabledProviders = getConfiguredAuthProviders(ctx)
 	const detected = detectProvider(identifier || email || phone)
@@ -141,7 +140,7 @@ export async function initiateChallenge ({ db = defaultDb, authProviders, appNam
 	}
 }
 
-export function inspectChallenge ({ db = defaultDb, id, session_id } = {}) {
+export function inspectChallenge ({ db, id, session_id } = {}) {
 	const challengeId = id || session_id
 	if (!challengeId) {
 		const err = new Error("Challenge id is required")
@@ -207,7 +206,7 @@ export function inspectChallenge ({ db = defaultDb, id, session_id } = {}) {
 	}
 }
 
-export async function updateOrVerifyChallenge ({ db = defaultDb, res, appName, appUrl, notifier, id, session_id, code, factor_id } = {}) {
+export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notifier, id, session_id, code, factor_id } = {}) {
 	const ctx = { db, res, appName, appUrl, notifier }
 	const challengeId = id || session_id
 	if (!challengeId) {
@@ -360,7 +359,7 @@ export async function updateOrVerifyChallenge ({ db = defaultDb, res, appName, a
 	}
 }
 
-export function cancelChallenge ({ db = defaultDb, id, session_id } = {}) {
+export function cancelChallenge ({ db, id, session_id } = {}) {
 	const challengeId = id || session_id
 	if (!challengeId) {
 		const err = new Error("Challenge id is required")
@@ -371,7 +370,7 @@ export function cancelChallenge ({ db = defaultDb, id, session_id } = {}) {
 	return { ok: true, deleted: challengeId }
 }
 
-export function status ({ db = defaultDb, actor = null, authProviders } = {}) {
+export function status ({ db, actor = null, authProviders } = {}) {
 	const enabledProviders = getConfiguredAuthProviders({ authProviders })
 	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
 		return {
@@ -407,7 +406,8 @@ export function status ({ db = defaultDb, actor = null, authProviders } = {}) {
 }
 
 export function resolveActorFromRequest (req, options = {}) {
-	const db = options.db || defaultDb
+	const db = options.db
+	if (!db) throw new Error("Database instance (options.db) is required")
 	const adminKey = options.adminKey !== undefined ? options.adminKey : process.env.ADMIN_API_KEY
 	const headers = (req && req.headers) || {}
 	let rawToken = null
@@ -438,9 +438,9 @@ export function resolveActorFromRequest (req, options = {}) {
 	}
 	const lookupToken = rawToken || sessionCookieId
 	if (!lookupToken) return null
-	const session = db.sessions.getSession(lookupToken)
+	const session = db.sessions.get(lookupToken)
 	if (!session || !session.user_id) return null
-	db.sessions.touchSession(session.id)
+	db.sessions.touch(session.id)
 	const caps = Array.isArray(session.capabilities) ? session.capabilities : []
 	const isAdmin = caps.includes("admin")
 	return {

@@ -1,7 +1,7 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
-import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
-import { resolveTopicRef, resolveEffectiveTopic, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
-import { isCompositeTopic, calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
+import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, resolveOwnerUsername, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
+import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
+import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
 
 export {
 	list,
@@ -9,7 +9,7 @@ export {
 	getState,
 	create,
 	update,
-	deleteTopic,
+	remove,
 	backfill,
 	listTemplates,
 	getTemplate
@@ -178,7 +178,7 @@ function get ({ db, actor, topic, include } = {}) {
 	return formatted
 }
 
-function getState ({ db, engine, actor, topic } = {}) {
+async function getState ({ db, engine, actor, topic } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
@@ -215,7 +215,7 @@ function getState ({ db, engine, actor, topic } = {}) {
 		}
 	}
 	if (engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
-		return engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
+		return await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
 	}
 	if (!state) {
 		return resolveTopicRuntimeState(foundTopic || { id: parsed.id, owner_id: parsed.owner_id }, db)
@@ -383,7 +383,7 @@ async function update ({ db, engine, actor, topic, data = {} } = {}) {
 	return formatTopicWithOwner(resultTopic, db)
 }
 
-async function deleteTopic ({ db, engine, actor, topic, force } = {}) {
+async function remove ({ db, engine, actor, topic, force } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}

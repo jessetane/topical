@@ -1,4 +1,3 @@
-import * as defaultDb from "../db/index.js"
 import * as topics from "./topics.js"
 import * as watchlists from "./watchlists.js"
 import * as sources from "./sources.js"
@@ -75,7 +74,10 @@ export function matchRoute (method, pathname) {
 }
 
 export async function executeRoute (route, params = {}, ctx = {}) {
-	const db = ctx.db || defaultDb
+	if (!ctx.db) {
+		throw new Error("Database instance (ctx.db) is required")
+	}
+	const db = ctx.db
 	const actor = ctx.actor || null
 	if (!route.public && (!actor || (!actor.userId && !actor.id && !actor.isAdmin))) {
 		const err = new Error("Unauthorized. Please provide a valid auth token or sign in first.")
@@ -871,8 +873,8 @@ addRoute("GET", "/api/topics/:topic/state", {
 		},
 		required: ["topic"]
 	},
-	handler: function (params, ctx) {
-		return topics.getState({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id })
+	handler: async function (params, ctx) {
+		return await topics.getState({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id })
 	}
 })
 
@@ -1006,7 +1008,7 @@ addRoute("DELETE", "/api/topics/:topic", {
 		required: ["topic"]
 	},
 	handler: async function (params, ctx) {
-		return await topics.deleteTopic({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id, force: params.force === true || params.force === "true" })
+		return await topics.remove({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id, force: params.force === true || params.force === "true" })
 	}
 })
 
@@ -1115,7 +1117,7 @@ addRoute("DELETE", "/api/watchlists/:id", {
 		required: ["id"]
 	},
 	handler: function (params, ctx) {
-		return watchlists.deleteWatchlist({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, id: params.id })
+		return watchlists.remove({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, id: params.id })
 	}
 })
 
@@ -1229,7 +1231,7 @@ addRoute("DELETE", "/api/sources/:id", {
 		required: ["id"]
 	},
 	handler: function (params, ctx) {
-		return sources.deleteSource({ db: ctx.db, actor: ctx.actor, id: params.id, owner_id: params.owner_id })
+		return sources.remove({ db: ctx.db, actor: ctx.actor, id: params.id, owner_id: params.owner_id })
 	}
 })
 
@@ -1279,12 +1281,12 @@ addRoute("GET", "/api/logs", {
 	domain: "logs",
 	action: "list",
 	public: false,
-	description: "Query pipeline execution logs across analyzed, synthesized, and error events.",
+	description: "Query pipeline execution logs across analyzed, synthesized, duplicate, and error events.",
 	schema: {
 		type: "object",
 		properties: {
 			topic: { type: "string" },
-			event: { type: "string", enum: ["all", "analyzed", "synthesized", "error"] },
+			event: { type: "string", enum: ["all", "analyzed", "synthesized", "duplicate", "error"] },
 			article_id: { type: "string" },
 			min_delta: { type: "number" },
 			since: { type: "number" },

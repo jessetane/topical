@@ -1,4 +1,3 @@
-import * as defaultDb from "./db/index.js"
 import crypto from "node:crypto"
 
 export const DEFAULT_ALLOWED_REDIRECT_DOMAINS = "antigravity.google,google.com,claude.ai,anthropic.com,chatgpt.com,openai.com,cursor.sh,cursor.com,windsurf.com,codeium.com,vscode.dev,github.dev"
@@ -18,7 +17,8 @@ const KNOWN_CLIENT_NAMES = {
 }
 
 function getDb (ctx = {}) {
-	return ctx.db || defaultDb
+	if (!ctx || !ctx.db) throw new Error("Database instance (ctx.db) is required")
+	return ctx.db
 }
 
 function deriveClientName (clientId, explicitName) {
@@ -337,7 +337,7 @@ export function exchangeToken (ctx, body = {}) {
 			err.oauthError = "invalid_request"
 			throw err
 		}
-		const existing = db.sessions.getSessionByRefreshToken(refreshToken)
+		const existing = db.sessions.getByRefreshToken(refreshToken)
 		if (!existing) {
 			const err = new Error("invalid_grant: refresh_token is invalid or expired")
 			err.status = 400
@@ -444,7 +444,7 @@ export function revokeOAuthToken (ctx, body = {}) {
 	const db = getDb(ctx)
 	const token = body.token
 	if (token) {
-		db.sessions.deleteSession(token)
+		db.sessions.delete(token)
 	}
 	return { ok: true }
 }

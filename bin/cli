@@ -4,73 +4,76 @@ process.loadEnvFile()
 import { Engine } from "../index.js"
 import { createDb } from "../db/index.js"
 import { createServer } from "../server.js"
-import { parseTopicId, toQualifiedTopicId, isCompositeTopic, listTemplates, STANDARD_TOPICS } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic, resolveEffectiveTopic, listTemplates, STANDARD_TOPICS } from "../topic.js"
 import { normalizeWeights, recomposeTopic } from "../composite.js"
-import { resolveEffectiveTopic, resolveTopicRef, extractTopicTickers, validateAndQualifyWatchlistTopics, validateAndQualifyDependencies, validateAndQualifyThemes } from "../resolver.js"
-import { backfillHistoricalArticles, parseDurationMs } from "../backfill.js"
+import { resolveTopicRef, extractTopicTickers, validateAndQualifyWatchlistTopics, validateAndQualifyDependencies, validateAndQualifyThemes } from "../resolver.js"
+import { backfillHistoricalArticles } from "../backfill.js"
+import { parseDurationMs } from "../util.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
 function printHelp() {
 	const appName = process.env.APP_NAME || ""
-	console.log(`
-${appName ? `${appName} ` : ""}Unified Topic & Composite Intelligence Engine CLI
-
-Usage:
-  bin/cli --serve [--port 8080] [--topics SPY,NVDA] [--no-engine]
-  bin/cli --daemon [--topics SPY,NVDA,fed_rates]
-  bin/cli --topics [--json]
-  bin/cli --topic SPY [--config] [--window 24h] [--json]
-  bin/cli --recompose SPY [--min-delta 0.05] [--json]
-  bin/cli --backfill [DURATION] --topic ID [--json]
-  bin/cli --evaluate [DURATION] [--topic ID] [--max NUM] [--json]
-  bin/cli --set-topic '<JSON>'
-  bin/cli --delete-topic ID1,ID2 [--force] [--json]
-  bin/cli --prune-topics [--dry-run] [--json]
-  bin/cli --watchlists [--json]
-  bin/cli --watchlist ID [--json]
-  bin/cli --set-watchlist '<JSON>'
-  bin/cli --add-watchlist --name "Name" --user "user@domain.com" --topics T1,T2 --notify email:a@b.com,webhook:https://... [--min-delta 0.05]
-  bin/cli --update-watchlist ID [--name "Name"] [--topics T1,T2] [--notify email:a@b.com] [--min-delta 0.05]
-  bin/cli --delete-watchlist ID
-  bin/cli --users [--json]
-  bin/cli --grant CAPABILITY --user "user@domain.com" [--json]
-  bin/cli --revoke CAPABILITY --user "user@domain.com" [--json]
-  bin/cli --templates [--json]
-  bin/cli --articles [--topic NVDA]
-  bin/cli --shifts [--topic SPY] [--json]
-  bin/cli --reset ID [--json]
-
-Options:
-  -s, --serve            Run all-in-one daemon (${appName}Engine + HTTP server)
-  -d, --daemon           Run ${appName} background orchestrator and feed poll loop only
-  --no-engine            Run HTTP server without starting background polling/ingestion engine
-  -p, --port NUM         Port for HTTP server (default: 8080 or process.env.PORT)
-  --host ADDR            Host address to bind HTTP server (default: :: or process.env.HOST)
-  --topics [LIST]        List all registered topics, or pass comma-separated topic IDs to target
-  --topic ID             Inspect detailed narrative thesis and constituent factor attribution
-  --recompose ID         Recompute composite score, damping, and shifts from article history
-  -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)
-  -e, --evaluate [DUR]   Evaluate/route unrouted articles in database (default: all unrouted articles)
-  --max NUM              Max articles to process per topic in evaluation (default: 100)
-  --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)
-  --config               Dump fully normalized topic configuration, effective prompts, and thresholds
-  --window DURATION      Lookback window for mover attribution (e.g. 24h, 12h, 48h, 7d, default 24h)
-  --set-topic JSON       Register or update a topic definition JSON directly in SQLite
-  --delete-topic LIST    Delete one or more topics and their state from SQLite database
-  --prune-topics         Prune unreferenced custom topics not in active watchlists
-  -f, --force            Force deletion even if topic is referenced in an active watchlist
-  --dry-run              Preview changes without modifying database
-  --users                List all users and their capabilities
-  --grant CAP            Grant a capability (e.g. admin, paid) to a user specified with --user
-  --revoke CAP           Revoke a capability from a user specified with --user
-  --templates            Show built-in base topic templates & blueprints
-  --articles             List article timeline for a topic (or all ingested articles)
-  --shifts               Show recent shift events
-  --json                 Output structured JSON
-  -q, --quiet            Quiet mode (suppress log banners)
-  -h, --help             Show this help message
-`)
+	console.log([
+		"",
+		`${appName ? `${appName} ` : ""}Unified Topic & Composite Intelligence Engine CLI`,
+		"",
+		"Usage:",
+		"  bin/cli --serve [--port 8080] [--topics SPY,NVDA] [--no-engine]",
+		"  bin/cli --daemon [--topics SPY,NVDA,fed_rates]",
+		"  bin/cli --topics [--json]",
+		"  bin/cli --topic SPY [--config] [--window 24h] [--json]",
+		"  bin/cli --recompose SPY [--min-delta 0.05] [--json]",
+		"  bin/cli --backfill [DURATION] --topic ID [--json]",
+		"  bin/cli --evaluate [DURATION] [--topic ID] [--max NUM] [--json]",
+		"  bin/cli --set-topic '<JSON>'",
+		"  bin/cli --delete-topic ID1,ID2 [--force] [--json]",
+		"  bin/cli --prune-topics [--dry-run] [--json]",
+		"  bin/cli --watchlists [--json]",
+		"  bin/cli --watchlist ID [--json]",
+		"  bin/cli --set-watchlist '<JSON>'",
+		"  bin/cli --add-watchlist --name \"Name\" --user \"user@domain.com\" --topics T1,T2 --notify email:a@b.com,webhook:https://... [--min-delta 0.05]",
+		"  bin/cli --update-watchlist ID [--name \"Name\"] [--topics T1,T2] [--notify email:a@b.com] [--min-delta 0.05]",
+		"  bin/cli --delete-watchlist ID",
+		"  bin/cli --users [--json]",
+		"  bin/cli --grant CAPABILITY --user \"user@domain.com\" [--json]",
+		"  bin/cli --revoke CAPABILITY --user \"user@domain.com\" [--json]",
+		"  bin/cli --templates [--json]",
+		"  bin/cli --articles [--topic NVDA]",
+		"  bin/cli --shifts [--topic SPY] [--json]",
+		"  bin/cli --reset ID [--json]",
+		"",
+		"Options:",
+		`  -s, --serve            Run all-in-one daemon (${appName}Engine + HTTP server)`,
+		`  -d, --daemon           Run ${appName} background orchestrator and feed poll loop only`,
+		"  --no-engine            Run HTTP server without starting background polling/ingestion engine",
+		"  -p, --port NUM         Port for HTTP server (default: 8080 or process.env.PORT)",
+		"  --host ADDR            Host address to bind HTTP server (default: :: or process.env.HOST)",
+		"  --topics [LIST]        List all registered topics, or pass comma-separated topic IDs to target",
+		"  --topic ID             Inspect detailed narrative thesis and constituent factor attribution",
+		"  --recompose ID         Recompute composite score, damping, and shifts from article history",
+		"  -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)",
+		"  -e, --evaluate [DUR]   Evaluate/route unrouted articles in database (default: all unrouted articles)",
+		"  --max NUM              Max articles to process per topic in evaluation (default: 100)",
+		"  --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)",
+		"  --config               Dump fully normalized topic configuration, effective prompts, and thresholds",
+		"  --window DURATION      Lookback window for mover attribution (e.g. 24h, 12h, 48h, 7d, default 24h)",
+		"  --set-topic JSON       Register or update a topic definition JSON directly in SQLite",
+		"  --delete-topic LIST    Delete one or more topics and their state from SQLite database",
+		"  --prune-topics         Prune unreferenced custom topics not in active watchlists",
+		"  -f, --force            Force deletion even if topic is referenced in an active watchlist",
+		"  --dry-run              Preview changes without modifying database",
+		"  --users                List all users and their capabilities",
+		"  --grant CAP            Grant a capability (e.g. admin, paid) to a user specified with --user",
+		"  --revoke CAP           Revoke a capability from a user specified with --user",
+		"  --templates            Show built-in base topic templates & blueprints",
+		"  --articles             List article timeline for a topic (or all ingested articles)",
+		"  --shifts               Show recent shift events",
+		"  --json                 Output structured JSON",
+		"  -q, --quiet            Quiet mode (suppress log banners)",
+		"  -h, --help             Show this help message",
+		""
+	].join("\n"))
 }
 
 function parseArgs() {
@@ -811,8 +814,10 @@ if (flags.serve && !flags.noEngine) {
 		process.exit(1)
 	}
 	const windowStr = flags.backfillWindow || flags.windowStr || "3d"
+	const db = createDb()
 	try {
 		const res = await backfillHistoricalArticles({
+			db: db,
 			targetTopics: targetTopicRefs,
 			windowStr: windowStr,
 			onProgress: function(msg) {
@@ -831,6 +836,8 @@ if (flags.serve && !flags.noEngine) {
 	} catch (err) {
 		console.error("[CLI Error] Backfill failed:", err.message)
 		process.exit(1)
+	} finally {
+		db.close()
 	}
 	process.exit(0)
 } else if (flags.evaluate) {
@@ -915,7 +922,7 @@ if (flags.serve && !flags.noEngine) {
 	const db = createDb()
 	if (flags.articles) {
 		const parsed = flags.topicRef ? parseTopicId(flags.topicRef) : null
-		const articles = db.articles.getArticles({ topicId: parsed?.id, ownerId: parsed?.owner_id, limit: 20 })
+		const articles = db.articles.list({ topicId: parsed?.id, ownerId: parsed?.owner_id, limit: 20 })
 		if (flags.json) {
 			console.log(JSON.stringify(articles))
 		} else {

@@ -25,7 +25,7 @@ function list ({ db, actor, topic, limit = 20, offset = 0 } = {}) {
 		topicId = parsed.id
 		ownerId = parsed.owner_id
 	}
-	return db.articles ? db.articles.getArticles({ topicId, ownerId, limit: parsedLimit, offset: parsedOffset }) : []
+	return db.articles ? db.articles.list({ topicId, ownerId, limit: parsedLimit, offset: parsedOffset }) : []
 }
 
 async function ingest ({ db, engine, actor, article, articles, data } = {}) {

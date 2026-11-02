@@ -1,5 +1,4 @@
 import RpcEngine from "rpc-engine"
-import * as defaultDb from "./db/index.js"
 import { resolveActorFromRequest } from "./api/auth.js"
 import { getMcpToolBags, executeMcpToolBag, matchRoute, executeRoute, getApiSpec } from "./api/router.js"
 
@@ -84,7 +83,8 @@ async function executeApiHttp (args = {}, ctx = {}) {
 }
 
 export function createMcpHandler (options = {}) {
-	const db = options.db || defaultDb
+	const db = options.db || (options.engine && options.engine.db)
+	if (!db) throw new Error("Database instance (options.db) is required")
 	const engine = options.engine || null
 	const appName = options.appName || process.env.APP_NAME || "Topical"
 	const appUrl = (options.appUrl || process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "")

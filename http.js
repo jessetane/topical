@@ -2,7 +2,6 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import ecstatic from "ecstatic"
-import * as defaultDb from "./db/index.js"
 import { parseJsonBody } from "./util.js"
 import { resolveActorFromRequest } from "./api/auth.js"
 import { matchRoute, executeRoute, getApiSpec } from "./api/router.js"
@@ -50,7 +49,8 @@ function getBaseUrl (req, options = {}) {
 }
 
 export function createHttpHandler (options = {}) {
-	const db = options.db || defaultDb
+	const db = options.db || (options.engine && options.engine.db)
+	if (!db) throw new Error("Database instance (options.db) is required")
 	const engine = options.engine || null
 	const adminKey = options.adminKey !== undefined ? options.adminKey : process.env.ADMIN_API_KEY
 	const notifier = options.notifier || null

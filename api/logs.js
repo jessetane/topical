@@ -51,7 +51,7 @@ function list ({ db, actor, topic, event, article_id, min_delta, since, until, l
 		userId: actor.id,
 		isAdmin: isAdmin && isAll
 	}
-	return db.logs ? db.logs.getLogs(options) : []
+	return db.logs ? db.logs.list(options) : []
 }
 
 function getEntities ({ db, actor, topic, limit = 20 } = {}) {
@@ -104,7 +104,7 @@ function getShifts ({ db, actor, topic, limit = 20, all, owner_id } = {}) {
 		return db.logs ? db.logs.getShifts(null, null, parsedLimit, { isAdmin: true }) : []
 	}
 	if (isAdmin && targetOwner) {
-		return db.logs ? db.logs.getShifts(null, targetOwner, parsedLimit, { userId: targetOwner, isAdmin: false }) : []
+		return db.logs ? db.logs.getShifts(null, targetOwner, parsedLimit) : []
 	}
 	return db.logs ? db.logs.getShifts(null, null, parsedLimit, { userId: actor.id, isAdmin: false }) : []
 }
