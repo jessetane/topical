@@ -1,3 +1,4 @@
+import RpcEngine from "rpc-engine"
 import * as defaultDb from "./db/index.js"
 import { resolveActorFromRequest } from "./api/auth.js"
 import { getMcpToolBags, executeMcpToolBag, matchRoute, executeRoute, getApiSpec } from "./api/router.js"
@@ -16,10 +17,6 @@ const API_HTTP_TOOL = {
 			url: {
 				type: "string",
 				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA/state', '/api/watchlists')"
-			},
-			path: {
-				type: "string",
-				description: "Alias for url"
 			},
 			body: {
 				type: ["object", "array", "null"],
@@ -64,7 +61,7 @@ export function getResourceDefinitions (options = {}) {
 }
 
 async function executeApiHttp (args = {}, ctx = {}) {
-	const rawUrl = args.url || args.path || "/"
+	const rawUrl = args.url || "/"
 	const method = String(args.method || "GET").toUpperCase()
 	const parsedUrl = new URL(rawUrl.startsWith("http") ? rawUrl : `http://localhost${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`)
 	const matched = matchRoute(method, parsedUrl.pathname)
@@ -102,7 +99,9 @@ export function createMcpHandler (options = {}) {
 				error: { code: -32700, message: "Parse error" }
 			}
 		}
-		const { id, method, params = {} } = rpcBody
+		if (rpcBody.id === undefined && rpcBody.method && rpcBody.method.startsWith("notifications/")) {
+			return null
+		}
 		let req = null
 		let actor = options.actor || null
 		if (reqOrActor) {
@@ -133,133 +132,121 @@ export function createMcpHandler (options = {}) {
 			userAgent: req && req.headers ? req.headers["user-agent"] : null,
 			ip: (req && req.headers && req.headers["x-forwarded-for"]) || (req && req.socket && req.socket.remoteAddress) || null
 		}
-		if (method === "notifications/initialized" || (id === undefined && method && method.startsWith("notifications/"))) {
-			return null
-		}
-		if (method === "ping") {
-			return { jsonrpc: "2.0", id: id ?? null, result: {} }
-		}
-		if (method === "initialize") {
-			return {
-				jsonrpc: "2.0",
-				id: id ?? null,
-				result: {
-					protocolVersion: (params && params.protocolVersion) || "2025-03-26",
-					capabilities: {
-						tools: { listChanged: false },
-						resources: { subscribe: false, listChanged: false }
-					},
-					serverInfo: {
-						name: appName.toLowerCase().replace(/\s+/g, "-"),
-						version: "2.0.0"
+		return new Promise(async function (resolve) {
+			let settled = false
+			const rpc = new RpcEngine({
+				objectMode: true,
+				insecureErrors: true,
+				serialize: function (data) {
+					return (data && typeof data === "object" && !data.jsonrpc)
+						? { jsonrpc: "2.0", ...data }
+						: data
+				},
+				send: function (data) {
+					if (settled) return
+					settled = true
+					resolve(data || null)
+				}
+			})
+			rpc.methods = {
+				ping: function () {
+					return {}
+				},
+				initialize: function (params = {}) {
+					return {
+						protocolVersion: params.protocolVersion || "2025-03-26",
+						capabilities: {
+							tools: { listChanged: false },
+							resources: { subscribe: false, listChanged: false }
+						},
+						serverInfo: {
+							name: appName.toLowerCase().replace(/\s+/g, "-"),
+							version: "2.0.0"
+						}
+					}
+				},
+				"tools/list": function () {
+					return {
+						tools: getToolDefinitions()
+					}
+				},
+				"resources/list": function () {
+					return {
+						resources: getResourceDefinitions({ appName })
+					}
+				},
+				"resources/read": function (params = {}) {
+					const uri = params.uri
+					if (uri === "mcp://api/spec" || uri === "mcp://api/openapi.json") {
+						const spec = getApiSpec({ appName, appUrl })
+						return {
+							contents: [
+								{
+									uri,
+									mimeType: "application/json",
+									text: JSON.stringify(spec, null, 2)
+								}
+							]
+						}
+					}
+					const err = new RpcEngine.Error(`Resource not found: ${uri}`)
+					err.code = -32602
+					throw err
+				},
+				"tools/call": async function (params = {}) {
+					const toolName = params.name
+					const toolArgs = params.arguments || {}
+					if (!toolName) {
+						const err = new RpcEngine.Error("Missing tool name")
+						err.code = -32602
+						throw err
+					}
+					try {
+						let output
+						if (toolName === "api_http") {
+							output = await executeApiHttp(toolArgs, ctx)
+						} else {
+							output = await executeMcpToolBag(toolName, toolArgs, ctx)
+						}
+						const structuredContent = (output && typeof output === "object" && !Array.isArray(output))
+							? output
+							: { items: output }
+						return {
+							content: [
+								{
+									type: "text",
+									text: JSON.stringify(output, null, 2)
+								}
+							],
+							structuredContent,
+							isError: false
+						}
+					} catch (err) {
+						const errPayload = {
+							error: err.message || "Tool execution failed",
+							status: err.status || 400,
+							...(err.code ? { code: err.code } : {}),
+							...(err.conflict ? { conflict: err.conflict } : {})
+						}
+						return {
+							content: [
+								{
+									type: "text",
+									text: JSON.stringify(errPayload)
+								}
+							],
+							structuredContent: errPayload,
+							isError: true
+						}
 					}
 				}
 			}
-		}
-		if (method === "tools/list") {
-			return {
-				jsonrpc: "2.0",
-				id: id ?? null,
-				result: {
-					tools: getToolDefinitions()
-				}
+			await rpc.receive(rpcBody)
+			if (!settled) {
+				settled = true
+				resolve(null)
 			}
-		}
-		if (method === "resources/list") {
-			return {
-				jsonrpc: "2.0",
-				id: id ?? null,
-				result: {
-					resources: getResourceDefinitions({ appName })
-				}
-			}
-		}
-		if (method === "resources/read") {
-			const uri = params && params.uri
-			if (uri === "mcp://api/spec" || uri === "mcp://api/openapi.json") {
-				const spec = getApiSpec({ appName, appUrl })
-				return {
-					jsonrpc: "2.0",
-					id: id ?? null,
-					result: {
-						contents: [
-							{
-								uri,
-								mimeType: "application/json",
-								text: JSON.stringify(spec, null, 2)
-							}
-						]
-					}
-				}
-			}
-			return {
-				jsonrpc: "2.0",
-				id: id ?? null,
-				error: { code: -32602, message: `Resource not found: ${uri}` }
-			}
-		}
-		if (method === "tools/call") {
-			const toolName = params && params.name
-			const toolArgs = (params && params.arguments) || {}
-			if (!toolName) {
-				return {
-					jsonrpc: "2.0",
-					id: id ?? null,
-					error: { code: -32602, message: "Missing tool name" }
-				}
-			}
-			try {
-				let output
-				if (toolName === "api_http") {
-					output = await executeApiHttp(toolArgs, ctx)
-				} else {
-					output = await executeMcpToolBag(toolName, toolArgs, ctx)
-				}
-				const structuredContent = (output && typeof output === "object" && !Array.isArray(output))
-					? output
-					: { items: output }
-				return {
-					jsonrpc: "2.0",
-					id: id ?? null,
-					result: {
-						content: [
-							{
-								type: "text",
-								text: JSON.stringify(output, null, 2)
-							}
-						],
-						structuredContent,
-						isError: false
-					}
-				}
-			} catch (err) {
-				const errPayload = {
-					error: err.message || "Tool execution failed",
-					status: err.status || 400,
-					...(err.code ? { code: err.code } : {}),
-					...(err.conflict ? { conflict: err.conflict } : {})
-				}
-				return {
-					jsonrpc: "2.0",
-					id: id ?? null,
-					result: {
-						content: [
-							{
-								type: "text",
-								text: JSON.stringify(errPayload)
-							}
-						],
-						structuredContent: errPayload,
-						isError: true
-					}
-				}
-			}
-		}
-		return {
-			jsonrpc: "2.0",
-			id: id ?? null,
-			error: { code: -32601, message: `Method not found: ${method}` }
-		}
+		})
 	}
 	handleMcpJsonRpc.handleRpcMessage = handleMcpJsonRpc
 	return handleMcpJsonRpc
