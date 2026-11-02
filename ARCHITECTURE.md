@@ -15,7 +15,7 @@ This document details the internal architecture, evaluation pipeline, database s
   * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), yielding continuous `score_delta` values (e.g. `+0.38`, `-0.64`) with a $\pm 0.08$ neutral deadband.
   * **Stateless Source- & Author-Weighted Scoring:** Each article is evaluated statelessly on its own merits given the topic description, `Source`, `Author`, and full `Content`, scaling `score_delta` by source credibility and primary factual depth (regulatory filings and institutional financial journalism vs. retail social posts and soundbites).
   * **System 2 Structured Extraction (`Gemini`):** Only for the small fraction of articles confirmed as matches (`noul >= threshold`) on topics that define an `extract` schema, `GeminiScorer` (`gemini-3.1-flash-lite`) extracts structured JSON entity fields (`entities`) and evaluates deterministic `score_formula` expressions.
-* **Sparse Evaluation Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`event = 'analyzed'`), narrative syntheses (`event = 'synthesized'`), and quarantined failures (`event = 'error'`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
+* **Sparse Evaluation Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`event = 'analyzed'`), semantic duplicates (`event = 'duplicate'`), narrative syntheses (`event = 'synthesized'`), and quarantined failures (`event = 'error'`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
 * **Two-Tiered Hybrid Composite Engine & Lazy Narrative Synthesis:**
   * **Tier 1 (Instant Deterministic Math Rollup):** Applies dynamic frequency-based exponential time-decay (`computeDynamicHalfLifeMs`) on leaf scores and recalculates composite scores $[-1.0 \dots +1.0]$, coverage-discounted confidence $[0.0 \dots 1.0]$, and factor attribution deterministically in a single bottom-up pass with 0 LLM token cost.
   * **Tier 2 (Topological Wave & On-Read Narrative Synthesis):** Synthesizes qualitative narratives (`thesis`, `top_drivers`) across topological DAG ranks when score drift exceeds `drift_threshold` or TTL expires, with support for lazy on-read synthesis (`lazy_synthesis` / `ensureTopicSynthesized`) so unread topics consume zero synthesis tokens.
@@ -60,7 +60,7 @@ flowchart TD
 		DB_Articles[("articles (rowid AS seq, source_instance, source_template)")]
 		DB_Topics[("topics (owner_id, id)")]
 		DB_TopicState[("topic_state (score, confidence, last_routed_seq)")]
-		DB_Logs[("logs (sparse: analyzed, synthesized, error)")]
+		DB_Logs[("logs (sparse: analyzed, duplicate, synthesized, error)")]
 	end
 
 	subgraph Distribution ["6. Real-Time Distribution & Clients"]
@@ -123,8 +123,8 @@ PRAGMA foreign_keys = ON;
   * `etag`, `last_modified`: HTTP conditional cache headers
   * `avg_interval_ms`, `next_fetch_at`, `last_fetched_at`: Adaptive poll scheduling state
   * `last_status`, `last_error`, `error_count`: Per-feed health and exponential backoff telemetry
-* **`logs`**: Sparse ledger of positive matches, shifts, syntheses, and errors:
-  * `event`: `'analyzed'` | `'synthesized'` | `'error'`
+* **`logs`**: Sparse ledger of positive matches, semantic duplicates, shifts, syntheses, and errors:
+  * `event`: `'analyzed'` | `'duplicate'` | `'synthesized'` | `'error'`
   * `topic_id`, `owner_id`, `article_id`
   * `old_score`, `new_score`, `score_delta`, `confidence`, `reason`
   * `entities`: JSON object of structured entity fields extracted during Stage 2
@@ -143,7 +143,7 @@ Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
 
 1. **Dynamic Frequency Half-Life ($H$):** $H$ adapts automatically to the topic's matched article frequency $k$ over the lookback window $W = 7\text{d}$ ($N = 10$ target articles per half-life), clamped to $[6\text{h}, 14\text{d}]$:
    $$H = \text{clamp}\left(\frac{N}{k} \cdot W,\; 6\text{h},\; 14\text{d}\right)$$
-2. **Exponential Decay (`decayScore`):** On read (`getTopicState` / `listTopicStates`) and before applying a new article delta at timestamp $t_{\text{new}}$ after previous state update $t_{\text{prev}}$:
+2. **Exponential Decay (`decayScore`):** On read (`db.topicState.get` / `db.topicState.list`) and before applying a new article delta at timestamp $t_{\text{new}}$ after previous state update $t_{\text{prev}}$:
    $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$
 3. **Asymmetric Headroom Damping (`applyScoreDelta`):** Reinforcing same-sign deltas scale by remaining headroom $(1 - |S_{\text{base}}|)$ so scores approach $\pm 1.0$ asymptotically without saturating, while opposite-sign reversals apply full linear force $\Delta$:
    $$S_{\text{new}} = \begin{cases} \text{clamp}(S_{\text{base}} + \Delta \cdot (1 - |S_{\text{base}}|), -1.0, +1.0) & \text{if } S_{\text{base}} \neq 0 \text{ and } \text{sign}(\Delta) = \text{sign}(S_{\text{base}}) \\ \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0) & \text{otherwise} \end{cases}$$
@@ -167,6 +167,7 @@ Local Node.js services with filesystem access can query the database bundle dire
 import { createDb } from "./db/index.js"
 
 const db = createDb()
+await db.runMigrations()
 const state = db.topicState.get("CLEAN_ENERGY", "")
 
 console.log(`Score: ${state.score} (Confidence: ${state.confidence})`)
