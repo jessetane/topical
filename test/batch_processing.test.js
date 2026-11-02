@@ -43,7 +43,7 @@ test("BaseScorer: buildAnalysisPrompt creates structured batch prompt", function
 		{ id: "art2", title: "Second Article", source: "Bloomberg", content: "Oil prices steady." }
 	]
 	const { prompt, qualifiedTopic } = scorer.buildAnalysisPrompt("NVDA", null, articles, {
-		analysisConfig: { match: "Match GPU and AI hardware", score: "Score GPU revenue", extract: { product: "Product name" } }
+		topic: { id: "NVDA", match: "Match GPU and AI hardware", score: "Score GPU revenue", extract: { product: "Product name" } }
 	})
 	assert.equal(qualifiedTopic, "NVDA")
 	assert.ok(prompt.includes("[ARTICLE 0]"))

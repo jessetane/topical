@@ -240,7 +240,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 		source: "Reuters",
 		published_at: now
 	}
-	const result = await scorer.processArticle(db, "AAPL", newArticle)
+	const result = await scorer.evaluateArticle(db, "AAPL", newArticle)
 	assert.ok(result.state)
 	assert.equal(result.state.score, 0.44)
 	assert.ok(capturedContext)
@@ -293,7 +293,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 	}
 
 	const scorer = new Scorer(mockProvider, null)
-	const res = await scorer.processArticle(db, "ABNB", {
+	const res = await scorer.evaluateArticle(db, "ABNB", {
 		id: "art_noise_airtag",
 		title: "Apple AirTag 2 Drops to Best Price Ever",
 		content: "Amazon dropped the price on AirTag."
@@ -467,7 +467,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 		source: "StockTwits"
 	}
 	db.articles.insert(art)
-	await scorer.processArticle(db, "AAPL", art)
+	await scorer.evaluateArticle(db, "AAPL", art)
 
 	const dbArt = db.sqlite.prepare("SELECT * FROM articles WHERE id = ?").get("art_immutable_test")
 	assert.equal(dbArt.title, "Original Ingested Title")
@@ -596,7 +596,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 		published_at: Date.now()
 	}
 
-	const res = await scorer.processArticle(db, "CVX", art)
+	const res = await scorer.evaluateArticle(db, "CVX", art)
 
 	// State score remains -1.0
 	assert.equal(res.state.score, -1.0)

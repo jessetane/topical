@@ -29,7 +29,7 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 	db.topicState.upsert({ topic_id: "HTGC", owner_id: "", score: 0.2, confidence: 0.8, thesis: "HTGC Thesis summary" })
 
 	await t.test("db.resetTopic removes logs and topic state while retaining raw articles", function() {
-		assert.equal(db.logs.hasLog("art1", "HTGC", "", "analyzed"), true)
+		assert.equal(db.logs.has("art1", "HTGC", "", "analyzed"), true)
 		assert.ok(db.topicState.get("HTGC", ""))
 
 		const result = db.resetTopic("HTGC", "")
@@ -38,12 +38,12 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 		assert.equal(result.logs_deleted, 2)
 		assert.equal(result.state_deleted, 1)
 
-		assert.equal(db.logs.hasLog("art1", "HTGC", "", "analyzed"), false)
+		assert.equal(db.logs.has("art1", "HTGC", "", "analyzed"), false)
 		assert.equal(db.topicState.get("HTGC", ""), null)
 		assert.equal(db.logs.getRecentForTopic("HTGC", 10, "").length, 0)
 
 		// Check that other topic (NVDA) is untouched
-		assert.equal(db.logs.hasLog("art2", "NVDA", "", "analyzed"), true)
+		assert.equal(db.logs.has("art2", "NVDA", "", "analyzed"), true)
 
 		// Check that raw articles are retained
 		assert.ok(db.articles.getById("art1"))
@@ -52,7 +52,7 @@ test("Reset topic evaluations and MCP tool", async function(t) {
 		// Reset NVDA as well
 		const resultNvda = db.resetTopic("NVDA", "")
 		assert.equal(resultNvda.logs_deleted, 2)
-		assert.equal(db.logs.hasLog("art2", "NVDA", "", "analyzed"), false)
+		assert.equal(db.logs.has("art2", "NVDA", "", "analyzed"), false)
 		assert.ok(db.articles.getById("art2"))
 	})
 })

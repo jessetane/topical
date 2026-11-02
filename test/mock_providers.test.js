@@ -23,7 +23,6 @@ test("MockScorer: evaluates analysis and multi-topic routing offline without tok
 			topicRef: "NVDA",
 			qualifiedTopic: "NVDA",
 			currentState: currentThesis,
-			analysisConfig: { score: "score earnings" },
 			topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
 		}
 	])

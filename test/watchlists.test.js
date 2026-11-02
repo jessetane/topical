@@ -873,7 +873,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			testUser.id,
 			"Legacy Watchlist",
 			1,
-			JSON.stringify([{ topic: "NVDA", events: ["processed", "analyzed"] }]),
+			JSON.stringify([{ topic: "NVDA", triggers: { events: ["processed", "analyzed"] } }]),
 			JSON.stringify({ events: ["processed"] }),
 			JSON.stringify({}),
 			JSON.stringify({}),

@@ -39,7 +39,7 @@ test("Scorer applies temporal elasticity / decay and asymmetric headroom damping
 		content: "Positive progress",
 		published_at: t1
 	}
-	const res1 = await scorer.processArticle(db, "TEST_DECAY_LEAF", art1)
+	const res1 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art1)
 	assert.equal(res1.state.score, 0.46)
 	assert.equal(res1.score_delta, 0.06)
 	assert.equal(res1.analyzed.old_score, 0.40)
@@ -57,7 +57,7 @@ test("Scorer applies temporal elasticity / decay and asymmetric headroom damping
 		content: "Another catalyst",
 		published_at: t2
 	}
-	const res2 = await scorer.processArticle(db, "TEST_DECAY_LEAF", art2)
+	const res2 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art2)
 	assert.equal(res2.state.score, 0.2035)
 	db.close()
 })
@@ -185,7 +185,7 @@ test("Negative scores decay toward 0 (neutral) and apply headroom damping", asyn
 		content: "Bad news",
 		published_at: t1
 	}
-	const res1 = await scorer.processArticle(db, "TEST_BEARISH_DECAY", art1)
+	const res1 = await scorer.evaluateArticle(db, "TEST_BEARISH_DECAY", art1)
 	assert.equal(res1.state.score, -0.46)
 	db.close()
 })

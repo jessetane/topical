@@ -85,7 +85,7 @@ test("BaseScorer: validateAnalysisOutput validates match, confidence, reason, an
 	}, /'reason' must be a string/)
 })
 
-test("Scorer: processArticle short-circuits score delta when analysis match is false", async function() {
+test("Scorer: evaluateArticle short-circuits score delta when analysis match is false", async function() {
 	const mockProvider = {
 		evaluateArticleMultiTopic: async function(article, topicEntries) {
 			const map = new Map()
@@ -117,12 +117,12 @@ test("Scorer: processArticle short-circuits score delta when analysis match is f
 			upsert() {}
 		},
 		logs: {
-			hasLog() { return false },
+			has() { return false },
 			insert() {}
 		}
 	}
 	const scorer = new Scorer(mockProvider, null)
-	const res = await scorer.processArticle(mockDb, "NVDA", { id: "art_gate_test", title: "Smart Toothbrush" })
+	const res = await scorer.evaluateArticle(mockDb, "NVDA", { id: "art_gate_test", title: "Smart Toothbrush" })
 	assert.equal(res.match, false)
 	assert.equal(res.isShift, false)
 	assert.equal(res.score_delta, 0.0)
@@ -150,7 +150,7 @@ test("Engine: executeCascadeRollupAndSynthesis bypasses synthesis when synthesiz
 		}
 	}
 	const mockDagResolver = {
-		async getAncestorComposites() { return [] }
+		getAncestorComposites() { return [] }
 	}
 	const engine = {
 		db: mockDb,

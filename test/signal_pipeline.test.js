@@ -60,7 +60,7 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	}
 
 	// 1. Process article directly through Scorer
-	const res = await scorer.processArticle(db, "alex/nyc_commercial_leads", article)
+	const res = await scorer.evaluateArticle(db, "alex/nyc_commercial_leads", article)
 	assert.ok(res.analyzed, "Expected positive analyzed result returned")
 	assert.equal(res.analyzed.match, true)
 	assert.deepEqual(res.analyzed.entities, mockExtraction.entities)
@@ -181,7 +181,8 @@ test("BaseScorer: builds System 2 extraction prompt and tracks scoreFormula", fu
 	const article = { title: "Test Article", content: "Content details here." }
 	const thesis = { score: 0.2, confidence: 0.8, thesis: "Test summary", top_drivers: [] }
 	const p1 = scorer.buildAnalysisPrompt("TOPIC_A", thesis, article, {
-		analysisConfig: {
+		topic: {
+			id: "TOPIC_A",
 			match: "Relevant news",
 			extract: { project_name: "string" }
 		}
@@ -190,7 +191,8 @@ test("BaseScorer: builds System 2 extraction prompt and tracks scoreFormula", fu
 	assert.ok(!p1.prompt.includes("score_delta"))
 	assert.ok(p1.prompt.includes("project_name"))
 	const p2 = scorer.buildAnalysisPrompt("TOPIC_B", thesis, article, {
-		analysisConfig: {
+		topic: {
+			id: "TOPIC_B",
 			match: "Relevant news",
 			score_formula: "units > 100 ? 0.5 : 0.1",
 			extract: { units: "number" }

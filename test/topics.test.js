@@ -180,7 +180,7 @@ test("resolveEffectiveTopic: template inheritance, flat field merging, and recur
 	}, /Cyclic or excessive template inheritance/)
 })
 
-test("DAGResolver: computes topological ranks and extracts flat leaf dependencies including themes", async function() {
+test("DAGResolver: computes topological ranks and extracts flat leaf dependencies including themes", function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
 		["NVDA", { id: "NVDA", owner_id: "", dependencies: {}, themes: ["geopolitics"] }],
@@ -199,28 +199,32 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 		}]
 	])
 
-	const getTopicFn = function(id, owner = "") {
-		const key = owner ? `${owner}/${id}` : id
-		return topics.get(key) || null
+	const mockDb = {
+		topics: {
+			get: function(id, owner = "") {
+				const key = owner ? `${owner}/${id}` : id
+				return topics.get(key) || null
+			}
+		}
 	}
 
-	const nvdaRank = await dag.getTopologicalRank("NVDA", getTopicFn)
+	const nvdaRank = dag.getTopologicalRank("NVDA", mockDb)
 	assert.equal(nvdaRank, 0)
 
-	const subRank = await dag.getTopologicalRank("TECH_SUB", getTopicFn)
+	const subRank = dag.getTopologicalRank("TECH_SUB", mockDb)
 	assert.equal(subRank, 1)
 
-	const megaRank = await dag.getTopologicalRank("MEGA_COMPOSITE", getTopicFn)
+	const megaRank = dag.getTopologicalRank("MEGA_COMPOSITE", mockDb)
 	assert.equal(megaRank, 2)
 
-	const megaLeaves = await dag.getFlatLeafDependencies("MEGA_COMPOSITE", getTopicFn)
+	const megaLeaves = dag.getFlatLeafDependencies("MEGA_COMPOSITE", mockDb)
 	assert.deepEqual(megaLeaves.sort(), ["MSFT", "NVDA", "fed_rates"].sort())
 
-	const activeLeaves = await dag.getActiveLeaves(["MEGA_COMPOSITE", "NVDA"], getTopicFn)
+	const activeLeaves = dag.getActiveLeaves(["MEGA_COMPOSITE", "NVDA"], mockDb)
 	assert.deepEqual(activeLeaves.sort(), ["MSFT", "NVDA", "fed_rates", "geopolitics"].sort())
 })
 
-test("DAGResolver: cycle detection rejects recursive loops", async function() {
+test("DAGResolver: cycle detection rejects recursive loops", function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
 		["A", { id: "A", owner_id: "", dependencies: { "B": 0.5 } }],
@@ -228,25 +232,33 @@ test("DAGResolver: cycle detection rejects recursive loops", async function() {
 		["C", { id: "C", owner_id: "", dependencies: { "A": 0.5 } }]
 	])
 
-	const getTopicFn = function(id, owner = "") {
-		const key = owner ? `${owner}/${id}` : id
-		return topics.get(key) || null
+	const mockDb = {
+		topics: {
+			get: function(id, owner = "") {
+				const key = owner ? `${owner}/${id}` : id
+				return topics.get(key) || null
+			}
+		}
 	}
 
-	await assert.rejects(async function() {
-		await dag.validateRegistration(topics.get("A"), getTopicFn, "")
+	assert.throws(function() {
+		dag.validateRegistration(topics.get("A"), mockDb, "")
 	}, /Cyclic dependency detected/)
 })
 
-test("DAGResolver: rejects unauthorized dependencies on private topics", async function() {
+test("DAGResolver: rejects unauthorized dependencies on private topics", function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
 		["bob/PRIVATE_ALPHA", { id: "PRIVATE_ALPHA", owner_id: "bob", is_public: 0 }],
 		["PUBLIC_MACRO", { id: "PUBLIC_MACRO", owner_id: "", is_public: 1 }]
 	])
 
-	const getTopicFn = function(id, owner) {
-		return topics.get(`${owner}/${id}`) || null
+	const mockDb = {
+		topics: {
+			get: function(id, owner) {
+				return topics.get(`${owner}/${id}`) || null
+			}
+		}
 	}
 
 	const aliceTopic = {
@@ -255,8 +267,8 @@ test("DAGResolver: rejects unauthorized dependencies on private topics", async f
 		dependencies: { "bob/PRIVATE_ALPHA": 0.5, "PUBLIC_MACRO": 0.5 }
 	}
 
-	await assert.rejects(async function() {
-		await dag.validateRegistration(aliceTopic, getTopicFn, "alice")
+	assert.throws(function() {
+		dag.validateRegistration(aliceTopic, mockDb, "alice")
 	}, /Unauthorized dependency/)
 })
 
@@ -668,7 +680,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		synthesizeComposite: async function() { return { failed: true } }
 	}
 
-	// Mock scorer provider to test scorer.processArticle pipeline
+	// Mock scorer provider to test scorer.evaluateArticle pipeline
 	let mockDelta = 0.05
 	engine.scorer.provider = {
 		name: "MockScorer",
@@ -684,7 +696,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 
 	// 1. First article processed via scorer (+0.05 score change)
 	const now = Date.now()
-	await engine.scorer.processArticle(engine.db, "ABNB", {
+	await engine.scorer.evaluateArticle(engine.db, "ABNB", {
 		id: "art_domain_1",
 		title: "Airbnb Reclaims Domain Name - Part 1",
 		content: "Airbnb reclaims major domain.",
@@ -703,7 +715,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 
 	// 2. Second article processed via scorer (+0.06 additional delta -> damped score = 0.05 + 0.06 * 0.95 = 0.107)
 	mockDelta = 0.06
-	await engine.scorer.processArticle(engine.db, "ABNB", {
+	await engine.scorer.evaluateArticle(engine.db, "ABNB", {
 		id: "art_domain_2",
 		title: "Airbnb Reclaims Domain Name - Part 2",
 		content: "Airbnb secures additional international domains.",
@@ -883,7 +895,7 @@ test("BaseScorer validates analysis output against boolean match, float confiden
 	}, /'confidence' must be a number between 0.0 and 1.0/)
 })
 
-test("DAGResolver getAncestorComposites scopes strictly to watched topic composite hierarchy", async function() {
+test("DAGResolver getAncestorComposites scopes strictly to watched topic composite hierarchy", function() {
 	const resolver = new DAGResolver()
 	const topicMap = new Map([
 		["NVDA", { id: "NVDA", owner_id: "" }],
@@ -910,23 +922,27 @@ test("DAGResolver getAncestorComposites scopes strictly to watched topic composi
 			dependencies: { "alice/TECH_BASKET": 1.0 }
 		}]
 	])
-	async function getTopic(id, owner = "") {
-		const key = owner ? `${owner}/${id}` : id
-		return topicMap.get(key) || null
+	const mockDb = {
+		topics: {
+			get: function(id, owner = "") {
+				const key = owner ? `${owner}/${id}` : id
+				return topicMap.get(key) || null
+			}
+		}
 	}
 	// Case 1: Only SPX watched. NVDA changes. QQQ must NOT be returned.
-	const spxResults = await resolver.getAncestorComposites(["NVDA"], ["SPX"], getTopic)
+	const spxResults = resolver.getAncestorComposites(["NVDA"], ["SPX"], mockDb)
 	assert.equal(spxResults.length, 1)
 	assert.equal(spxResults[0].id, "SPX")
 	// Case 2: Multi-tier portfolio watched. NVDA changes. Both sub-composite and root composite returned in rank order.
-	const portfolioResults = await resolver.getAncestorComposites(["NVDA"], ["alice/MEGA_PORTFOLIO"], getTopic)
+	const portfolioResults = resolver.getAncestorComposites(["NVDA"], ["alice/MEGA_PORTFOLIO"], mockDb)
 	assert.equal(portfolioResults.length, 2)
 	assert.equal(portfolioResults[0].id, "alice/TECH_BASKET")
 	assert.equal(portfolioResults[0].rank, 1)
 	assert.equal(portfolioResults[1].id, "alice/MEGA_PORTFOLIO")
 	assert.equal(portfolioResults[1].rank, 2)
 	// Case 3: Only leaf watched. No composites returned.
-	const leafResults = await resolver.getAncestorComposites(["NVDA"], ["NVDA"], getTopic)
+	const leafResults = resolver.getAncestorComposites(["NVDA"], ["NVDA"], mockDb)
 	assert.equal(leafResults.length, 0)
 })
 
@@ -1036,7 +1052,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	engine.watchedTopics.add("TECH_INDEX")
 
 	// Step 1: Constituent moves +0.01 (cumulative: +0.01 < 0.02 threshold) -> No composite shift event
-	await engine.scorer.processArticle(engine.db, "NVDA", {
+	await engine.scorer.evaluateArticle(engine.db, "NVDA", {
 		id: "art_1",
 		title: "NVDA Small Gain 1",
 		published_at: Date.now(),
@@ -1051,7 +1067,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	assert.equal(state1.score_at_last_shift, 0.0)
 
 	// Step 2: Constituent moves +0.015 (damped: 0.01 + 0.015 * 0.99 = 0.0249 >= 0.02 threshold) -> Emits shift event
-	await engine.scorer.processArticle(engine.db, "NVDA", {
+	await engine.scorer.evaluateArticle(engine.db, "NVDA", {
 		id: "art_2",
 		title: "NVDA Small Gain 2",
 		published_at: Date.now(),
@@ -1070,7 +1086,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	assert.equal(state2.score_at_last_shift, 0.0248)
 
 	// Step 3: Constituent moves +0.01 (damped: 0.0248 + 0.01 * 0.9752 = 0.0346, delta from 0.0248 baseline < 0.02 threshold) -> No shift
-	await engine.scorer.processArticle(engine.db, "NVDA", {
+	await engine.scorer.evaluateArticle(engine.db, "NVDA", {
 		id: "art_3",
 		title: "NVDA Small Gain 3",
 		published_at: Date.now(),
@@ -1085,7 +1101,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	assert.equal(state3.score_at_last_shift, 0.0248)
 
 	// Step 4: Constituent moves +0.015 (damped: 0.0346 + 0.015 * 0.9654 = 0.0491 -> delta from 0.0248 baseline = +0.0243 >= 0.02 threshold) -> Emits shift
-	await engine.scorer.processArticle(engine.db, "NVDA", {
+	await engine.scorer.evaluateArticle(engine.db, "NVDA", {
 		id: "art_4",
 		title: "NVDA Small Gain 4",
 		published_at: Date.now(),
@@ -1151,14 +1167,18 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 			dependencies: { "NVDA": 0.6, "AAPL": 0.4 }
 		}]
 	])
-	const getTopicFn = function(id, owner = "") {
-		return memoryTopics.get(owner ? `${owner}/${id}` : id) || null
+	const mockDb = {
+		topics: {
+			get: function(id, owner = "") {
+				return memoryTopics.get(owner ? `${owner}/${id}` : id) || null
+			}
+		}
 	}
 
-	const leaves = await dag.getFlatLeafDependencies("TECH_COMPOSITE", getTopicFn)
+	const leaves = dag.getFlatLeafDependencies("TECH_COMPOSITE", mockDb)
 	assert.deepEqual(leaves.sort(), ["AAPL", "NVDA"].sort())
 
-	const rank = await dag.getTopologicalRank("TECH_COMPOSITE", getTopicFn)
+	const rank = dag.getTopologicalRank("TECH_COMPOSITE", mockDb)
 	assert.equal(rank, 1)
 
 	// Composite rollup with unprefixed constituent keys
@@ -1240,10 +1260,10 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 		published_at: Date.now()
 	}
 
-	await engine.scorer.processArticle(engine.db, "OIL_ENERGY", macroArticle)
-	await engine.scorer.processArticle(engine.db, "GEOPOLITICS", macroArticle)
-	await engine.scorer.processArticle(engine.db, "CVX", macroArticle)
-	await engine.scorer.processArticle(engine.db, "XOM", macroArticle)
+	await engine.scorer.evaluateArticle(engine.db, "OIL_ENERGY", macroArticle)
+	await engine.scorer.evaluateArticle(engine.db, "GEOPOLITICS", macroArticle)
+	await engine.scorer.evaluateArticle(engine.db, "CVX", macroArticle)
+	await engine.scorer.evaluateArticle(engine.db, "XOM", macroArticle)
 
 	// Verify all individual leaf node scores are preserved
 	assert.equal(engine.db.topicState.get("OIL_ENERGY", "").score, 0.60)
@@ -1502,9 +1522,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 		meta: { tickers: ["OXY"] }
 	})
 	const dag = new DAGResolver()
-	const activeLeaves = await dag.getActiveLeaves(["OXY"], function(id, owner) {
-		return db.topics.get(id, owner)
-	})
+	const activeLeaves = dag.getActiveLeaves(["OXY"], db)
 	assert.ok(activeLeaves.includes("OXY"))
 	assert.ok(activeLeaves.includes("oil_energy"), "getActiveLeaves must expand themes inherited from parent template")
 	assert.ok(activeLeaves.includes("geopolitics"), "getActiveLeaves must expand all inherited themes")
@@ -1679,6 +1697,40 @@ test("Template inheritance resolution in isScoredTopic, formatTopic, validateTop
 	assert.equal(apiResult.state.score, 0.0)
 	assert.equal(apiResult.state.confidence, 0.0)
 	assert.equal(apiResult.state.thesis, "Awaiting sufficient signal data to synthesize thesis.")
+
+	// 2-hop template inheritance: LEAF_2HOP -> alice/MID_TPL -> BASE_TPL
+	db.users.updateProfile(user.id, { username: "alice" })
+	db.topics.upsert({
+		id: "BASE_TPL",
+		owner_id: "",
+		name: "Base Template",
+		is_template: true,
+		sources: ["https://example.com/base-rss"],
+		score: "Score base macro impact"
+	})
+	db.topics.upsert({
+		id: "MID_TPL",
+		owner_id: user.id,
+		name: "Mid Template",
+		is_template: true,
+		extends: "BASE_TPL",
+		themes: ["macro"]
+	})
+	const leaf2Hop = {
+		id: "LEAF_2HOP",
+		owner_id: user.id,
+		name: "2-Hop Leaf Topic",
+		extends: "alice/MID_TPL",
+		synthesize: "Synthesize 2-hop leaf"
+	}
+	assert.doesNotThrow(function() {
+		validateTopicDefinition(leaf2Hop, db)
+	}, "validateTopicDefinition must resolve 2-hop template chain for sources, themes, and scoring")
+	assert.equal(isScoredTopic(leaf2Hop, db), true, "isScoredTopic must resolve 2-hop template chain")
+	const effective2Hop = resolveEffectiveTopic(leaf2Hop, db)
+	assert.deepEqual(effective2Hop.sources, ["https://example.com/base-rss"])
+	assert.deepEqual(effective2Hop.themes, ["macro"])
+	assert.equal(effective2Hop.score, "Score base macro impact")
 	db.close()
 })
 
