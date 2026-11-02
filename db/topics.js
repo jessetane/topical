@@ -198,19 +198,22 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 		}
 	}
 	if (!options.force) {
-		const rows = db.prepare("SELECT id, name, topics FROM watchlists WHERE is_active = 1").all()
+		const rows = db.prepare("SELECT id, user_id, name, topics FROM watchlists WHERE is_active = 1").all()
 		for (const row of rows) {
 			let topicsArr = []
 			try { topicsArr = JSON.parse(row.topics || "[]") } catch {}
-			const activeKeys = topicsArr.map(function(item) {
+			const isReferenced = topicsArr.some(function(item) {
 				try {
 					const norm = parseTopicId(typeof item === "object" ? item.topic : item)
-					return toQualifiedTopicId(norm)
+					const itemQualified = toQualifiedTopicId(norm)
+					if (itemQualified === qualified) return true
+					if (!norm.owner_id && norm.id === parsed.id && (!parsed.owner_id || row.user_id === parsed.owner_id)) return true
+					return false
 				} catch {
-					return ""
+					return false
 				}
 			})
-			if (activeKeys.includes(qualified) || activeKeys.includes(parsed.id)) {
+			if (isReferenced) {
 				throw new Error(`Cannot delete topic "${qualified}": referenced in active watchlist "${row.name || row.id}" (use --force to delete anyway)`)
 			}
 		}

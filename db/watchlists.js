@@ -309,7 +309,9 @@ export function removeTopicFromAll (db, topicRef) {
 			try {
 				const itemParsed = parseTopicId(typeof item === "object" ? item.topic : item)
 				const itemQualified = toQualifiedTopicId(itemParsed)
-				return itemQualified !== qualified && itemParsed.id !== parsed.id
+				if (itemQualified === qualified) return false
+				if (!itemParsed.owner_id && itemParsed.id === parsed.id && (!parsed.owner_id || row.user_id === parsed.owner_id)) return false
+				return true
 			} catch (e) {
 				return true
 			}

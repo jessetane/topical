@@ -76,7 +76,9 @@ export function createWsServer (options = {}) {
 					} else {
 						const parsed = parseTopicId(t)
 						clientState.subscriptions.add(toQualifiedTopicId(parsed))
-						clientState.subscriptions.add(parsed.id)
+						if (!parsed.owner_id) {
+							clientState.subscriptions.add(parsed.id)
+						}
 					}
 				}
 				send(ws, { event: "subscribed", topics: Array.from(clientState.subscriptions) })
@@ -110,12 +112,31 @@ export function createWsServer (options = {}) {
 			ws.send(JSON.stringify(payload))
 		}
 	}
+	function canClientAccessTopic (state, parsed) {
+		if (!parsed || !parsed.owner_id) return true
+		const user = state.user
+		if (user && (user.id === parsed.owner_id || (Array.isArray(user.capabilities) && user.capabilities.includes("admin")))) {
+			return true
+		}
+		if (db && db.topics && typeof db.topics.get === "function") {
+			const topic = db.topics.get(parsed.id, parsed.owner_id)
+			if (!topic || topic.is_public) return true
+		}
+		return false
+	}
 	function broadcast (topicRef, payload) {
 		const parsed = topicRef ? parseTopicId(topicRef) : null
 		const qualified = parsed ? toQualifiedTopicId(parsed) : null
 		const bare = parsed ? parsed.id : null
 		for (const [ws, state] of clients.entries()) {
-			if (state.subscriptions.has("*") || (qualified && state.subscriptions.has(qualified)) || (bare && state.subscriptions.has(bare)) || !topicRef) {
+			if (!topicRef) {
+				send(ws, payload)
+				continue
+			}
+			const matchesExact = Boolean(qualified && state.subscriptions.has(qualified))
+			const matchesBare = Boolean(bare && state.subscriptions.has(bare) && (!parsed.owner_id || (state.user && state.user.id === parsed.owner_id)))
+			const matchesWildcard = state.subscriptions.has("*") && canClientAccessTopic(state, parsed)
+			if (matchesExact || matchesBare || matchesWildcard) {
 				send(ws, payload)
 			}
 		}

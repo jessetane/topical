@@ -890,5 +890,63 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.deepEqual(active[0].normalized_topics[0].triggers.events, ["analyzed"])
 		testDb.close()
 	})
+	await t.test("Multi-tenant isolation: private topic shifts do not leak to other users via bare ID or wildcard watchlists, and removeTopicFromAll respects owner_id", async function () {
+		const testDb = createDb(":memory:")
+		const alice = testDb.users.findOrCreateByEmail("alice@example.com", { capabilities: ["paid"] })
+		const bob = testDb.users.findOrCreateByEmail("bob@example.com", { capabilities: ["paid"] })
+		testDb.topics.upsert({
+			id: "SECRET_DEAL",
+			owner_id: alice.id,
+			name: "Alice Private M&A Deal",
+			is_public: false,
+			sources: ["https://example.com/alice-feed"]
+		})
+		testDb.topics.upsert({
+			id: "SECRET_DEAL",
+			owner_id: bob.id,
+			name: "Bob Private M&A Deal",
+			is_public: false,
+			sources: ["https://example.com/bob-feed"]
+		})
+		const aliceWl = testDb.watchlists.create({
+			user_id: alice.id,
+			name: "Alice Watch",
+			topics: [`${alice.id}/SECRET_DEAL`],
+			destinations: { emails: ["alice@example.com"] },
+			delivery: { cadence: "realtime", debounce_ms: 10 }
+		})
+		const bobWl = testDb.watchlists.create({
+			user_id: bob.id,
+			name: "Bob Watch",
+			topics: ["*", `${bob.id}/SECRET_DEAL`],
+			destinations: { emails: ["bob@example.com"] },
+			delivery: { cadence: "realtime", debounce_ms: 10 }
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 10,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "SECRET_DEAL",
+			owner_id: alice.id,
+			old_score: 0.0,
+			new_score: 0.6,
+			score_delta: 0.6,
+			reason: "Confidential acquisition target identified"
+		})
+		await new Promise(function (resolve) { setTimeout(resolve, 40) })
+		assert.equal(dispatched.length, 1, "Only Alice should receive notification for Alice's private topic")
+		assert.equal(dispatched[0].to, "alice@example.com")
+		testDb.watchlists.removeTopicFromAll(`${alice.id}/SECRET_DEAL`)
+		const bobAfter = testDb.watchlists.get(bobWl.id)
+		assert.equal(bobAfter.topics.length, 2, "Removing Alice's topic must not remove Bob's topic with the same bare ID")
+		const aliceAfter = testDb.watchlists.get(aliceWl.id)
+		assert.equal(aliceAfter.topics.length, 0)
+		testDb.close()
+	})
 })
 

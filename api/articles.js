@@ -68,7 +68,7 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 		let sourceUrl = null
 		if (db && db.sources) {
 			let foundSource = db.sources.get(rawSource, actor.id)
-			if (!foundSource && (isAdmin || rawSource)) {
+			if (!foundSource) {
 				foundSource = db.sources.get(rawSource, "")
 			}
 			if (!foundSource) {

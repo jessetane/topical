@@ -6,76 +6,72 @@ import * as dbModule from "./db/index.js"
 
 export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!db) return []
-	try {
-		const ref = (ownerId && !String(topicId).includes("/")) ? `${ownerId}/${topicId}` : topicId
-		const parsed = parseTopicId(ref)
-		const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
-		const thesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(parsed.id, parsed.owner_id) : null
-		let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
-		let rawDeps = topic ? topic.dependencies : null
-		if (typeof rawDeps === "string") {
-			try {
-				rawDeps = JSON.parse(rawDeps)
-			} catch (e) {
-				rawDeps = null
-			}
+	const ref = (ownerId && !String(topicId).includes("/")) ? `${ownerId}/${topicId}` : topicId
+	const parsed = parseTopicId(ref)
+	const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
+	const thesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(parsed.id, parsed.owner_id) : null
+	let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
+	let rawDeps = topic ? topic.dependencies : null
+	if (typeof rawDeps === "string") {
+		try {
+			rawDeps = JSON.parse(rawDeps)
+		} catch (e) {
+			rawDeps = null
 		}
-		if (!attribution && (!rawDeps || Object.keys(rawDeps).length === 0)) {
-			return []
-		}
-		if (!attribution && rawDeps) {
-			const constituentThesesMap = new Map()
-			for (const depRef of Object.keys(rawDeps)) {
-				const depParsed = parseTopicId(depRef)
-				const depThesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(depParsed.id, depParsed.owner_id) : null
-				constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
-			}
-			const rollup = calculateTier1Rollup(topic, constituentThesesMap)
-			attribution = rollup.factor_attribution
-		}
-		if (!attribution || Object.keys(attribution).length === 0) {
-			return []
-		}
-		const baselineCutoff = Date.now() - 86400000
-		const baselineScoresMap = new Map()
-		for (const depRef of Object.keys(attribution)) {
-			const depParsed = parseTopicId(depRef)
-			let baseScore = null
-			if (db.logs && typeof db.logs.getBaselineScore === "function") {
-				baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
-			}
-			if (baseScore !== null) {
-				baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
-			}
-		}
-		const movers = calculateNetImpact(attribution, baselineScoresMap)
-		for (const mover of movers) {
-			const depParsed = parseTopicId(mover.constituent)
-			const attr = attribution[mover.constituent] || {}
-			let summary = attr.thesis || null
-			if (!summary && db.topicState && typeof db.topicState.get === "function") {
-				const depThesis = db.topicState.get(depParsed.id, depParsed.owner_id)
-				if (depThesis && depThesis.thesis) {
-					summary = depThesis.thesis
-				}
-			}
-			if (!summary && db.logs && typeof db.logs.getShifts === "function") {
-				const recentShifts = db.logs.getShifts(depParsed.id, depParsed.owner_id, 1)
-				if (recentShifts.length > 0 && (recentShifts[0].reason || recentShifts[0].summary)) {
-					summary = recentShifts[0].reason || recentShifts[0].summary
-				}
-			}
-			mover.summary = summary
-		}
-		if (options.all) {
-			movers.sort(function(a, b) {
-				return (b.norm_weight || 0) - (a.norm_weight || 0)
-			})
-		}
-		return movers
-	} catch (err) {
+	}
+	if (!attribution && (!rawDeps || Object.keys(rawDeps).length === 0)) {
 		return []
 	}
+	if (!attribution && rawDeps) {
+		const constituentThesesMap = new Map()
+		for (const depRef of Object.keys(rawDeps)) {
+			const depParsed = parseTopicId(depRef)
+			const depThesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(depParsed.id, depParsed.owner_id) : null
+			constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
+		}
+		const rollup = calculateTier1Rollup(topic, constituentThesesMap)
+		attribution = rollup.factor_attribution
+	}
+	if (!attribution || Object.keys(attribution).length === 0) {
+		return []
+	}
+	const baselineCutoff = Date.now() - 86400000
+	const baselineScoresMap = new Map()
+	for (const depRef of Object.keys(attribution)) {
+		const depParsed = parseTopicId(depRef)
+		let baseScore = null
+		if (db.logs && typeof db.logs.getBaselineScore === "function") {
+			baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
+		}
+		if (baseScore !== null) {
+			baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
+		}
+	}
+	const movers = calculateNetImpact(attribution, baselineScoresMap)
+	for (const mover of movers) {
+		const depParsed = parseTopicId(mover.constituent)
+		const attr = attribution[mover.constituent] || {}
+		let summary = attr.thesis || null
+		if (!summary && db.topicState && typeof db.topicState.get === "function") {
+			const depThesis = db.topicState.get(depParsed.id, depParsed.owner_id)
+			if (depThesis && depThesis.thesis) {
+				summary = depThesis.thesis
+			}
+		}
+		if (!summary && db.logs && typeof db.logs.getShifts === "function") {
+			const recentShifts = db.logs.getShifts(depParsed.id, depParsed.owner_id, 1)
+			if (recentShifts.length > 0 && (recentShifts[0].reason || recentShifts[0].summary)) {
+				summary = recentShifts[0].reason || recentShifts[0].summary
+			}
+		}
+		mover.summary = summary
+	}
+	if (options.all) {
+		movers.sort(function(a, b) {
+			return (b.norm_weight || 0) - (a.norm_weight || 0)
+		})
+	}
+	return movers
 }
 
 export function formatConstituentDriversSection (movers, options = {}) {
@@ -725,6 +721,11 @@ export function createNotifier (options = {}) {
 		const extracted = handler.extractTopic(eventData)
 		const topicQualified = extracted.qualified
 		const topicBare = extracted.bare
+		const topicParsed = parseTopicId(topicQualified)
+		let topicObj = null
+		if (topicParsed.owner_id && db && db.topics && typeof db.topics.get === "function") {
+			topicObj = db.topics.get(topicParsed.id, topicParsed.owner_id)
+		}
 		let activeWatchlists = []
 		try {
 			if (db && db.watchlists && typeof db.watchlists.listActive === "function") {
@@ -737,9 +738,20 @@ export function createNotifier (options = {}) {
 			if (list.delivery && list.delivery.cadence && list.delivery.cadence !== "realtime") {
 				continue
 			}
+			const isPrivateNonOwner = Boolean(topicParsed.owner_id && list.user_id !== topicParsed.owner_id && topicObj && !topicObj.is_public)
 			const normalizedTopics = list.normalized_topics || []
 			const match = normalizedTopics.find(function(t) {
-				return t.topic === topicQualified || t.id === topicBare || t.topic === "*" || t.id === "*"
+				if (t.topic === topicQualified) {
+					if (isPrivateNonOwner) {
+						const u = db && db.users && typeof db.users.get === "function" ? db.users.get(list.user_id) : null
+						return Boolean(u && Array.isArray(u.capabilities) && u.capabilities.includes("admin"))
+					}
+					return true
+				}
+				if (isPrivateNonOwner) return false
+				if (t.topic === "*" || t.id === "*") return true
+				if (!t.owner_id && t.id === topicBare && (!topicParsed.owner_id || list.user_id === topicParsed.owner_id)) return true
+				return false
 			})
 			if (!match) continue
 			const allowedEvents = match.triggers?.events || list.triggers?.events || null
