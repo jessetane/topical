@@ -189,10 +189,10 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 		`
 		const params = [parsed.owner_id, parsed.id]
 		if (since !== null) {
-			query += ` AND COALESCE(a.ingested_at, a.published_at, 0) >= ?`
+			query += ` AND COALESCE(a.published_at, a.ingested_at, 0) >= ?`
 			params.push(since)
 		}
-		query += ` ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+		query += ` ORDER BY COALESCE(a.published_at, a.ingested_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
 		params.push(limit, offset)
 		const rows = db.prepare(query).all(...params)
 		return rows.map(hydrateArticleRow)
@@ -203,10 +203,10 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 	`
 	const params = []
 	if (since !== null) {
-		query += ` WHERE COALESCE(a.ingested_at, a.published_at, 0) >= ?`
+		query += ` WHERE COALESCE(a.published_at, a.ingested_at, 0) >= ?`
 		params.push(since)
 	}
-	query += ` ORDER BY COALESCE(a.ingested_at, a.published_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+	query += ` ORDER BY COALESCE(a.published_at, a.ingested_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
 	params.push(limit, offset)
 	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)

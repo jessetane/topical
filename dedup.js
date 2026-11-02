@@ -166,8 +166,10 @@ export class SemanticDeduplicator {
 		const topic = topicObj || (typeof db.topics?.get === "function" ? db.topics.get(parsed.id, parsed.owner_id) : null)
 		const effectiveThreshold = this.threshold !== null ? this.threshold : getEffectiveDedupThreshold(topic, this.engineConfig)
 		const effectiveLookback = this.lookbackMs !== null ? this.lookbackMs : getEffectiveDedupLookback(topic, this.engineConfig)
-		const now = Date.now()
-		const cutoff = now - effectiveLookback
+		const rawTargetTime = article.published_at || article.ingested_at || article.created_at
+		const parsedTargetTime = rawTargetTime ? (typeof rawTargetTime === "number" ? rawTargetTime : new Date(rawTargetTime).getTime()) : Date.now()
+		const targetTime = (!isNaN(parsedTargetTime) && parsedTargetTime > 0) ? parsedTargetTime : Date.now()
+		const cutoff = targetTime - effectiveLookback
 		const recentArticles = (typeof db.articles?.getArticlesForTopic === "function"
 			? db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff)
 			: (typeof db.logs?.getArticlesForTopic === "function" ? db.logs.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff) : [])) || []
@@ -183,8 +185,9 @@ export class SemanticDeduplicator {
 			const targetKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
 			if (artKey === targetKey || seenIds.has(artKey)) return false
 			seenIds.add(artKey)
-			const timestamp = a.ingested_at || a.published_at || a.evaluated_at
-			return !timestamp || timestamp >= cutoff
+			const rawTs = a.published_at || a.ingested_at || a.evaluated_at
+			const timestamp = rawTs ? (typeof rawTs === "number" ? rawTs : new Date(rawTs).getTime()) : 0
+			return !timestamp || (timestamp >= cutoff && timestamp <= targetTime)
 		})
 		if (candidates.length === 0) return null
 		const candidateVec = await this.getArticleVector(article)

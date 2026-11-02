@@ -107,7 +107,7 @@ export function insert (db, log) {
 		: (log.meta_json !== undefined && log.meta_json !== null ? (typeof log.meta_json === "string" ? log.meta_json : JSON.stringify(log.meta_json)) : null)
 	const event = log.event || (log.article_id ? "analyzed" : "synthesized")
 	const res = db.prepare(`
-		INSERT INTO logs (event, article_id, topic_id, owner_id, old_score, new_score, score_delta, confidence, reason, entities, metadata_json, created_at)
+		INSERT OR REPLACE INTO logs (event, article_id, topic_id, owner_id, old_score, new_score, score_delta, confidence, reason, entities, metadata_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`).run(
 		event,

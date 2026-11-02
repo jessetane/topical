@@ -50,6 +50,8 @@ export class Scorer {
 	}
 
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList) {
+		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
+		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
 		const hasScoring = isScoredTopic(effectiveTopic)
 		if (!hasScoring) {
 			if (article.id) {
@@ -64,7 +66,7 @@ export class Scorer {
 					confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
 					reason: analysisResult?.summary || analysisResult?.reason || "",
 					entities: analysisResult?.entities ? analysisResult.entities : null,
-					created_at: Date.now()
+					created_at: validArticleTime
 				})
 			}
 			if (Array.isArray(inMemoryList)) {
@@ -85,8 +87,6 @@ export class Scorer {
 		const isLeaf = !isCompositeTopic(effectiveTopic)
 		const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
 		const oldScore = currentState ? currentState.score : 0.0
-		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
-		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
 		const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
 		const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
 		let baseScore = oldScore
@@ -130,7 +130,7 @@ export class Scorer {
 				confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
 				reason: analysisResult?.summary || analysisResult?.reason || "",
 				entities: analysisResult?.entities ? analysisResult.entities : null,
-				created_at: Date.now()
+				created_at: validArticleTime
 			})
 		}
 		if (Array.isArray(inMemoryList)) {
@@ -184,6 +184,8 @@ export class Scorer {
 					const oldScore = hasScoring ? (currentState ? currentState.score : 0.0) : null
 					const matchTitle = (dupCheck.matchedArticle && dupCheck.matchedArticle.title) ? dupCheck.matchedArticle.title : "prior article"
 					const reason = `Duplicate coverage of "${matchTitle}" (similarity: ${dupCheck.similarity.toFixed(2)})`
+					const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
+					const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
 					if (article.id) {
 						db.logs.insert({
 							event: "analyzed",
@@ -195,7 +197,7 @@ export class Scorer {
 							score_delta: hasScoring ? 0 : null,
 							confidence: 1.0,
 							reason: reason,
-							created_at: Date.now()
+							created_at: validArticleTime
 						})
 					}
 					results.push({
