@@ -71,10 +71,12 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 			if (!foundSource) {
 				foundSource = db.sources.get(rawSource, "")
 			}
-			if (!foundSource) {
-				const allWithId = db.sources.list ? db.sources.list().filter(function(s) { return s.id === rawSource }) : []
-				if (allWithId.length > 0) {
+			if (!foundSource && typeof db.sources.list === "function") {
+				const allWithId = db.sources.list().filter(function (s) { return s.id === rawSource })
+				if (allWithId.length === 1) {
 					foundSource = allWithId[0]
+				} else if (allWithId.length > 1) {
+					throw createError(`Forbidden: Ambiguous source '${rawSource}' across multiple owners.`, 403)
 				}
 			}
 			if (!foundSource) {
@@ -83,7 +85,7 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 			if (foundSource.mode !== "push" && !isAdmin) {
 				throw createError(`Forbidden: Cannot push to pull-mode source '${rawSource}'. Push ingestion is only supported for sources configured with mode: 'push'.`, 403)
 			}
-			const isOwner = foundSource.owner_id === actor.id || (foundSource.owner_id === "" && isAdmin) || isAdmin
+			const isOwner = foundSource.owner_id === actor.id || isAdmin
 			if (!isOwner) {
 				throw createError(`Forbidden: Access denied to source '${rawSource}'.`, 403)
 			}

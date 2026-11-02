@@ -4,9 +4,9 @@ process.loadEnvFile()
 import { Engine } from "../index.js"
 import { createDb } from "../db/index.js"
 import { createServer } from "../server.js"
-import { parseTopicId, toQualifiedTopicId, isCompositeTopic, listTemplates, loadTopicsFromDir } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic, listTemplates, STANDARD_TOPICS } from "../topic.js"
 import { normalizeWeights, recomposeTopic } from "../composite.js"
-import { resolveEffectiveTopic, extractTopicTickers, validateAndQualifyWatchlistTopics } from "../resolver.js"
+import { resolveEffectiveTopic, resolveTopicRef, extractTopicTickers, validateAndQualifyWatchlistTopics, validateAndQualifyDependencies, validateAndQualifyThemes } from "../resolver.js"
 import { backfillHistoricalArticles, parseDurationMs } from "../backfill.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
@@ -344,6 +344,20 @@ if (flags.setTopicJson) {
 		process.exit(1)
 	}
 	const db = createDb()
+	try {
+		const selfRef = parseTopicId(parsed)
+		const actor = { id: selfRef.owner_id, capabilities: ["admin", "paid"] }
+		if (parsed.dependencies && typeof parsed.dependencies === "object") {
+			parsed.dependencies = validateAndQualifyDependencies(parsed.dependencies, actor, db, selfRef)
+		}
+		if (Array.isArray(parsed.themes)) {
+			parsed.themes = validateAndQualifyThemes(parsed.themes, actor, db, selfRef)
+		}
+	} catch (err) {
+		console.error(`[CLI Error] ${err.message}`)
+		db.close()
+		process.exit(1)
+	}
 	const res = db.topics.upsert(parsed)
 	if (flags.json) {
 		console.log(JSON.stringify(res))
@@ -463,7 +477,7 @@ if (flags.setWatchlistJson || flags.addWatchlist) {
 	}
 	if (Array.isArray(payload.topics) && payload.topics.length > 0) {
 		try {
-			payload.topics = validateAndQualifyWatchlistTopics(db, payload.topics, { id: payload.user_id, isAdmin: true })
+			payload.topics = validateAndQualifyWatchlistTopics(payload.topics, { id: payload.user_id, capabilities: ["admin", "paid"] }, db)
 		} catch (err) {
 			console.error(`[CLI Error] ${err.message}`)
 			db.close()
@@ -521,7 +535,7 @@ if (flags.updateWatchlist) {
 	const rawTopics = flags.topicList || (flags.topicRef ? [flags.topicRef] : null)
 	if (rawTopics) {
 		try {
-			updatePayload.topics = validateAndQualifyWatchlistTopics(db, rawTopics, { id: existing.user_id, isAdmin: true })
+			updatePayload.topics = validateAndQualifyWatchlistTopics(rawTopics, { id: existing.user_id, capabilities: ["admin", "paid"] }, db)
 		} catch (err) {
 			console.error(`[CLI Error] ${err.message}`)
 			db.close()
@@ -681,8 +695,7 @@ if (flags.deleteTopics) {
 
 if (flags.pruneTopics) {
 	const db = createDb()
-	const builtInTopics = loadTopicsFromDir()
-	const builtInKeys = new Set(builtInTopics.map(toQualifiedTopicId))
+	const builtInKeys = new Set(STANDARD_TOPICS.map(toQualifiedTopicId))
 	const allTopics = db.topics.list()
 	const activeWatchlists = db.watchlists.listActive()
 	const watchedKeys = new Set()
@@ -694,15 +707,18 @@ if (flags.pruneTopics) {
 	}
 	const compositeDepKeys = new Set()
 	for (const t of allTopics) {
+		const ownerCtx = { id: t.owner_id }
 		if (t.dependencies && typeof t.dependencies === "object") {
 			for (const dep of Object.keys(t.dependencies)) {
-				compositeDepKeys.add(toQualifiedTopicId(parseTopicId(dep)))
+				const resolved = resolveTopicRef(dep, ownerCtx, db) || parseTopicId(dep)
+				compositeDepKeys.add(toQualifiedTopicId(resolved))
 			}
 		}
 		if (Array.isArray(t.themes)) {
 			for (const th of t.themes) {
 				if (typeof th === "string" && th.trim()) {
-					compositeDepKeys.add(toQualifiedTopicId(parseTopicId(th.trim())))
+					const resolved = resolveTopicRef(th.trim(), ownerCtx, db) || parseTopicId(th.trim())
+					compositeDepKeys.add(toQualifiedTopicId(resolved))
 				}
 			}
 		}

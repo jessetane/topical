@@ -34,20 +34,29 @@ function list ({ db, actor, mode, is_public, all, owner_id } = {}) {
 	return db.sources ? db.sources.list(filter) : []
 }
 
+function resolveSourceForActor (db, actor, id, owner_id) {
+	if (!db.sources) return null
+	const isAdmin = hasCapability(actor, "admin")
+	if (isAdmin && owner_id !== undefined) {
+		const targetOwner = resolveTargetUserId(owner_id, db) || ""
+		return db.sources.get(id, targetOwner)
+	}
+	let existing = actor ? db.sources.get(id, actor.id) : null
+	if (!existing) {
+		existing = db.sources.get(id, "")
+	}
+	if (!existing && isAdmin && typeof db.sources.list === "function") {
+		const matches = db.sources.list().filter(function (s) { return s.id === id })
+		if (matches.length === 1) existing = matches[0]
+	}
+	return existing
+}
+
 function get ({ db, actor, id, owner_id } = {}) {
 	if (!id) {
 		throw createError("Source ID is required.", 400)
 	}
-	const rawTargetOwner = (hasCapability(actor, "admin") && owner_id !== undefined)
-		? owner_id
-		: (actor ? actor.id : "")
-	const targetOwner = resolveTargetUserId(rawTargetOwner, db) || ""
-	let existing = db.sources ? (db.sources.get(id, targetOwner) || (hasCapability(actor, "admin") ? db.sources.get(id, "") : null)) : null
-	if (!existing && hasCapability(actor, "admin") && db.sources && typeof db.sources.list === "function") {
-		const allSources = db.sources.list()
-		const match = allSources.find(function(s) { return s.id === id })
-		if (match) existing = match
-	}
+	const existing = resolveSourceForActor(db, actor, id, owner_id)
 	if (!existing) {
 		throw createError(`Source not found: ${id}`, 404)
 	}
@@ -67,8 +76,9 @@ function create ({ db, actor, data = {}, owner_id } = {}) {
 	if (!data.id || !data.name) {
 		throw createError("Source id and name are required.", 400)
 	}
-	const targetOwner = (hasCapability(actor, "admin") && (owner_id !== undefined || data.owner_id !== undefined))
-		? (owner_id !== undefined ? owner_id : data.owner_id)
+	const rawOwner = owner_id !== undefined ? owner_id : data.owner_id
+	const targetOwner = (hasCapability(actor, "admin") && rawOwner !== undefined)
+		? (resolveTargetUserId(rawOwner, db) || "")
 		: actor.id
 	return db.sources.create({
 		id: data.id,
@@ -92,7 +102,7 @@ function update ({ db, actor, id, data = {}, owner_id } = {}) {
 	if (!id) {
 		throw createError("Source ID is required.", 400)
 	}
-	const existing = db.sources.get(id, actor.id) || (hasCapability(actor, "admin") ? db.sources.get(id, owner_id !== undefined ? owner_id : "") : null)
+	const existing = resolveSourceForActor(db, actor, id, owner_id !== undefined ? owner_id : data.owner_id)
 	if (!existing) {
 		throw createError(`Source not found: ${id}`, 404)
 	}
@@ -124,12 +134,14 @@ function deleteSource ({ db, actor, id, owner_id } = {}) {
 	if (!id) {
 		throw createError("Source ID is required.", 400)
 	}
-	const targetOwner = (hasCapability(actor, "admin") && owner_id !== undefined) ? owner_id : actor.id
-	const existing = db.sources.get(id, targetOwner)
+	const existing = resolveSourceForActor(db, actor, id, owner_id)
 	if (!existing) {
 		throw createError(`Source not found: ${id}`, 404)
 	}
-	db.sources.delete(id, targetOwner)
+	if (existing.owner_id !== actor.id && !hasCapability(actor, "admin")) {
+		throw createError("Forbidden: Access denied", 403)
+	}
+	db.sources.delete(id, existing.owner_id)
 	return { ok: true, deleted: id }
 }
 
