@@ -170,9 +170,9 @@ export class SemanticDeduplicator {
 		const parsedTargetTime = rawTargetTime ? (typeof rawTargetTime === "number" ? rawTargetTime : new Date(rawTargetTime).getTime()) : Date.now()
 		const targetTime = (!isNaN(parsedTargetTime) && parsedTargetTime > 0) ? parsedTargetTime : Date.now()
 		const cutoff = targetTime - effectiveLookback
-		const recentArticles = (typeof db.articles?.getArticlesForTopic === "function"
-			? db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff)
-			: (typeof db.logs?.getArticlesForTopic === "function" ? db.logs.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff) : [])) || []
+		const recentArticles = (typeof db.articles?.list === "function"
+			? db.articles.list({ topic: parsed.id, ownerId: parsed.owner_id, limit: 200, since: cutoff })
+			: []) || []
 		const allPrevious = [
 			...recentArticles,
 			...(Array.isArray(inMemoryArticles) ? inMemoryArticles : [])

@@ -1,7 +1,6 @@
-import { BaseScorer, evaluateFormula } from "./base.js"
+import { BaseScorer } from "./base.js"
 import { GeminiScorer } from "./gemini.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic } from "../topic.js"
-import { resolveEffectiveTopic } from "../resolver.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, resolveEffectiveTopic, evaluateFormula } from "../topic.js"
 import { loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()

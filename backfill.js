@@ -1,28 +1,9 @@
-import { createDb } from "./db/index.js"
 import { DAGResolver } from "./dag.js"
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseDurationMs } from "./util.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
-
-export function parseDurationMs(windowStr = "3d") {
-	if (!windowStr) return 3 * 86400000
-	const str = String(windowStr).trim().toLowerCase()
-	if (str.endsWith("h")) {
-		const hours = parseFloat(str.slice(0, -1)) || 24
-		return hours * 3600000
-	}
-	if (str.endsWith("d")) {
-		const days = parseFloat(str.slice(0, -1)) || 1
-		return days * 86400000
-	}
-	if (str.endsWith("m")) {
-		const mins = parseFloat(str.slice(0, -1)) || 60
-		return mins * 60000
-	}
-	const num = parseFloat(str)
-	return !isNaN(num) ? num : 3 * 86400000
-}
 
 export function normalizeArticle(raw) {
 	if (!raw || typeof raw !== "object") return null
@@ -146,54 +127,50 @@ export async function backfillHistoricalArticles(options = {}) {
 	}
 	const windowStr = options.windowStr || options.duration || options.window || "3d"
 	const lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
-	const shouldCloseDb = !options.db
-	const db = options.db || createDb(options.dbPath || process.env.DB_PATH || "var/data.db")
+	const db = options.db
+	if (!db) {
+		throw new Error("Database instance (options.db) is required")
+	}
 	const dagResolver = options.dagResolver || new DAGResolver()
 	const onProgress = typeof options.onProgress === "function" ? options.onProgress : function() {}
-	try {
-		const leafRefs = dagResolver.getActiveLeaves(targetTopicRefs, db)
-		const leafObjects = []
-		for (const ref of leafRefs) {
-			const parsed = parseTopicId(ref)
-			const topic = db.topics.get(parsed.id, parsed.owner_id)
-			if (topic) leafObjects.push(topic)
+	const leafRefs = dagResolver.getActiveLeaves(targetTopicRefs, db)
+	const leafObjects = []
+	for (const ref of leafRefs) {
+		const parsed = parseTopicId(ref)
+		const topic = db.topics.get(parsed.id, parsed.owner_id)
+		if (topic) leafObjects.push(topic)
+	}
+	if (leafObjects.length === 0) {
+		throw new Error(`Could not resolve any valid leaf topics from [${targetTopicRefs.join(", ")}]`)
+	}
+	onProgress(`[Backfill] Resolved ${leafObjects.length} leaf topic(s) from [${targetTopicRefs.join(", ")}]`)
+	onProgress(`[Backfill] Lookback window: ${windowStr} (${Math.round(lookbackMs / 3600000)}h)`)
+	const sources = options.sources || [
+		new FinnhubSource(),
+		new StockTwitsSource(),
+		new RssSource()
+	]
+	const { totalFetched, totalInserted, totalDuplicates, breakdown } = await fetchAndIngestFromSources({
+		db,
+		sources,
+		leafTopics: leafObjects,
+		lookbackMs,
+		forceFetch: true,
+		onSourceComplete: function(source, info) {
+			onProgress(`[Backfill] [${source.name}] Fetched ${info.fetched} article(s) (${info.inserted} new, ${info.duplicates} duplicates/skipped)`)
+		},
+		onSourceError: function(source, err) {
+			onProgress(`[Backfill] [${source.name}] Fetch error: ${err.message}`)
 		}
-		if (leafObjects.length === 0) {
-			throw new Error(`Could not resolve any valid leaf topics from [${targetTopicRefs.join(", ")}]`)
-		}
-		onProgress(`[Backfill] Resolved ${leafObjects.length} leaf topic(s) from [${targetTopicRefs.join(", ")}]`)
-		onProgress(`[Backfill] Lookback window: ${windowStr} (${Math.round(lookbackMs / 3600000)}h)`)
-		const sources = options.sources || [
-			new FinnhubSource(),
-			new StockTwitsSource(),
-			new RssSource()
-		]
-		const { totalFetched, totalInserted, totalDuplicates, breakdown } = await fetchAndIngestFromSources({
-			db,
-			sources,
-			leafTopics: leafObjects,
-			lookbackMs,
-			forceFetch: true,
-			onSourceComplete: function(source, info) {
-				onProgress(`[Backfill] [${source.name}] Fetched ${info.fetched} article(s) (${info.inserted} new, ${info.duplicates} duplicates/skipped)`)
-			},
-			onSourceError: function(source, err) {
-				onProgress(`[Backfill] [${source.name}] Fetch error: ${err.message}`)
-			}
-		})
-		return {
-			targetTopics: targetTopicRefs,
-			leafTopics: leafObjects.map(toQualifiedTopicId),
-			lookbackMs: lookbackMs,
-			windowStr: windowStr,
-			totalFetched: totalFetched,
-			totalInserted: totalInserted,
-			totalDuplicates: totalDuplicates,
-			breakdown: breakdown
-		}
-	} finally {
-		if (shouldCloseDb) {
-			db.close()
-		}
+	})
+	return {
+		targetTopics: targetTopicRefs,
+		leafTopics: leafObjects.map(toQualifiedTopicId),
+		lookbackMs: lookbackMs,
+		windowStr: windowStr,
+		totalFetched: totalFetched,
+		totalInserted: totalInserted,
+		totalDuplicates: totalDuplicates,
+		breakdown: breakdown
 	}
 }

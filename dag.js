@@ -1,5 +1,5 @@
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
-import { resolveEffectiveTopic, resolveTopicRef, checkAcyclicDependencies } from "./resolver.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+import { resolveTopicRef, checkAcyclicDependencies } from "./resolver.js"
 
 export class DAGResolver {
 	constructor (options = {}) {

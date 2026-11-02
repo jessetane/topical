@@ -3,7 +3,6 @@ import { sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import { calculateTier1Rollup, calculateNetImpact } from "./composite.js"
-import * as dbModule from "./db/index.js"
 
 export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!db) return []
@@ -564,7 +563,8 @@ ${topicSummaries.join(divider)}
 
 export async function dispatchWatchlistWelcomeEmail (watchlist, options = {}) {
 	if (!watchlist) return []
-	const db = options.db || dbModule
+	const db = options.db || (options.engine && options.engine.db)
+	if (!db) throw new Error("Database instance (options.db) is required")
 	const appName = options.appName || process.env.APP_NAME || ""
 	const sendMailFn = options.sendMail || sendMail
 	const destEmails = options.targetEmails || (Array.isArray(watchlist.destinations?.emails) ? watchlist.destinations.emails : [])
@@ -629,19 +629,17 @@ export async function handleWatchlistUpdate (existing, updated, options = {}) {
 }
 
 export function createNotifier (options = {}) {
-	const db = options.db || dbModule
+	const db = options.db || (options.engine && options.engine.db)
+	if (!db) throw new Error("Database instance (options.db) is required")
 	const defaultDebounceMs = options.debounceMs || 15000
 	const appName = options.appName || process.env.APP_NAME || ""
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const sendMailFn = options.sendMail || sendMail
 	const eventHandlers = Object.assign({}, defaultEventHandlers, options.eventHandlers)
-
 	const debouncers = new Map()
-
 	function registerEventHandler (eventType, handler) {
 		eventHandlers[eventType] = handler
 	}
-
 	function clear () {
 		for (const entry of debouncers.values()) {
 			if (entry && entry.timer) {
@@ -652,7 +650,6 @@ export function createNotifier (options = {}) {
 		}
 		debouncers.clear()
 	}
-
 	async function dispatchCoalescedEmail (email, eventBuffer, watchlist = null, topicQualified = "") {
 		const parsed = parseTopicId(topicQualified)
 		const topicRef = parsed.owner_id ? `${parsed.owner_id}/${parsed.id}` : parsed.id
@@ -677,7 +674,6 @@ export function createNotifier (options = {}) {
 			console.error(`[Notifier] Failed to send email alert to ${email}:`, err.message)
 		}
 	}
-
 	async function dispatchCoalescedWebhook (target, eventBuffer, watchlist = null, topicQualified = "") {
 		const webhookUrl = typeof target === "object" && target !== null ? target.url : target
 		if (!webhookUrl) return
@@ -712,7 +708,6 @@ export function createNotifier (options = {}) {
 			console.error(`[Notifier] Failed to POST webhook to ${webhookUrl}:`, err.message)
 		}
 	}
-
 	function handleEvent (eventType, eventData) {
 		const handler = eventHandlers[eventType]
 		if (!handler) {
@@ -801,7 +796,6 @@ export function createNotifier (options = {}) {
 			}
 		}
 	}
-
 	function attachToEngine (engine) {
 		if (!engine || typeof engine.addEventListener !== "function") return
 		engine.addEventListener("analyzed", function(event) {
@@ -811,7 +805,6 @@ export function createNotifier (options = {}) {
 			handleEvent("synthesized", event.detail || event)
 		})
 	}
-
 	return {
 		handleEvent,
 		formatWatchlistWelcomeEmail: function(wl, opts) { return formatWatchlistWelcomeEmail(wl, Object.assign({ db, appName }, opts)) },

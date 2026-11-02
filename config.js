@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const CONFIG_DIR = join(__dirname, "config.d")
 
-export function loadEngineConfig(configDir = CONFIG_DIR) {
+export function loadEngineConfig (configDir = CONFIG_DIR) {
 	const filePath = join(configDir, "engine.json")
 	if (!existsSync(filePath)) {
 		return {
@@ -19,37 +19,22 @@ export function loadEngineConfig(configDir = CONFIG_DIR) {
 			scoring_concurrency: 1
 		}
 	}
-	try {
-		return JSON.parse(readFileSync(filePath, "utf-8"))
-	} catch (err) {
-		console.error(`[loadEngineConfig] Failed to load ${filePath}:`, err)
-		return {}
-	}
+	return JSON.parse(readFileSync(filePath, "utf-8"))
 }
 
-export function loadPromptTemplate(name, configDir = CONFIG_DIR) {
+export function loadPromptTemplate (name, configDir = CONFIG_DIR) {
 	const filePath = join(configDir, "prompts", `${name}.md`)
 	if (!existsSync(filePath)) return ""
-	try {
-		return readFileSync(filePath, "utf-8").trim()
-	} catch (err) {
-		console.error(`[loadPromptTemplate] Failed to load ${filePath}:`, err)
-		return ""
-	}
+	return readFileSync(filePath, "utf-8").trim()
 }
 
-export function loadSourceConfig(name, configDir = CONFIG_DIR) {
+export function loadSourceConfig (name, configDir = CONFIG_DIR) {
 	const filePath = join(configDir, "sources", `${name}.json`)
 	if (!existsSync(filePath)) return {}
-	try {
-		return JSON.parse(readFileSync(filePath, "utf-8"))
-	} catch (err) {
-		console.error(`[loadSourceConfig] Failed to load ${filePath}:`, err)
-		return {}
-	}
+	return JSON.parse(readFileSync(filePath, "utf-8"))
 }
 
-export function getSourceConfig(sourceName, configDir = CONFIG_DIR) {
+export function getSourceConfig (sourceName, configDir = CONFIG_DIR) {
 	if (!sourceName) return {}
 	const normalized = String(sourceName).toLowerCase().trim()
 	const rootId = normalized.split(/[:\s\(_]/)[0]

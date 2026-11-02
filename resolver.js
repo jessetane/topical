@@ -1,12 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
-import { hasCapability } from "./api/errors.js"
-
-export { resolveEffectiveTopic }
-
-export function hasAdminCapability (user) {
-	return hasCapability(user, "admin")
-}
+import { isAdmin } from "./db/users.js"
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
 	if (!topicRef) return null
@@ -62,7 +56,7 @@ export function resolveTopicRef(topicRef, user = null, db = null) {
 					full_id: `${publicTopic.owner_id}/${parsed.id}`
 				}
 			}
-			if (hasAdminCapability(user) && typeof db.topics.list === "function") {
+			if (isAdmin(user) && typeof db.topics.list === "function") {
 				const allTopics = db.topics.list()
 				const matches = allTopics.filter(function (t) { return t.id === parsed.id })
 				if (matches.length === 1) {
@@ -102,31 +96,6 @@ export function buildOwnerUsernameMap(db = null) {
 	return map
 }
 
-export function resolveOwnerUsername(ownerId, db = null, ownerUsernameMap = null) {
-	if (!ownerId) return null
-	if (ownerUsernameMap && ownerUsernameMap.has(ownerId)) {
-		return ownerUsernameMap.get(ownerId)
-	}
-	if (db && db.users && typeof db.users.get === "function") {
-		const u = db.users.get(ownerId)
-		if (u && u.username) return u.username
-	}
-	return null
-}
-
-export function formatTopicDisplay(topicRef, db = null, ownerUsernameMap = null) {
-	if (!topicRef) return ""
-	const parsed = parseTopicId(topicRef)
-	if (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) {
-		return parsed.id
-	}
-	const uname = resolveOwnerUsername(parsed.owner_id, db, ownerUsernameMap)
-	if (uname) {
-		return `${uname}/${parsed.id}`
-	}
-	return `${parsed.owner_id}/${parsed.id}`
-}
-
 export function validateAndQualifyWatchlistTopics(topics, user = null, db = null) {
 	if (!Array.isArray(topics)) return []
 	const out = []
@@ -144,8 +113,7 @@ export function validateAndQualifyWatchlistTopics(topics, user = null, db = null
 			if (!topicObj) {
 				throw new Error(`Topic not found: ${itemRef}`)
 			}
-			const isAdmin = hasAdminCapability(user)
-			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin(user)
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${itemRef}`)
 			}
@@ -204,8 +172,7 @@ export function validateAndQualifyDependencies (dependencies, user = null, db = 
 			if (!topicObj) {
 				throw new Error(`Dependent topic "${rawRef}" does not exist`)
 			}
-			const isAdmin = hasAdminCapability(user)
-			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || (selfParsed && parsed.owner_id === selfParsed.owner_id) || isAdmin
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || (selfParsed && parsed.owner_id === selfParsed.owner_id) || isAdmin(user)
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
 			}
@@ -238,8 +205,7 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 			if (!topicObj) {
 				throw new Error(`Theme topic "${rawRef}" does not exist`)
 			}
-			const isAdmin = hasAdminCapability(user)
-			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin(user)
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
 			}

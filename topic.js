@@ -44,16 +44,97 @@ export function parseTopicId(topicRef) {
 	}
 }
 
-export function toQualifiedTopicId(topicRef) {
+export function toQualifiedTopicId (topicRef) {
 	if (!topicRef) return ""
 	const parsed = parseTopicId(topicRef)
 	return parsed.full_id
 }
 
-export function formatTopicDisplay(topicRef) {
+export function parseTopicRef (id, ownerId) {
+	if (!id) throw new Error("Topic ID is required")
+	if (typeof id === "object") {
+		return parseTopicId(id)
+	}
+	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
+		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
+	}
+	return parseTopicId(String(id))
+}
+
+export function resolveOwnerUsername (ownerId, db = null, ownerUsernameMap = null) {
+	if (!ownerId) return null
+	if (ownerUsernameMap instanceof Map) {
+		if (ownerUsernameMap.has(ownerId)) return ownerUsernameMap.get(ownerId)
+	} else if (ownerUsernameMap && typeof ownerUsernameMap === "object") {
+		if (ownerUsernameMap[ownerId]) return ownerUsernameMap[ownerId]
+	}
+	if (db && typeof db === "object" && db.users && typeof db.users.get === "function") {
+		const user = db.users.get(ownerId)
+		if (user && user.username) return user.username
+	}
+	return null
+}
+
+export function formatTopicDisplay (topicRef, db = null, ownerUsernameMap = null) {
 	if (!topicRef) return ""
 	const parsed = parseTopicId(topicRef)
-	return (parsed.owner_id === DEFAULT_OWNER || !parsed.owner_id) ? parsed.id : `${parsed.owner_id}/${parsed.id}`
+	if (!parsed.owner_id || parsed.owner_id === DEFAULT_OWNER) return parsed.id
+	const username = resolveOwnerUsername(parsed.owner_id, db, ownerUsernameMap)
+	if (username) return `${username}/${parsed.id}`
+	return `${parsed.owner_id}/${parsed.id}`
+}
+
+export const FORMULA_MATH_CONTEXT = {
+	Math,
+	min: Math.min,
+	max: Math.max,
+	abs: Math.abs,
+	round: Math.round,
+	floor: Math.floor,
+	ceil: Math.ceil,
+	log: Math.log,
+	sqrt: Math.sqrt,
+	pow: Math.pow,
+	exp: Math.exp,
+	sin: Math.sin,
+	cos: Math.cos,
+	tan: Math.tan,
+	avg: function (...args) {
+		return args.length > 0 ? args.reduce(function (a, b) { return a + b }, 0) / args.length : 0
+	},
+	clamp: function (val, minVal, maxVal) {
+		return Math.max(minVal, Math.min(maxVal, val))
+	}
+}
+
+export const FORMULA_KEYWORDS = new Set([...Object.keys(FORMULA_MATH_CONTEXT), "true", "false", "null"])
+
+export function extractFormulaVariables (formula) {
+	if (!formula || typeof formula !== "string") return []
+	const matches = formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []
+	return Array.from(new Set(matches.filter(function (v) { return !FORMULA_KEYWORDS.has(v) })))
+}
+
+export function evaluateFormula (formula, variables = {}) {
+	if (!formula || typeof formula !== "string") return 0.0
+	const sanitized = formula.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, function (varName) {
+		if (Object.prototype.hasOwnProperty.call(FORMULA_MATH_CONTEXT, varName)) {
+			return `_ctx.${varName}`
+		}
+		const val = variables && variables[varName] !== undefined && variables[varName] !== null ? Number(variables[varName]) : 0.0
+		return isNaN(val) ? "0.0" : String(val)
+	})
+	const stripped = sanitized.replace(/_ctx\.[a-zA-Z_][a-zA-Z0-9_]*/g, "0")
+	if (!/^[\d\s\+\-\*\/\(\)\.\,]+$/.test(stripped)) {
+		throw new Error(`Invalid score_formula syntax: "${formula}"`)
+	}
+	try {
+		const res = Function("_ctx", `"use strict"\nreturn (${sanitized})`)(FORMULA_MATH_CONTEXT)
+		const num = Number(res)
+		return isNaN(num) ? 0.0 : Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
+	} catch (err) {
+		throw new Error(`Failed to evaluate score_formula "${formula}": ${err.message}`)
+	}
 }
 
 export const MIN_HALF_LIFE_MS = 6 * 3600000
@@ -210,9 +291,7 @@ export function validateTopicDefinition(topic, db = null) {
 		throw new Error("Topic 'score_formula' must be a string")
 	}
 	if (topic.score_formula && typeof topic.score_formula === "string" && topic.extract) {
-		const formulaVars = (topic.score_formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || []).filter(function(t) {
-			return !new Set(["min", "max", "abs", "round", "floor", "ceil", "log", "sqrt", "pow", "exp", "sin", "cos", "tan", "true", "false", "null"]).has(t.toLowerCase())
-		})
+		const formulaVars = extractFormulaVariables(topic.score_formula)
 		const extractedFields = new Set()
 		if (Array.isArray(topic.extract)) {
 			for (const item of topic.extract) {

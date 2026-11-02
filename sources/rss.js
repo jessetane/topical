@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { DEFAULT_OWNER } from "../topic.js"
 import { resolveTopicSources, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import Queue from "queue"
 

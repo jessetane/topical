@@ -8,7 +8,8 @@ export {
 	normalizeEmail,
 	normalizePhone,
 	sendMail,
-	sendSms
+	sendSms,
+	parseDurationMs
 }
 
 function getBody (req) {
@@ -142,3 +143,23 @@ async function sendSms ({ to, body }) {
 	}
 	return res.json()
 }
+
+function parseDurationMs (windowStr = "3d") {
+	if (!windowStr) return 3 * 86400000
+	const str = String(windowStr).trim().toLowerCase()
+	if (str.endsWith("h")) {
+		const hours = parseFloat(str.slice(0, -1)) || 24
+		return hours * 3600000
+	}
+	if (str.endsWith("d")) {
+		const days = parseFloat(str.slice(0, -1)) || 1
+		return days * 86400000
+	}
+	if (str.endsWith("m")) {
+		const mins = parseFloat(str.slice(0, -1)) || 60
+		return mins * 60000
+	}
+	const num = parseFloat(str)
+	return !isNaN(num) ? num : 3 * 86400000
+}
+

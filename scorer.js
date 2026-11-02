@@ -2,10 +2,9 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta } from "./topic.js"
 import { SemanticDeduplicator } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
-import { resolveEffectiveTopic } from "./resolver.js"
 
 export function createDefaultScorerProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()

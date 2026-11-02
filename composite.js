@@ -3,8 +3,6 @@ import { resolveTopicRef } from "./resolver.js"
 import { DAGResolver } from "./dag.js"
 import Queue from "queue"
 
-export { parseDependencies, isCompositeTopic }
-
 export function buildConstituentStateMap(compTopic, stateSource, db = null) {
 	const rawDeps = parseDependencies(compTopic)
 	const constituentStateMap = new Map()
@@ -44,7 +42,9 @@ export function computeCompositeBaselineScores(db, compTopic, cutoffMs) {
 		const baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, cutoffMs)
 		if (baseScore !== null) {
 			baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
-			baselineScoresMap.set(toQualifiedTopicId(depParsed, compTopic.owner_id), baseScore)
+			if (compTopic.owner_id && !depParsed.owner_id) {
+				baselineScoresMap.set(toQualifiedTopicId({ id: depParsed.id, owner_id: compTopic.owner_id }), baseScore)
+			}
 			baselineScoresMap.set(depRef, baseScore)
 		}
 	}
@@ -493,7 +493,7 @@ export async function runCompositeWavePipeline({
 	}
 	if (preserveExistingState && sortedArticles.length > 0) {
 		for (const article of sortedArticles) {
-			const evals = db.logs ? db.logs.getLogs({ articleId: article.id, event: "analyzed" }) : []
+			const evals = db.logs ? db.logs.list({ articleId: article.id, event: "analyzed" }) : []
 			for (const ev of evals) {
 				const qk = toQualifiedTopicId({ id: ev.topic_id, owner_id: ev.owner_id })
 				if (modifiedSet && !modifiedSet.has(qk)) continue
@@ -525,7 +525,7 @@ export async function runCompositeWavePipeline({
 		damping_enabled: damping_enabled !== undefined ? damping_enabled : engineConfig.damping_enabled
 	}
 	for (const article of sortedArticles) {
-		const evals = db.logs ? db.logs.getLogs({ articleId: article.id, event: "analyzed" }) : []
+		const evals = db.logs ? db.logs.list({ articleId: article.id, event: "analyzed" }) : []
 		const shifts = applyArticleToHierarchy(stateMap, article, evals, rankedComposites, {
 			...rollupOpts,
 			db: db,

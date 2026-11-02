@@ -5,10 +5,11 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
-import { resolveTopicRef, resolveEffectiveTopic, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
+import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, runCompositeWavePipeline } from "./composite.js"
-import { parseDurationMs, normalizeArticle, fetchAndIngestFromSources, backfillHistoricalArticles } from "./backfill.js"
+import { normalizeArticle, fetchAndIngestFromSources, backfillHistoricalArticles } from "./backfill.js"
+import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
 
@@ -303,8 +304,8 @@ export class Engine extends EventTarget {
 		for (const art of sortedArticles) {
 			let stage1Candidates = []
 			const hasTargetIds = Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0
+			const targetSet = hasTargetIds ? new Set(art.target_topic_ids.map(toQualifiedTopicId)) : null
 			if (hasTargetIds) {
-				const targetSet = new Set(art.target_topic_ids.map(toQualifiedTopicId))
 				stage1Candidates = leafTopics.filter(function(t) { return targetSet.has(toQualifiedTopicId(t)) })
 			} else if (subIndex && subIndex.topicsById.size > 0) {
 				stage1Candidates = subIndex.matchStage1(art)
@@ -353,6 +354,11 @@ export class Engine extends EventTarget {
 				})
 				for (const topic of leafTopics) {
 					const qTopic = toQualifiedTopicId(topic)
+					if (targetSet && !targetSet.has(qTopic)) continue
+					if (options.maxCandidateSeqByTopic) {
+						const topicMaxSeq = options.maxCandidateSeqByTopic.get(qTopic)
+						if (topicMaxSeq !== undefined && artSeq > topicMaxSeq) continue
+					}
 					if (attemptedIds.has(qTopic)) {
 						if (succeededIds.has(qTopic)) {
 							const prevMax = maxSeqByTopic.get(qTopic) || 0
@@ -407,7 +413,8 @@ export class Engine extends EventTarget {
 			}
 		}
 		for (const [qTopic, maxSeq] of maxSeqByTopic.entries()) {
-			const safeSeq = minFailedSeqByTopic.has(qTopic) ? (maxSeqBeforeFailureByTopic.get(qTopic) || 0) : maxSeq
+			const minFailedSeq = minFailedSeqByTopic.get(qTopic)
+			const safeSeq = minFailedSeq !== undefined ? Math.min(maxSeqBeforeFailureByTopic.get(qTopic) || 0, minFailedSeq - 1) : maxSeq
 			if (safeSeq <= 0) continue
 			const parsed = parseTopicId(qTopic)
 			if (typeof this.db.topicState?.updateLastRoutedSeq === "function") {
@@ -626,20 +633,37 @@ export class Engine extends EventTarget {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
 			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true })
-			const matched = this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles, lookbackCutoff })
-			const topicArticles = [...unanalyzed, ...matched].sort(function(a, b) {
+			if (unanalyzed.length === 0) continue
+			const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
+			const matchedSinceOldest = this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt })
+			const combinedById = new Map()
+			for (const art of [...unanalyzed, ...matchedSinceOldest]) {
+				if (art && art.id && !combinedById.has(art.id)) {
+					combinedById.set(art.id, art)
+				}
+			}
+			const topicArticles = Array.from(combinedById.values()).sort(function(a, b) {
 				const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
 				const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
 				if (timeA !== timeB) return timeA - timeB
 				const idA = String(a.id || "")
 				const idB = String(b.id || "")
 				return idA < idB ? -1 : (idA > idB ? 1 : 0)
-			}).slice(-maxArticles)
+			})
 			if (topicArticles.length === 0) continue
 			const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
+			let minSeq = Infinity
+			for (const art of topicArticles) {
+				if (art && art.seq > 0 && art.seq < minSeq) {
+					minSeq = art.seq
+				}
+			}
 			const baselineState = this.db.logs.getStateAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 			this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 			this.db.topicState.upsert(baselineState)
+			if (minSeq < Infinity && typeof this.db.topicState.setLastRoutedSeq === "function") {
+				this.db.topicState.setLastRoutedSeq(lParsed.id, lParsed.owner_id, minSeq - 1)
+			}
 			this.clearExecutionErrors(qTopic)
 			for (const art of topicArticles) {
 				const failKey = `${qTopic}:${art.id || ""}`
@@ -723,22 +747,27 @@ export class Engine extends EventTarget {
 		const scopedIndex = new SubscriptionIndex()
 		scopedIndex.rebuild(leafTopics, this.db)
 		const candidateById = new Map()
+		const maxCandidateSeqByTopic = new Map()
 		const now = Date.now()
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
 			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff })
+			let maxTopicSeq = 0
 			for (const art of unanalyzed) {
 				const failKey = `${qualified}:${art.id || ""}`
 				const failEntry = this.failedEvaluations.get(failKey)
 				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) continue
+				const artSeq = Number(art.seq || 0)
+				if (artSeq > maxTopicSeq) maxTopicSeq = artSeq
 				if (art && art.id && !candidateById.has(art.id)) {
 					candidateById.set(art.id, art)
 				}
 			}
+			maxCandidateSeqByTopic.set(qualified, maxTopicSeq)
 		}
 		const verifiedArticles = Array.from(candidateById.values())
 		if (verifiedArticles.length === 0) return { evaluated: 0 }
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex)
+		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic })
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles)
 		}
