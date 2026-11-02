@@ -1,16 +1,16 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, DEFAULT_OWNER } from "./topic.js"
-import { resolveEffectiveTopic, resolveTopicRef } from "./resolver.js"
+import { resolveEffectiveTopic, resolveTopicRef, checkAcyclicDependencies } from "./resolver.js"
 
 export class DAGResolver {
-	constructor(options = {}) {
+	constructor (options = {}) {
 		this.rankCache = new Map()
 	}
 
-	clearCache() {
+	clearCache () {
 		this.rankCache.clear()
 	}
 
-	resolveTopic(topicRef, db, ownerCtx = null) {
+	resolveTopic (topicRef, db, ownerCtx = null) {
 		const parsed = (db && ownerCtx ? resolveTopicRef(topicRef, ownerCtx, db) : null) || parseTopicId(topicRef)
 		if (db && db.topics && typeof db.topics.get === "function") {
 			return db.topics.get(parsed.id, parsed.owner_id) || (parsed.owner_id ? db.topics.get(parsed.id, DEFAULT_OWNER) : null) || null
@@ -18,17 +18,18 @@ export class DAGResolver {
 		return null
 	}
 
-	validateRegistration(newTopic, db, callerOwnerId = DEFAULT_OWNER) {
+	validateRegistration (newTopic, db, callerOwnerId = DEFAULT_OWNER) {
 		const parsedNew = parseTopicId(newTopic)
 		const newQualified = toQualifiedTopicId(parsedNew)
 		const deps = parseDependencies(newTopic)
+		const ownerCtx = { id: parsedNew.owner_id || callerOwnerId }
 		for (const [depRef] of Object.entries(deps)) {
-			const parsedDep = parseTopicId(depRef)
+			const parsedDep = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
 			const depQualified = toQualifiedTopicId(parsedDep)
 			if (depQualified === newQualified) {
 				throw new Error(`Self-referential dependency detected: ${newQualified} cannot depend on itself`)
 			}
-			const depTopic = this.resolveTopic(depQualified, db)
+			const depTopic = this.resolveTopic(depQualified, db, ownerCtx)
 			if (!depTopic) {
 				throw new Error(`Dependent topic "${depQualified}" does not exist`)
 			}
@@ -36,33 +37,24 @@ export class DAGResolver {
 				throw new Error(`Unauthorized dependency: Topic "${newQualified}" cannot depend on private topic "${depQualified}" owned by "${depTopic.owner_id}"`)
 			}
 		}
-		this.checkAcyclic(newQualified, deps, db, [newQualified])
+		this.checkAcyclic(newQualified, deps, db, [newQualified], ownerCtx)
 		this.clearCache()
 		return true
 	}
 
-	checkAcyclic(targetQualified, currentDeps, db, path = []) {
-		for (const depRef of Object.keys(currentDeps)) {
-			const parsedDep = parseTopicId(depRef)
-			const depQualified = toQualifiedTopicId(parsedDep)
-			if (path.includes(depQualified)) {
-				throw new Error(`Cyclic dependency detected: ${[...path, depQualified].join(" -> ")}`)
-			}
-			const depTopic = this.resolveTopic(depQualified, db)
-			if (depTopic) {
-				const nestedDeps = parseDependencies(depTopic)
-				if (Object.keys(nestedDeps).length > 0) {
-					this.checkAcyclic(targetQualified, nestedDeps, db, [...path, depQualified])
-				}
-			}
-		}
+	checkAcyclic (targetQualified, currentDeps, db, path = [targetQualified], ownerCtx = null) {
+		checkAcyclicDependencies(targetQualified, currentDeps, db, ownerCtx, path)
 	}
 
-	getTopologicalRank(topicRef, db) {
+	getTopologicalRank (topicRef, db, visiting = new Set()) {
 		const qualified = toQualifiedTopicId(topicRef)
 		if (this.rankCache.has(qualified)) {
 			return this.rankCache.get(qualified)
 		}
+		if (visiting.has(qualified)) {
+			return 0
+		}
+		visiting.add(qualified)
 		const topic = this.resolveTopic(qualified, db)
 		if (!topic) {
 			this.rankCache.set(qualified, 0)
@@ -78,7 +70,7 @@ export class DAGResolver {
 		let maxSubRank = 0
 		for (const depRef of depKeys) {
 			const depResolved = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
-			const subRank = this.getTopologicalRank(toQualifiedTopicId(depResolved), db)
+			const subRank = this.getTopologicalRank(toQualifiedTopicId(depResolved), db, visiting)
 			if (subRank > maxSubRank) {
 				maxSubRank = subRank
 			}
@@ -162,11 +154,13 @@ export class DAGResolver {
 				while (queue.length > 0) {
 					const curr = queue.shift()
 					const currDeps = parseDependencies(curr)
+					const ownerCtx = { id: curr.owner_id }
 					for (const depRef of Object.keys(currDeps)) {
-						const depQualified = toQualifiedTopicId(depRef)
+						const depResolved = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
+						const depQualified = toQualifiedTopicId(depResolved)
 						if (visited.has(depQualified)) continue
 						visited.add(depQualified)
-						const depTopic = this.resolveTopic(depQualified, db)
+						const depTopic = this.resolveTopic(depQualified, db, ownerCtx)
 						if (depTopic) {
 							const depDeps = parseDependencies(depTopic)
 							if (Object.keys(depDeps).length > 0) {

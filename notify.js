@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import { sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { resolveTopicRef } from "./resolver.js"
 import { calculateTier1Rollup, calculateNetImpact } from "./composite.js"
 import * as dbModule from "./db/index.js"
 
@@ -8,6 +9,7 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!db) return []
 	const ref = (ownerId && !String(topicId).includes("/")) ? `${ownerId}/${topicId}` : topicId
 	const parsed = parseTopicId(ref)
+	const ownerCtx = { id: parsed.owner_id }
 	const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
 	const thesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(parsed.id, parsed.owner_id) : null
 	let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
@@ -25,7 +27,7 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!attribution && rawDeps) {
 		const constituentThesesMap = new Map()
 		for (const depRef of Object.keys(rawDeps)) {
-			const depParsed = parseTopicId(depRef)
+			const depParsed = resolveTopicRef(depRef, ownerCtx, db) || parseTopicId(depRef)
 			const depThesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(depParsed.id, depParsed.owner_id) : null
 			constituentThesesMap.set(toQualifiedTopicId(depParsed), depThesis)
 		}
@@ -38,7 +40,7 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	const baselineCutoff = Date.now() - 86400000
 	const baselineScoresMap = new Map()
 	for (const depRef of Object.keys(attribution)) {
-		const depParsed = parseTopicId(depRef)
+		const depParsed = resolveTopicRef(depRef, ownerCtx, db) || parseTopicId(depRef)
 		let baseScore = null
 		if (db.logs && typeof db.logs.getBaselineScore === "function") {
 			baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
@@ -49,7 +51,7 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	}
 	const movers = calculateNetImpact(attribution, baselineScoresMap)
 	for (const mover of movers) {
-		const depParsed = parseTopicId(mover.constituent)
+		const depParsed = resolveTopicRef(mover.constituent, ownerCtx, db) || parseTopicId(mover.constituent)
 		const attr = attribution[mover.constituent] || {}
 		let summary = attr.thesis || null
 		if (!summary && db.topicState && typeof db.topicState.get === "function") {

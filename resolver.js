@@ -1,12 +1,11 @@
 import { existsSync, readFileSync } from "node:fs"
-import { parseTopicId, toQualifiedTopicId, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+import { hasCapability } from "./api/errors.js"
 
 export { resolveEffectiveTopic }
 
-export function hasAdminCapability(user) {
-	if (!user) return false
-	const caps = Array.isArray(user.capabilities) ? user.capabilities : (function() { try { return JSON.parse(user.capabilities || "[]") } catch { return [] } })()
-	return Boolean(caps && caps.includes("admin"))
+export function hasAdminCapability (user) {
+	return hasCapability(user, "admin")
 }
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
@@ -164,14 +163,35 @@ export function validateAndQualifyWatchlistTopics(topics, user = null, db = null
 	return out
 }
 
-export function validateAndQualifyDependencies(dependencies, user = null, db = null, selfTopic = null) {
+export function checkAcyclicDependencies (targetQualified, currentDeps, db = null, ownerCtx = null, path = [targetQualified]) {
+	if (!currentDeps || typeof currentDeps !== "object") return
+	for (const depRef of Object.keys(currentDeps)) {
+		const parsedDep = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
+		const depQualified = toQualifiedTopicId(parsedDep)
+		if (path.includes(depQualified)) {
+			throw new Error(`Cyclic dependency detected: ${[...path, depQualified].join(" -> ")}`)
+		}
+		if (db && db.topics && typeof db.topics.get === "function") {
+			const depTopic = db.topics.get(parsedDep.id, parsedDep.owner_id) || (parsedDep.owner_id ? db.topics.get(parsedDep.id, DEFAULT_OWNER) : null)
+			if (depTopic) {
+				const nestedDeps = parseDependencies(depTopic)
+				if (Object.keys(nestedDeps).length > 0) {
+					checkAcyclicDependencies(targetQualified, nestedDeps, db, { id: depTopic.owner_id }, [...path, depQualified])
+				}
+			}
+		}
+	}
+}
+
+export function validateAndQualifyDependencies (dependencies, user = null, db = null, selfTopic = null) {
 	if (!dependencies || typeof dependencies !== "object") return {}
 	const out = {}
 	const selfParsed = selfTopic ? parseTopicId(selfTopic) : null
 	const selfQualified = selfParsed ? toQualifiedTopicId(selfParsed) : null
+	const ownerCtx = selfParsed && selfParsed.owner_id !== undefined ? { id: selfParsed.owner_id, capabilities: user?.capabilities, isAdmin: user?.isAdmin } : user
 	for (const [rawRef, weight] of Object.entries(dependencies)) {
 		if (typeof rawRef !== "string" || !rawRef.trim()) continue
-		const parsed = resolveTopicRef(rawRef.trim(), user, db)
+		const parsed = resolveTopicRef(rawRef.trim(), ownerCtx, db)
 		if (!parsed || !parsed.id) {
 			throw new Error(`Invalid dependency topic reference: ${rawRef}`)
 		}
@@ -185,12 +205,15 @@ export function validateAndQualifyDependencies(dependencies, user = null, db = n
 				throw new Error(`Dependent topic "${rawRef}" does not exist`)
 			}
 			const isAdmin = hasAdminCapability(user)
-			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin
+			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || (selfParsed && parsed.owner_id === selfParsed.owner_id) || isAdmin
 			if (!isAllowed) {
 				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
 			}
 		}
 		out[qualified] = weight
+	}
+	if (selfQualified && db) {
+		checkAcyclicDependencies(selfQualified, out, db, ownerCtx, [selfQualified])
 	}
 	return out
 }
