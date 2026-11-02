@@ -6,7 +6,7 @@ This document details the internal architecture, evaluation pipeline, database s
 
 ## 1. Core Architectural Pillars
 
-* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`, e.g. `"equity"`, `"theme"`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics can be configured using concise top-level fields (`sources`, `themes`, `match`, `score_delta`, `score_formula`, `extract`, `synthesis`) or nested stage blocks (`routing`, `analysis`, `synthesis`).
+* **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`, e.g. `"equity"`, `"theme"`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics are configured using concise top-level fields (`sources`, `themes`, `match`, `score`, `score_formula`, `extract`, `synthesize`).
 * **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY`, `fed_rates`, or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
 * **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and adaptive polling intervals (60s–3600s + exponential error backoff).
 * **Two-Stage $O(1)$ Inverted Subscription & Theme Cross-Pollination Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byDomain`, `subscribersByTheme`, `activeThemes`) maps incoming articles in two stages: Stage 1 evaluates direct source subscribers (`matchArticle`) plus active theme topics (`getActiveThemeTopics`); Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics (`matchStage2`), paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
@@ -15,7 +15,7 @@ This document details the internal architecture, evaluation pipeline, database s
   * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), yielding continuous `score_delta` values (e.g. `+0.38`, `-0.64`) with a $\pm 0.08$ neutral deadband.
   * **Stateless Source- & Author-Weighted Scoring:** Each article is evaluated statelessly on its own merits given the topic description, `Source`, `Author`, and full `Content`, scaling `score_delta` by source credibility and primary factual depth (regulatory filings and institutional financial journalism vs. retail social posts and soundbites).
   * **System 2 Structured Extraction (`Gemini`):** Only for the small fraction of articles confirmed as matches (`noul >= threshold`) on topics that define an `extract` schema, `GeminiScorer` (`gemini-3.1-flash-lite`) extracts structured JSON entity fields (`entities`) and evaluates deterministic `score_formula` expressions.
-* **Sparse Routing Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`matched = 1`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
+* **Sparse Evaluation Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`event = 'analyzed'`), narrative syntheses (`event = 'synthesized'`), and quarantined failures (`event = 'error'`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
 * **Two-Tiered Hybrid Composite Engine & Lazy Narrative Synthesis:**
   * **Tier 1 (Instant Deterministic Math Rollup):** Applies dynamic frequency-based exponential time-decay (`computeDynamicHalfLifeMs`) on leaf scores and recalculates composite scores $[-1.0 \dots +1.0]$, coverage-discounted confidence $[0.0 \dots 1.0]$, and factor attribution deterministically in a single bottom-up pass with 0 LLM token cost.
   * **Tier 2 (Topological Wave & On-Read Narrative Synthesis):** Synthesizes qualitative narratives (`thesis`, `top_drivers`) across topological DAG ranks when score drift exceeds `drift_threshold` or TTL expires, with support for lazy on-read synthesis (`lazy_synthesis` / `ensureTopicSynthesized`) so unread topics consume zero synthesis tokens.
@@ -60,7 +60,7 @@ flowchart TD
 		DB_Articles[("articles (rowid AS seq, source_instance, source_template)")]
 		DB_Topics[("topics (owner_id, id)")]
 		DB_TopicState[("topic_state (score, confidence, last_routed_seq)")]
-		DB_Logs[("logs (sparse: matched=1 routing, analysis, synthesis, error)")]
+		DB_Logs[("logs (sparse: analyzed, synthesized, error)")]
 	end
 
 	subgraph Distribution ["6. Real-Time Distribution & Clients"]
@@ -109,7 +109,7 @@ PRAGMA foreign_keys = ON;
   * `themes`: JSON array of subscribed theme topic references (e.g. `["oil_energy", "geopolitics"]`) for Stage 2 cross-pollination routing
   * `meta`: JSON object of template parameters and metadata
   * `dependencies`: JSON weighted map for composite topics (`{"spx_direct": 0.15, "fed_rates": 0.08}`)
-  * `routing` / `analysis` / `synthesis`: Pipeline configuration JSON objects (synchronized automatically with top-level `match`, `score_delta`, `score_formula`, `extract`)
+  * `match` / `score` / `score_formula` / `extract` / `synthesize`: Top-level evaluation, extraction, and synthesis configuration columns
 * **`topic_state`**: Current runtime state, cursor, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key
   * `score`: Normalized $[-1.0 \dots +1.0]$
@@ -126,7 +126,7 @@ PRAGMA foreign_keys = ON;
   * `avg_interval_ms`, `next_fetch_at`, `last_fetched_at`: Adaptive poll scheduling state
   * `last_status`, `last_error`, `error_count`: Per-feed health and exponential backoff telemetry
 * **`logs`**: Sparse ledger of positive matches, shifts, syntheses, and errors:
-  * `event`: `'routing'` (`matched = 1` only) | `'analysis'` | `'synthesis'` | `'error'`
+  * `event`: `'analyzed'` | `'synthesized'` | `'error'`
   * `topic_id`, `owner_id`, `article_id`
   * `old_score`, `new_score`, `score_delta`, `confidence`, `reason`
   * `entities`: JSON object of structured entity fields extracted during Stage 2
@@ -161,15 +161,15 @@ Composite topics define weighted dependencies $w_i \in [-1.0, +1.0]$ over child 
 
 ---
 
-## 5. Direct SQLite Access (`Store`)
+## 5. Direct SQLite Access (`createDb`)
 
-Local Node.js services with filesystem access can query `Store` directly with zero network overhead:
+Local Node.js services with filesystem access can query the database bundle directly with zero network overhead:
 
 ```javascript
-import { Store } from "./store.js"
+import { createDb } from "./db/index.js"
 
-const store = new Store()
-const state = store.getTopicState("CLEAN_ENERGY", "")
+const db = createDb()
+const state = db.topicState.get("CLEAN_ENERGY", "")
 
 console.log(`Score: ${state.score} (Confidence: ${state.confidence})`)
 console.log("Drivers:", state.top_drivers)
