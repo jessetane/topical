@@ -3,13 +3,13 @@ import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER, decayScore, applyScoreDelta } from "../topic.js"
 import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
-import { BaseScorer } from "../scorers/base.js"
+import { BaseScorer, evaluateFormula } from "../scorers/base.js"
 import { JevScorer } from "../scorers/jev.js"
 import { GeminiScorer } from "../scorers/gemini.js"
 import { createDb } from "../db/index.js"
@@ -1768,8 +1768,325 @@ test("Multi-tenant owner-relative references: composite rollup in API and delete
 	assert.throws(function() {
 		db.topics.delete("LEAF_A", user.id)
 	}, /referenced as dependency by topic/, "deleteTopic must block deleting a topic referenced via ~/LEAF_A")
+	const dag = new DAGResolver()
+	const ancestors = dag.getAncestorComposites([`${user.id}/LEAF_A`], [`${user.id}/COMP_B`], db)
+	assert.equal(ancestors.length, 1, "getAncestorComposites must resolve ~/LEAF_A on user-owned composites")
+	assert.equal(ancestors[0].id, `${user.id}/COMP_B`)
 	db.close()
 })
 
+test("Scorer applies temporal elasticity / decay and asymmetric headroom damping based on article published_at", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "TEST_DECAY_LEAF",
+		owner_id: "",
+		match: "Test match",
+		score: "Score delta"
+	})
+	const t0 = 1700000000000
+	db.topicState.upsert({
+		topic_id: "TEST_DECAY_LEAF",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		thesis: "Initial bullish thesis",
+		updated_at: t0
+	})
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, { match: true, score_delta: 0.10, summary: "New event" })
+			}
+			return map
+		}
+	}
+	const scorer = new Scorer(mockProvider, null)
+	const t1 = t0 + (14 * 86400000)
+	const art1 = {
+		id: "art_1",
+		title: "14 Days Later Article",
+		content: "Positive progress",
+		published_at: t1
+	}
+	const res1 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art1)
+	assert.equal(res1.state.score, 0.46)
+	assert.equal(res1.score_delta, 0.06)
+	assert.equal(res1.analyzed.old_score, 0.40)
+	assert.equal(res1.analyzed.new_score, 0.46)
+	const logs1 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", 10, "")
+	assert.equal(logs1.length, 1)
+	assert.equal(logs1[0].old_score, 0.40)
+	assert.equal(logs1[0].new_score, 0.46)
+	assert.equal(logs1[0].score_delta, 0.10)
+	const t2 = t1 + (28 * 86400000)
+	const art2 = {
+		id: "art_2",
+		title: "28 Days Later Article",
+		content: "Another catalyst",
+		published_at: t2
+	}
+	const res2 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art2)
+	assert.equal(res2.state.score, 0.2035)
+	db.close()
+})
 
+test("Dynamic frequency decay, on-demand read decay, and asymmetric headroom damping", async function() {
+	assert.equal(applyScoreDelta(0, 0.40), 0.40)
+	assert.equal(applyScoreDelta(0.50, 0.20), 0.60)
+	assert.equal(applyScoreDelta(0.90, 0.50), 0.95)
+	assert.equal(applyScoreDelta(0.80, -0.30), 0.50)
+	assert.equal(applyScoreDelta(0.30, -0.50), -0.20)
+	assert.equal(decayScore(0.80, 7 * 86400000, 7 * 86400000), 0.40)
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "TEST_DYNAMIC_DECAY",
+		owner_id: "",
+		match: "Test match",
+		score: "Score delta"
+	})
+	const t0 = 1700000000000
+	db.topicState.upsert({
+		topic_id: "TEST_DYNAMIC_DECAY",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		updated_at: t0
+	})
+	const onDemand14d = db.topicState.get("TEST_DYNAMIC_DECAY", "", { now: t0 + 14 * 86400000 })
+	assert.equal(onDemand14d.score, 0.40)
+	const rawState = db.topicState.get("TEST_DYNAMIC_DECAY", "", { raw: true })
+	assert.equal(rawState.score, 0.80)
+	const tRef = t0 + 7 * 86400000
+	for (let i = 0; i < 10; i++) {
+		db.logs.insert({
+			event: "analyzed",
+			article_id: `art_freq_${i}`,
+			topic_id: "TEST_DYNAMIC_DECAY",
+			owner_id: "",
+			created_at: tRef - (i * 3600000)
+		})
+	}
+	const onDemand7d = db.topicState.get("TEST_DYNAMIC_DECAY", "", { now: tRef })
+	assert.equal(onDemand7d.score, 0.40)
+	const listStates = db.topicState.list({ now: tRef })
+	const listed = listStates.find(function(s) { return s.topic_id === "TEST_DYNAMIC_DECAY" })
+	assert.equal(listed.score, 0.40)
+	db.topics.upsert({
+		id: "TEST_HIST_PUB",
+		owner_id: "",
+		match: "Test match",
+		score: "Score delta"
+	})
+	const tHistRef = 1650000000000
+	for (let i = 0; i < 10; i++) {
+		db.articles.insert({
+			id: `art_hist_${i}`,
+			title: `Hist Article ${i}`,
+			content: "Historical content",
+			source: "sec",
+			published_at: tHistRef - (i * 3600000)
+		})
+		db.logs.insert({
+			event: "analyzed",
+			article_id: `art_hist_${i}`,
+			topic_id: "TEST_HIST_PUB",
+			owner_id: "",
+			created_at: Date.now()
+		})
+	}
+	assert.equal(db.topicState.resolveHalfLifeMs({ id: "TEST_HIST_PUB", owner_id: "" }, tHistRef), 7 * 86400000)
+	db.topics.upsert({
+		id: "COMP_DECAY_PARENT",
+		owner_id: "",
+		dependencies: { TEST_DYNAMIC_DECAY: 1.0 }
+	})
+	db.topicState.upsert({
+		topic_id: "COMP_DECAY_PARENT",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		updated_at: t0
+	})
+	const compDecayed = db.topicState.get("COMP_DECAY_PARENT", "", { now: tRef })
+	assert.equal(compDecayed.score, 0.40)
+	assert.equal(compDecayed.factor_attribution.TEST_DYNAMIC_DECAY.score, 0.40)
+	db.close()
+})
+
+test("Negative scores decay toward 0 (neutral) and apply headroom damping", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "TEST_BEARISH_DECAY",
+		owner_id: "",
+		match: "Test match",
+		score: "Score delta"
+	})
+	const t0 = 1700000000000
+	db.topicState.upsert({
+		topic_id: "TEST_BEARISH_DECAY",
+		owner_id: "",
+		score: -0.80,
+		confidence: 0.9,
+		updated_at: t0
+	})
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, { match: true, score_delta: -0.10, summary: "Negative event" })
+			}
+			return map
+		}
+	}
+	const scorer = new Scorer(mockProvider, null)
+	const t1 = t0 + (14 * 86400000)
+	const art1 = {
+		id: "art_bearish_1",
+		title: "14 Days Later Bearish Event",
+		content: "Bad news",
+		published_at: t1
+	}
+	const res1 = await scorer.evaluateArticle(db, "TEST_BEARISH_DECAY", art1)
+	assert.equal(res1.state.score, -0.46)
+	db.close()
+})
+
+test("BaseScorer: evaluateAnalysisBatch, buildAnalysisPrompt, and evaluateFormula math functions", async function() {
+	let calls = 0
+	class CustomScorer extends BaseScorer {
+		constructor() {
+			super("CustomScorer")
+		}
+		async evaluateAnalysis(topicRef, currentThesis, article) {
+			calls++
+			return {
+				match: true,
+				confidence: 0.9,
+				reason: `Evaluated ${article.id}`,
+				score_delta: 0.1,
+				entities: ["Entity1"]
+			}
+		}
+	}
+	const scorer = new CustomScorer()
+	const articles = [
+		{ id: "art1", title: "Article 1" },
+		{ id: "art2", title: "Article 2" },
+		{ id: "art3", title: "Article 3" }
+	]
+	const results = await scorer.evaluateAnalysisBatch("TECH", null, articles, { match: "match tech" })
+	assert.equal(results.length, 3)
+	assert.equal(calls, 3)
+	assert.equal(results[0].match, true)
+	assert.equal(results[0].reason, "Evaluated art1")
+	const { prompt, qualifiedTopic } = scorer.buildAnalysisPrompt("NVDA", null, [
+		{ id: "art1", title: "First Article", source: "Reuters", content: "AI breakthroughs announced." },
+		{ id: "art2", title: "Second Article", source: "Bloomberg", content: "Oil prices steady." }
+	], {
+		topic: { id: "NVDA", match: "Match GPU and AI hardware", score: "Score GPU revenue", extract: { product: "Product name" } }
+	})
+	assert.equal(qualifiedTopic, "NVDA")
+	assert.ok(prompt.includes("[ARTICLE 0]"))
+	assert.ok(prompt.includes("First Article"))
+	assert.ok(prompt.includes("[ARTICLE 1]"))
+	assert.ok(prompt.includes("Match GPU and AI hardware"))
+	assert.equal(evaluateFormula("min(a, max(b, -0.5))", { a: 0.8, b: 0.3 }), 0.3)
+	assert.equal(evaluateFormula("avg(a, b) + abs(c)", { a: 0.2, b: 0.4, c: -0.1 }), 0.4)
+})
+
+test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluation", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA Corp",
+		match: "Match AI datacenter news",
+		score: "Score revenue growth"
+	})
+	let multiTopicCalls = 0
+	const mockProvider = {
+		name: "MockBatchScorer",
+		evaluateArticleMultiTopic: async function(article, topicEntries) {
+			multiTopicCalls++
+			const map = new Map()
+			for (const entry of topicEntries) {
+				if (article.id === "irrelevant_art") {
+					map.set(entry.qualifiedTopic, {
+						match: false,
+						confidence: 0.95,
+						reason: "Irrelevant article",
+						score_delta: 0.0
+					})
+				} else {
+					map.set(entry.qualifiedTopic, {
+						match: true,
+						confidence: 0.95,
+						reason: "AI datacenter expansion",
+						score_delta: 0.1,
+						entities: ["NVIDIA", "Blackwell"]
+					})
+				}
+			}
+			return map
+		}
+	}
+	const scorer = new Scorer(mockProvider, null)
+	const now = Date.now()
+	const articles = [
+		{ id: "art_1", title: "NVIDIA expands datacenter clusters", content: "New cluster announced", published_at: now - 3000 },
+		{ id: "irrelevant_art", title: "Local park opens in Austin", content: "Green space updated", published_at: now - 2000 },
+		{ id: "art_2", title: "Hyperscalers order more chips", content: "Capex increased", published_at: now - 1000 }
+	]
+	for (const art of articles) {
+		db.articles.insert(art)
+	}
+	const topic = db.topics.get("NVDA", "")
+	const results = []
+	for (const art of articles) {
+		const list = await scorer.evaluateArticleAcrossTopics(db, art, [topic])
+		results.push(list[0])
+	}
+	assert.equal(multiTopicCalls, 3)
+	assert.equal(results[0].match, true)
+	assert.equal(results[0].state.score, 0.1)
+	assert.equal(results[1].match, false)
+	assert.equal(results[1].state.score, 0.1)
+	assert.equal(results[2].match, true)
+	assert.equal(results[2].state.score, 0.19)
+	const logs = db.logs.getRecentForTopic("NVDA", 10, "")
+	assert.equal(logs.length, 2)
+	db.close()
+})
+
+test("Multi-hop DAG cycle detection in validateAndQualifyDependencies and topicState.upsert rewind reset", function() {
+	const db = createDb(":memory:")
+	const admin = { id: "admin_1", capabilities: ["admin"] }
+	db.topics.upsert({ id: "COMP_A", owner_id: "", name: "Comp A", dependencies: {} })
+	db.topics.upsert({ id: "COMP_B", owner_id: "", name: "Comp B", dependencies: { COMP_A: 1.0 } })
+	assert.throws(function() {
+		validateAndQualifyDependencies({ COMP_B: 1.0 }, admin, db, { id: "COMP_A", owner_id: "" })
+	}, /Cyclic dependency detected/)
+	db.topicState.upsert({
+		topic_id: "COMP_A",
+		owner_id: "",
+		score: 0.5,
+		confidence: 0.8,
+		score_at_last_synthesis: 0.45,
+		score_at_last_shift: 0.40
+	})
+	assert.equal(db.topicState.get("COMP_A", "", { raw: true }).score_at_last_synthesis, 0.45)
+	db.topicState.upsert({
+		topic_id: "COMP_A",
+		owner_id: "",
+		score: 0.0,
+		confidence: 0.0,
+		score_at_last_synthesis: null,
+		score_at_last_shift: null
+	})
+	const rewound = db.topicState.get("COMP_A", "", { raw: true })
+	assert.equal(rewound.score_at_last_synthesis, null)
+	assert.equal(rewound.score_at_last_shift, null)
+	db.close()
+})
 

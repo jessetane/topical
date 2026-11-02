@@ -1,8 +1,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { DatabaseSync } from "node:sqlite"
+import { BaseSource } from "../sources/base.js"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
+import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, extractTopicTickers, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
 import { SemanticDeduplicator } from "../dedup.js"
 import { createDb } from "../db/index.js"
@@ -1199,3 +1202,216 @@ test("api.articles.ingest: enforces source registration, push-mode, and ownershi
 
 	db.close()
 })
+
+test("feeds module records successes, errors, and error counts", function () {
+	const sqlite = new DatabaseSync(":memory:")
+	const feeds = createFeeds(sqlite)
+	feeds.recordFetchResult("https://example.com/feed.xml", { source_id: "RSS", status: 403, error: "HTTP 403 (Forbidden)" })
+	let record = feeds.get("https://example.com/feed.xml")
+	assert.ok(record)
+	assert.equal(record.source_id, "RSS")
+	assert.equal(record.last_status, 403)
+	assert.equal(record.last_error, "HTTP 403 (Forbidden)")
+	assert.equal(record.error_count, 1)
+	assert.ok(record.last_fetched_at > 0)
+	feeds.recordFetchResult("https://example.com/feed.xml", { source_id: "RSS", status: 403, error: "HTTP 403 (Forbidden)" })
+	record = feeds.get("https://example.com/feed.xml")
+	assert.equal(record.error_count, 2)
+	feeds.recordFetchResult("https://example.com/feed.xml", { source_id: "RSS", status: 200, newItems: 2 })
+	record = feeds.get("https://example.com/feed.xml")
+	assert.equal(record.last_status, 200)
+	assert.equal(record.last_error, null)
+	assert.equal(record.error_count, 0)
+	assert.ok(record.last_fetched_at > 0)
+	sqlite.close()
+})
+
+test("feeds list filters by failingOnly and source_id", function () {
+	const sqlite = new DatabaseSync(":memory:")
+	const feeds = createFeeds(sqlite)
+	feeds.recordFetchResult("https://success.com/feed", { source_id: "RSS", status: 200 })
+	feeds.recordFetchResult("https://fail-rss.com/feed", { source_id: "RSS", status: 403, error: "Forbidden" })
+	feeds.recordFetchResult("https://api.sec.gov/fail", { source_id: "SEC", status: 500, error: "Internal Server Error" })
+	const all = feeds.list()
+	assert.equal(all.length, 3)
+	const failingOnly = feeds.list({ failingOnly: true })
+	assert.equal(failingOnly.length, 2)
+	const secOnly = feeds.list({ source_id: "SEC" })
+	assert.equal(secOnly.length, 1)
+	assert.equal(secOnly[0].url, "https://api.sec.gov/fail")
+	sqlite.close()
+})
+
+test("RssSource logs HTTP errors and records error status to db.feeds", async function () {
+	const db = createDb(":memory:")
+	const source = new RssSource()
+	source.fetchWithConditionalCache = async function () {
+		return {
+			notModified: false,
+			status: 403,
+			response: {
+				ok: false,
+				status: 403,
+				statusText: "Forbidden",
+				text: async function () { return "Cloudflare Challenge" }
+			}
+		}
+	}
+	const topic = {
+		id: "TEST_TOPIC",
+		sources: ["https://blocked.example.com/feed/"]
+	}
+	const articles = await source.fetchArticles({
+		db,
+		leafTopics: [topic]
+	})
+	assert.equal(articles.length, 0)
+	const record = db.feeds.get("https://blocked.example.com/feed/")
+	assert.ok(record)
+	assert.equal(record.last_status, 403)
+	assert.equal(record.last_error, "HTTP 403 (Forbidden)")
+	assert.equal(record.error_count, 1)
+	assert.ok(record.last_fetched_at > 0)
+	db.close()
+})
+
+test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and sends conditional headers", async function () {
+	const source = new BaseSource("TestSource")
+	const originalFetch = globalThis.fetch
+	let fetchCallCount = 0
+	let lastHeaders = {}
+	globalThis.fetch = async function (url, options = {}) {
+		fetchCallCount++
+		lastHeaders = options.headers || {}
+		if (lastHeaders["If-None-Match"] === '"etag-123"' && lastHeaders["If-Modified-Since"] === "Wed, 21 Aug 2026 12:00:00 GMT") {
+			return {
+				status: 304,
+				ok: false,
+				headers: new Map([
+					["etag", '"etag-123"'],
+					["last-modified", "Wed, 21 Aug 2026 12:00:00 GMT"]
+				])
+			}
+		}
+		return {
+			status: 200,
+			ok: true,
+			headers: {
+				get: function (name) {
+					if (name.toLowerCase() === "etag") return '"etag-123"'
+					if (name.toLowerCase() === "last-modified") return "Wed, 21 Aug 2026 12:00:00 GMT"
+					return null
+				}
+			},
+			json: async function () { return { data: "sample" } },
+			text: async function () { return "<xml>sample</xml>" }
+		}
+	}
+	try {
+		const res1 = await source.fetchWithConditionalCache("https://api.example.com/data")
+		assert.equal(res1.notModified, false)
+		assert.equal(res1.status, 200)
+		assert.equal(fetchCallCount, 1)
+		const res2 = await source.fetchWithConditionalCache("https://api.example.com/data")
+		assert.equal(res2.notModified, true)
+		assert.equal(res2.status, 304)
+		assert.equal(fetchCallCount, 2)
+		assert.equal(lastHeaders["If-None-Match"], '"etag-123"')
+		assert.equal(lastHeaders["If-Modified-Since"], "Wed, 21 Aug 2026 12:00:00 GMT")
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
+test("RssSource: deduplicates feed URLs across topics in the same cycle", async function () {
+	const source = new RssSource()
+	const originalFetch = globalThis.fetch
+	const requestedUrls = []
+	globalThis.fetch = async function (url) {
+		requestedUrls.push(url)
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function () { return null } },
+			text: async function () { return "<rss><channel></channel></rss>" }
+		}
+	}
+	try {
+		const leafTopics = [
+			{ id: "NVDA", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
+			{ id: "NVDA_LEAF", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
+			{ id: "AI_CHIPS", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] }
+		]
+		await source.fetchArticles({ leafTopics })
+		const tickerUrls = requestedUrls.filter(function (u) { return u.includes("NVDA") })
+		const queryUrls = requestedUrls.filter(function (u) { return u.includes("Nvidia") })
+		assert.equal(tickerUrls.length, 1)
+		assert.equal(queryUrls.length, 1)
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
+test("FinnhubSource: tracks minId across polling cycles", async function () {
+	const source = new FinnhubSource("fake_key")
+	const originalFetch = globalThis.fetch
+	const queriedUrls = []
+	globalThis.fetch = async function (url) {
+		queriedUrls.push(url)
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function () { return null } },
+			json: async function () {
+				return [
+					{ id: 101, headline: "News 1", summary: "Summary 1", datetime: 1700000000 },
+					{ id: 105, headline: "News 2", summary: "Summary 2", datetime: 1700000005 }
+				]
+			}
+		}
+	}
+	try {
+		const leafTopics = [{ id: "SPX", type: "INDEX", sources: ["finnhub"] }]
+		assert.equal(source.lastMinId, 0)
+		await source.fetchArticles({ leafTopics })
+		assert.equal(source.lastMinId, 105)
+		assert.ok(queriedUrls[0].includes("minId=0"))
+		await source.fetchArticles({ leafTopics })
+		assert.ok(queriedUrls[1].includes("minId=105"))
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
+test("StockTwitsSource: tracks since message ID per symbol", async function () {
+	const source = new StockTwitsSource()
+	const originalFetch = globalThis.fetch
+	const queriedUrls = []
+	globalThis.fetch = async function (url) {
+		queriedUrls.push(url)
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function () { return null } },
+			json: async function () {
+				return {
+					messages: [
+						{ id: 5001, body: "Bullish on $AAPL", created_at: "2026-08-21T12:00:00Z" },
+						{ id: 5010, body: "Apple new product", created_at: "2026-08-21T12:01:00Z" }
+					]
+				}
+			}
+		}
+	}
+	try {
+		const leafTopics = [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] }, sources: ["stocktwits"] }]
+		await source.fetchArticles({ leafTopics })
+		assert.equal(source.lastMessageIds.get("AAPL"), 5010)
+		assert.ok(!queriedUrls[0].includes("since="))
+		await source.fetchArticles({ leafTopics })
+		assert.ok(queriedUrls[1].includes("since=5010"))
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+

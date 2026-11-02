@@ -6,7 +6,11 @@ import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 import { Engine } from "../index.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
+import { BaseScorer } from "../scorers/base.js"
+import { MockScorer } from "../scorers/mock.js"
 import { JevScorer } from "../scorers/jev.js"
+import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
+import { createMcpHandler } from "../mcp.js"
 import { getSourceConfig } from "../config.js"
 
 test("RssSource parses RSS items cleanly", async function() {
@@ -695,3 +699,261 @@ test("Engine progressive funnel: unscored match topic and scored topic both emit
 	engine.stop()
 	rmSync(dbPath, { force: true })
 })
+
+test("MockScorer and MockSynthesizer: evaluate offline without token usage", async function () {
+	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
+	const currentThesis = { score: 0.2, confidence: 0.8, thesis: "Initial thesis", top_drivers: ["Driver 1"] }
+	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
+	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { score: "score earnings" }, {
+		topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
+	})
+	assert.equal(analysisRes.match, true)
+	assert.equal(analysisRes.score_delta, 0.08)
+	assert.equal(analysisRes.score, 0.28)
+	assert.equal(analysisRes.confidence, 0.95)
+	assert.deepEqual(analysisRes.entities, ["Nvidia AI"])
+	const multiRes = await scorer.evaluateArticleMultiTopic(article, [
+		{
+			topicRef: "NVDA",
+			qualifiedTopic: "NVDA",
+			currentState: currentThesis,
+			topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
+		}
+	])
+	assert.equal(multiRes.size, 1)
+	assert.equal(multiRes.get("NVDA").match, true)
+	const synth = new Synthesizer({ provider: "mock" })
+	assert.equal(synth.provider, "mock")
+	const result = await synth._executeInference("dummy prompt", "SPX")
+	assert.ok(result.thesis)
+	assert.ok(Array.isArray(result.top_drivers))
+	const prevEnv = process.env.NODE_ENV
+	process.env.NODE_ENV = "test"
+	try {
+		assert.equal(createDefaultScorerProvider().name, "MockScorer")
+		assert.equal(createDefaultSynthesizer().provider, "mock")
+	} finally {
+		process.env.NODE_ENV = prevEnv
+	}
+})
+
+test("BaseScorer: buildAnalysisPrompt and validateAnalysisOutput", async function () {
+	const scorer = new BaseScorer("TestScorer")
+	const topic = {
+		id: "nyc_commercial_leads",
+		owner_id: "alex",
+		name: "NYC Commercial Interiors Leads",
+		match: "Match articles reporting NYC new construction reaching topping out.",
+		extract: {
+			project_name: "Name of the building",
+			address: "Street address",
+			developer: "Name of the developer"
+		}
+	}
+	const article = {
+		id: "art_1",
+		title: "450 Union Tops Out in Gowanus",
+		source: "Brownstoner",
+		published_at: 1757423950000,
+		content: "The Mill Building at 450 Union St has officially topped out in Gowanus with Two Trees developing."
+	}
+	const { prompt, qualifiedTopic } = scorer.buildAnalysisPrompt("alex/nyc_commercial_leads", null, article, { topic })
+	assert.equal(qualifiedTopic, "alex/nyc_commercial_leads")
+	assert.ok(prompt.includes("Topic: alex/nyc_commercial_leads (NYC Commercial Interiors Leads)"))
+	assert.ok(prompt.includes("Match articles reporting NYC new construction reaching topping out."))
+	assert.ok(prompt.includes("Extract the requested entity fields based on the text."))
+	assert.ok(prompt.includes('"project_name": "Name of the building"'))
+	assert.ok(prompt.includes("Source: Brownstoner"))
+	const pNoExtract = scorer.buildAnalysisPrompt("mna_alerts", null, article, {
+		topic: { id: "mna_alerts", name: "M&A Alerts", match: "Detect all confirmed acquisitions over $1B." }
+	})
+	assert.ok(!pNoExtract.prompt.includes("Extract the requested entity fields"))
+	assert.equal(pNoExtract.hasScoring, false)
+	const pFormula = scorer.buildAnalysisPrompt("TOPIC_B", null, article, {
+		topic: { id: "TOPIC_B", match: "Relevant news", score_formula: "units > 100 ? 0.5 : 0.1", extract: { units: "number" } }
+	})
+	assert.equal(pFormula.hasScoring, true)
+	assert.equal(pFormula.scoreFormula, "units > 100 ? 0.5 : 0.1")
+	const validMatch = {
+		match: true,
+		confidence: 0.95,
+		score_delta: 0.2,
+		reason: "Article announces topping out of commercial development.",
+		entities: ["The Mill Building", "450 Union St", "Two Trees"]
+	}
+	assert.equal(scorer.validateAnalysisOutput(validMatch), true)
+	const validNonMatch = {
+		match: false,
+		confidence: 0.99,
+		reason: "Article is about general residential sales trends, not topping out.",
+		entities: null
+	}
+	assert.equal(scorer.validateAnalysisOutput(validNonMatch), true)
+	assert.equal(validNonMatch.score_delta, 0.0)
+	assert.throws(function () {
+		scorer.validateAnalysisOutput({ match: "yes", confidence: 0.9, reason: "foo" })
+	}, /'match' field must be a boolean/)
+	assert.throws(function () {
+		scorer.validateAnalysisOutput({ match: true, confidence: 1.5, reason: "foo" })
+	}, /'confidence' must be a number between 0.0 and 1.0/)
+	assert.throws(function () {
+		scorer.validateAnalysisOutput({ match: true, confidence: 0.8 })
+	}, /'reason' must be a string/)
+})
+
+test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when unscored, emits analyzed event, and clamps watermarks", async function () {
+	const db = createDb(":memory:")
+	const analysisTopic = {
+		id: "nyc_commercial_leads",
+		owner_id: "alex",
+		name: "NYC Commercial Interiors Leads",
+		sources: ["https://www.brownstoner.com/feed/"],
+		match: "Match articles reporting NYC new construction or conversions reaching topping out.",
+		extract: {
+			project_name: "Name of building",
+			address: "Street address",
+			developer: "Name of developer"
+		}
+	}
+	db.topics.upsert(analysisTopic)
+	const mockExtraction = {
+		match: true,
+		confidence: 0.98,
+		reason: "Brownstoner announced topping out for Gowanus warehouse conversion.",
+		score_delta: 0.0,
+		entities: {
+			project_name: "The Mill Building",
+			address: "450 Union St, Gowanus, Brooklyn",
+			developer: "Two Trees Management"
+		}
+	}
+	const mockProvider = {
+		name: "MockAnalysisProvider",
+		evaluateArticleMultiTopic: async function (article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, mockExtraction)
+			}
+			return map
+		}
+	}
+	const scorer = new Scorer(mockProvider)
+	const article = {
+		id: "rss_7a1b3c",
+		title: "Workstead-Designed Interiors Revealed at Gowanus Conversion",
+		url: "https://www.brownstoner.com/development/450-union-gowanus-interiors",
+		source: "RSS News",
+		source_template: "https://www.brownstoner.com/feed/",
+		source_instance: "https://www.brownstoner.com/feed/",
+		published_at: 1757423950000,
+		content: "Two Trees Management announced topping out of The Mill Building at 450 Union St in Gowanus."
+	}
+	const res = await scorer.evaluateArticle(db, "alex/nyc_commercial_leads", article)
+	assert.ok(res.analyzed)
+	assert.equal(res.analyzed.match, true)
+	assert.deepEqual(res.analyzed.entities, mockExtraction.entities)
+	assert.equal(db.logs.getShifts("nyc_commercial_leads", "alex").length, 0)
+	const logs = db.logs.getLogs({ articleId: "rss_7a1b3c", ownerId: "alex" })
+	assert.equal(logs.length, 1)
+	assert.equal(logs[0].score_delta, null)
+	assert.deepEqual(logs[0].entities, mockExtraction.entities)
+	const engine = new Engine({ db, scorer, topics: ["alex/nyc_commercial_leads"] })
+	const receivedSignalPromise = new Promise(function (resolve) {
+		engine.addEventListener("analyzed", function (ev) { resolve(ev.detail || ev) })
+	})
+	const newArticle = {
+		id: "rss_new_lead_99",
+		title: "450 Union Gowanus Reaches Topping Out",
+		url: "https://www.brownstoner.com/development/450-union-gowanus-topping-out",
+		source: "RSS News",
+		source_template: "https://www.brownstoner.com/feed/",
+		source_instance: "https://www.brownstoner.com/feed/",
+		published_at: 1757424000000,
+		content: "The Mill Building has topped out."
+	}
+	db.articles.insert(newArticle)
+	await engine.routeArticles([newArticle])
+	const signalMsg = await receivedSignalPromise
+	assert.equal(signalMsg.topic, "alex/nyc_commercial_leads")
+	assert.equal(signalMsg.article.id, "rss_new_lead_99")
+	engine.stop()
+})
+
+test("Watermark clamping & Poison Pill Quarantine: persistent evaluation errors log event ERROR and prevent infinite loops", async function () {
+	const db = createDb(":memory:")
+	let processAttempts = 0
+	const mockScorer = {
+		init: async function () {},
+		shutdown: function () {},
+		evaluateArticleAcrossTopics: async function (dbArg, article, candidateTopics) {
+			processAttempts++
+			if (article.id === "poison_art") {
+				throw new Error("LLM context window exceeded / unparseable response")
+			}
+			const results = []
+			for (const t of candidateTopics) {
+				const qId = t.owner_id ? `${t.owner_id}/${t.id}` : t.id
+				results.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: qId,
+					state: { topic_id: t.id, owner_id: t.owner_id || "", score: 0.5, confidence: 0.8 },
+					analyzed: { score: 0.5, reason: "Normal article" },
+					isShift: false,
+					score_delta: 0,
+					match: true
+				})
+			}
+			return results
+		}
+	}
+	const engine = new Engine({
+		db,
+		scorer: mockScorer,
+		maxEvaluationRetries: 3,
+		backfillRetryCooldownMs: 0
+	})
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity" })
+	db.articles.insert({
+		id: "poison_art",
+		title: "Corrupted Article Payload",
+		content: "Giant text...",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
+		published_at: Date.now() - 1000
+	})
+	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
+	assert.equal(processAttempts, 1)
+	assert.equal(engine.failedEvaluations.get("AAPL:poison_art")?.attempts, 1)
+	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
+	assert.equal(processAttempts, 2)
+	let errorEventEmitted = false
+	engine.addEventListener("evaluation_error", function (evt) {
+		const detail = evt.detail || evt
+		if (detail.article_id === "poison_art" && detail.quarantined) {
+			errorEventEmitted = true
+		}
+	})
+	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
+	assert.equal(processAttempts, 3)
+	assert.equal(errorEventEmitted, true)
+	assert.equal(engine.failedEvaluations.has("AAPL:poison_art"), false)
+	const evalLogs = db.logs.getLogs({ topicId: "AAPL", event: "error" })
+	assert.equal(evalLogs.length, 1)
+	assert.equal(evalLogs[0].article_id, "poison_art")
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
+	assert.equal(processAttempts, 3)
+	const mcp = createMcpHandler({ db, engine, adminKey: "admin-secret-key" })
+	const listRes = await mcp.handleRpcMessage({
+		jsonrpc: "2.0",
+		id: 1,
+		method: "tools/call",
+		params: { name: "logs", arguments: { action: "list", topic: "AAPL", event: "error" } }
+	}, "admin-secret-key")
+	assert.equal(listRes.result.isError, false)
+	assert.equal(JSON.parse(listRes.result.content[0].text).length, 1)
+	engine.stop()
+})
+
