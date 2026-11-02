@@ -1,13 +1,5 @@
 import { createHash } from "node:crypto"
-import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
-
-export function normalizeKey (id, ownerId) {
-	if (!id) throw new Error("Topic ID is required")
-	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
-		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
-	}
-	return parseTopicId(String(id))
-}
+import { parseTopicRef, DEFAULT_OWNER } from "../topic.js"
 
 export function init (db) {
 	db.exec(`
@@ -85,8 +77,7 @@ export function createArticles (db) {
 		getMaxSeq: function() { return getMaxSeq(db) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
-		getArticlesForTopic: function(topicId, ownerId, limit, since, offset) { return getArticlesForTopic(db, topicId, ownerId, limit, since, offset) },
-		getArticles: function(limitOrOptions, options) { return getArticles(db, limitOrOptions, options) }
+		list: function(limitOrOptions, options) { return list(db, limitOrOptions, options) }
 	}
 }
 
@@ -166,7 +157,7 @@ export function updateSources (db, id, sources) {
 	db.prepare("UPDATE articles SET sources = ? WHERE id = ?").run(str, id)
 }
 
-export function getArticles (db, limitOrOptions = 50, options = {}) {
+export function list (db, limitOrOptions = 50, options = {}) {
 	let opts = options
 	let lim = 50
 	if (typeof limitOrOptions === "number") {
@@ -181,7 +172,7 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 	const since = opts.since !== undefined && opts.since !== null ? Number(opts.since) : null
 	if (opts.topicId || opts.topic) {
 		const rawTopic = opts.topicId || opts.topic
-		const parsed = normalizeKey(rawTopic, opts.ownerId)
+		const parsed = parseTopicRef(rawTopic, opts.ownerId)
 		let query = `
 			SELECT DISTINCT a.rowid AS seq, a.*
 			FROM articles a
@@ -210,8 +201,4 @@ export function getArticles (db, limitOrOptions = 50, options = {}) {
 	params.push(limit, offset)
 	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)
-}
-
-export function getArticlesForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 50, since = null, offset = 0) {
-	return getArticles(db, { topicId, ownerId, limit, since, offset })
 }

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
+import { parseTopicRef } from "../topic.js"
 
 import * as usersModule from "./users.js"
 import * as sessionsModule from "./sessions.js"
@@ -13,6 +14,8 @@ import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
 import * as feedsModule from "./feeds.js"
 import { runMigrations } from "./migrate.js"
+
+export { runMigrations }
 
 export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	if (dbPath !== ":memory:") {
@@ -36,11 +39,14 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
 	const feeds = feedsModule.createFeeds(sqlite)
 	topics.seedStandardTopics()
+	let closed = false
 	function close () {
+		if (closed) return
+		closed = true
 		sqlite.close()
 	}
 	function resetTopic (topicId, ownerId = "") {
-		const parsed = topics.normalizeKey(topicId, ownerId)
+		const parsed = parseTopicRef(topicId, ownerId)
 		const logsRes = logs.deleteForTopic(parsed.id, parsed.owner_id)
 		const stateRes = topicState.delete(parsed.id, parsed.owner_id)
 		return {
@@ -74,20 +80,3 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	return bundle
 }
 
-const defaultBundle = createDb()
-await defaultBundle.runMigrations()
-
-export const sqlite = defaultBundle.sqlite
-export const users = defaultBundle.users
-export const sessions = defaultBundle.sessions
-export const topics = defaultBundle.topics
-export const topicState = defaultBundle.topicState
-export const articles = defaultBundle.articles
-export const logs = defaultBundle.logs
-export const sources = defaultBundle.sources
-export const kv = defaultBundle.kv
-export const watchlists = defaultBundle.watchlists
-export const feeds = defaultBundle.feeds
-export const resetTopic = defaultBundle.resetTopic
-export const close = defaultBundle.close
-export { runMigrations }

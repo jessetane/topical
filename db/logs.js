@@ -1,14 +1,6 @@
-import { parseTopicId, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, parseTopicRef, resolveEffectiveTopic, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
-import { isArticleSourceAllowedForTopic, resolveEffectiveTopic, resolveTopicRef } from "../resolver.js"
-
-export function normalizeKey (id, ownerId) {
-	if (!id) throw new Error("Topic ID is required")
-	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
-		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
-	}
-	return parseTopicId(String(id))
-}
+import { isArticleSourceAllowedForTopic, resolveTopicRef } from "../resolver.js"
 
 export function init (db) {
 	db.exec(`
@@ -37,6 +29,20 @@ export function init (db) {
 		`)
 	}
 	if (!cols.includes("matched")) {
+		const idxRow = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_unique_analyzed'").get()
+		if (idxRow && idxRow.sql && !idxRow.sql.includes("duplicate")) {
+			db.exec(`
+				DELETE FROM logs
+				WHERE event IN ('analyzed', 'duplicate')
+				  AND article_id IS NOT NULL
+				  AND id NOT IN (
+					SELECT MAX(id) FROM logs
+					WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL
+					GROUP BY article_id, owner_id, topic_id
+				  );
+				DROP INDEX idx_logs_unique_analyzed;
+			`)
+		}
 		db.exec(`
 			CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 		`)
@@ -71,13 +77,12 @@ export function createLogs (db, bundleRef = null) {
 	init(db)
 	let bundle = bundleRef
 	return {
-		normalizeKey: normalizeKey,
 		hydrate: hydrate,
 		setDb: function(b) { bundle = b },
 		insert: function(log) { return insert(db, log) },
 		insertBatch: function(logs) { return insertBatch(db, logs) },
-		getLogs: function(options) { return getLogs(db, options) },
-		getIncompleteArticlesForTopic: function(topic, stage, options) { return getIncompleteArticlesForTopic(db, topic, stage, options, bundle) },
+		list: function(options) { return list(db, options) },
+		getIncompleteArticlesForTopic: function(topic, options) { return getIncompleteArticlesForTopic(db, topic, options, bundle) },
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
@@ -98,7 +103,7 @@ export function createLogs (db, bundleRef = null) {
 
 export function insert (db, log) {
 	const rawKey = log.topic_id || log.symbol || log.topic
-	const parsed = normalizeKey(rawKey, log.owner_id)
+	const parsed = parseTopicRef(rawKey, log.owner_id)
 	const entitiesStr = log.entities !== undefined && log.entities !== null
 		? (typeof log.entities === "string" ? log.entities : JSON.stringify(log.entities))
 		: null
@@ -142,16 +147,16 @@ export function insertBatch (db, logs) {
 
 export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analyzed") {
 	if (!articleId) return false
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare("SELECT id FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
 	return Boolean(row)
 }
 
-export function getLogs (db, options = {}) {
+export function list (db, options = {}) {
 	const params = []
 	const conditions = []
 	if (options.topicId) {
-		const parsed = normalizeKey(options.topicId, options.ownerId)
+		const parsed = parseTopicRef(options.topicId, options.ownerId)
 		conditions.push("l.owner_id = ? AND l.topic_id = ?")
 		params.push(parsed.owner_id, parsed.id)
 	} else if (options.ownerId !== undefined && options.ownerId !== null) {
@@ -220,11 +225,7 @@ export function getLogs (db, options = {}) {
 }
 
 export function getRecentForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit = 5) {
-	if (typeof ownerId === "number") {
-		limit = ownerId
-		ownerId = DEFAULT_OWNER
-	}
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const rows = db.prepare(`
 		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
 		FROM logs l
@@ -237,7 +238,7 @@ export function getRecentForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit =
 }
 
 export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 86400000, limit = 15) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const cutoff = Date.now() - lookbackMs
 	const rows = db.prepare(`
 		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
@@ -251,7 +252,7 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 }
 
 export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare(`
 		SELECT COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt
 		FROM logs l
@@ -263,7 +264,7 @@ export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWN
 }
 
 export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const limit = options.limit || 50
 	const since = options.since || 0
 	const rows = db.prepare(`
@@ -280,8 +281,9 @@ export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, optio
 
 export function getShifts (db, topicId = null, ownerId = null, limit = 20, options = {}) {
 	let rows
+	const targetOwnerId = (ownerId !== null && ownerId !== undefined) ? ownerId : ((options && options.ownerId !== undefined) ? options.ownerId : null)
 	if (topicId) {
-		const parsed = normalizeKey(topicId, ownerId)
+		const parsed = parseTopicRef(topicId, targetOwnerId)
 		rows = db.prepare(`
 			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
 			FROM logs l
@@ -290,6 +292,15 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 			ORDER BY l.created_at DESC
 			LIMIT ?
 		`).all(parsed.owner_id, parsed.id, limit)
+	} else if (targetOwnerId !== null) {
+		rows = db.prepare(`
+			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
+			FROM logs l
+			LEFT JOIN articles a ON l.article_id = a.id
+			WHERE l.owner_id = ? AND l.score_delta IS NOT NULL AND l.score_delta != 0
+			ORDER BY l.created_at DESC
+			LIMIT ?
+		`).all(targetOwnerId, limit)
 	} else if (options && options.isAdmin) {
 		rows = db.prepare(`
 			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
@@ -315,7 +326,7 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 }
 
 export function getBaselineScore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = 0) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare(`
 		SELECT old_score FROM logs
 		WHERE owner_id = ? AND topic_id = ? AND created_at > ? AND score_delta IS NOT NULL AND score_delta != 0
@@ -326,7 +337,7 @@ export function getBaselineScore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs
 }
 
 export function getScoreHistory (db, topicId, ownerId = DEFAULT_OWNER, sinceTimestamp = 0, limit = 500) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const evals = db.prepare(`
 		SELECT l.created_at, l.old_score, l.new_score, l.score_delta, l.reason,
 		       a.title as article_title
@@ -361,7 +372,7 @@ export function getScoreHistory (db, topicId, ownerId = DEFAULT_OWNER, sinceTime
 }
 
 export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare(`
 		SELECT new_score FROM logs
 		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND score_delta IS NOT NULL
@@ -372,7 +383,7 @@ export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 }
 
 export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const scoreRow = db.prepare(`
 		SELECT new_score, confidence, article_id, created_at FROM logs
 		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND score_delta IS NOT NULL
@@ -424,12 +435,8 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	}
 }
 
-export function getIncompleteArticlesForTopic (db, topic, stage = "analyzed", options = {}, bundle = null) {
-	if (stage && typeof stage === "object") {
-		options = stage
-		stage = "analyzed"
-	}
-	const parsed = normalizeKey(topic.id, topic.owner_id)
+export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle = null) {
+	const parsed = parseTopicRef(topic.id, topic.owner_id)
 	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 7 * 24 * 3600000)
 	const ignoreWatermark = Boolean(typeof options === "object" && options.ignoreWatermark)
@@ -441,11 +448,12 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "analyzed", op
 	})
 	const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	const lastRoutedSeq = (!ignoreWatermark && stateRow && stateRow.last_routed_seq) ? Number(stateRow.last_routed_seq) : 0
+	const orderClause = ignoreWatermark ? "ORDER BY a.published_at DESC" : "ORDER BY a.rowid ASC"
 	const raw = db.prepare(`
 		SELECT a.rowid AS seq, a.* FROM articles a
 		LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'duplicate', 'error')
 		WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
-		ORDER BY a.published_at DESC
+		${orderClause}
 	`).all(parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff)
 	let articles = raw.map(hydrateArticleRow)
 	const themeMatchedArticleIds = new Set()
@@ -464,11 +472,14 @@ export function getIncompleteArticlesForTopic (db, topic, stage = "analyzed", op
 	articles = articles.filter(function(art) {
 		return isThemeTopic || themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)
 	})
-	return articles.slice(0, maxArticles).reverse()
+	if (ignoreWatermark) {
+		return articles.slice(0, maxArticles).reverse()
+	}
+	return articles.slice(0, maxArticles)
 }
 
 export function getMatchedArticlesForTopic (db, topic, options = {}) {
-	const parsed = normalizeKey(topic.id, topic.owner_id)
+	const parsed = parseTopicRef(topic.id, topic.owner_id)
 	const maxArticles = typeof options === "number" ? options : (options.maxArticles || 100)
 	const lookbackCutoff = (typeof options === "object" && options.lookbackCutoff !== undefined) ? options.lookbackCutoff : (Date.now() - 3 * 24 * 3600000)
 	const raw = db.prepare(`
@@ -482,17 +493,17 @@ export function getMatchedArticlesForTopic (db, topic, options = {}) {
 }
 
 export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }
 
 export function deleteSince (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ?").run(parsed.owner_id, parsed.id, sinceMs)
 }
 
 export function deleteForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = null) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	if (event) {
 		return db.prepare("DELETE FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ?").run(articleId, parsed.owner_id, parsed.id, event)
 	}
@@ -500,6 +511,6 @@ export function deleteForArticleTopic (db, articleId, topicId, ownerId = DEFAULT
 }
 
 export function deleteFailedForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND event = 'error'").run(parsed.owner_id, parsed.id)
 }

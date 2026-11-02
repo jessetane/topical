@@ -77,7 +77,7 @@ export function createSources (db) {
 		create: function(data) { return create(db, data) },
 		get: function(id, ownerId) { return get(db, id, ownerId) },
 		update: function(id, ownerId, data) { return update(db, id, ownerId, data) },
-		delete: function(id, ownerId) { return deleteSource(db, id, ownerId) },
+		delete: function(id, ownerId) { return remove(db, id, ownerId) },
 		list: function(filter) { return list(db, filter) }
 	}
 }
@@ -149,7 +149,7 @@ export function update (db, id, ownerId = "", data = {}) {
 	return get(db, id, ownerId)
 }
 
-export function deleteSource (db, id, ownerId = "") {
+export function remove (db, id, ownerId = "") {
 	const res = db.prepare("DELETE FROM sources WHERE id = ? AND owner_id = ?").run(id, ownerId)
 	return res.changes > 0
 }

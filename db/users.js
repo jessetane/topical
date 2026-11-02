@@ -51,12 +51,26 @@ export function normalizeCapabilities (capabilities) {
 	return valid
 }
 
-export function hasCapability (actor, capability) {
-	if (!actor) return false
-	if (actor.isAdmin && (capability === "admin" || capability === "paid")) return true
-	const caps = Array.isArray(actor.capabilities) ? actor.capabilities : []
-	if (caps.includes("admin")) return true
-	return caps.includes(capability)
+export function isAdmin (user) {
+	if (!user) return false
+	if (Boolean(user.isAdmin)) return true
+	const caps = normalizeCapabilities(user.capabilities)
+	return caps.includes("admin")
+}
+
+export function hasCapability (user, capability) {
+	if (!user) return false
+	const cap = String(capability || "").trim().toLowerCase()
+	if (isAdmin(user)) {
+		if (cap === "admin" || cap === "paid") return true
+		return true
+	}
+	const caps = normalizeCapabilities(user.capabilities)
+	return caps.includes(cap)
+}
+
+export function isPaid (user) {
+	return hasCapability(user, "paid")
 }
 
 export function init (db) {
@@ -393,12 +407,66 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 			}
 		}
 		const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function (t) { return t.name })
+		function rewriteTopicRef (ref) {
+			if (typeof ref !== "string") return ref
+			if (ref.startsWith(`${sourceUserId}/`)) {
+				return `${targetUserId}/${ref.slice(sourceUserId.length + 1)}`
+			}
+			return ref
+		}
 		if (tables.includes("topics")) {
+			if (tables.includes("logs")) {
+				db.prepare(`
+					DELETE FROM logs
+					WHERE owner_id = ? AND topic_id IN (SELECT id FROM topics WHERE owner_id = ?)
+				`).run(sourceUserId, targetUserId)
+			}
 			db.prepare(`
 				DELETE FROM topics
 				WHERE owner_id = ? AND id IN (SELECT id FROM topics WHERE owner_id = ?)
 			`).run(sourceUserId, targetUserId)
 			db.prepare("UPDATE topics SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
+			const allTopics = db.prepare("SELECT id, owner_id, dependencies, themes FROM topics").all()
+			const updateTopicRefsStmt = db.prepare("UPDATE topics SET dependencies = ?, themes = ? WHERE owner_id = ? AND id = ?")
+			for (const t of allTopics) {
+				let changed = false
+				let nextDepsStr = t.dependencies
+				if (t.dependencies) {
+					try {
+						const parsedDeps = JSON.parse(t.dependencies)
+						if (parsedDeps && typeof parsedDeps === "object" && !Array.isArray(parsedDeps)) {
+							const rewrittenDeps = {}
+							for (const [k, v] of Object.entries(parsedDeps)) {
+								const nk = rewriteTopicRef(k)
+								if (nk !== k) changed = true
+								rewrittenDeps[nk] = v
+							}
+							if (changed) nextDepsStr = JSON.stringify(rewrittenDeps)
+						}
+					} catch (e) {}
+				}
+				let nextThemesStr = t.themes
+				if (t.themes) {
+					try {
+						const parsedThemes = JSON.parse(t.themes)
+						if (Array.isArray(parsedThemes)) {
+							let themesChanged = false
+							const rewrittenThemes = parsedThemes.map(function (th) {
+								const nth = rewriteTopicRef(th)
+								if (nth !== th) themesChanged = true
+								return nth
+							})
+							if (themesChanged) {
+								changed = true
+								nextThemesStr = JSON.stringify(Array.from(new Set(rewrittenThemes)))
+							}
+						}
+					} catch (e) {}
+				}
+				if (changed) {
+					updateTopicRefsStmt.run(nextDepsStr, nextThemesStr, t.owner_id, t.id)
+				}
+			}
 		}
 		if (tables.includes("topic_state")) {
 			db.prepare(`
@@ -406,13 +474,33 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 				WHERE owner_id = ? AND topic_id IN (SELECT topic_id FROM topic_state WHERE owner_id = ?)
 			`).run(sourceUserId, targetUserId)
 			db.prepare("UPDATE topic_state SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
+			const allStates = db.prepare("SELECT topic_id, owner_id, factor_attribution FROM topic_state WHERE factor_attribution IS NOT NULL").all()
+			const updateStateAttrStmt = db.prepare("UPDATE topic_state SET factor_attribution = ? WHERE owner_id = ? AND topic_id = ?")
+			for (const s of allStates) {
+				try {
+					const parsedAttr = JSON.parse(s.factor_attribution)
+					if (parsedAttr && typeof parsedAttr === "object" && !Array.isArray(parsedAttr)) {
+						let changed = false
+						const rewrittenAttr = {}
+						for (const [k, v] of Object.entries(parsedAttr)) {
+							const nk = rewriteTopicRef(k)
+							if (nk !== k) changed = true
+							rewrittenAttr[nk] = v
+						}
+						if (changed) {
+							updateStateAttrStmt.run(JSON.stringify(rewrittenAttr), s.owner_id, s.topic_id)
+						}
+					}
+				} catch (e) {}
+			}
 		}
 		if (tables.includes("logs")) {
 			db.prepare(`
 				DELETE FROM logs
 				WHERE owner_id = ? AND article_id IS NOT NULL AND EXISTS (
 					SELECT 1 FROM logs t
-					WHERE t.owner_id = ? AND t.article_id = logs.article_id AND t.topic_id = logs.topic_id AND t.event = logs.event
+					WHERE t.owner_id = ? AND t.article_id = logs.article_id AND t.topic_id = logs.topic_id
+					  AND (t.event = logs.event OR (logs.event IN ('analyzed', 'duplicate') AND t.event IN ('analyzed', 'duplicate')))
 				)
 			`).run(sourceUserId, targetUserId)
 			db.prepare("UPDATE logs SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
@@ -426,6 +514,42 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 		}
 		if (tables.includes("watchlists")) {
 			db.prepare("UPDATE watchlists SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
+			const allWatchlists = db.prepare("SELECT id, topics FROM watchlists WHERE topics IS NOT NULL").all()
+			const updateWlTopicsStmt = db.prepare("UPDATE watchlists SET topics = ? WHERE id = ?")
+			for (const wl of allWatchlists) {
+				try {
+					const parsedTopics = JSON.parse(wl.topics)
+					if (Array.isArray(parsedTopics)) {
+						let changed = false
+						const rewrittenTopics = parsedTopics.map(function (item) {
+							if (typeof item === "string") {
+								const nextRef = rewriteTopicRef(item)
+								if (nextRef !== item) changed = true
+								return nextRef
+							}
+							if (item && typeof item === "object") {
+								const copy = { ...item }
+								if (typeof copy.topic === "string") {
+									const nextRef = rewriteTopicRef(copy.topic)
+									if (nextRef !== copy.topic) {
+										copy.topic = nextRef
+										changed = true
+									}
+								}
+								if (copy.owner_id === sourceUserId) {
+									copy.owner_id = targetUserId
+									changed = true
+								}
+								return copy
+							}
+							return item
+						})
+						if (changed) {
+							updateWlTopicsStmt.run(JSON.stringify(rewrittenTopics), wl.id)
+						}
+					}
+				} catch (e) {}
+			}
 		}
 		if (tables.includes("sessions")) {
 			db.prepare("DELETE FROM sessions WHERE user_id = ? AND type = 'challenge'").run(sourceUserId)
@@ -541,6 +665,8 @@ export function createUsers (db) {
 		setCapabilities: function (id, caps) { return setCapabilities(db, id, caps) },
 		grantCapability: function (id, cap) { return grantCapability(db, id, cap) },
 		revokeCapability: function (id, cap) { return revokeCapability(db, id, cap) },
+		isAdmin,
+		isPaid,
 		hasCapability,
 		validateUsername
 	}

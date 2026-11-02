@@ -1,12 +1,4 @@
-import { parseTopicId, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, STANDARD_TOPICS, DEFAULT_OWNER } from "../topic.js"
-
-export function normalizeKey (id, ownerId) {
-	if (!id) throw new Error("Topic ID is required")
-	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
-		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
-	}
-	return parseTopicId(String(id))
-}
+import { parseTopicId, parseTopicRef, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, STANDARD_TOPICS, DEFAULT_OWNER } from "../topic.js"
 
 function seedBuiltinTemplates (db) {
 	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function (c) { return c.name })
@@ -72,20 +64,19 @@ export function hydrate (row) {
 export function createTopics (db) {
 	init(db)
 	return {
-		normalizeKey: normalizeKey,
 		hydrate: hydrate,
 		upsert: function(topic) { return upsert(db, topic) },
 		get: function(id, ownerId) { return get(db, id, ownerId) },
 		getPublic: function(id) { return getPublic(db, id) },
 		list: function(filter) { return list(db, filter) },
-		delete: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
+		delete: function(id, ownerId, options) { return remove(db, id, ownerId, options) },
 		seedStandardTopics: function(topicsDir) { return seedStandardTopics(db, topicsDir) }
 	}
 }
 
 export function upsert (db, topic) {
 	normalizeFlatTopicFields(topic)
-	const parsed = normalizeKey(topic.id, topic.owner_id)
+	const parsed = parseTopicRef(topic.id, topic.owner_id)
 	const isTemplate = topic.is_template ? 1 : 0
 	const extendsVal = topic.extends ? String(topic.extends).trim() : null
 	const isPublic = topic.is_public !== undefined ? (topic.is_public ? 1 : 0) : (parsed.owner_id === DEFAULT_OWNER ? 1 : 0)
@@ -145,7 +136,7 @@ export function upsert (db, topic) {
 }
 
 export function get (db, id, ownerId = DEFAULT_OWNER) {
-	const parsed = normalizeKey(id, ownerId)
+	const parsed = parseTopicRef(id, ownerId)
 	const row = db.prepare("SELECT * FROM topics WHERE owner_id = ? AND id = ?").get(parsed.owner_id, parsed.id)
 	return hydrate(row)
 }
@@ -172,8 +163,8 @@ export function list (db, filter = {}) {
 	return rows.map(hydrate)
 }
 
-export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
-	const parsed = normalizeKey(id, ownerId)
+export function remove (db, id, ownerId = DEFAULT_OWNER, options = {}) {
+	const parsed = parseTopicRef(id, ownerId)
 	const qualified = toQualifiedTopicId(parsed)
 	const allTopics = list(db)
 	function resolveRefForOwner(rawRef, refOwnerId) {
@@ -225,6 +216,7 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 	}
 	db.prepare("DELETE FROM topics WHERE owner_id = ? AND id = ?").run(parsed.owner_id, parsed.id)
 	db.prepare("DELETE FROM topic_state WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+	db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 	return true
 }
 

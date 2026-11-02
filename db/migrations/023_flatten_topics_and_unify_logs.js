@@ -228,11 +228,11 @@ export async function up ({ sqlite }) {
 			sqlite.exec("UPDATE logs SET event = 'synthesized' WHERE event = 'synthesis';")
 			sqlite.exec(`
 				DELETE FROM logs
-				WHERE event = 'analyzed'
+				WHERE event IN ('analyzed', 'duplicate')
 				  AND article_id IS NOT NULL
 				  AND id NOT IN (
 					SELECT MAX(id) FROM logs
-					WHERE event = 'analyzed' AND article_id IS NOT NULL
+					WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL
 					GROUP BY article_id, owner_id, topic_id
 				  );
 			`)
@@ -260,7 +260,7 @@ export async function up ({ sqlite }) {
 				CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
 				CREATE INDEX IF NOT EXISTS idx_logs_article ON logs(article_id);
 				CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
-				CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event = 'analyzed' AND article_id IS NOT NULL;
+				CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 			`)
 			sqlite.exec("COMMIT;")
 		} catch (err) {

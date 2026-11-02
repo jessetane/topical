@@ -9,21 +9,17 @@ export async function runMigrations (options = {}) {
 	const sqlite = options.sqlite
 	const db = options.db
 	const migrationsDir = options.migrationsDir || DEFAULT_MIGRATIONS_DIR
-
 	if (!sqlite) {
 		throw new Error("sqlite instance is required for migrations")
 	}
-
 	sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS migrations (
 			id TEXT PRIMARY KEY,
 			applied_at TEXT NOT NULL
 		);
 	`)
-
 	const appliedRows = sqlite.prepare("SELECT id FROM migrations").all()
 	const appliedSet = new Set(appliedRows.map(function(r) { return r.id }))
-
 	let entries = []
 	try {
 		entries = await fs.readdir(migrationsDir)
@@ -31,7 +27,6 @@ export async function runMigrations (options = {}) {
 		if (err.code === "ENOENT") return
 		throw err
 	}
-
 	const migrationFiles = entries.filter(function(f) { return f.endsWith(".js") }).sort()
 	for (const file of migrationFiles) {
 		if (appliedSet.has(file)) continue

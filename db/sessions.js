@@ -81,7 +81,7 @@ function hydrateSessionUser (db, row, preloadedIdentities = null) {
 	}
 }
 
-export function getSession (db, sessionId) {
+export function get (db, sessionId) {
 	if (!sessionId) return null
 	const nowIso = new Date().toISOString()
 	const row = db.prepare(`
@@ -95,7 +95,7 @@ export function getSession (db, sessionId) {
 	return hydrateSessionUser(db, row)
 }
 
-export function createSession (db, userId, { type = "cookie", name = null, client_id = null, user_agent = null, ip = null, ttlDays = 30 } = {}) {
+export function create (db, userId, { type = "cookie", name = null, client_id = null, user_agent = null, ip = null, ttlDays = 30 } = {}) {
 	const id = crypto.randomBytes(24).toString("hex")
 	const now = new Date()
 	const nowIso = now.toISOString()
@@ -118,13 +118,13 @@ export function createSession (db, userId, { type = "cookie", name = null, clien
 	}
 }
 
-export function touchSession (db, id) {
+export function touch (db, id) {
 	if (!id) return
 	const nowIso = new Date().toISOString()
 	db.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ? OR token = ?").run(nowIso, id, id)
 }
 
-export function listSessions (db, userId = null, { all = false } = {}) {
+export function list (db, userId = null, { all = false } = {}) {
 	const nowIso = new Date().toISOString()
 	let rows
 	if (all || !userId) {
@@ -184,7 +184,7 @@ export function listSessions (db, userId = null, { all = false } = {}) {
 	})
 }
 
-export function deleteSession (db, sessionId, userId = null) {
+export function remove (db, sessionId, userId = null) {
 	if (!sessionId) return { changes: 0 }
 	if (userId) {
 		return db.prepare("DELETE FROM sessions WHERE (id = ? OR token = ? OR json_extract(meta, '$.refresh_token') = ?) AND user_id = ?").run(sessionId, sessionId, sessionId, userId)
@@ -192,7 +192,7 @@ export function deleteSession (db, sessionId, userId = null) {
 	return db.prepare("DELETE FROM sessions WHERE id = ? OR token = ? OR json_extract(meta, '$.refresh_token') = ?").run(sessionId, sessionId, sessionId)
 }
 
-export function deleteOtherSessions (db, userId, currentSessionId) {
+export function deleteOthers (db, userId, currentSessionId) {
 	if (!userId) return { changes: 0 }
 	if (currentSessionId) {
 		return db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ? AND (token IS NULL OR token != ?) AND type IN ('cookie', 'bearer')").run(userId, currentSessionId, currentSessionId)
@@ -258,7 +258,7 @@ export function createToken (db, userId, name = "API Token", clientId = "cli", u
 	return { token: rawToken, refresh_token: refreshToken, scope: finalScope, id: rawToken, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
 }
 
-export function getSessionByRefreshToken (db, refreshToken) {
+export function getByRefreshToken (db, refreshToken) {
 	if (!refreshToken || typeof refreshToken !== "string") return null
 	const nowIso = new Date().toISOString()
 	const row = db.prepare(`
@@ -279,7 +279,7 @@ export function getSessionByRefreshToken (db, refreshToken) {
 }
 
 export function rotateRefreshToken (db, refreshToken, { userAgent = null, ip = null } = {}) {
-	const existing = getSessionByRefreshToken(db, refreshToken)
+	const existing = getByRefreshToken(db, refreshToken)
 	if (!existing) return null
 	const now = new Date()
 	const nowIso = now.toISOString()
@@ -430,12 +430,12 @@ export function createSessions (db) {
 	init(db)
 	return {
 		cleanExpired: function () { return cleanExpired(db) },
-		getSession: function (sessionId) { return getSession(db, sessionId) },
-		createSession: function (userId, opts) { return createSession(db, userId, opts) },
-		touchSession: function (id) { return touchSession(db, id) },
-		listSessions: function (userId, opts) { return listSessions(db, userId, opts) },
-		deleteSession: function (sessionId, userId) { return deleteSession(db, sessionId, userId) },
-		deleteOtherSessions: function (userId, currentSessionId) { return deleteOtherSessions(db, userId, currentSessionId) },
+		get: function (sessionId) { return get(db, sessionId) },
+		create: function (userId, opts) { return create(db, userId, opts) },
+		touch: function (id) { return touch(db, id) },
+		list: function (userId, opts) { return list(db, userId, opts) },
+		delete: function (sessionId, userId) { return remove(db, sessionId, userId) },
+		deleteOthers: function (userId, currentSessionId) { return deleteOthers(db, userId, currentSessionId) },
 		deleteAllForUser: function (userId) { return deleteAllForUser(db, userId) },
 		createChallenge: function (data) { return createChallenge(db, data) },
 		getRaw: function (id) { return getRaw(db, id) },
@@ -445,7 +445,7 @@ export function createSessions (db) {
 		createAuthCode: function (data) { return createAuthCode(db, data) },
 		consumeAuthCode: function (code) { return consumeAuthCode(db, code) },
 		createToken: function (userId, name, clientId, ua, ip, scope) { return createToken(db, userId, name, clientId, ua, ip, scope) },
-		getSessionByRefreshToken: function (rt) { return getSessionByRefreshToken(db, rt) },
+		getByRefreshToken: function (rt) { return getByRefreshToken(db, rt) },
 		rotateRefreshToken: function (rt, opts) { return rotateRefreshToken(db, rt, opts) },
 		registerOAuthClient: function (data) { return registerOAuthClient(db, data) },
 		getOAuthClient: function (clientId) { return getOAuthClient(db, clientId) }

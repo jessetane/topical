@@ -1,16 +1,8 @@
-import { parseTopicId, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
 import { get as getTopic } from "./topics.js"
 import { countMatchedArticlesInWindow } from "./logs.js"
-import { resolveEffectiveTopic, resolveTopicRef } from "../resolver.js"
+import { resolveTopicRef } from "../resolver.js"
 import { calculateTier1Rollup } from "../composite.js"
-
-export function normalizeKey (id, ownerId) {
-	if (!id) throw new Error("Topic ID is required")
-	if (ownerId !== undefined && ownerId !== null && !String(id).includes("/")) {
-		return parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
-	}
-	return parseTopicId(String(id))
-}
 
 export function init (db) {
 	db.exec(`
@@ -46,7 +38,6 @@ export function createTopicState (db, bundleRef = null) {
 	let bundle = bundleRef || { topics: { get: function(id, ownerId) { return getTopic(db, id, ownerId) } } }
 	return {
 		setDb: function(b) { bundle = b },
-		normalizeKey: normalizeKey,
 		hydrate: hydrate,
 		resolveHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
 		upsert: function(state) { return upsert(db, state) },
@@ -62,7 +53,7 @@ export function createTopicState (db, bundleRef = null) {
 
 export function upsert (db, state) {
 	const rawKey = state.topic_id || state.id || state.symbol
-	const parsed = normalizeKey(rawKey, state.owner_id)
+	const parsed = parseTopicRef(rawKey, state.owner_id)
 	const topDriversStr = Array.isArray(state.top_drivers) ? JSON.stringify(state.top_drivers) : (state.top_drivers || "[]")
 	const factorAttrStr = typeof state.factor_attribution === "object" ? JSON.stringify(state.factor_attribution) : (state.factor_attribution || null)
 	const now = state.updated_at || Date.now()
@@ -103,7 +94,7 @@ export function upsert (db, state) {
 }
 
 export function updateLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq = 0) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const numSeq = Number(seq) || 0
 	const now = Date.now()
 	db.prepare(`
@@ -115,7 +106,7 @@ export function updateLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq =
 }
 
 export function setLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq = 0) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const numSeq = Number(seq) || 0
 	const now = Date.now()
 	db.prepare(`
@@ -127,12 +118,12 @@ export function setLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq = 0)
 }
 
 export function updateScoreAtLastSynthesis (db, topicId, ownerId = DEFAULT_OWNER, score) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	db.prepare("UPDATE topic_state SET score_at_last_synthesis = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
 export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, score) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	db.prepare("UPDATE topic_state SET score_at_last_shift = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
@@ -199,7 +190,7 @@ export function get (db, topicId, ownerId = DEFAULT_OWNER, options = {}, bundle 
 		options = ownerId
 		ownerId = DEFAULT_OWNER
 	}
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare("SELECT * FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	const state = hydrate(row)
 	return applyOnDemandDecay(db, state, options, bundle)
@@ -213,6 +204,6 @@ export function list (db, options = {}, bundle = null) {
 }
 
 export function deleteState (db, topicId, ownerId = DEFAULT_OWNER) {
-	const parsed = normalizeKey(topicId, ownerId)
+	const parsed = parseTopicRef(topicId, ownerId)
 	return db.prepare("DELETE FROM topic_state WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
 }

@@ -113,7 +113,7 @@ export function createWatchlists (db) {
 		create: function(data) { return create(db, data) },
 		get: function(id) { return get(db, id) },
 		update: function(id, data) { return update(db, id, data) },
-		delete: function(id) { return deleteWatchlist(db, id) },
+		delete: function(id) { return remove(db, id) },
 		listForUser: function(userId) { return listForUser(db, userId) },
 		listActive: function() { return listActive(db) },
 		list: function(filter) { return list(db, filter) },
@@ -258,7 +258,7 @@ export function update (db, id, data) {
 	return get(db, id)
 }
 
-export function deleteWatchlist (db, id) {
+export function remove (db, id) {
 	const res = db.prepare("DELETE FROM watchlists WHERE id = ?").run(id)
 	return res.changes > 0
 }
