@@ -113,7 +113,6 @@ export function createTopics (db) {
 		getPublic: function(id) { return getPublic(db, id) },
 		list: function(filter) { return list(db, filter) },
 		delete: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
-		deleteTopic: function(id, ownerId, options) { return deleteTopic(db, id, ownerId, options) },
 		seedStandardTopics: function(topicsDir) { return seedStandardTopics(db, topicsDir) }
 	}
 }

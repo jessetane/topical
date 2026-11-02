@@ -64,16 +64,9 @@ export function normalizeTopicItem (item, defaultTriggers = {}) {
 	if (typeof item === "object" && item.topic) {
 		const parsed = parseTopicId(item.topic)
 		const trig = item.triggers || {}
-		const rawItemEvents = trig.events !== undefined && trig.events !== null
-			? trig.events
-			: (item.events !== undefined && item.events !== null ? item.events : null)
-		const filteredItemEvents = rawItemEvents !== null ? filterValidWatchlistEvents(rawItemEvents) : null
-		const itemDelta = trig.min_delta !== undefined && trig.min_delta !== null
-			? Number(trig.min_delta)
-			: (item.min_delta !== undefined && item.min_delta !== null ? Number(item.min_delta) : defMinDelta)
-		const itemConf = trig.min_confidence !== undefined && trig.min_confidence !== null
-			? Number(trig.min_confidence)
-			: (item.min_confidence !== undefined && item.min_confidence !== null ? Number(item.min_confidence) : defMinConf)
+		const filteredItemEvents = (trig.events !== undefined && trig.events !== null) ? filterValidWatchlistEvents(trig.events) : null
+		const itemDelta = trig.min_delta !== undefined && trig.min_delta !== null ? Number(trig.min_delta) : defMinDelta
+		const itemConf = trig.min_confidence !== undefined && trig.min_confidence !== null ? Number(trig.min_confidence) : defMinConf
 		const itemEvents = (filteredItemEvents && filteredItemEvents.length > 0) ? filteredItemEvents : defEvents
 		return {
 			topic: toQualifiedTopicId(parsed),
@@ -132,65 +125,43 @@ export function createWatchlists (db) {
 export function create (db, data) {
 	if (!data.user_id) throw new Error("user_id is required")
 	if (!data.name || !data.name.trim()) throw new Error("Watchlist name is required")
-
 	const rawTopics = Array.isArray(data.topics) ? data.topics : []
 	if (rawTopics.length > MAX_TOPICS_PER_WATCHLIST) {
 		throw new Error(`Watchlist exceeds maximum allowed topics (${MAX_TOPICS_PER_WATCHLIST})`)
 	}
-
 	if (data.delivery && data.delivery.cadence && data.delivery.cadence !== "realtime") {
 		throw new Error(`Cadence "${data.delivery.cadence}" is not supported. Only "realtime" cadence is supported.`)
 	}
-
 	const id = data.id || randomUUID()
 	const now = Date.now()
 	const topicsStr = JSON.stringify(rawTopics)
-
 	const rawTrig = data.triggers || {}
 	if (rawTrig.events !== undefined && rawTrig.events !== null) {
 		validateWatchlistEvents(rawTrig.events)
-	} else if (data.events !== undefined && data.events !== null) {
-		validateWatchlistEvents(data.events)
 	}
 	if (rawTopics.length > 0) {
 		for (const item of rawTopics) {
-			if (item && typeof item === "object") {
-				if (item.triggers?.events !== undefined && item.triggers?.events !== null) {
-					validateWatchlistEvents(item.triggers.events)
-				} else if (item.events !== undefined && item.events !== null) {
-					validateWatchlistEvents(item.events)
-				}
+			if (item && typeof item === "object" && item.triggers?.events !== undefined && item.triggers?.events !== null) {
+				validateWatchlistEvents(item.triggers.events)
 			}
 		}
 	}
 	const triggers = {
-		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null
-			? Number(rawTrig.min_delta)
-			: (data.min_delta !== undefined && data.min_delta !== null ? Number(data.min_delta) : 0),
-		min_confidence: rawTrig.min_confidence !== undefined && rawTrig.min_confidence !== null
-			? Number(rawTrig.min_confidence)
-			: (data.min_confidence !== undefined && data.min_confidence !== null ? Number(data.min_confidence) : 0),
-		events: Array.isArray(rawTrig.events)
-			? rawTrig.events
-			: (Array.isArray(data.events) ? data.events : ["analyzed", "synthesized"])
+		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null ? Number(rawTrig.min_delta) : 0,
+		min_confidence: rawTrig.min_confidence !== undefined && rawTrig.min_confidence !== null ? Number(rawTrig.min_confidence) : 0,
+		events: Array.isArray(rawTrig.events) ? rawTrig.events : ["analyzed", "synthesized"]
 	}
 	const triggersStr = JSON.stringify(triggers)
 	const rawDest = data.destinations || {}
 	const destinations = {
-		emails: Array.isArray(rawDest.emails)
-			? rawDest.emails
-			: (Array.isArray(data.emails) ? data.emails : []),
-		webhooks: Array.isArray(rawDest.webhooks)
-			? rawDest.webhooks
-			: (data.webhook_url ? [data.webhook_url] : (Array.isArray(data.webhooks) ? data.webhooks : []))
+		emails: Array.isArray(rawDest.emails) ? rawDest.emails : [],
+		webhooks: Array.isArray(rawDest.webhooks) ? rawDest.webhooks : []
 	}
 	const destinationsStr = JSON.stringify(destinations)
 	const rawDeliv = data.delivery || {}
 	const delivery = {
-		cadence: rawDeliv.cadence || data.cadence || "realtime",
-		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null
-			? Number(rawDeliv.debounce_ms)
-			: (data.debounce_ms !== undefined && data.debounce_ms !== null ? Number(data.debounce_ms) : 15000)
+		cadence: rawDeliv.cadence || "realtime",
+		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null ? Number(rawDeliv.debounce_ms) : 15000
 	}
 	const deliveryStr = JSON.stringify(delivery)
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
@@ -234,59 +205,37 @@ export function update (db, id, data) {
 	if (data.delivery && data.delivery.cadence && data.delivery.cadence !== "realtime") {
 		throw new Error(`Cadence "${data.delivery.cadence}" is not supported. Only "realtime" cadence is supported.`)
 	}
-	if (data.cadence && data.cadence !== "realtime") {
-		throw new Error(`Cadence "${data.cadence}" is not supported. Only "realtime" cadence is supported.`)
-	}
 	const rawTrig = data.triggers || {}
 	if (rawTrig.events !== undefined && rawTrig.events !== null) {
 		validateWatchlistEvents(rawTrig.events)
-	} else if (data.events !== undefined && data.events !== null) {
-		validateWatchlistEvents(data.events)
 	}
 	if (data.topics !== undefined && Array.isArray(data.topics)) {
 		for (const item of data.topics) {
-			if (item && typeof item === "object") {
-				if (item.triggers?.events !== undefined && item.triggers?.events !== null) {
-					validateWatchlistEvents(item.triggers.events)
-				} else if (item.events !== undefined && item.events !== null) {
-					validateWatchlistEvents(item.events)
-				}
+			if (item && typeof item === "object" && item.triggers?.events !== undefined && item.triggers?.events !== null) {
+				validateWatchlistEvents(item.triggers.events)
 			}
 		}
 	}
 	const triggers = {
-		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null
-			? Number(rawTrig.min_delta)
-			: (data.min_delta !== undefined && data.min_delta !== null ? Number(data.min_delta) : existing.triggers.min_delta),
-		min_confidence: rawTrig.min_confidence !== undefined && rawTrig.min_confidence !== null
-			? Number(rawTrig.min_confidence)
-			: (data.min_confidence !== undefined && data.min_confidence !== null ? Number(data.min_confidence) : existing.triggers.min_confidence),
-		events: Array.isArray(rawTrig.events)
-			? rawTrig.events
-			: (Array.isArray(data.events) ? data.events : existing.triggers.events)
+		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null ? Number(rawTrig.min_delta) : existing.triggers.min_delta,
+		min_confidence: rawTrig.min_confidence !== undefined && rawTrig.min_confidence !== null ? Number(rawTrig.min_confidence) : existing.triggers.min_confidence,
+		events: Array.isArray(rawTrig.events) ? rawTrig.events : existing.triggers.events
 	}
 	const triggersStr = JSON.stringify(triggers)
 	const rawDest = data.destinations || {}
 	const destinations = {
-		emails: Array.isArray(rawDest.emails)
-			? rawDest.emails
-			: (Array.isArray(data.emails) ? data.emails : existing.destinations.emails),
-		webhooks: Array.isArray(rawDest.webhooks)
-			? rawDest.webhooks
-			: (data.webhook_url ? [data.webhook_url] : (Array.isArray(data.webhooks) ? data.webhooks : existing.destinations.webhooks))
+		emails: Array.isArray(rawDest.emails) ? rawDest.emails : existing.destinations.emails,
+		webhooks: Array.isArray(rawDest.webhooks) ? rawDest.webhooks : existing.destinations.webhooks
 	}
 	const destinationsStr = JSON.stringify(destinations)
 	const rawDeliv = data.delivery || {}
 	const delivery = {
-		cadence: rawDeliv.cadence || data.cadence || existing.delivery.cadence,
-		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null
-			? Number(rawDeliv.debounce_ms)
-			: (data.debounce_ms !== undefined && data.debounce_ms !== null ? Number(data.debounce_ms) : existing.delivery.debounce_ms)
+		cadence: rawDeliv.cadence || existing.delivery.cadence,
+		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null ? Number(rawDeliv.debounce_ms) : existing.delivery.debounce_ms
 	}
 	const deliveryStr = JSON.stringify(delivery)
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : (existing.is_active ? 1 : 0)
 	const now = Date.now()
-
 	db.prepare(`
 		UPDATE watchlists SET
 			name = ?,
@@ -307,7 +256,6 @@ export function update (db, id, data) {
 		now,
 		id
 	)
-
 	return get(db, id)
 }
 

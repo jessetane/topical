@@ -46,7 +46,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	function resetTopic (topicId, ownerId = "") {
 		const parsed = topics.normalizeKey(topicId, ownerId)
 		const logsRes = logs.deleteForTopic(parsed.id, parsed.owner_id)
-		const stateRes = topicState.deleteState(parsed.id, parsed.owner_id)
+		const stateRes = topicState.delete(parsed.id, parsed.owner_id)
 		return {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
@@ -80,6 +80,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		close
 	}
 	logs.setDb(bundle)
+	topicState.setDb(bundle)
 	return bundle
 }
 

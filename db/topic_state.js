@@ -45,22 +45,22 @@ export function hydrate (row) {
 	return out
 }
 
-export function createTopicState (db) {
+export function createTopicState (db, bundleRef = null) {
 	init(db)
+	let bundle = bundleRef || { topics: { get: function(id, ownerId) { return getTopic(db, id, ownerId) } } }
 	return {
+		setDb: function(b) { bundle = b },
 		normalizeKey: normalizeKey,
 		hydrate: hydrate,
 		resolveHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
-		resolveTopicHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
 		upsert: function(state) { return upsert(db, state) },
 		updateScoreAtLastSynthesis: function(topicId, ownerId, score) { return updateScoreAtLastSynthesis(db, topicId, ownerId, score) },
 		updateScoreAtLastShift: function(topicId, ownerId, score) { return updateScoreAtLastShift(db, topicId, ownerId, score) },
 		updateLastRoutedSeq: function(topicId, ownerId, seq) { return updateLastRoutedSeq(db, topicId, ownerId, seq) },
 		setLastRoutedSeq: function(topicId, ownerId, seq) { return setLastRoutedSeq(db, topicId, ownerId, seq) },
-		get: function(topicId, ownerId, options) { return get(db, topicId, ownerId, options) },
-		list: function(options) { return list(db, options) },
-		delete: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) },
-		deleteState: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
+		get: function(topicId, ownerId, options) { return get(db, topicId, ownerId, options, bundle) },
+		list: function(options) { return list(db, options, bundle) },
+		delete: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
 	}
 }
 
@@ -143,23 +143,24 @@ export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now()) {
 	return computeDynamicHalfLifeMs(matchedCount)
 }
 
-function applyOnDemandDecay (db, state, options = {}) {
+function applyOnDemandDecay (db, state, options = {}, bundle = null) {
 	if (!state || options?.raw === true) return state
+	const effectiveBundle = bundle || { topics: { get: function(id, ownerId) { return getTopic(db, id, ownerId) } } }
 	const now = typeof options?.now === "number" && !isNaN(options.now) ? options.now : Date.now()
 	const updatedAt = typeof state.updated_at === "number" ? state.updated_at : new Date(state.updated_at).getTime()
 	const elapsedMs = Math.max(0, now - (updatedAt || now))
 	if (elapsedMs <= 0) return state
 	const rawTopic = getTopic(db, state.topic_id, state.owner_id)
-	const topic = rawTopic ? resolveEffectiveTopic(rawTopic, db) : null
-	if (!topic || !isScoredTopic(topic)) return state
+	const topic = rawTopic ? resolveEffectiveTopic(rawTopic, effectiveBundle) : null
+	if (!topic || !isScoredTopic(topic, effectiveBundle)) return state
 	if (isCompositeTopic(topic)) {
 		const rawDeps = parseDependencies(topic)
 		const constituentStateMap = new Map()
 		const dampingOptions = {}
 		for (const depRef of Object.keys(rawDeps)) {
-			const depParsed = resolveTopicRef(depRef, { id: state.owner_id }, db) || parseTopicId(depRef)
+			const depParsed = resolveTopicRef(depRef, { id: state.owner_id }, effectiveBundle) || parseTopicId(depRef)
 			const depQk = toQualifiedTopicId(depParsed)
-			const depState = get(db, depParsed.id, depParsed.owner_id, options)
+			const depState = get(db, depParsed.id, depParsed.owner_id, options, effectiveBundle)
 			if (depState) {
 				const priorAttr = state.factor_attribution && (state.factor_attribution[depQk] || state.factor_attribution[depRef])
 				const baseScore = (priorAttr && typeof priorAttr.base_score === "number" && typeof priorAttr.score === "number" && priorAttr.score !== 0 && depState.score !== 0)
@@ -193,7 +194,7 @@ function applyOnDemandDecay (db, state, options = {}) {
 	}
 }
 
-export function get (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {
+export function get (db, topicId, ownerId = DEFAULT_OWNER, options = {}, bundle = null) {
 	if (ownerId && typeof ownerId === "object") {
 		options = ownerId
 		ownerId = DEFAULT_OWNER
@@ -201,13 +202,13 @@ export function get (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {
 	const parsed = normalizeKey(topicId, ownerId)
 	const row = db.prepare("SELECT * FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	const state = hydrate(row)
-	return applyOnDemandDecay(db, state, options)
+	return applyOnDemandDecay(db, state, options, bundle)
 }
 
-export function list (db, options = {}) {
+export function list (db, options = {}, bundle = null) {
 	const rows = db.prepare("SELECT * FROM topic_state ORDER BY updated_at DESC").all()
 	return rows.map(function(row) {
-		return applyOnDemandDecay(db, hydrate(row), options)
+		return applyOnDemandDecay(db, hydrate(row), options, bundle)
 	})
 }
 
