@@ -1,4 +1,4 @@
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
 
 const STOP_WORDS = new Set([
@@ -141,46 +141,6 @@ export class SemanticDeduplicator {
 		this.threshold = options.threshold !== undefined ? options.threshold : null
 		this.lookbackMs = options.lookbackMs !== undefined ? options.lookbackMs : null
 		this.articleVectorCache = new Map()
-		this.inFlightArticlesByTopic = new Map()
-	}
-
-	trackInFlightArticle(topicRef, article) {
-		if (!topicRef || !article) return
-		const parsed = parseTopicId(topicRef)
-		const key = toQualifiedTopicId(parsed)
-		if (!this.inFlightArticlesByTopic.has(key)) {
-			this.inFlightArticlesByTopic.set(key, new Map())
-		}
-		const topicMap = this.inFlightArticlesByTopic.get(key)
-		const artKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
-		topicMap.set(artKey, article)
-	}
-
-	untrackInFlightArticle(topicRef, article) {
-		if (!topicRef || !article) return
-		const parsed = parseTopicId(topicRef)
-		const key = toQualifiedTopicId(parsed)
-		const topicMap = this.inFlightArticlesByTopic.get(key)
-		if (topicMap) {
-			const artKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
-			topicMap.delete(artKey)
-			if (topicMap.size === 0) {
-				this.inFlightArticlesByTopic.delete(key)
-			}
-		}
-	}
-
-	getInFlightArticles(topicRef) {
-		if (!topicRef) return []
-		const parsed = parseTopicId(topicRef)
-		const key = toQualifiedTopicId(parsed)
-		const topicMap = this.inFlightArticlesByTopic.get(key)
-		if (!topicMap) return []
-		return Array.from(topicMap.values())
-	}
-
-	async getEmbedding(text) {
-		return computeFeatureVector(text, text)
 	}
 
 	async getArticleVector(article) {
@@ -211,10 +171,8 @@ export class SemanticDeduplicator {
 		const recentArticles = (typeof db.articles?.getArticlesForTopic === "function"
 			? db.articles.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff)
 			: (typeof db.logs?.getArticlesForTopic === "function" ? db.logs.getArticlesForTopic(parsed.id, parsed.owner_id, 200, cutoff) : [])) || []
-		const inFlightArticles = this.getInFlightArticles(topicRef)
 		const allPrevious = [
 			...recentArticles,
-			...inFlightArticles,
 			...(Array.isArray(inMemoryArticles) ? inMemoryArticles : [])
 		]
 		if (allPrevious.length === 0) return null
@@ -250,109 +208,5 @@ export class SemanticDeduplicator {
 			}
 		}
 		return null
-	}
-
-	async deduplicateArticleBatch(articles = [], threshold = null) {
-		if (!articles || articles.length <= 1) {
-			return { uniqueArticles: articles || [], duplicates: [] }
-		}
-		const effThreshold = threshold !== null ? threshold : (this.threshold !== null ? this.threshold : Number(this.engineConfig.semantic_dedup_threshold ?? 0.82))
-		const uniqueArticles = []
-		const duplicates = []
-		const uniqueVectors = []
-		for (const art of articles) {
-			const vec = await this.getArticleVector(art)
-			if (!vec) {
-				uniqueArticles.push(art)
-				continue
-			}
-			let maxSim = 0
-			let matched = null
-			for (let i = 0; i < uniqueArticles.length; i++) {
-				const uVec = uniqueVectors[i]
-				if (!uVec) continue
-				const sim = computeSimilarity(vec, uVec)
-				if (sim > maxSim) {
-					maxSim = sim
-					matched = uniqueArticles[i]
-				}
-			}
-			if (maxSim >= effThreshold && matched) {
-				if (Array.isArray(art.sources) && art.sources.length > 0) {
-					matched.sources = Array.from(new Set([...(matched.sources || []), ...art.sources]))
-				}
-				duplicates.push({
-					article: art,
-					matchedArticle: matched,
-					similarity: maxSim
-				})
-			} else {
-				uniqueArticles.push(art)
-				uniqueVectors.push(vec)
-			}
-		}
-		return { uniqueArticles, duplicates }
-	}
-
-	async deduplicateIngestedBatch(articles = [], db = null, options = {}) {
-		if (!articles || articles.length === 0) {
-			return { uniqueArticles: [], duplicates: [] }
-		}
-		const effThreshold = options.threshold !== null && options.threshold !== undefined ? options.threshold : (this.threshold !== null ? this.threshold : Number(this.engineConfig.semantic_dedup_threshold ?? 0.82))
-		const effLookback = options.lookbackMs !== null && options.lookbackMs !== undefined ? options.lookbackMs : (this.lookbackMs !== null ? this.lookbackMs : Number(this.engineConfig.semantic_dedup_lookback_ms ?? 86400000))
-		let recentDbArticles = []
-		if (db && typeof db.articles?.getArticles === "function") {
-			const cutoff = Date.now() - effLookback
-			recentDbArticles = db.articles.getArticles(300, { since: cutoff }) || []
-		}
-		const uniqueArticles = []
-		const duplicates = []
-		const uniqueVectors = []
-		for (const art of articles) {
-			const vec = await this.getArticleVector(art)
-			if (!vec) {
-				uniqueArticles.push(art)
-				continue
-			}
-			let maxSim = 0
-			let matched = null
-			for (let i = 0; i < uniqueArticles.length; i++) {
-				const uVec = uniqueVectors[i]
-				if (!uVec) continue
-				const sim = computeSimilarity(vec, uVec)
-				if (sim > maxSim) {
-					maxSim = sim
-					matched = uniqueArticles[i]
-				}
-			}
-			if (maxSim < effThreshold && recentDbArticles.length > 0) {
-				for (const prev of recentDbArticles) {
-					const prevId = prev.id || (prev.title + ":" + (prev.content || "").slice(0, 100))
-					const artId = art.id || (art.title + ":" + (art.content || "").slice(0, 100))
-					if (prevId === artId) continue
-					const prevVec = await this.getArticleVector(prev)
-					if (!prevVec) continue
-					const sim = computeSimilarity(vec, prevVec)
-					if (sim > maxSim) {
-						maxSim = sim
-						matched = prev
-					}
-				}
-			}
-			if (maxSim >= effThreshold && matched) {
-				if (Array.isArray(art.sources) && art.sources.length > 0) {
-					matched.sources = Array.from(new Set([...(matched.sources || []), ...art.sources]))
-				}
-				duplicates.push({
-					article: art,
-					matchedArticle: matched,
-					similarity: maxSim
-				})
-			} else {
-				uniqueArticles.push(art)
-				uniqueVectors.push(vec)
-			}
-		}
-		return { uniqueArticles, duplicates }
 	}
 }

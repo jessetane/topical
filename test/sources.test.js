@@ -597,27 +597,6 @@ test("Domain and provider sources isolate when configured", function() {
 	assert.equal(isArticleSourceAllowedForTopic(customTopic, secFiling), false)
 })
 
-test("SemanticDeduplicator.deduplicateArticleBatch merges origin sources across syndicated feeds", async function() {
-	const deduplicator = new SemanticDeduplicator({ semantic_dedup_threshold: 0.80 })
-	const artA = {
-		id: "syndicated_1",
-		title: "Federal Reserve holds interest rates steady at latest FOMC meeting",
-		content: "The Federal Reserve concluded its two-day policy meeting today and decided to maintain the benchmark federal funds rate.",
-		sources: ["https://reuters.com/rss/fed"]
-	}
-	const artB = {
-		id: "syndicated_2",
-		title: "Federal Reserve holds interest rates steady after FOMC meeting",
-		content: "The Federal Reserve concluded its policy meeting today and decided to maintain benchmark interest rates.",
-		sources: ["https://apnews.com/rss/business"]
-	}
-	const result = await deduplicator.deduplicateArticleBatch([artA, artB])
-	assert.equal(result.uniqueArticles.length, 1)
-	assert.equal(result.duplicates.length, 1)
-	assert.ok(result.uniqueArticles[0].sources.includes("https://reuters.com/rss/fed"))
-	assert.ok(result.uniqueArticles[0].sources.includes("https://apnews.com/rss/business"))
-})
-
 test("Database persists and hydrates article sources", function() {
 	const db = createDb(":memory:")
 	const inserted = db.articles.insert({
