@@ -335,6 +335,8 @@ export function loadTopicsFromDir(topicsDir = DEFAULT_TOPICS_DIR) {
 	return topics
 }
 
+const BUILTIN_TEMPLATE_CACHE = new Map()
+
 export function getTemplate(id, db = null) {
 	if (!id) return null
 	const parsed = parseTopicId(id)
@@ -353,15 +355,25 @@ export function getTemplate(id, db = null) {
 		const shared = db.topics.get(canonical, "") || db.topics.get(parsed.id, "")
 		if (shared) return shared
 	}
+	if (!ownerId && BUILTIN_TEMPLATE_CACHE.has(canonical)) {
+		return { ...BUILTIN_TEMPLATE_CACHE.get(canonical) }
+	}
 	const templatePath = join(DEFAULT_TOPICS_DIR, "templates", `${canonical}.json`)
 	if (existsSync(templatePath)) {
-		return JSON.parse(readFileSync(templatePath, "utf-8"))
+		const parsedJson = JSON.parse(readFileSync(templatePath, "utf-8"))
+		if (!ownerId) {
+			BUILTIN_TEMPLATE_CACHE.set(canonical, parsedJson)
+		}
+		return { ...parsedJson }
 	}
 	return null
 }
 
 export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	if (!topic) return topic
+	if (typeof topic === "object" && topic._effective && depth === 0) {
+		return topic
+	}
 	let rawObj = topic
 	if (typeof topic === "string") {
 		const parsed = parseTopicId(topic)
@@ -385,13 +397,17 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		}
 	}
 	if (!cloned.extends) {
+		Object.defineProperty(cloned, "_effective", { value: true, enumerable: false })
 		return cloned
 	}
 	if (depth >= 5) {
 		throw new Error(`Cyclic or excessive template inheritance detected for topic "${cloned.id}" (extends: "${cloned.extends}")`)
 	}
 	const parent = getTemplate(cloned.extends, db)
-	if (!parent) return cloned
+	if (!parent) {
+		Object.defineProperty(cloned, "_effective", { value: true, enumerable: false })
+		return cloned
+	}
 	const resolvedParent = resolveEffectiveTopic(parent, db, depth + 1)
 	const childSources = Array.isArray(cloned.sources) && cloned.sources.length > 0 ? cloned.sources : null
 	const effectiveSources = childSources || resolvedParent.sources || null
@@ -400,7 +416,7 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 	const mergedThemes = Array.from(new Set([...parentThemes, ...childThemes]))
 	const effectiveThemes = mergedThemes.length > 0 ? mergedThemes : null
 	const effectiveMeta = { ...(resolvedParent.meta || {}), ...(cloned.meta || {}) }
-	return {
+	const resolved = {
 		...resolvedParent,
 		...cloned,
 		match: cloned.match || resolvedParent.match || null,
@@ -413,6 +429,8 @@ export function resolveEffectiveTopic(topic, db = null, depth = 0) {
 		themes: effectiveThemes,
 		is_template: Boolean(cloned.is_template)
 	}
+	Object.defineProperty(resolved, "_effective", { value: true, enumerable: false })
+	return resolved
 }
 
 export function validateTemplateRequirements(topicDef, db = null) {

@@ -196,7 +196,10 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map(), opt
 		const qualified = toQualifiedTopicId(depRef)
 		const weightNum = Number(rawWeight) || 0
 		const normWeight = weightNum / totalAbsWeight
-		const state = constituentStateMap.get(qualified)
+		let state = constituentStateMap.get(qualified) || constituentStateMap.get(depRef)
+		if (!state && topic && topic.owner_id && !String(depRef).includes("/")) {
+			state = constituentStateMap.get(`${topic.owner_id}/${depRef}`)
+		}
 		const evaluated = state !== undefined && state !== null
 		const constituentScore = evaluated ? Math.max(-1.0, Math.min(1.0, Number(state.score) || 0.0)) : 0.0
 		const constituentConfidence = evaluated ? Math.max(0.0, Math.min(1.0, Number(state.confidence) || 0.0)) : 0.0

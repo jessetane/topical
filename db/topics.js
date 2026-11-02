@@ -183,15 +183,27 @@ export function deleteTopic (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 	const parsed = normalizeKey(id, ownerId)
 	const qualified = toQualifiedTopicId(parsed)
 	const allTopics = list(db)
+	function resolveRefForOwner(rawRef, refOwnerId) {
+		const r = String(rawRef || "").trim()
+		if (!r) return ""
+		if (r.startsWith("~/") || r.startsWith("~")) {
+			const bare = r.startsWith("~/") ? r.slice(2).trim() : r.slice(1).trim()
+			return refOwnerId ? `${refOwnerId}/${bare}` : bare
+		}
+		if (!r.includes("/") && refOwnerId && parsed.owner_id === refOwnerId && parsed.id === r) {
+			return `${refOwnerId}/${r}`
+		}
+		return toQualifiedTopicId(r)
+	}
 	for (const t of allTopics) {
 		if (t.dependencies && typeof t.dependencies === "object") {
-			const depKeys = Object.keys(t.dependencies).map(toQualifiedTopicId)
+			const depKeys = Object.keys(t.dependencies).map(function(dep) { return resolveRefForOwner(dep, t.owner_id) })
 			if (depKeys.includes(qualified)) {
 				throw new Error(`Cannot delete topic "${qualified}": referenced as dependency by topic "${toQualifiedTopicId(t)}"`)
 			}
 		}
 		if (Array.isArray(t.themes) && t.themes.length > 0) {
-			const themeKeys = t.themes.map(toQualifiedTopicId)
+			const themeKeys = t.themes.map(function(th) { return resolveRefForOwner(th, t.owner_id) })
 			if (themeKeys.includes(qualified)) {
 				throw new Error(`Cannot delete topic "${qualified}": referenced as theme by topic "${toQualifiedTopicId(t)}"`)
 			}

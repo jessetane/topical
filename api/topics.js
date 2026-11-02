@@ -1,7 +1,7 @@
 import { createError, hasCapability, isPaid } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, resolveEffectiveTopic, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap, resolveOwnerUsername } from "../resolver.js"
-import { isCompositeTopic, calculateTier1Rollup } from "../composite.js"
+import { isCompositeTopic, calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
 
 export {
 	list,
@@ -56,7 +56,8 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 				map.set(toQualifiedTopicId({ id: item.topic_id, owner_id: item.owner_id }), item)
 			}
 		}
-		const rollup = calculateTier1Rollup(effective, map)
+		const constituentMap = buildConstituentStateMap(effective, map, db)
+		const rollup = calculateTier1Rollup(effective, constituentMap)
 		if (rollup && rollup.coverage_ratio > 0) {
 			return {
 				topic_id: parsed.id,
@@ -126,7 +127,8 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 		let score = st ? st.score : 0.0
 		let conf = st ? st.confidence : 0.0
 		if (!st && isCompositeTopic(effective)) {
-			const rollup = calculateTier1Rollup(effective, stateMap)
+			const constituentMap = buildConstituentStateMap(effective, stateMap, db)
+			const rollup = calculateTier1Rollup(effective, constituentMap)
 			if (rollup && rollup.coverage_ratio > 0) {
 				score = rollup.score
 				conf = rollup.confidence

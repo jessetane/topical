@@ -1734,4 +1734,42 @@ test("Template inheritance resolution in isScoredTopic, formatTopic, validateTop
 	db.close()
 })
 
+test("Multi-tenant owner-relative references: composite rollup in API and deleteTopic guard resolve ~/ and username dependencies", function() {
+	const db = createDb(":memory:")
+	const user = db.users.findOrCreateByEmail("bob@example.com", { capabilities: ["paid"] })
+	db.users.updateProfile(user.id, { username: "bob" })
+	db.topics.upsert({
+		id: "LEAF_A",
+		owner_id: user.id,
+		name: "Bob Leaf A",
+		sources: ["sec"],
+		score: "Score A"
+	})
+	db.topicState.upsert({
+		topic_id: "LEAF_A",
+		owner_id: user.id,
+		score: 0.6,
+		confidence: 0.9,
+		thesis: "Bullish Leaf A"
+	})
+	db.topics.upsert({
+		id: "COMP_B",
+		owner_id: user.id,
+		name: "Bob Composite B",
+		dependencies: { "~/LEAF_A": 1.0 }
+	})
+	const stateRes = getState({ db, actor: user, topic: "~/COMP_B" })
+	assert.equal(stateRes.score, 0.6, "getState composite rollup must resolve ~/LEAF_A to owner's constituent state")
+	assert.equal(stateRes.confidence, 0.9)
+	const listRes = list({ db, actor: user, scope: "mine", include: "state" })
+	const compItem = listRes.find(function(t) { return t.id === "COMP_B" })
+	assert.ok(compItem, "Expected COMP_B in list")
+	assert.equal(compItem.state.score, 0.6, "list(include=state) composite rollup must resolve ~/LEAF_A")
+	assert.throws(function() {
+		db.topics.delete("LEAF_A", user.id)
+	}, /referenced as dependency by topic/, "deleteTopic must block deleting a topic referenced via ~/LEAF_A")
+	db.close()
+})
+
+
 
