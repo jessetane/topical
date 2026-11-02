@@ -47,7 +47,19 @@ test("Database Migration 020: backfills last_routed_seq and seeds persistent fee
 	assert.equal(art1.seq, 1)
 	assert.equal(art2.seq, 2)
 	db.logs.insert({ event: "analyzed", article_id: "art_m20_1", topic_id: "NVDA", owner_id: "", score_delta: 0.4 })
-	db.sourceHealth.recordSuccess("https://news.google.com/rss/search?q=%24NVDA", "RSS")
+	db.sqlite.exec(`
+		CREATE TABLE IF NOT EXISTS source_health (
+			url TEXT PRIMARY KEY,
+			source TEXT NOT NULL,
+			last_status INTEGER NOT NULL,
+			last_error TEXT,
+			error_count INTEGER NOT NULL DEFAULT 0,
+			last_success_at INTEGER,
+			last_error_at INTEGER,
+			last_attempt_at INTEGER NOT NULL
+		);
+	`)
+	db.sqlite.prepare("INSERT INTO source_health (url, source, last_status, error_count, last_success_at, last_attempt_at) VALUES (?, 'RSS', 200, 0, ?, ?)").run("https://news.google.com/rss/search?q=%24NVDA", Date.now(), Date.now())
 	db.sqlite.prepare("UPDATE topic_state SET last_routed_seq = 0 WHERE topic_id = 'NVDA'").run()
 	await runMigrations({ sqlite: db.sqlite, db })
 	const analyzedLogs = db.logs.getLogs({ topicId: "NVDA", event: "analyzed", isAdmin: true })

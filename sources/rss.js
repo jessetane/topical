@@ -258,8 +258,7 @@ export class RssSource extends BaseSource {
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
 						if (notModified) {
-							if (db?.sourceHealth) db.sourceHealth.recordSuccess(feedUrl, sourceTag)
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { status: 304, newItems: 0 })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { source_id: sourceTag, status: 304, newItems: 0 })
 							return
 						}
 						if (!res || !res.ok) {
@@ -269,11 +268,9 @@ export class RssSource extends BaseSource {
 							const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
 							console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]: ${fullErrMsg}`)
-							if (db?.sourceHealth) db.sourceHealth.recordError(feedUrl, sourceTag, httpStatus, recordErrMsg)
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { status: httpStatus, error: recordErrMsg })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { source_id: sourceTag, status: httpStatus, error: recordErrMsg })
 							return
 						}
-						if (db?.sourceHealth) db.sourceHealth.recordSuccess(feedUrl, sourceTag)
 						const rawText = await res.text()
 						const xmlText = (rawText && rawText.length > maxResponseBytes) ? rawText.slice(0, maxResponseBytes) : rawText
 						const parsed = parseXml(xmlText)
@@ -337,6 +334,7 @@ export class RssSource extends BaseSource {
 						if (db?.feeds) {
 							const cachedEntry = this.httpCache.get(feedUrl)
 							db.feeds.recordFetchResult(feedUrl, {
+								source_id: sourceTag,
 								status: 200,
 								newItems: newItemCount,
 								etag: cachedEntry?.etag || res.headers?.get?.("etag") || null,
@@ -345,8 +343,7 @@ export class RssSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[RssSource] Exception fetching ${sourceTag} feed [${feedUrl}]:`, err.stack || err.message)
-						if (db?.sourceHealth) db.sourceHealth.recordError(feedUrl, sourceTag, 0, err.message)
-						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { status: 0, error: err.message })
+						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { source_id: sourceTag, status: 0, error: err.message })
 					}
 				} finally {
 					dq.active--

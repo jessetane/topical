@@ -11,7 +11,6 @@ import * as logsModule from "./logs.js"
 import * as sourcesModule from "./sources.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
-import * as sourceHealthModule from "./source_health.js"
 import * as feedsModule from "./feeds.js"
 import { runMigrations } from "./migrate.js"
 
@@ -35,7 +34,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const sources = sourcesModule.createSources(sqlite)
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
-	const sourceHealth = sourceHealthModule.createSourceHealth(sqlite)
 	const feeds = feedsModule.createFeeds(sqlite)
 	topics.seedStandardTopics()
 	function close () {
@@ -63,7 +61,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		sources,
 		kv,
 		watchlists,
-		sourceHealth,
 		feeds,
 		resetTopic,
 		runMigrations: async function () {
@@ -91,7 +88,6 @@ export const logs = defaultBundle.logs
 export const sources = defaultBundle.sources
 export const kv = defaultBundle.kv
 export const watchlists = defaultBundle.watchlists
-export const sourceHealth = defaultBundle.sourceHealth
 export const feeds = defaultBundle.feeds
 export const resetTopic = defaultBundle.resetTopic
 export const close = defaultBundle.close

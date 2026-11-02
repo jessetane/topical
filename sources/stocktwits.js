@@ -153,23 +153,24 @@ export class StockTwitsSource extends BaseSource {
 				const maxPages = isBackfill ? 8 : 1
 				for (let page = 0; page < maxPages; page++) {
 					const pageParam = maxCursor ? `?max=${encodeURIComponent(maxCursor)}` : sinceParam
-					const url = `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol)}.json${pageParam}`
+					const baseUrl = `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol.toUpperCase())}.json`
+					const url = `${baseUrl}${pageParam}`
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(url, {
 							headers: { "User-Agent": this.userAgent }
 						})
 						if (notModified) {
-							if (db?.sourceHealth) db.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
+							if (db?.feeds) db.feeds.recordFetchResult(baseUrl, { source_id: "StockTwits", status: 304, newItems: 0 })
 							break
 						}
 						if (!res || !res.ok) {
 							const httpStatus = res?.status || status || 0
 							const statusText = res?.statusText || "Unknown"
-							console.error(`[StockTwitsSource] HTTP ${httpStatus} (${statusText}) fetching ${symbol}`)
-							if (db?.sourceHealth) db.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", httpStatus, `HTTP ${httpStatus} (${statusText})`)
+							const errMsg = `HTTP ${httpStatus} (${statusText})`
+							console.error(`[StockTwitsSource] ${errMsg} fetching ${symbol}`)
+							if (db?.feeds) db.feeds.recordFetchResult(baseUrl, { source_id: "StockTwits", status: httpStatus, error: errMsg })
 							break
 						}
-						if (db?.sourceHealth) db.sourceHealth.recordSuccess(`stocktwits:${symbol}`, "StockTwits")
 						const data = await res.json()
 						const messages = data.messages || []
 						if (messages.length === 0) break
@@ -191,6 +192,7 @@ export class StockTwitsSource extends BaseSource {
 						}
 						const spikeInfo = this.recordVolumeAndCheckSpike(symbol, volume)
 						let foundLink = false
+						let newItemCount = 0
 						for (const msg of messages) {
 							const pubTime = new Date(msg.created_at).getTime()
 							if (isBackfill && cutoff > 0 && pubTime < cutoff) continue
@@ -220,11 +222,12 @@ export class StockTwitsSource extends BaseSource {
 										is_chatter_spike: spikeInfo.isSpike,
 										chatter_ratio: spikeInfo.ratio,
 										sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
-										source_instance: `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol.toUpperCase())}.json`,
+										source_instance: baseUrl,
 										source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 										raw: author ? { ...msg, author: author } : msg
 									}
 									if (this.isDuplicate(art, db, batch)) continue
+									newItemCount++
 									articles.push(art)
 								}
 							}
@@ -241,12 +244,16 @@ export class StockTwitsSource extends BaseSource {
 								is_chatter_spike: true,
 								chatter_ratio: spikeInfo.ratio,
 								sources: ["stocktwits", `stocktwits:${symbol.toLowerCase()}`],
-								source_instance: `https://api.stocktwits.com/api/2/streams/symbol/${encodeURIComponent(symbol.toUpperCase())}.json`,
+								source_instance: baseUrl,
 								source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
 								raw: { symbol, volume, ratio: spikeInfo.ratio }
 							}
-							if (!this.isDuplicate(spikeArt, db, batch)) articles.push(spikeArt)
+							if (!this.isDuplicate(spikeArt, db, batch)) {
+								newItemCount++
+								articles.push(spikeArt)
+							}
 						}
+						if (db?.feeds) db.feeds.recordFetchResult(baseUrl, { source_id: "StockTwits", status: 200, newItems: newItemCount })
 						if (minId && cutoff > 0 && oldestPub > cutoff) {
 							maxCursor = minId
 						} else {
@@ -254,7 +261,7 @@ export class StockTwitsSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[StockTwitsSource] Error fetching ${symbol}:`, err.message)
-						if (db?.sourceHealth) db.sourceHealth.recordError(`stocktwits:${symbol}`, "StockTwits", 0, err.message)
+						if (db?.feeds) db.feeds.recordFetchResult(baseUrl, { source_id: "StockTwits", status: 0, error: err.message })
 						break
 					}
 				}

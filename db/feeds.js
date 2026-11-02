@@ -38,7 +38,8 @@ export function createFeeds (db) {
 		getDue: function(now, limit) { return getDue(db, now, limit) },
 		recordFetchResult: function(url, result) { return recordFetchResult(db, url, result) },
 		get: function(url) { return get(db, url) },
-		list: function(filter) { return list(db, filter) }
+		list: function(filter) { return list(db, filter) },
+		clear: function(url) { return clear(db, url) }
 	}
 }
 
@@ -187,9 +188,9 @@ export function get (db, url) {
 export function list (db, filter = {}) {
 	const conditions = []
 	const params = []
-	if (filter.source_id) {
+	if (filter.source_id || filter.source) {
 		conditions.push("source_id = ?")
-		params.push(filter.source_id)
+		params.push(filter.source_id || filter.source)
 	}
 	if (filter.domain) {
 		conditions.push("domain = ?")
@@ -199,7 +200,15 @@ export function list (db, filter = {}) {
 		conditions.push("next_fetch_at <= ?")
 		params.push(Number(filter.dueBefore))
 	}
+	if (filter.failingOnly) {
+		conditions.push("(error_count > 0 OR last_error IS NOT NULL)")
+	}
 	const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
 	const limit = typeof filter.limit === "number" ? `LIMIT ${filter.limit}` : "LIMIT 500"
 	return db.prepare(`SELECT * FROM feeds ${where} ORDER BY next_fetch_at ASC ${limit}`).all(...params)
+}
+
+export function clear (db, url) {
+	if (!url) return
+	db.prepare("DELETE FROM feeds WHERE url = ?").run(String(url).trim())
 }
