@@ -983,10 +983,7 @@ test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async f
 
 test("Engine and DB do not create analyzed logs for topics that do not share a source", async function() {
 	const { Engine } = await import("../index.js")
-	const dbPath = "tmp/test_source_routing_logs.db"
-	const { rmSync } = await import("node:fs")
-	rmSync(dbPath, { force: true })
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 	const customTopic = {
 		id: "NYC_RE_PROJECTS",
 		name: "NYC Real Estate",
@@ -1020,12 +1017,11 @@ test("Engine and DB do not create analyzed logs for topics that do not share a s
 		}
 	})
 	await engine.routeArticles([googleNewsArticle])
-	const energyLogs = engine.db.logs.getLogs({ articleId: "art_korea_coal", topicId: "ENERGY", event: "analyzed" })
+	const energyLogs = engine.db.logs.list({ articleId: "art_korea_coal", topicId: "ENERGY", event: "analyzed" })
 	assert.equal(energyLogs.length, 1, "Subscribing topic should have an analyzed log")
-	const customLogs = engine.db.logs.getLogs({ articleId: "art_korea_coal", topicId: "NYC_RE_PROJECTS", event: "analyzed" })
+	const customLogs = engine.db.logs.list({ articleId: "art_korea_coal", topicId: "NYC_RE_PROJECTS", event: "analyzed" })
 	assert.equal(customLogs.length, 0, "Non-subscribing topic should NOT have an analyzed log")
 	engine.stop()
-	rmSync(dbPath, { force: true })
 })
 
 test("isArticleSourceAllowedForTopic: isolates custom search query feeds while allowing shared templates and explicit CIK overrides", function() {

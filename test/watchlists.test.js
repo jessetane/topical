@@ -229,7 +229,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		testDb.close()
 	})
 	await t.test("HTTP Watchlists Endpoints (GET, POST, PUT, DELETE)", async function () {
-		const session = db.sessions.createSession(user.id, { type: "bearer" })
+		const session = db.sessions.create(user.id, { type: "bearer" })
 		const authToken = session.token
 		const handler = createHttpHandler({ db: db })
 		async function makeReq(method, path, body = null) {
@@ -285,7 +285,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const listId = createdData.id
 		// 4. Another user cannot access or modify user's watchlist
 		const otherUser = db.users.findOrCreateByEmail("other@example.com")
-		const otherSession = db.sessions.createSession(otherUser.id, { type: "bearer" })
+		const otherSession = db.sessions.create(otherUser.id, { type: "bearer" })
 		const makeOtherReq = async function(method, path, body = null) {
 			return new Promise(function(resolve) {
 				const req = {

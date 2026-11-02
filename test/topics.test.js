@@ -1,15 +1,17 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
-import { calculateTier1Rollup, calculateNetImpact } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, DEFAULT_OWNER, decayScore, applyScoreDelta } from "../topic.js"
-import { resolveEffectiveTopic, getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
+import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta } from "../topic.js"
+import { getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
-import { BaseScorer, evaluateFormula } from "../scorers/base.js"
+import { BaseScorer } from "../scorers/base.js"
 import { JevScorer } from "../scorers/jev.js"
 import { GeminiScorer } from "../scorers/gemini.js"
 import { createDb } from "../db/index.js"
@@ -126,6 +128,13 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 		id: "VALID_THEME_SUBSCRIBER",
 		themes: ["oil_energy", "geopolitics"],
 		match: "some match criteria"
+	}))
+	assert.ok(validateTopicDefinition({
+		id: "VALID_AVG_FORMULA",
+		sources: ["sec"],
+		match: "some match criteria",
+		extract: { a: "number", b: "number" },
+		score_formula: "avg(a, b) * 0.5"
 	}))
 })
 
@@ -390,10 +399,7 @@ test("Composite Math: multi-topic article dampening scales composite multipliers
 })
 
 test("Database: idempotent migrations, deduplication, and referential integrity", async function() {
-	const dbPath = "tmp/test_topics_db.db"
-	rmSync(dbPath, { force: true })
-
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 
 	// Seed duplicate evaluation logs to verify unique constraint and dedup logic
 	db.logs.insert({
@@ -497,10 +503,7 @@ test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async f
 })
 
 test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy", async function() {
-	const dbPath = "tmp/test_waves.db"
-	rmSync(dbPath, { force: true })
-
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 
 	// Build 3-tier hierarchy:
 	// Leaf: FED_RATES (rank 0)
@@ -580,10 +583,7 @@ test("End-of-Cycle Wave Synthesis: topological ordering across 3-tier hierarchy"
 })
 
 test("Wave Synthesis Resilience: sub-composite synthesis failure retains previous thesis", async function() {
-	const dbPath = "tmp/test_resilience.db"
-	rmSync(dbPath, { force: true })
-
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 
 	engine.db.topics.upsert({
 		id: "LEAF_A",
@@ -641,10 +641,7 @@ test("Wave Synthesis Resilience: sub-composite synthesis failure retains previou
 })
 
 test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative drift across scorer updates", async function() {
-	const dbPath = "tmp/test_leaf_synth.db"
-	rmSync(dbPath, { force: true })
-
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 	engine.db.topics.upsert({
 		id: "ABNB",
 		owner_id: "",
@@ -739,10 +736,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 })
 
 test("db: retrieves unified topic_state, factor attribution, and shift events", async function() {
-	const dbPath = "tmp/test_bridge.db"
-	rmSync(dbPath, { force: true })
-
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "SPY",
 		owner_id: "",
@@ -811,7 +805,7 @@ test("db: retrieves unified topic_state, factor attribution, and shift events", 
 		created_at: Date.now()
 	})
 
-	const allArticles = db.articles.getArticles("SPY", "", 10)
+	const allArticles = db.articles.list({ topic: "SPY", ownerId: "", limit: 10 })
 	assert.equal(allArticles.length, 2)
 
 	db.close()
@@ -982,30 +976,24 @@ test("Provider concurrency defaults: Jev uses 10, Gemini uses 3, with override s
 })
 
 test("Engine configures synthesizer from provider defaults", function() {
-	const testDb = "tmp/test_engine_concurrency.db"
-	try { rmSync(testDb, { force: true }) } catch (e) {}
-
 	const engineJev = new Engine({
-		dbPath: testDb,
+		dbPath: ":memory:",
 		scorer: new Scorer(new JevScorer(null, null, { engineConfig: { scorer: {} } })),
 		synthesizer: new Synthesizer({ provider: "gemini" })
 	})
 	assert.equal(engineJev.synthesizer.concurrency, 3)
 
 	const engineNative = new Engine({
-		dbPath: testDb,
+		dbPath: ":memory:",
 		scorer: new Scorer(new GeminiScorer("dummy-key", null, { engineConfig: { scorer: {} } })),
 		synthesizer: new Synthesizer({ provider: "native" })
 	})
 	assert.equal(engineNative.synthesizer.concurrency, 1)
-
-	try { rmSync(testDb, { force: true }) } catch (e) {}
+	engineJev.stop()
+	engineNative.stop()
 })
 
 test("Engine: cumulative composite shift tracking guarantees continuity with zero open/close gaps", async function() {
-	const testDb = "tmp/test_engine_cumulative_shifts.db"
-	try { rmSync(testDb, { force: true }) } catch (e) {}
-
 	const mockScorerBackend = {
 		concurrency: 1,
 		provider: "native",
@@ -1021,7 +1009,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	}
 
 	const engine = new Engine({
-		dbPath: testDb,
+		dbPath: ":memory:",
 		scorer: new Scorer(mockScorerBackend),
 		synthesizer: new Synthesizer({
 			synthesizeComposite: async function() {
@@ -1120,7 +1108,6 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	assert.equal(shifts4[1].new_score, shifts4[0].old_score)
 
 	engine.stop()
-	try { rmSync(testDb, { force: true }) } catch (e) {}
 })
 
 test("Decoupled default namespace and auto-expansion of unprefixed dependencies", async function() {
@@ -1194,11 +1181,8 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 })
 
 test("Engine: multi-topic routed article dampens composite rollup preventing cascading amplification", async function() {
-	const testDb = "tmp/test_engine_multi_topic_dampening.db"
-	try { rmSync(testDb, { force: true }) } catch (e) {}
-
 	const engine = new Engine({
-		dbPath: testDb,
+		dbPath: ":memory:",
 		scorer: new Scorer({
 			concurrency: 1,
 			provider: "native",
@@ -1287,7 +1271,6 @@ test("Engine: multi-topic routed article dampens composite rollup preventing cas
 	assert.equal(compState.score, 0.125)
 
 	engine.stop()
-	try { rmSync(testDb, { force: true }) } catch (e) {}
 })
 
 test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.tickers", function() {
@@ -1393,7 +1376,7 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	}, /Theme topic "DOES_NOT_EXIST" does not exist/)
 })
 
-test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics and separates .state", function() {
+test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics and separates .state", async function() {
 	const db = createDb(":memory:")
 	const user = db.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
 	db.topics.upsert({
@@ -1433,7 +1416,7 @@ test("api.topics.getState and list: dynamically calculates tier-1 rollup for une
 		updated_at: Date.now()
 	})
 
-	const state = getState({ db, actor: user, topic: "MY_COMPOSITE" })
+	const state = await getState({ db, actor: user, topic: "MY_COMPOSITE" })
 	assert.ok(state)
 	assert.equal(state.topic_id, "MY_COMPOSITE")
 	assert.equal(state.score, 0.8) // 0.6 * 1.0 + 0.4 * 0.5 = 0.8
@@ -1452,7 +1435,7 @@ test("api.topics.getState and list: dynamically calculates tier-1 rollup for une
 
 test("Partial/string topic source resolution, SubscriptionIndex candidate matching, inherited template themes in DAG, and CLI output", async function() {
 	const db = createDb(":memory:")
-	const { isArticleSourceAllowedForTopic, resolveEffectiveTopic } = await import("../resolver.js")
+	const { isArticleSourceAllowedForTopic } = await import("../resolver.js")
 	const { execFileSync } = await import("node:child_process")
 
 	// 1. Partial/string topic resolution in isArticleSourceAllowedForTopic
@@ -1499,7 +1482,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 			published_at: now - (50 - i) * 500
 		})
 	}
-	const xomIncomplete = db.logs.getIncompleteArticlesForTopic(xom, "analyzed", { maxArticles: 10 }).filter(function(a) {
+	const xomIncomplete = db.logs.getIncompleteArticlesForTopic(xom, { maxArticles: 10 }).filter(function(a) {
 		return isArticleSourceAllowedForTopic(xom, a, db)
 	})
 	assert.equal(xomIncomplete.length, 1, "Source filtering isolates XOM articles from NVDA StockTwits posts")
@@ -1546,8 +1529,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 
 test("Pre-023 SQLite schema migration ordering and data preservation", async function() {
 	const { DatabaseSync } = await import("node:sqlite")
-	const { runMigrations } = await import("../db/migrate.js")
-	const preDbPath = "tmp/test_pre023_migration.db"
+	const preDbPath = join(tmpdir(), `test_pre023_migration_${ process.pid }_${ Date.now() }.db`)
 	rmSync(preDbPath, { force: true })
 	const rawSqlite = new DatabaseSync(preDbPath)
 	rawSqlite.exec(`
@@ -1650,7 +1632,7 @@ test("Pre-023 SQLite schema migration ordering and data preservation", async fun
 	assert.equal(migratedTopic.score, "Score project scale")
 	assert.deepEqual(migratedTopic.extract, { units: "number" })
 	assert.equal(migratedTopic.synthesize, "Synthesize NYC residential supply")
-	const migratedLogs = db.logs.getLogs({ topicId: "NYC_RE_PROJECTS", ownerId: "u_test", isAdmin: true })
+	const migratedLogs = db.logs.list({ topicId: "NYC_RE_PROJECTS", ownerId: "u_test", isAdmin: true })
 	assert.equal(migratedLogs.length, 2, "Duplicate routing+analysis rows must deduplicate to 1 analyzed row and 1 synthesized row, dropping matched=0")
 	const analyzedRow = migratedLogs.find(function(l) { return l.event === "analyzed" })
 	const synthRow = migratedLogs.find(function(l) { return l.event === "synthesized" })
@@ -1663,8 +1645,7 @@ test("Pre-023 SQLite schema migration ordering and data preservation", async fun
 
 test("Template inheritance resolution in isScoredTopic, formatTopic, validateTopicDefinition, and GET /api/topics/:topic?include=state", async function() {
 	const db = createDb(":memory:")
-	const { resolveEffectiveTopic } = await import("../resolver.js")
-	const { isScoredTopic, formatTopic, validateTopicDefinition } = await import("../topic.js")
+	const { isScoredTopic, formatTopic, validateTopicDefinition, resolveEffectiveTopic } = await import("../topic.js")
 	const { get: apiGetTopic } = await import("../api/topics.js")
 	const user = db.users.findOrCreateByEmail("theme_ext@example.com", { capabilities: ["paid"] })
 	const customThemeTopic = db.topics.upsert({
@@ -1734,7 +1715,7 @@ test("Template inheritance resolution in isScoredTopic, formatTopic, validateTop
 	db.close()
 })
 
-test("Multi-tenant owner-relative references: composite rollup in API and deleteTopic guard resolve ~/ and username dependencies", function() {
+test("Multi-tenant owner-relative references: composite rollup in API and deleteTopic guard resolve ~/ and username dependencies", async function() {
 	const db = createDb(":memory:")
 	const user = db.users.findOrCreateByEmail("bob@example.com", { capabilities: ["paid"] })
 	db.users.updateProfile(user.id, { username: "bob" })
@@ -1758,9 +1739,25 @@ test("Multi-tenant owner-relative references: composite rollup in API and delete
 		name: "Bob Composite B",
 		dependencies: { "~/LEAF_A": 1.0 }
 	})
-	const stateRes = getState({ db, actor: user, topic: "~/COMP_B" })
+	const stateRes = await getState({ db, actor: user, topic: "~/COMP_B" })
 	assert.equal(stateRes.score, 0.6, "getState composite rollup must resolve ~/LEAF_A to owner's constituent state")
 	assert.equal(stateRes.confidence, 0.9)
+	db.logs.insert({
+		event: "analyzed",
+		topic_id: "LEAF_A",
+		owner_id: user.id,
+		article_id: "art_bob_1",
+		old_score: 0.6,
+		new_score: 0.6,
+		score_delta: 0.2,
+		created_at: Date.now()
+	})
+	const compTopic = db.topics.get("COMP_B", user.id)
+	const baselines = computeCompositeBaselineScores(db, compTopic, Date.now() - 50000)
+	assert.equal(baselines.get(`${user.id}/LEAF_A`), 0.6, "computeCompositeBaselineScores must populate qualified owner key for relative dependencies")
+	const compUnprefixed = { id: "COMP_C", owner_id: user.id, dependencies: { "LEAF_A": 1.0 } }
+	const baselinesUnprefixed = computeCompositeBaselineScores(db, compUnprefixed, Date.now() - 50000)
+	assert.equal(baselinesUnprefixed.get(`${user.id}/LEAF_A`), 0.6, "computeCompositeBaselineScores must populate owner-qualified key for unprefixed dependencies")
 	const listRes = list({ db, actor: user, scope: "mine", include: "state" })
 	const compItem = listRes.find(function(t) { return t.id === "COMP_B" })
 	assert.ok(compItem, "Expected COMP_B in list")
@@ -1814,7 +1811,7 @@ test("Scorer applies temporal elasticity / decay and asymmetric headroom damping
 	assert.equal(res1.score_delta, 0.06)
 	assert.equal(res1.analyzed.old_score, 0.40)
 	assert.equal(res1.analyzed.new_score, 0.46)
-	const logs1 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", 10, "")
+	const logs1 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", "", 10)
 	assert.equal(logs1.length, 1)
 	assert.equal(logs1[0].old_score, 0.40)
 	assert.equal(logs1[0].new_score, 0.46)
@@ -2054,7 +2051,7 @@ test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluati
 	assert.equal(results[1].state.score, 0.1)
 	assert.equal(results[2].match, true)
 	assert.equal(results[2].state.score, 0.19)
-	const logs = db.logs.getRecentForTopic("NVDA", 10, "")
+	const logs = db.logs.getRecentForTopic("NVDA", "", 10)
 	assert.equal(logs.length, 2)
 	db.close()
 })

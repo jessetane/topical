@@ -1,8 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
 import { createDb, runMigrations } from "../db/index.js"
-import { SubscriptionIndex, resolveEffectiveTopic } from "../resolver.js"
+import { SubscriptionIndex } from "../resolver.js"
+import { resolveEffectiveTopic } from "../topic.js"
 import { JevScorer } from "../scorers/jev.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
@@ -10,9 +10,7 @@ import { RssSource } from "../sources/rss.js"
 import { getState } from "../api/topics.js"
 
 test("Database Migration 020: backfills last_routed_seq and seeds persistent feeds table", async function() {
-	const dbPath = "tmp/test_migration_020.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	db.topics.upsert({
 		id: "NVDA",
@@ -62,7 +60,7 @@ test("Database Migration 020: backfills last_routed_seq and seeds persistent fee
 	db.sqlite.prepare("INSERT INTO source_health (url, source, last_status, error_count, last_success_at, last_attempt_at) VALUES (?, 'RSS', 200, 0, ?, ?)").run("https://news.google.com/rss/search?q=%24NVDA", Date.now(), Date.now())
 	db.sqlite.prepare("UPDATE topic_state SET last_routed_seq = 0 WHERE topic_id = 'NVDA'").run()
 	await runMigrations({ sqlite: db.sqlite, db })
-	const analyzedLogs = db.logs.getLogs({ topicId: "NVDA", event: "analyzed", isAdmin: true })
+	const analyzedLogs = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true })
 	assert.equal(analyzedLogs.length, 1)
 	assert.equal(analyzedLogs[0].article_id, "art_m20_1")
 	const nvdaState = db.topicState.get("NVDA", "")
@@ -72,7 +70,6 @@ test("Database Migration 020: backfills last_routed_seq and seeds persistent fee
 	assert.equal(feedRow.domain, "news.google.com")
 	assert.equal(feedRow.last_status, 200)
 	db.close()
-	rmSync(dbPath, { force: true })
 })
 
 test("Persistent feeds table: adaptive interval scheduling and exponential backoff", function() {
@@ -268,11 +265,9 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 })
 
 test("Sparse analyzed logs & lazy on-read synthesis in Engine", async function() {
-	const dbPath = "tmp/test_sparse_lazy.db"
-	rmSync(dbPath, { force: true })
 	let synthCalls = 0
 	const engine = new Engine({
-		dbPath: dbPath,
+		dbPath: ":memory:",
 		engineConfig: {
 			lazy_synthesis: true,
 			synthesizer: { drift_threshold: 0.05, ttl_ms: 86400000 }
@@ -313,7 +308,7 @@ test("Sparse analyzed logs & lazy on-read synthesis in Engine", async function()
 		source_template: "https://finnhub.io/api/v1/news?category=general",
 		published_at: Date.now()
 	}])
-	const analyzedLogs = engine.db.logs.getLogs({ event: "analyzed", isAdmin: true })
+	const analyzedLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
 	assert.equal(analyzedLogs.length, 1, "Only matched articles should be logged in logs; non-matches are never written")
 	assert.equal(analyzedLogs[0].topic_id, "AAPL")
 	const msftState = engine.db.topicState.get("MSFT", "")
@@ -324,7 +319,6 @@ test("Sparse analyzed logs & lazy on-read synthesis in Engine", async function()
 	assert.equal(synthCalls, 1, "Reading topic state triggers on-demand synthesis when dirty")
 	assert.equal(readState.thesis, "Synthesized lazily on read")
 	engine.stop()
-	rmSync(dbPath, { force: true })
 })
 
 test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scoring in 1 single System 1 call", async function() {
@@ -370,7 +364,7 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	assert.equal(nvdaState.score, 0.7)
 	assert.equal(nvdaState.last_routed_seq, 1)
 	assert.equal(amdState.last_routed_seq, 1)
-	const aLogs = engine.db.logs.getLogs({ event: "analyzed", isAdmin: true })
+	const aLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
 	assert.equal(aLogs.length, 1)
 	assert.equal(aLogs[0].topic_id, "NVDA")
 	engine.stop()
@@ -454,7 +448,7 @@ test("RssSource respectSchedule & logs.deleteSince", async function() {
 	db.articles.insert({ id: "art_del_1", url: "https://example.com/del1", title: "Test deleteSince", content: "Content", source: "RSS", published_at: now })
 	db.logs.insert({ event: "analyzed", article_id: "art_del_1", topic_id: "SCHED_TEST", owner_id: "", score_delta: 0.2, created_at: now })
 	db.logs.deleteSince("SCHED_TEST", "", now - 1000)
-	const remainingAnalyzed = db.logs.getLogs({ topicId: "SCHED_TEST", event: "analyzed", isAdmin: true })
+	const remainingAnalyzed = db.logs.list({ topicId: "SCHED_TEST", event: "analyzed", isAdmin: true })
 	assert.equal(remainingAnalyzed.length, 0, "deleteSince must delete analyzed logs since cutoff")
 	db.close()
 })

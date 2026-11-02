@@ -1,6 +1,5 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
 import { createDb } from "../db/index.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
@@ -41,9 +40,7 @@ test("RssSource parses RSS items cleanly", async function() {
 })
 
 test("Engine backfillUnevaluatedArticles filters out false positives before scoring", async function() {
-	const dbPath = "tmp/test_backfill_filter.db"
-	rmSync(dbPath, { force: true })
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 	engine.db.topics.upsert({
 		id: "WU",
 		owner_id: "",
@@ -95,9 +92,7 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 })
 
 test("Scorer passes metadata context and applies asymmetric headroom damping to score_delta", async function() {
-	const dbPath = "tmp/test_context.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	const now = Date.now()
 	db.topics.upsert({
 		id: "AAPL",
@@ -177,9 +172,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 })
 
 test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta noise", async function() {
-	const dbPath = "tmp/test_thesis_protect.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "ABNB",
 		owner_id: "",
@@ -232,9 +225,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 })
 
 test("db.articles.insert gracefully handles duplicate IDs without throwing errors", function() {
-	const dbPath = "tmp/test_dup_id.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 
 	const res1 = db.articles.insert({
 		id: "stocktwits_12345",
@@ -263,9 +254,7 @@ test("db.articles.insert gracefully handles duplicate IDs without throwing error
 })
 
 test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async function() {
-	const dbPath = "tmp/test_stocktwits_dedup.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 
 	const source = new StockTwitsSource()
 	const originalFetch = global.fetch
@@ -360,9 +349,7 @@ test("JevScorer maps Jev System 1 score rubric and deadband accurately", async f
 })
 
 test("Scorer preserves immutable article titles and never updates them", async function() {
-	const dbPath = "tmp/test_title_immutable.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "AAPL",
 		owner_id: "",
@@ -399,9 +386,7 @@ test("Scorer preserves immutable article titles and never updates them", async f
 })
 
 test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite re-evaluation", async function() {
-	const dbPath = "tmp/test_routing_logs.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "AAPL",
 		owner_id: "",
@@ -427,8 +412,8 @@ test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite
 	const artRow = db.articles.get("art_apple_1")
 
 	// Before evaluation, art_apple_1 is incomplete for both AAPL and ACI
-	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analyzed").length, 1)
-	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "analyzed").length, 1)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 1)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }).length, 1)
 
 	// Record analyzed log for AAPL and advance last_routed_seq for ACI (non-match does not insert into logs)
 	db.logs.insert({
@@ -445,16 +430,14 @@ test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite
 	db.topicState.updateLastRoutedSeq("ACI", "", artRow.seq)
 
 	// After recording, no incomplete articles remain for either topic
-	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analyzed").length, 0)
-	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }, "analyzed").length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }).length, 0)
 
 	db.close()
 })
 
 test("db.logs supports insertBatch in a transaction", async function() {
-	const dbPath = "tmp/test_routing_logs_batch.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity" })
 	db.topics.upsert({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity" })
 
@@ -473,16 +456,14 @@ test("db.logs supports insertBatch in a transaction", async function() {
 
 	db.logs.insertBatch(logs)
 
-	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }, "analyzed").length, 0)
-	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }, "analyzed").length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }).length, 0)
 
 	db.close()
 })
 
 test("Scorer sets isShift false when topic score is already clamped at boundary and delta does not move score", async function() {
-	const dbPath = "tmp/test_clamped_shift.db"
-	rmSync(dbPath, { force: true })
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "CVX",
 		owner_id: "",
@@ -532,9 +513,7 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 })
 
 test("Engine: watchTopics triggers 7-day network history backfill and scores latest 10 articles", async function() {
-	const dbPath = "tmp/test_watch_topic_backfill.db"
-	rmSync(dbPath, { force: true })
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 
 	engine.db.topics.upsert({
 		id: "TSLA",
@@ -591,13 +570,10 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 	assert.ok(!scoredArticles.includes("art_remote_tsla_1"), "Should exclude oldest overflow article")
 
 	engine.stop()
-	rmSync(dbPath, { force: true })
 })
 
 test("Engine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and standard articles", async function() {
-	const dbPath = "tmp/test_engine_ingest_formats.db"
-	rmSync(dbPath, { force: true })
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 
 	const cloudEvent = {
 		specversion: "1.0",
@@ -644,13 +620,10 @@ test("Engine.ingestArticles ingests and normalizes CloudEvents, JSON Feed, and s
 	assert.ok(artStd)
 	assert.equal(artStd.title, "Standard Ingested Article")
 	engine.stop()
-	rmSync(dbPath, { force: true })
 })
 
 test("Engine progressive funnel: unscored match topic and scored topic both emit analyzed and write analyzed log", async function() {
-	const dbPath = "tmp/test_progressive_funnel.db"
-	rmSync(dbPath, { force: true })
-	const engine = new Engine({ dbPath: dbPath })
+	const engine = new Engine({ dbPath: ":memory:" })
 	engine.db.topics.upsert({
 		id: "ROUTING_ONLY",
 		owner_id: "",
@@ -697,7 +670,6 @@ test("Engine progressive funnel: unscored match topic and scored topic both emit
 	assert.ok(scoredEvent)
 	assert.equal(scoredEvent.article.id, "art_funnel_1")
 	engine.stop()
-	rmSync(dbPath, { force: true })
 })
 
 test("MockScorer and MockSynthesizer: evaluate offline without token usage", async function () {
@@ -853,7 +825,7 @@ test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state w
 	assert.equal(res.analyzed.match, true)
 	assert.deepEqual(res.analyzed.entities, mockExtraction.entities)
 	assert.equal(db.logs.getShifts("nyc_commercial_leads", "alex").length, 0)
-	const logs = db.logs.getLogs({ articleId: "rss_7a1b3c", ownerId: "alex" })
+	const logs = db.logs.list({ articleId: "rss_7a1b3c", ownerId: "alex" })
 	assert.equal(logs.length, 1)
 	assert.equal(logs[0].score_delta, null)
 	assert.deepEqual(logs[0].entities, mockExtraction.entities)
@@ -939,7 +911,7 @@ test("Watermark clamping & Poison Pill Quarantine: persistent evaluation errors 
 	assert.equal(processAttempts, 3)
 	assert.equal(errorEventEmitted, true)
 	assert.equal(engine.failedEvaluations.has("AAPL:poison_art"), false)
-	const evalLogs = db.logs.getLogs({ topicId: "AAPL", event: "error" })
+	const evalLogs = db.logs.list({ topicId: "AAPL", event: "error" })
 	assert.equal(evalLogs.length, 1)
 	assert.equal(evalLogs[0].article_id, "poison_art")
 	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
@@ -955,5 +927,69 @@ test("Watermark clamping & Poison Pill Quarantine: persistent evaluation errors 
 	assert.equal(listRes.result.isError, false)
 	assert.equal(JSON.parse(listRes.result.content[0].text).length, 1)
 	engine.stop()
+})
+
+test("Watermark safety: target_topic_ids and per-topic maxArticles caps never skip unevaluated articles", async function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity", meta: { tickers: ["AAPL"] } })
+	db.topics.upsert({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity", meta: { tickers: ["MSFT"] } })
+	const now = Date.now()
+	// Insert 3 shared Finnhub General articles in ascending seq order (seq 1, 2, 3), even if published_at is out of order
+	db.articles.insert({
+		id: "art_seq_1",
+		title: "Shared News 1",
+		content: "Catalyst 1",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
+		published_at: now - 3000
+	})
+	db.articles.insert({
+		id: "art_seq_2",
+		title: "Shared News 2",
+		content: "Catalyst 2",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
+		published_at: now - 1000
+	})
+	db.articles.insert({
+		id: "art_seq_3",
+		title: "Shared News 3",
+		content: "Catalyst 3",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
+		published_at: now - 2000
+	})
+	const engine = new Engine({
+		db,
+		scorer: new Scorer({
+			name: "MockScorer",
+			evaluateArticleMultiTopic: async function (article, topicEntries) {
+				const map = new Map()
+				for (const entry of topicEntries) {
+					map.set(entry.qualifiedTopic, { match: true, score_delta: 0.1, confidence: 0.9, reason: "Matched" })
+				}
+				return map
+			}
+		})
+	})
+	engine.addWatchedTopic("AAPL")
+	engine.addWatchedTopic("MSFT")
+	// 1. Route art_seq_3 targeted ONLY at AAPL -> MSFT's last_routed_seq must NOT advance to 3!
+	const art3 = db.articles.get("art_seq_3")
+	await engine.routeArticles([{ ...art3, target_topic_ids: ["AAPL"] }])
+	const msftState1 = db.topicState.get("MSFT", "")
+	assert.equal(msftState1 ? msftState1.last_routed_seq : 0, 0, "Targeted article for AAPL must not advance MSFT watermark")
+	// 2. backfillUnevaluatedArticles for MSFT with maxArticles: 2 must process seq 1 and seq 2 first, leaving seq 3 unevaluated
+	await engine.backfillUnevaluatedArticles(["MSFT"], { maxArticles: 2, lookbackMs: 86400000 })
+	const msftState2 = db.topicState.get("MSFT", "")
+	assert.equal(msftState2.last_routed_seq, 2, "Capped backfill (maxArticles: 2) must advance watermark monotonically to seq 2")
+	const remainingMsft = db.logs.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" })
+	assert.equal(remainingMsft.length, 1, "Seq 3 must remain eligible for the next backfill pass")
+	assert.equal(remainingMsft[0].id, "art_seq_3")
+	engine.stop()
+	db.close()
 })
 

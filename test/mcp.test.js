@@ -42,13 +42,13 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		testDb.close()
 	})
 	const analystUser = testDb.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
-	const analystSession = testDb.sessions.createSession(analystUser.id, { type: "bearer", name: "Analyst Token" })
+	const analystSession = testDb.sessions.create(analystUser.id, { type: "bearer", name: "Analyst Token" })
 	const analystToken = analystSession.token
 	const freeUser = testDb.users.findOrCreateByEmail("free@example.com")
-	const freeSession = testDb.sessions.createSession(freeUser.id, { type: "bearer", name: "Free Token" })
+	const freeSession = testDb.sessions.create(freeUser.id, { type: "bearer", name: "Free Token" })
 	const freeToken = freeSession.token
 	const adminUser = testDb.users.findOrCreateByEmail("admin@example.com", { capabilities: ["admin", "paid"] })
-	const adminSession = testDb.sessions.createSession(adminUser.id, { type: "bearer", name: "Admin Token" })
+	const adminSession = testDb.sessions.create(adminUser.id, { type: "bearer", name: "Admin Token" })
 	const adminToken = adminSession.token
 	const handler = createMcpHandler({
 		db: testDb,

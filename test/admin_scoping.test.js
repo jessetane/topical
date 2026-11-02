@@ -35,10 +35,10 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		email: "bob@example.com",
 		capabilities: ["paid"]
 	})
-	const adminSession = testDb.sessions.createSession(adminUser.id, { type: "bearer" })
+	const adminSession = testDb.sessions.create(adminUser.id, { type: "bearer" })
 	const adminSessToken = adminSession.token
-	const aliceSession = testDb.sessions.createSession(aliceUser.id, { type: "bearer" })
-	const bobSession = testDb.sessions.createSession(bobUser.id, { type: "bearer" })
+	const aliceSession = testDb.sessions.create(aliceUser.id, { type: "bearer" })
+	const bobSession = testDb.sessions.create(bobUser.id, { type: "bearer" })
 	// Seed Topics
 	testDb.topics.upsert({
 		id: "ADMIN_CORE",
@@ -128,6 +128,19 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		topic_id: "BOB_ALPHA",
 		owner_id: bobUser.id,
 		score_delta: -0.20,
+		created_at: Date.now()
+	})
+		testDb.topics.upsert({
+		id: "BOB_PUBLIC_MACRO",
+		owner_id: bobUser.id,
+		name: "Bob Public Macro",
+		is_public: 1
+	})
+	testDb.logs.insert({
+		event: "analyzed",
+		topic_id: "BOB_PUBLIC_MACRO",
+		owner_id: bobUser.id,
+		score_delta: 0.30,
 		created_at: Date.now()
 	})
 	const mcpHandler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl })
@@ -220,6 +233,11 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		assert.ok(adminBobSrcIds.includes("bob_feed"))
 		assert.ok(adminBobSrcIds.includes("shared_public_feed"))
 		assert.ok(!adminBobSrcIds.includes("alice_feed"))
+		// 4b. Admin list with owner_id and explicit is_public: false
+		const adminBobPrivateSources = api.sources.list({ db: testDb, actor: adminUser, owner_id: bobUser.id, is_public: false })
+		const adminBobPrivSrcIds = adminBobPrivateSources.map(function (s) { return s.id })
+		assert.ok(adminBobPrivSrcIds.includes("bob_feed"))
+		assert.ok(!adminBobPrivSrcIds.includes("shared_public_feed"))
 		// 5. Non-admin forbidden from all / other owner
 		assert.throws(function () {
 			api.sources.list({ db: testDb, actor: aliceUser, all: true })
@@ -331,6 +349,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		const adminAliceShiftTopics = adminAliceShifts.map(function (s) { return s.topic_id })
 		assert.ok(adminAliceShiftTopics.includes("ALICE_PORTFOLIO"))
 		assert.ok(!adminAliceShiftTopics.includes("BOB_ALPHA"))
+		assert.ok(!adminAliceShiftTopics.includes("BOB_PUBLIC_MACRO"), "Admin owner_id shift filter must not leak another user's public topic shifts")
 		// 4. Non-admin forbidden from all / other owner_id
 		assert.throws(function () {
 			api.logs.getShifts({ db: testDb, actor: aliceUser, all: true })

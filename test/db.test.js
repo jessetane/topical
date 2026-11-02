@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createDb, users, sessions, topics, topicState, articles, logs, sources, kv, runMigrations } from "../db/index.js"
+import { createDb, runMigrations } from "../db/index.js"
+import { isAdmin, hasCapability, isPaid } from "../db/users.js"
 
 test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
 	const testDb = createDb(":memory:")
@@ -16,30 +17,31 @@ test("db/users and db/sessions - user creation, username derivation, and unified
 	assert.equal(renamed.username, "pro_trader")
 	const updatedUser = testDb.users.grantCapability("trader@example.com", "admin")
 	assert.deepEqual(updatedUser.capabilities, ["admin"])
-	const session = testDb.sessions.createSession(user.id, {
+	const session = testDb.sessions.create(user.id, {
 		type: "bearer",
 		ip: "127.0.0.1",
 		user_agent: "test-agent"
 	})
 	assert.ok(session.id)
 	assert.ok(session.token)
-	const fetched = testDb.sessions.getSession(session.token)
+	const fetched = testDb.sessions.get(session.token)
 	assert.equal(fetched.userId, user.id)
 	assert.equal(fetched.email, "trader@example.com")
 	assert.deepEqual(fetched.capabilities, ["admin"])
-	const activeSessions = testDb.sessions.listSessions(user.id)
+	const activeSessions = testDb.sessions.list(user.id)
 	assert.equal(activeSessions.length, 1)
 	const revokedUser = testDb.users.revokeCapability("pro_trader", "admin")
 	assert.deepEqual(revokedUser.capabilities, [])
 	const setByEmail = testDb.users.setCapabilities("trader@example.com", ["paid"])
 	assert.deepEqual(setByEmail.capabilities, ["paid"])
-	testDb.sessions.deleteSession(session.token)
-	assert.equal(testDb.sessions.getSession(session.token), null)
+	testDb.sessions.delete(session.token)
+	assert.equal(testDb.sessions.get(session.token), null)
 	testDb.close()
 })
 
 test("db/topics and db/topic_state - topic lifecycle & state tracking", function () {
-	const topic = topics.upsert({
+	const testDb = createDb(":memory:")
+	const topic = testDb.topics.upsert({
 		id: "BRAND_ACME",
 		owner_id: "",
 		name: "Acme Corp Brand Sentiment",
@@ -47,7 +49,7 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 	})
 	assert.equal(topic.id, "BRAND_ACME")
 	assert.equal(topic.name, "Acme Corp Brand Sentiment")
-	topicState.upsert({
+	testDb.topicState.upsert({
 		topic_id: "BRAND_ACME",
 		owner_id: "",
 		score: 0.75,
@@ -55,14 +57,16 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 		thesis: "Strong brand momentum following product launch.",
 		top_drivers: ["Viral social launch", "Strong review reception"]
 	})
-	const state = topicState.get("BRAND_ACME", "")
+	const state = testDb.topicState.get("BRAND_ACME", "")
 	assert.equal(state.score, 0.75)
 	assert.equal(state.confidence, 0.90)
 	assert.equal(state.top_drivers.length, 2)
+	testDb.close()
 })
 
 test("db/sources - source registration and CRUD operations", function () {
-	const src = sources.create({
+	const testDb = createDb(":memory:")
+	const src = testDb.sources.create({
 		id: "sec_filings_custom",
 		name: "Custom SEC Filings",
 		description: "Pulls 8-K filings directly",
@@ -75,20 +79,21 @@ test("db/sources - source registration and CRUD operations", function () {
 	assert.equal(src.mode, "pull")
 	assert.equal(src.is_public, true)
 	assert.deepEqual(src.parameters, { forms: ["8-K"] })
-	const fetched = sources.get("sec_filings_custom", "")
+	const fetched = testDb.sources.get("sec_filings_custom", "")
 	assert.ok(fetched)
 	assert.equal(fetched.name, "Custom SEC Filings")
-	const updated = sources.update("sec_filings_custom", "", {
+	const updated = testDb.sources.update("sec_filings_custom", "", {
 		name: "Updated SEC Filings",
 		mode: "push"
 	})
 	assert.equal(updated.name, "Updated SEC Filings")
 	assert.equal(updated.mode, "push")
-	const list = sources.list({ isPublic: true })
+	const list = testDb.sources.list({ isPublic: true })
 	assert.ok(list.length >= 1)
-	const deleted = sources.delete("sec_filings_custom", "")
+	const deleted = testDb.sources.delete("sec_filings_custom", "")
 	assert.equal(deleted, true)
-	assert.equal(sources.get("sec_filings_custom", ""), null)
+	assert.equal(testDb.sources.get("sec_filings_custom", ""), null)
+	testDb.close()
 })
 
 test("db/logs - unified logs, shifts, entities, and baseline score", function () {
@@ -192,7 +197,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	const shiftRows = testDb.logs.getShifts("HTGC", "", 10)
 	assert.ok(shiftRows.length >= 1)
 	// Check logs reconciled
-	const recentRows = testDb.logs.getRecentForTopic("HTGC", 10, "")
+	const recentRows = testDb.logs.getRecentForTopic("HTGC", "", 10)
 	assert.ok(recentRows.length >= 1)
 	// Check watchlist topics cleaned
 	const updatedList = testDb.watchlists.get(list.id)
@@ -234,24 +239,78 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	assert.equal(testDb.users.listIdentities(alice.id).length, 1)
 	// Seed domain objects for Bob (topics, topic_state, logs, sources, watchlists, sessions)
 	testDb.topics.upsert({ id: "BOB_PRIVATE", owner_id: bob.id, name: "Bob Topic", is_public: 0 })
+	testDb.topics.upsert({
+		id: "BOB_COMP",
+		owner_id: bob.id,
+		name: "Bob Composite",
+		dependencies: { [`${bob.id}/BOB_PRIVATE`]: 1.0 },
+		themes: [`${bob.id}/BOB_PRIVATE`],
+		is_public: 0
+	})
 	testDb.topicState.upsert({ topic_id: "BOB_PRIVATE", owner_id: bob.id, score: 0.55, confidence: 0.9, thesis: "Bob thesis" })
+	testDb.topicState.upsert({
+		topic_id: "BOB_COMP",
+		owner_id: bob.id,
+		score: 0.55,
+		confidence: 0.9,
+		factor_attribution: { [`${bob.id}/BOB_PRIVATE`]: { norm_weight: 1.0, score: 0.55 } }
+	})
 	testDb.logs.insert({ event: "analyzed", article_id: "art_bob_1", topic_id: "BOB_PRIVATE", owner_id: bob.id, score_delta: 0.55 })
+	// Cross-event collision: Alice has 'analyzed' and Bob has 'duplicate' for the same (article_id, topic_id)
+	testDb.logs.insert({ event: "analyzed", article_id: "art_shared_dup", topic_id: "SHARED_T", owner_id: alice.id, score_delta: 0.2 })
+	testDb.logs.insert({ event: "duplicate", article_id: "art_shared_dup", topic_id: "SHARED_T", owner_id: bob.id, score_delta: 0 })
+	// Colliding topic ID: both Alice and Bob have topic 'COLLIDE_T' with different logs
+	testDb.topics.upsert({ id: "COLLIDE_T", owner_id: alice.id, name: "Alice Collide" })
+	testDb.topics.upsert({ id: "COLLIDE_T", owner_id: bob.id, name: "Bob Collide" })
+	testDb.logs.insert({ event: "analyzed", article_id: "art_alice_collide", topic_id: "COLLIDE_T", owner_id: alice.id, score_delta: 0.3 })
+	testDb.logs.insert({ event: "analyzed", article_id: "art_bob_collide", topic_id: "COLLIDE_T", owner_id: bob.id, score_delta: -0.4 })
 	testDb.sources.create({ id: "bob_push", owner_id: bob.id, name: "Bob Push", mode: "push" })
-	const bobWl = testDb.watchlists.create({ user_id: bob.id, name: "Bob WL", topics: [] })
-	const bobSess = testDb.sessions.createSession(bob.id, { type: "bearer", name: "Bob CLI" })
+	const bobWl = testDb.watchlists.create({
+		user_id: bob.id,
+		name: "Bob WL",
+		topics: [`${bob.id}/BOB_PRIVATE`, { topic: `${bob.id}/BOB_COMP` }]
+	})
+	const bobSess = testDb.sessions.create(bob.id, { type: "bearer", name: "Bob CLI" })
 	// Merge Bob (source) into Alice (target)
 	const merged = testDb.users.mergeUsers(bob.id, alice.id)
 	assert.equal(merged.id, alice.id)
 	assert.ok(merged.capabilities.includes("paid"))
 	assert.equal(testDb.users.get(bob.id), null)
 	assert.equal(testDb.users.listIdentities(alice.id).length, 2)
-	// Verify domain objects migrated to Alice
+	// Verify domain objects migrated to Alice and qualified topic refs rewritten
 	assert.ok(testDb.topics.get("BOB_PRIVATE", alice.id))
+	const migratedComp = testDb.topics.get("BOB_COMP", alice.id)
+	assert.ok(migratedComp)
+	assert.equal(migratedComp.dependencies[`${alice.id}/BOB_PRIVATE`], 1.0)
+	assert.deepEqual(migratedComp.themes, [`${alice.id}/BOB_PRIVATE`])
 	assert.ok(testDb.topicState.get("BOB_PRIVATE", alice.id))
+	const migratedCompState = testDb.topicState.get("BOB_COMP", alice.id, { raw: true })
+	assert.ok(migratedCompState.factor_attribution[`${alice.id}/BOB_PRIVATE`])
 	assert.ok(testDb.sources.get("bob_push", alice.id))
-	assert.equal(testDb.watchlists.get(bobWl.id).user_id, alice.id)
-	assert.equal(testDb.sessions.getSession(bobSess.token).user_id, alice.id)
+	const migratedWl = testDb.watchlists.get(bobWl.id)
+	assert.equal(migratedWl.user_id, alice.id)
+	assert.equal(migratedWl.topics[0], `${alice.id}/BOB_PRIVATE`)
+	assert.equal(migratedWl.topics[1].topic, `${alice.id}/BOB_COMP`)
+	assert.equal(testDb.sessions.get(bobSess.token).user_id, alice.id)
+	// Colliding topic logs from Bob were deleted rather than merged into Alice's COLLIDE_T
+	assert.equal(testDb.logs.has("art_alice_collide", "COLLIDE_T", alice.id), true)
+	assert.equal(testDb.logs.has("art_bob_collide", "COLLIDE_T", alice.id), false)
+	// Deleting a topic also deletes its logs
+	testDb.topics.delete("BOB_COMP", alice.id, { force: true })
+	testDb.topics.delete("BOB_PRIVATE", alice.id, { force: true })
+	assert.equal(testDb.logs.has("art_bob_1", "BOB_PRIVATE", alice.id), false)
 	testDb.close()
+})
+
+test("db/users capability checks: isAdmin, hasCapability, and isPaid handle arrays, JSON strings, and isAdmin boolean", function () {
+	assert.equal(isAdmin({ isAdmin: true }), true)
+	assert.equal(hasCapability({ isAdmin: true }, "admin"), true)
+	assert.equal(hasCapability({ isAdmin: true }, "paid"), true)
+	assert.equal(isPaid({ isAdmin: true }), true)
+	assert.equal(isAdmin({ capabilities: '["admin"]' }), true)
+	assert.equal(hasCapability({ capabilities: '["admin"]' }, "paid"), true)
+	assert.equal(isPaid({ capabilities: ["paid"] }), true)
+	assert.equal(isAdmin({ capabilities: ["paid"] }), false)
 })
 
 test("db/users and 021 migration - upgrades pre-013 legacy users table (without username) and deletes unverified legacy sessions", async function () {
@@ -291,11 +350,11 @@ test("db/users and 021 migration - upgrades pre-013 legacy users table (without 
 	const migratedUser = usersMod.get("legacy_u1")
 	assert.ok(migratedUser)
 	assert.equal(migratedUser.username, "legacy")
-	const verifiedSess = sessionsMod.getSession("tok_verified")
+	const verifiedSess = sessionsMod.get("tok_verified")
 	assert.ok(verifiedSess)
 	assert.equal(verifiedSess.user_id, "legacy_u1")
 	assert.equal(verifiedSess.type, "bearer")
-	const unverifiedSess = sessionsMod.getSession("tok_unverified")
+	const unverifiedSess = sessionsMod.get("tok_unverified")
 	assert.equal(unverifiedSess, null)
 	const rawUnverified = rawSqlite.prepare("SELECT * FROM sessions WHERE id = 'sess_unverified'").get()
 	assert.equal(rawUnverified, undefined)
@@ -322,7 +381,7 @@ test("db.resetTopic removes logs and topic state while retaining raw articles", 
 	assert.equal(result.state_deleted, 1)
 	assert.equal(db.logs.has("art1", "HTGC", "", "analyzed"), false)
 	assert.equal(db.topicState.get("HTGC", ""), null)
-	assert.equal(db.logs.getRecentForTopic("HTGC", 10, "").length, 0)
+	assert.equal(db.logs.getRecentForTopic("HTGC", "", 10).length, 0)
 	assert.equal(db.logs.has("art2", "NVDA", "", "analyzed"), true)
 	assert.ok(db.articles.get("art1"))
 	assert.ok(db.articles.get("art2"))

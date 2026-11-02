@@ -3,18 +3,13 @@ import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { parseTopicId } from "../topic.js"
 import { recomposeTopic, calculateTier1Rollup } from "../composite.js"
-import { mkdtempSync, rmSync } from "node:fs"
-import { join } from "node:path"
-import { tmpdir } from "node:os"
+import { Engine } from "../index.js"
 
 test("Recompose Composite: reconstructs score history with accurate multi-topic damping and shift events", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	// Setup constituent leaf topics
 	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
@@ -84,7 +79,7 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.ok(dbState)
 		assert.equal(dbState.score, result.final_score)
 		assert.ok(dbState.factor_attribution["OIL"])
-		const shifts = db.logs.getRecentForTopic("ENERGY_PLUS", 10, "")
+		const shifts = db.logs.getRecentForTopic("ENERGY_PLUS", "", 10)
 		assert.ok(shifts.length >= 1)
 		const oldShift = shifts.find(function(s) { return s.new_score === 0.99 })
 		assert.equal(oldShift, undefined)
@@ -183,19 +178,16 @@ test("Recompose Composite: reconstructs score history with accurate multi-topic 
 		assert.equal(result.final_score, 0.25)
 		assert.equal(result.factor_attribution["DIAMOND_BRANCH_A"].damping_factor, 0.5)
 		assert.equal(result.factor_attribution["DIAMOND_BRANCH_B"].damping_factor, 0.5)
-		const baseShifts = db.logs.getRecentForTopic("DIAMOND_BASE", 10, "")
+		const baseShifts = db.logs.getRecentForTopic("DIAMOND_BASE", "", 10)
 		assert.equal(baseShifts.length, 1)
 	})
 })
 
 test("Engine: batch cascade rollup processes articles chronologically with per-article damping and rank propagation", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-batch-cascade-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
 	db.topics.upsert({ id: "XOM", owner_id: "", name: "Exxon", extends: "equity" })
@@ -233,9 +225,8 @@ test("Engine: batch cascade rollup processes articles chronologically with per-a
 	db.topicState.upsert({ topic_id: "OIL", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "art_oil_strike" })
 	db.topicState.upsert({ topic_id: "XOM", owner_id: "", score: 0.80, confidence: 0.9, last_article_id: "art_xom_earnings" })
 	db.topicState.upsert({ topic_id: "GEO", owner_id: "", score: 0.0, confidence: 0.8, last_article_id: null })
-	const { Engine } = await import("../index.js")
 	const engine = new Engine({
-		dbPath: dbPath,
+		db,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
 	engine.watchedTopics.add("OIL")
@@ -250,7 +241,7 @@ test("Engine: batch cascade rollup processes articles chronologically with per-a
 	// Score: 0.5*0.6 + 0.5*0.8 = 0.70
 	assert.equal(compState.score, 0.70)
 	// Rank 1 shifts: art1 moved score from 0.0 to 0.30 (delta 0.30), art2 moved score from 0.30 to 0.70 (delta 0.40)
-	const compShifts = db.logs.getRecentForTopic("ENERGY_COMP", 10, "")
+	const compShifts = db.logs.getRecentForTopic("ENERGY_COMP", "", 10)
 	assert.equal(compShifts.length, 2)
 	assert.equal(compShifts[1].new_score, 0.30)
 	assert.equal(compShifts[0].new_score, 0.70)
@@ -260,20 +251,17 @@ test("Engine: batch cascade rollup processes articles chronologically with per-a
 	const allCompState = db.topicState.get("ALL_ENERGY_COMP", "")
 	assert.ok(allCompState)
 	assert.equal(allCompState.score, 0.56)
-	const allCompShifts = db.logs.getRecentForTopic("ALL_ENERGY_COMP", 10, "")
+	const allCompShifts = db.logs.getRecentForTopic("ALL_ENERGY_COMP", "", 10)
 	assert.ok(allCompShifts.length >= 2)
 	assert.equal(allCompShifts[1].new_score, 0.24)
 	assert.equal(allCompShifts[0].new_score, 0.56)
 })
 
 test("Engine: backfillUnevaluatedArticles passes candidate articles through cascade rollup", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-backfill-cascade-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
 	db.topics.upsert({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme" })
@@ -288,9 +276,8 @@ test("Engine: backfillUnevaluatedArticles passes candidate articles through casc
 	})
 	const art = { id: "art_bf_1", title: "Global Oil & Geopolitics Shock", content: "Crisis", source: "Finnhub News", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: Date.now() - 5000 }
 	db.articles.insert(art)
-	const { Engine } = await import("../index.js")
 	const engine = new Engine({
-		dbPath: dbPath,
+		db,
 		scorer: {
 			concurrency: 1,
 			provider: "native",
@@ -345,19 +332,16 @@ test("Engine: backfillUnevaluatedArticles passes candidate articles through casc
 	const compState = db.topicState.get("MACRO_ENERGY", "")
 	assert.ok(compState)
 	assert.equal(compState.score, 0.60)
-	const shifts = db.logs.getRecentForTopic("MACRO_ENERGY", 10, "")
+	const shifts = db.logs.getRecentForTopic("MACRO_ENERGY", "", 10)
 	assert.equal(shifts.length, 1)
 	assert.equal(shifts[0].new_score, 0.60)
 })
 
 test("recomposeTopic: timeline serializes cleanly to JSON and preserves constituent confidence", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-json-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_A", owner_id: "", name: "Leaf A", extends: "equity" })
 	db.topics.upsert({
@@ -383,13 +367,10 @@ test("recomposeTopic: timeline serializes cleanly to JSON and preserves constitu
 })
 
 test("recomposeTopic: zero-delta noise evaluation on secondary constituent does not damp primary constituent move", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-zero-delta-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", extends: "equity" })
 	db.topics.upsert({ id: "LEAF_NOISE", owner_id: "", name: "Noise Leaf", extends: "equity" })
@@ -414,13 +395,10 @@ test("recomposeTopic: zero-delta noise evaluation on secondary constituent does 
 })
 
 test("Engine: cascade rollup does not let historical evaluations on untouched leaves clobber current scores", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-stale-eval-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_FRESH", owner_id: "", name: "Fresh Leaf", extends: "equity" })
 	db.topics.upsert({ id: "LEAF_UNTOUCHED", owner_id: "", name: "Untouched Leaf", extends: "equity" })
@@ -439,9 +417,8 @@ test("Engine: cascade rollup does not let historical evaluations on untouched le
 	db.articles.insert(artShared)
 	db.logs.insert({ event: "analyzed", article_id: "art_shared_hist", topic_id: "LEAF_UNTOUCHED", owner_id: "", old_score: 0.05, new_score: 0.10, score_delta: 0.05, created_at: 1700000001000 })
 	db.logs.insert({ event: "analyzed", article_id: "art_shared_hist", topic_id: "LEAF_FRESH", owner_id: "", old_score: 0.20, new_score: 0.40, score_delta: 0.20, created_at: 1700000001000 })
-	const { Engine } = await import("../index.js")
 	const engine = new Engine({
-		dbPath: dbPath,
+		db,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
 	engine.watchedTopics.add("LEAF_FRESH")
@@ -455,13 +432,10 @@ test("Engine: cascade rollup does not let historical evaluations on untouched le
 })
 
 test("Engine: cascade rollup broadcasts synthesized event when composite state is updated", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-thesis-event-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_X", owner_id: "", name: "Leaf X", extends: "equity" })
 	db.topics.upsert({
@@ -474,9 +448,8 @@ test("Engine: cascade rollup broadcasts synthesized event when composite state i
 	db.articles.insert(art)
 	db.logs.insert({ event: "analyzed", article_id: "art_event_1", topic_id: "LEAF_X", owner_id: "", old_score: 0.0, new_score: 0.50, score_delta: 0.50, created_at: 1700000001000 })
 	db.topicState.upsert({ topic_id: "LEAF_X", owner_id: "", score: 0.50, confidence: 0.9, last_article_id: "art_event_1" })
-	const { Engine } = await import("../index.js")
 	const engine = new Engine({
-		dbPath: dbPath,
+		db,
 		synthesizer: {
 			concurrency: 1,
 			synthesizeComposite: async function(topic, thesis) {
@@ -504,13 +477,10 @@ test("Engine: cascade rollup broadcasts synthesized event when composite state i
 })
 
 test("recomposeTopic: zero-delta historical evaluation does not leak modern present-day last_article_id from pre-existing state", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-leak-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_ZERO_A", owner_id: "", name: "Leaf Zero A", extends: "equity" })
 	db.topics.upsert({ id: "LEAF_ZERO_B", owner_id: "", name: "Leaf Zero B", extends: "equity" })
@@ -540,13 +510,10 @@ test("recomposeTopic: zero-delta historical evaluation does not leak modern pres
 })
 
 test("Engine: live cascade rollup prevents future batch evaluations from leaking backward into earlier zero-delta evaluations", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-live-future-leak-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_EARLY_ZERO", owner_id: "", name: "Early Zero", extends: "equity" })
 	db.topics.upsert({ id: "LEAF_MOVER", owner_id: "", name: "Mover", extends: "equity" })
@@ -569,9 +536,8 @@ test("Engine: live cascade rollup prevents future batch evaluations from leaking
 	db.logs.insert({ event: "analyzed", article_id: "art_2_batch", topic_id: "LEAF_EARLY_ZERO", owner_id: "", old_score: 0.0, new_score: 0.60, score_delta: 0.60, created_at: t0 + 2000 })
 	db.topicState.upsert({ topic_id: "LEAF_EARLY_ZERO", owner_id: "", score: 0.60, confidence: 0.9, last_article_id: "art_2_batch" })
 	db.topicState.upsert({ topic_id: "LEAF_MOVER", owner_id: "", score: 0.50, confidence: 0.9, last_article_id: "art_1_batch" })
-	const { Engine } = await import("../index.js")
 	const engine = new Engine({
-		dbPath: dbPath,
+		db,
 		engineConfig: { synthesizer: { drift_threshold: 0.5, ttl_ms: 86400000 } }
 	})
 	engine.watchedTopics.add("LEAF_EARLY_ZERO")
@@ -581,20 +547,17 @@ test("Engine: live cascade rollup prevents future batch evaluations from leaking
 	const compState = db.topicState.get("COMP_FUTURE_LEAK", "")
 	assert.ok(compState)
 	assert.equal(compState.score, 0.55)
-	const shifts = db.logs.getRecentForTopic("COMP_FUTURE_LEAK", 10, "")
+	const shifts = db.logs.getRecentForTopic("COMP_FUTURE_LEAK", "", 10)
 	assert.equal(shifts.length, 2)
 	assert.equal(shifts[1].new_score, 0.25)
 	assert.equal(shifts[0].new_score, 0.55)
 })
 
 test("recomposeTopic: nested child composite zero-delta move does not cause parent to damp sibling constituent", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-nested-zero-test-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_C1", owner_id: "", name: "Child Leaf", extends: "equity" })
 	db.topics.upsert({ id: "LEAF_P1", owner_id: "", name: "Parent Leaf", extends: "equity" })
@@ -624,16 +587,13 @@ test("recomposeTopic: nested child composite zero-delta move does not cause pare
 })
 
 test("Engine: live cascade rollup preserves existing damping when an article evaluates a constituent with zero delta", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-damping-preservation-"))
-	const dbPath = join(tempDir, "test.db")
-	const { Engine } = await import("../index.js")
+	const db = createDb(":memory:")
 	const engine = new Engine({
-		dbPath: dbPath,
+		db,
 		engineConfig: { damping: true }
 	})
 	t.after(function() {
 		engine.db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	engine.db.topics.upsert({ id: "LEAF_D1", owner_id: "", name: "Damped Leaf 1", extends: "equity" })
 	engine.db.topics.upsert({ id: "LEAF_D2", owner_id: "", name: "Damped Leaf 2", extends: "equity" })
@@ -671,7 +631,7 @@ test("Engine: live cascade rollup preserves existing damping when an article eva
 	assert.equal(compState.score, 0.30)
 	assert.equal(compState.factor_attribution["LEAF_D1"].damping_factor, 0.5)
 	assert.equal(compState.factor_attribution["LEAF_D2"].damping_factor, 0.5)
-	const compShifts = engine.db.logs.getRecentForTopic("DAMPED_COMP", 10, "")
+	const compShifts = engine.db.logs.getRecentForTopic("DAMPED_COMP", "", 10)
 	assert.equal(compShifts.length, 0)
 })
 
@@ -721,13 +681,10 @@ test("calculateTier1Rollup: preserves established base_score conviction and damp
 })
 
 test("recomposeTopic: respects damping: false option and skips multi-constituent delta damping", async function(t) {
-	const tempDir = mkdtempSync(join(tmpdir(), "recompose-no-damping-"))
-	const dbPath = join(tempDir, "test.db")
-	const db = createDb(dbPath)
+	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
-		rmSync(tempDir, { recursive: true, force: true })
 	})
 	db.topics.upsert({ id: "LEAF_U1", owner_id: "", name: "Undamped Leaf 1", extends: "equity" })
 	db.topics.upsert({ id: "LEAF_U2", owner_id: "", name: "Undamped Leaf 2", extends: "equity" })

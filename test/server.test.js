@@ -121,7 +121,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(data.sessions.length, 1)
 		// Create a second session for the same user to test session deletion by ID
 		const userObj = testDb.users.getByEmail("analyst@example.com")
-		const secondSession = testDb.sessions.createSession(userObj.id, { type: "bearer" })
+		const secondSession = testDb.sessions.create(userObj.id, { type: "bearer" })
 		const afterAddRes = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -337,7 +337,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(updatedTopic.description, "Updated description for NYC residential developments.")
 		// 4. Create second user and verify isolation
 		const secondUser = testDb.users.findOrCreateByEmail("other_analyst@example.com")
-		const secondSession = testDb.sessions.createSession(secondUser.id, { type: "bearer" })
+		const secondSession = testDb.sessions.create(secondUser.id, { type: "bearer" })
 		const otherToken = secondSession.token
 		// Other user cannot read private topic
 		const otherGetRes = await fetch(`${baseUrl}/api/topics/${createdTopic.owner_id}/NYC_CONSTRUCTION`, {
@@ -582,11 +582,11 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		// Create an admin user and session
 		const adminUser = testDb.users.findOrCreateByEmail("superadmin@example.com", { capabilities: ["admin"] })
 		testDb.users.grantCapability(adminUser.id, "admin")
-		const adminSession = testDb.sessions.createSession(adminUser.id, { type: "bearer" })
+		const adminSession = testDb.sessions.create(adminUser.id, { type: "bearer" })
 		const adminToken = adminSession.token
 		// Create a regular user
 		const regularUser = testDb.users.findOrCreateByEmail("regular@example.com")
-		const regSession = testDb.sessions.createSession(regularUser.id, { type: "bearer" })
+		const regSession = testDb.sessions.create(regularUser.id, { type: "bearer" })
 		const regToken = regSession.token
 		// 1. Unauthenticated request to GET /api/users returns 401
 		const unauthUsers = await fetch(`${baseUrl}/api/users`)
@@ -674,7 +674,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 	})
 	await t.test("HTTP Pipeline Execution Logs, Error Quarantine & Retry Suite", async function () {
 		const adminUser = testDb.users.getByEmail("superadmin@example.com")
-		const adminSession = testDb.sessions.listSessions(adminUser.id)[0]
+		const adminSession = testDb.sessions.list(adminUser.id)[0]
 		const adminToken = adminSession.token
 		// 1. Insert test evaluation log and error log
 		testDb.logs.insert({
@@ -850,7 +850,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		testDb.users.ensureUserAndIdentity("email", "victim2@example.com", victimUser.id)
 		testDb.users.updateSecuritySettings(victimUser.id, { required_factors: 2 })
 		const attackerUser = testDb.users.ensureUserAndIdentity("email", "attacker@example.com")
-		const attackerSession = testDb.sessions.createSession(attackerUser.id, { type: "bearer" })
+		const attackerSession = testDb.sessions.create(attackerUser.id, { type: "bearer" })
 		const attackerToken = attackerSession.token
 		// Challenge belonging to User A cannot be verified by Attacker (403)
 		const reqForA = await fetch(`${baseUrl}/api/account/identities/request`, {
