@@ -939,5 +939,98 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(dispatched[0].to, "alice@example.com")
 		testDb.close()
 	})
+	await t.test("Notifier suppresses zero-delta events on scored topics even when watchlist min_delta is 0", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("zerodelta@example.com", { capabilities: ["paid"] })
+		testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Equity & Signal Watch",
+			topics: ["ABNB", "alex/nyc_commercial_leads"],
+			destinations: { emails: ["zerodelta@example.com"] },
+			triggers: { min_delta: 0, min_confidence: 0.70 },
+			delivery: { cadence: "realtime", debounce_ms: 5 }
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 5,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "ABNB",
+			owner_id: "",
+			old_score: 0.25,
+			new_score: 0.25,
+			score_delta: 0.0,
+			confidence: 0.90,
+			reason: "Immaterial mention"
+		})
+		notifier.handleEvent("analyzed", {
+			topic: "alex/nyc_commercial_leads",
+			result: { match: true, confidence: 0.92, entities: [{ property: "123 Broadway" }] }
+		})
+		await new Promise(function (resolve) { setTimeout(resolve, 40) })
+		assert.equal(dispatched.length, 1, "Zero-delta on scored topic ABNB must not trigger Signal Detected email")
+		assert.ok(dispatched[0].subject.includes("nyc_commercial_leads - Signal Detected"))
+		testDb.close()
+	})
+	await t.test("Notifier uses synthesized_at timestamp for synthesized email and webhook payloads", async function () {
+		const synthTs = 1715000000000
+		const decayTs = 1710000000000
+		let receivedWebhook = null
+		const server = http.createServer(function (req, res) {
+			let body = ""
+			req.on("data", function (c) { body += c })
+			req.on("end", function () {
+				receivedWebhook = JSON.parse(body)
+				res.writeHead(200, { "content-type": "application/json" })
+				res.end(JSON.stringify({ ok: true }))
+			})
+		})
+		await new Promise(function (resolve) { server.listen(0, "127.0.0.1", resolve) })
+		const webhookUrl = `http://127.0.0.1:${server.address().port}/wh`
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("synthts@example.com", { capabilities: ["paid"] })
+		testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Synth Timestamp Watch",
+			topics: ["NVDA"],
+			destinations: {
+				emails: ["synthts@example.com"],
+				webhooks: [{ url: webhookUrl }]
+			},
+			triggers: { events: ["synthesized"] },
+			delivery: { cadence: "realtime", debounce_ms: 5 }
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 5,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleEvent("synthesized", {
+			topic_id: "NVDA",
+			owner_id: "",
+			state: {
+				score: 0.45,
+				confidence: 0.9,
+				thesis: "Freshly synthesized thesis",
+				top_drivers: ["Driver 1"],
+				synthesized_at: synthTs,
+				updated_at: decayTs
+			}
+		})
+		await new Promise(function (resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 1)
+		assert.ok(dispatched[0].text.includes(new Date(synthTs).toISOString()), "Synthesized email must use synthesized_at rather than old decay updated_at")
+		assert.ok(receivedWebhook)
+		assert.equal(receivedWebhook.timestamp, synthTs, "Synthesized webhook must use synthesized_at rather than old decay updated_at")
+		server.close()
+		testDb.close()
+	})
 })
 

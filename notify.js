@@ -159,9 +159,13 @@ export const defaultEventHandlers = {
 		shouldNotify: function(event, targetConfig, defaults) {
 			const res = event.result || event
 			if (res.match === false) return false
+			const oldScore = event.old_score !== undefined ? event.old_score : (res.old_score !== undefined ? res.old_score : null)
+			const newScore = event.new_score !== undefined ? event.new_score : (res.new_score !== undefined ? res.new_score : (event.state ? event.state.score : null))
+			const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
+			const isScoredEvent = oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
+			if (isScoredEvent && (delta === 0 || delta === null || delta === undefined)) return false
 			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : defaults?.minDelta
 			if (minDelta !== null && minDelta !== undefined && minDelta > 0) {
-				const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
 				if (delta !== undefined && delta !== null && Math.abs(delta) < minDelta) return false
 			}
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
@@ -175,11 +179,14 @@ export const defaultEventHandlers = {
 			const parsed = parseTopicId(ctx.topicRef)
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const delta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : 0)
+			const rawDelta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : null)
+			const delta = rawDelta !== null ? rawDelta : 0
 			const deltaFormatted = (delta > 0 ? "+" : "") + Number(delta || 0).toFixed(2)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
 			const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
-			const isSignalOnly = (delta === 0 || delta === null) && conf !== null
+			const oldScore = event.old_score !== undefined ? event.old_score : (event.result && event.result.old_score !== undefined ? event.result.old_score : null)
+			const newScore = event.new_score !== undefined ? event.new_score : (event.result && event.result.new_score !== undefined ? event.result.new_score : (event.state ? event.state.score : null))
+			const isSignalOnly = oldScore === null && newScore === null && (rawDelta === null || rawDelta === undefined) && conf !== null
 			const subject = isSignalOnly
 				? `[${tagHeader}] ${bareTopic} - Signal Detected (${Math.round(conf * 100)}% Conf)`
 				: `[${tagHeader}] ${bareTopic} - Analysis Update (${deltaFormatted})`
@@ -196,9 +203,7 @@ export const defaultEventHandlers = {
 			const article = event.article || (event.result && event.result.article) || resolveTriggerArticle(ctx.db, triggerIds)
 			const articleSection = formatArticleSnippet(article)
 			let scoreShiftLine = ""
-			const oldScore = event.old_score !== undefined ? event.old_score : (event.result && event.result.old_score !== undefined ? event.result.old_score : null)
-			const newScore = event.new_score !== undefined ? event.new_score : (event.result && event.result.new_score !== undefined ? event.result.new_score : (event.state ? event.state.score : null))
-			if ((delta !== 0 && delta !== null) || (oldScore !== null && newScore !== null)) {
+			if ((delta !== 0 && rawDelta !== null) || (oldScore !== null && newScore !== null)) {
 				if (oldScore !== null && newScore !== null) {
 					const oldStr = (oldScore > 0 ? "+" : "") + Number(oldScore).toFixed(2)
 					const newStr = (newScore > 0 ? "+" : "") + Number(newScore).toFixed(2)
@@ -313,7 +318,7 @@ ${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert
 Topic:        ${qualifiedTopic}
 Event:        synthesized
 Score:        ${scoreStr}${confLine}
-Timestamp:    ${new Date(th.updated_at || Date.now()).toISOString()}
+Timestamp:    ${new Date(th.synthesized_at || th.updated_at || Date.now()).toISOString()}
 
 Thesis:
 ${th.thesis || "No synthesis narrative available."}${topDriversSection}${constituentSection}
@@ -331,7 +336,7 @@ ${th.thesis || "No synthesis narrative available."}${topDriversSection}${constit
 				thesis: th.thesis || "",
 				top_drivers: th.top_drivers || [],
 				factor_attribution: th.factor_attribution || null,
-				timestamp: th.updated_at || Date.now()
+				timestamp: th.synthesized_at || th.updated_at || Date.now()
 			}
 			if (ctx.watchlist) {
 				payload.watchlist = { id: ctx.watchlist.id, name: ctx.watchlist.name }

@@ -101,6 +101,20 @@ export class Scorer {
 		const delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
 		const newScore = applyScoreDelta(baseScore, delta)
 		const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
+		if (appliedDelta === 0) {
+			return {
+				article: article,
+				topicId: parsed.id,
+				ownerId: parsed.owner_id,
+				qualifiedId: qTopic,
+				state: currentState,
+				analyzed: null,
+				applied: false,
+				isShift: false,
+				score_delta: 0,
+				match: true
+			}
+		}
 		const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
 		const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
 		const updatedState = {
@@ -109,11 +123,12 @@ export class Scorer {
 			score: newScore,
 			confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0),
 			score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
-			score_at_last_shift: appliedDelta !== 0 ? newScore : (currentState?.score_at_last_shift !== undefined ? currentState.score_at_last_shift : (currentState?.score ?? 0.0)),
+			synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
+			score_at_last_shift: newScore,
 			thesis: finalThesis,
 			top_drivers: finalTopDrivers,
 			factor_attribution: currentState?.factor_attribution || null,
-			last_article_id: appliedDelta !== 0 ? article.id : (currentState ? currentState.last_article_id : article.id),
+			last_article_id: article.id,
 			updated_at: validArticleTime
 		}
 		db.topicState.upsert(updatedState)
@@ -142,7 +157,8 @@ export class Scorer {
 			qualifiedId: qTopic,
 			state: updatedState,
 			analyzed: { ...(analysisResult || {}), old_score: baseScore, new_score: newScore },
-			isShift: appliedDelta !== 0,
+			applied: true,
+			isShift: true,
 			score_delta: appliedDelta,
 			match: true
 		}

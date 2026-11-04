@@ -171,7 +171,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 	db.close()
 })
 
-test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta noise", async function() {
+test("Scorer skips state mutation, decay, and analyzed log on zero-delta noise for scored topics", async function() {
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "ABNB",
@@ -180,6 +180,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		extends: "equity",
 		meta: { tickers: ["ABNB"] }
 	})
+	const initialUpdatedAt = Date.now() - 86400000 * 3
 	db.topicState.upsert({
 		topic_id: "ABNB",
 		owner_id: "",
@@ -188,7 +189,7 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		thesis: "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.",
 		top_drivers: ["International booking growth", "EU compliance framework"],
 		last_article_id: "art_genuine_1",
-		updated_at: Date.now() - 3600000
+		updated_at: initialUpdatedAt
 	})
 	db.articles.insert({
 		id: "art_noise_airtag",
@@ -197,7 +198,6 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 		source: "RSS",
 		published_at: Date.now()
 	})
-
 	const mockProvider = {
 		evaluateAnalysis: async function() {
 			return {
@@ -208,19 +208,26 @@ test("Scorer preserves thesis, top_drivers, and last_article_id on zero-delta no
 			}
 		}
 	}
-
 	const scorer = new Scorer(mockProvider, null)
 	const res = await scorer.evaluateArticle(db, "ABNB", {
 		id: "art_noise_airtag",
 		title: "Apple AirTag 2 Drops to Best Price Ever",
-		content: "Amazon dropped the price on AirTag."
+		content: "Amazon dropped the price on AirTag.",
+		published_at: Date.now()
 	})
-
-	const stateAfter = db.topicState.get("ABNB", "")
+	assert.equal(res.isShift, false)
+	assert.equal(res.applied, false)
+	assert.equal(res.analyzed, null)
+	assert.equal(res.score_delta, 0)
+	const stateAfter = db.topicState.get("ABNB", "", { raw: true })
+	assert.equal(stateAfter.score, 0.15, "Zero-delta article must not bake decay into topic_state.score")
+	assert.equal(stateAfter.updated_at, initialUpdatedAt, "Zero-delta article must not overwrite topic_state.updated_at")
+	assert.equal(stateAfter.confidence, 0.85)
 	assert.equal(stateAfter.thesis, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
 	assert.deepEqual(stateAfter.top_drivers, ["International booking growth", "EU compliance framework"])
 	assert.equal(stateAfter.last_article_id, "art_genuine_1")
-
+	const logs = db.logs.list({ topicId: "ABNB", ownerId: "" })
+	assert.equal(logs.length, 0, "Zero-delta article on scored topic must not emit analyzed log")
 	db.close()
 })
 

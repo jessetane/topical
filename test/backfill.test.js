@@ -647,7 +647,7 @@ test("Scorer records article published_at in logs.created_at and backfillUnevalu
 			const out = new Map()
 			for (const item of topicsContextList) {
 				if (item.qualifiedTopic === "fed_rates") {
-					out.set("fed_rates", { match: true, confidence: 0.9, reason: "Fed rate cut signal" })
+					out.set("fed_rates", { match: true, score_delta: -0.25, confidence: 0.9, reason: "Fed rate cut signal" })
 				} else if (item.qualifiedTopic === "NVDA") {
 					out.set("NVDA", { match: true, score_delta: 0.4, confidence: 0.85, reason: "Lower rates boost AI capex" })
 				}
