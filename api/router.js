@@ -878,21 +878,24 @@ addRoute("GET", "/api/topics/:topic/state", {
 	}
 })
 
+const backfillSchema = {
+	type: "object",
+	properties: {
+		topic: { type: "string", description: "Topic identifier" },
+		duration: { type: "string", description: "Lookback duration (e.g. '24h', '3d', '5d')" },
+		fetch_feeds: { type: "boolean" },
+		max_articles: { type: "integer" },
+		notify: { type: "boolean", description: "Emit notification events for watchlist delivery (default: false)" }
+	},
+	required: ["topic"]
+}
+
 addRoute("POST", "/api/topics/:topic/backfill", {
 	domain: "topics",
 	action: "backfill",
 	public: false,
 	description: "Trigger an on-demand historical article backfill and thesis evaluation for a topic.",
-	schema: {
-		type: "object",
-		properties: {
-			topic: { type: "string", description: "Topic identifier" },
-			duration: { type: "string", description: "Lookback duration (e.g. '24h', '3d', '5d')" },
-			fetch_feeds: { type: "boolean" },
-			max_articles: { type: "integer" }
-		},
-		required: ["topic"]
-	},
+	schema: backfillSchema,
 	handler: async function (params, ctx) {
 		return await topics.backfill({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, ...params, topic: params.topic || params.id })
 	}
@@ -903,6 +906,7 @@ addRoute("POST", "/api/backfill", {
 	action: "backfill",
 	public: false,
 	description: "Trigger an on-demand historical backfill for a topic.",
+	schema: backfillSchema,
 	handler: async function (params, ctx) {
 		return await topics.backfill({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, ...params, topic: params.topic || params.id })
 	}

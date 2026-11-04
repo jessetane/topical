@@ -5,6 +5,8 @@ import { backfillHistoricalArticles } from "../backfill.js"
 import { parseDurationMs } from "../util.js"
 import { BaseSource } from "../sources/base.js"
 import { Engine } from "../index.js"
+import { createNotifier } from "../notify.js"
+import * as topicsApi from "../api/topics.js"
 
 class MockHistoricalSource extends BaseSource {
 	constructor(name = "MockHistorical") {
@@ -802,5 +804,275 @@ test("Engine.backfillTopic preserves existing matched logs when unanalyzed is em
 	engine.stop()
 	db.close()
 })
+
+test("backfillTopic and backfillUnevaluatedArticles suppress notification events by default and emit when notify: true", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const user = db.users.findOrCreateByEmail("admin@example.com")
+	db.users.grantCapability(user.id, "admin")
+	db.users.grantCapability(user.id, "paid")
+	db.topics.upsert({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons Companies",
+		extends: "equity",
+		meta: { tickers: ["ACI"] },
+		synthesize: "Synthesize ACI narrative."
+	})
+	db.topics.upsert({
+		id: "RETAIL_COMP",
+		owner_id: "",
+		name: "Retail Composite",
+		dependencies: { ACI: 1.0 },
+		synthesize: "Synthesize Retail Composite."
+	})
+	db.watchlists.create({
+		user_id: user.id,
+		name: "Retail Alerts",
+		topics: ["ACI", "RETAIL_COMP"],
+		triggers: { min_delta: 0.01, min_confidence: 0.0, events: ["analyzed", "synthesized"] },
+		destinations: { emails: ["alerts@example.com"], webhooks: [] },
+		delivery: { cadence: "realtime", debounce_ms: 5 }
+	})
+	const sentEmails = []
+	const engine = new Engine({
+		db,
+		topics: ["ACI", "RETAIL_COMP"],
+		engineConfig: { lazy_synthesis: false, synthesis_delta_threshold: 0.01, shift_threshold: 0.01, composite_shift_threshold: 0.01 },
+		synthesizer: {
+			synthesizeLeaf: async function() {
+				return { thesis: "Synthesized leaf thesis", top_drivers: ["Driver 1"], confidence: 0.9 }
+			},
+			synthesizeComposite: async function() {
+				return { thesis: "Synthesized composite thesis", top_drivers: ["Comp Driver 1"], confidence: 0.9 }
+			}
+		}
+	})
+	const notifier = createNotifier({
+		db,
+		debounceMs: 5,
+		sendMail: async function(mail) {
+			sentEmails.push(mail)
+		}
+	})
+	notifier.attachToEngine(engine)
+	const emittedEvents = []
+	engine.addEventListener("analyzed", function(e) {
+		emittedEvents.push({ type: "analyzed", detail: e.detail })
+	})
+	engine.addEventListener("synthesized", function(e) {
+		emittedEvents.push({ type: "synthesized", detail: e.detail })
+	})
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
+			const out = []
+			for (const t of candidateTopics) {
+				const prev = d.topicState.get(t.id, t.owner_id || "", { raw: true })
+				const oldScore = prev ? prev.score : 0
+				const newScore = Number((oldScore + 0.25).toFixed(2))
+				d.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: oldScore,
+					new_score: newScore,
+					score_delta: 0.25,
+					confidence: 0.9,
+					reason: `Scored ${article.id}`,
+					created_at: article.published_at || Date.now()
+				})
+				const stateObj = {
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					score: newScore,
+					confidence: 0.9,
+					score_at_last_synthesis: oldScore,
+					thesis: "Initial thesis"
+				}
+				d.topicState.upsert(stateObj)
+				out.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: t.id,
+					state: stateObj,
+					analyzed: { old_score: oldScore, new_score: newScore, score_delta: 0.25, confidence: 0.9, reason: `Scored ${article.id}` },
+					isShift: true,
+					score_delta: 0.25,
+					match: true
+				})
+			}
+			return out
+		}
+	}
+	const now = Date.now()
+	db.articles.insert({
+		id: "art_silent_1",
+		title: "Albertsons Silent Backfill Article",
+		content: "Silent backfill test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 3600000
+	})
+	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d" })
+	await new Promise(function(r) { setTimeout(r, 25) })
+	assert.equal(emittedEvents.length, 0, "backfillTopic must not emit analyzed/synthesized events by default")
+	assert.equal(sentEmails.length, 0, "backfillTopic must not trigger watchlist notifications by default")
+	db.articles.insert({
+		id: "art_silent_2",
+		title: "Albertsons Silent Evaluate Article",
+		content: "Silent evaluate test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 1800000
+	})
+	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000 })
+	await new Promise(function(r) { setTimeout(r, 25) })
+	assert.equal(emittedEvents.length, 0, "backfillUnevaluatedArticles must not emit events by default")
+	assert.equal(sentEmails.length, 0, "backfillUnevaluatedArticles must not trigger notifications by default")
+	db.articles.insert({
+		id: "art_notify_1",
+		title: "Albertsons Notify Backfill Article",
+		content: "Notify backfill test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 900000
+	})
+	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", notify: true })
+	await new Promise(function(r) { setTimeout(r, 25) })
+	assert.ok(emittedEvents.some(function(e) { return e.type === "analyzed" }), "backfillTopic with notify: true must emit analyzed events")
+	assert.ok(emittedEvents.some(function(e) { return e.type === "synthesized" }), "backfillTopic with notify: true must emit synthesized events")
+	assert.ok(sentEmails.length > 0, "backfillTopic with notify: true must trigger watchlist email notifications")
+	emittedEvents.length = 0
+	sentEmails.length = 0
+	db.articles.insert({
+		id: "art_notify_2",
+		title: "Albertsons Notify Unevaluated Article",
+		content: "Notify unevaluated test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 600000
+	})
+	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000, notify: true })
+	await new Promise(function(r) { setTimeout(r, 25) })
+	assert.ok(emittedEvents.some(function(e) { return e.type === "analyzed" }), "backfillUnevaluatedArticles with notify: true must emit analyzed events")
+	assert.ok(emittedEvents.some(function(e) { return e.type === "synthesized" }), "backfillUnevaluatedArticles with notify: true must emit synthesized events")
+	assert.ok(sentEmails.length > 0, "backfillUnevaluatedArticles with notify: true must trigger watchlist notifications")
+	emittedEvents.length = 0
+	sentEmails.length = 0
+	db.articles.insert({
+		id: "art_notify_api",
+		title: "Albertsons API Backfill Notify Article",
+		content: "API backfill notify test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 300000
+	})
+	await topicsApi.backfill({
+		db,
+		engine,
+		actor: db.users.get(user.id),
+		topic: "ACI",
+		duration: "3d",
+		fetch_feeds: false,
+		notify: true
+	})
+	await new Promise(function(r) { setTimeout(r, 25) })
+	assert.ok(emittedEvents.some(function(e) { return e.type === "analyzed" }), "topics.backfill API with notify: true must emit analyzed events")
+	assert.ok(sentEmails.length > 0, "topics.backfill API with notify: true must trigger watchlist notifications")
+	notifier.clear()
+	engine.stop()
+	db.close()
+})
+
+test("notifier.flush() immediately dispatches pending debounced watchlist notifications without waiting for debounce_ms", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const user = db.users.findOrCreateByEmail("flush-admin@example.com")
+	db.users.grantCapability(user.id, "admin")
+	db.users.grantCapability(user.id, "paid")
+	db.topics.upsert({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons Companies",
+		extends: "equity",
+		meta: { tickers: ["ACI"] }
+	})
+	db.watchlists.create({
+		user_id: user.id,
+		name: "Long Debounce Alerts",
+		topics: ["ACI"],
+		triggers: { min_delta: 0.01, min_confidence: 0.0, events: ["analyzed"] },
+		destinations: { emails: ["flush@example.com"], webhooks: [] },
+		delivery: { cadence: "realtime", debounce_ms: 60000 }
+	})
+	const sentEmails = []
+	const engine = new Engine({ db, topics: ["ACI"] })
+	const notifier = createNotifier({
+		db,
+		debounceMs: 60000,
+		sendMail: async function(mail) {
+			sentEmails.push(mail)
+		}
+	})
+	notifier.attachToEngine(engine)
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
+			const out = []
+			for (const t of candidateTopics) {
+				d.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: 0,
+					new_score: 0.5,
+					score_delta: 0.5,
+					confidence: 0.9,
+					reason: `Scored ${article.id}`,
+					created_at: article.published_at || Date.now()
+				})
+				const stateObj = { topic_id: t.id, owner_id: t.owner_id || "", score: 0.5, confidence: 0.9, thesis: "Thesis" }
+				d.topicState.upsert(stateObj)
+				out.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: t.id,
+					state: stateObj,
+					analyzed: { old_score: 0, new_score: 0.5, score_delta: 0.5, confidence: 0.9, reason: `Scored ${article.id}` },
+					isShift: true,
+					score_delta: 0.5,
+					match: true
+				})
+			}
+			return out
+		}
+	}
+	db.articles.insert({
+		id: "art_flush_1",
+		title: "Albertsons Immediate Flush Test",
+		content: "Immediate flush test",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: Date.now() - 1000
+	})
+	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000, notify: true })
+	assert.equal(sentEmails.length, 0, "Email should still be buffered in debouncer before flush()")
+	await notifier.flush()
+	assert.equal(sentEmails.length, 1, "notifier.flush() must immediately dispatch buffered email notifications")
+	assert.equal(sentEmails[0].to, "flush@example.com")
+	engine.stop()
+	db.close()
+})
+
+
 
 

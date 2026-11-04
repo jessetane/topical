@@ -655,6 +655,23 @@ export function createNotifier (options = {}) {
 		}
 		debouncers.clear()
 	}
+	async function flush () {
+		const pending = Array.from(debouncers.values())
+		debouncers.clear()
+		const tasks = []
+		for (const entry of pending) {
+			if (!entry) continue
+			if (entry.timer) clearTimeout(entry.timer)
+			if (entry.type === "email") {
+				tasks.push(dispatchCoalescedEmail(entry.email, entry.buffer, entry.list, entry.topicQualified))
+			} else if (entry.type === "webhook") {
+				tasks.push(dispatchCoalescedWebhook(entry.target, entry.buffer, entry.list, entry.topicQualified))
+			}
+		}
+		if (tasks.length > 0) {
+			await Promise.all(tasks)
+		}
+	}
 	async function dispatchCoalescedEmail (email, eventBuffer, watchlist = null, topicQualified = "") {
 		const parsed = parseTopicId(topicQualified)
 		const topicRef = parsed.owner_id ? `${parsed.owner_id}/${parsed.id}` : parsed.id
@@ -772,7 +789,7 @@ export function createNotifier (options = {}) {
 					clearTimeout(entry.timer)
 					entry.buffer.push({ eventType, eventData })
 				} else {
-					entry = { buffer: [{ eventType, eventData }] }
+					entry = { type: "email", email, list, topicQualified, buffer: [{ eventType, eventData }] }
 					debouncers.set(key, entry)
 				}
 				entry.timer = setTimeout(function() {
@@ -790,7 +807,7 @@ export function createNotifier (options = {}) {
 					clearTimeout(entry.timer)
 					entry.buffer.push({ eventType, eventData })
 				} else {
-					entry = { buffer: [{ eventType, eventData }] }
+					entry = { type: "webhook", target: wh, list, topicQualified, buffer: [{ eventType, eventData }] }
 					debouncers.set(key, entry)
 				}
 				entry.timer = setTimeout(function() {
@@ -819,6 +836,7 @@ export function createNotifier (options = {}) {
 		attachToEngine,
 		registerEventHandler,
 		eventHandlers,
+		flush,
 		clear
 	}
 }

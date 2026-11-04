@@ -411,7 +411,7 @@ async function remove ({ db, engine, actor, topic, force } = {}) {
 	return { ok: true, deleted: toQualifiedTopicId(parsed) }
 }
 
-async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feeds, max_articles } = {}) {
+async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feeds, max_articles, notify = false } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
@@ -440,11 +440,13 @@ async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feed
 	}
 	const resolvedFetchFeeds = fetch_feeds !== undefined ? Boolean(fetch_feeds) : true
 	const resolvedMaxArticles = Math.min(100, Math.max(1, parseInt(max_articles || "100", 10)))
+	const shouldNotify = notify === true || notify === "true"
 	if (engine && typeof engine.backfillTopic === "function") {
 		return await engine.backfillTopic(toQualifiedTopicId(parsed), {
 			duration: duration,
 			fetchFeeds: resolvedFetchFeeds,
-			maxArticles: resolvedMaxArticles
+			maxArticles: resolvedMaxArticles,
+			notify: shouldNotify
 		})
 	}
 	throw createError("Engine backfill is unavailable in standalone mode.", 503)

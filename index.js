@@ -96,8 +96,8 @@ export class Engine extends EventTarget {
 		}
 	}
 
-	broadcastEvent(type, payload, mode = "live") {
-		this.dispatchEvent(new CustomEvent(type, { detail: { ...payload, mode } }))
+	broadcastEvent(type, payload) {
+		this.dispatchEvent(new CustomEvent(type, { detail: { ...payload } }))
 	}
 
 	addWatchedTopic(topicRef) {
@@ -286,6 +286,7 @@ export class Engine extends EventTarget {
 		if (!articles || articles.length === 0 || !leafTopics || leafTopics.length === 0) {
 			return { modifiedLeaves: new Set(), totalEvaluated: 0 }
 		}
+		const shouldNotify = options.notify !== undefined ? Boolean(options.notify) : true
 		const sortedArticles = [...articles].sort(function(a, b) {
 			const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
 			const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
@@ -318,7 +319,7 @@ export class Engine extends EventTarget {
 			let stage2Results = []
 			if (!hasTargetIds && subIndex && typeof subIndex.matchStage2 === "function") {
 				const matchedStage1Ids = stage1Results.filter(function(r) { return r && r.match }).map(function(r) { return r.qualifiedId })
-				if (!options.liveOnly && art.id && subIndex.subscribersByTheme && subIndex.subscribersByTheme.size > 0) {
+				if (options.isBackfill && art.id && subIndex.subscribersByTheme && subIndex.subscribersByTheme.size > 0) {
 					for (const themeId of subIndex.subscribersByTheme.keys()) {
 						if (!matchedStage1Ids.includes(themeId)) {
 							const tParsed = parseTopicId(themeId)
@@ -389,7 +390,7 @@ export class Engine extends EventTarget {
 					this.failedEvaluations.delete(failKey)
 				}
 				if (res.alreadyEvaluated || res.duplicate || res.match === false) continue
-				if (res.analyzed) {
+				if (res.analyzed && shouldNotify) {
 					const oldScoreVal = res.analyzed.old_score !== undefined ? res.analyzed.old_score : (res.state ? res.state.score - (res.score_delta || 0) : null)
 					const newScoreVal = res.analyzed.new_score !== undefined ? res.analyzed.new_score : (res.state ? res.state.score : null)
 					this.broadcastEvent("analyzed", {
@@ -429,7 +430,7 @@ export class Engine extends EventTarget {
 		if (activeLeafTopics.length === 0) return
 		const articlesToRoute = articles.filter(function(a) { return a && a.id })
 		if (articlesToRoute.length === 0) return
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex, { liveOnly: true })
+		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex)
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles)
 		}
@@ -480,7 +481,8 @@ export class Engine extends EventTarget {
 		}
 	}
 
-	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = []) {
+	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = [], options = {}) {
+		const shouldNotify = options.notify !== undefined ? Boolean(options.notify) : true
 		const effectiveConfig = this.engineConfig || engineConfig
 		const lazySynthesis = Boolean(effectiveConfig.lazy_synthesis)
 		if (!lazySynthesis) {
@@ -493,7 +495,9 @@ export class Engine extends EventTarget {
 					const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, effectiveLeaf, leafState, "Leaf narrative synthesis")
 					if (synthRes && !synthRes.failed) {
 						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
-						this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, state: leafState })
+						if (shouldNotify) {
+							this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, state: leafState })
+						}
 					}
 				}
 			}
@@ -532,6 +536,7 @@ export class Engine extends EventTarget {
 			lazySynthesis: lazySynthesis,
 			engineConfig: effectiveConfig,
 			onShift: function(shift, article) {
+				if (!shouldNotify) return
 				const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
 				this.broadcastEvent("analyzed", {
 					topic: shiftQk,
@@ -548,6 +553,7 @@ export class Engine extends EventTarget {
 				})
 			}.bind(this),
 			onSynthesized: function(compTopic, compState) {
+				if (!shouldNotify) return
 				this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, state: compState })
 			}.bind(this)
 		})
@@ -587,6 +593,7 @@ export class Engine extends EventTarget {
 	}
 
 	async backfillTopic(topicRef, options = {}) {
+		const notify = Boolean(options.notify)
 		const parsed = parseTopicId(topicRef)
 		const qualified = toQualifiedTopicId(parsed)
 		const windowStr = options.duration || options.windowStr || options.window || "3d"
@@ -682,7 +689,7 @@ export class Engine extends EventTarget {
 		const allBackfillArticles = Array.from(candidateById.values())
 		let totalRouted = allBackfillArticles.length
 		let totalScored = allBackfillArticles.length
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex)
+		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
@@ -691,7 +698,7 @@ export class Engine extends EventTarget {
 			}
 		}
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles)
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify })
 		}
 		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
@@ -714,6 +721,7 @@ export class Engine extends EventTarget {
 	}
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
+		const notify = Boolean(options.notify)
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return { evaluated: 0 }
 		const maxArticles = options.maxArticles || 100
@@ -772,9 +780,9 @@ export class Engine extends EventTarget {
 		}
 		const verifiedArticles = Array.from(candidateById.values())
 		if (verifiedArticles.length === 0) return { evaluated: 0 }
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic })
+		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, isBackfill: true, notify })
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles)
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify })
 		}
 		return { evaluated: verifiedArticles.length }
 	}

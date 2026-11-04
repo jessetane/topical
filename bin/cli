@@ -10,7 +10,7 @@ import { resolveTopicRef, extractTopicTickers, validateAndQualifyWatchlistTopics
 import { backfillHistoricalArticles } from "../backfill.js"
 import { parseDurationMs } from "../util.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
-import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
+import { createNotifier, handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
 function printHelp() {
 	const appName = process.env.APP_NAME || ""
@@ -25,7 +25,7 @@ function printHelp() {
 		"  bin/cli --topic SPY [--config] [--window 24h] [--json]",
 		"  bin/cli --recompose SPY [--min-delta 0.05] [--json]",
 		"  bin/cli --backfill [DURATION] --topic ID [--json]",
-		"  bin/cli --evaluate [DURATION] [--topic ID] [--max NUM] [--json]",
+		"  bin/cli --evaluate [DURATION] [--topic ID] [--max NUM] [--notify] [--json]",
 		"  bin/cli --set-topic '<JSON>'",
 		"  bin/cli --delete-topic ID1,ID2 [--force] [--json]",
 		"  bin/cli --prune-topics [--dry-run] [--json]",
@@ -55,6 +55,7 @@ function printHelp() {
 		"  -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)",
 		"  -e, --evaluate [DUR]   Evaluate/route unrouted articles in database (default: all unrouted articles)",
 		"  --max NUM              Max articles to process per topic in evaluation (default: 100)",
+		"  --notify [CHANNELS]    Emit notification events during --evaluate, or set watchlist channels",
 		"  --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)",
 		"  --config               Dump fully normalized topic configuration, effective prompts, and thresholds",
 		"  --window DURATION      Lookback window for mover attribution (e.g. 24h, 12h, 48h, 7d, default 24h)",
@@ -108,6 +109,7 @@ function parseArgs() {
 		quiet: false,
 		ownerUser: null,
 		notify: [],
+		notifyEvents: false,
 		users: false,
 		watchlists: false,
 		watchlistId: null,
@@ -258,10 +260,29 @@ function parseArgs() {
 			flags.ownerUser = args[i + 1].trim()
 			i++
 		} else if (arg.startsWith("--notify=")) {
-			flags.notify.push(...arg.split("=")[1].split(",").map(function(s) { return s.trim() }).filter(Boolean))
-		} else if (arg === "--notify" && args[i + 1]) {
-			flags.notify.push(...args[i + 1].split(",").map(function(s) { return s.trim() }).filter(Boolean))
-			i++
+			const val = arg.split("=")[1].trim()
+			if (val === "true" || val === "1") {
+				flags.notifyEvents = true
+			} else if (val === "false" || val === "0") {
+				flags.notifyEvents = false
+			} else {
+				flags.notify.push(...val.split(",").map(function(s) { return s.trim() }).filter(Boolean))
+			}
+		} else if (arg === "--notify") {
+			const nextArg = args[i + 1]
+			const nextTrimmed = nextArg && !nextArg.startsWith("-") ? nextArg.trim() : null
+			if (nextTrimmed && (nextTrimmed === "true" || nextTrimmed === "false" || nextTrimmed === "1" || nextTrimmed === "0" || nextTrimmed.includes(":") || nextTrimmed.includes("@"))) {
+				if (nextTrimmed === "true" || nextTrimmed === "1") {
+					flags.notifyEvents = true
+				} else if (nextTrimmed === "false" || nextTrimmed === "0") {
+					flags.notifyEvents = false
+				} else {
+					flags.notify.push(...nextTrimmed.split(",").map(function(s) { return s.trim() }).filter(Boolean))
+				}
+				i++
+			} else {
+				flags.notifyEvents = true
+			}
 		} else if (arg.startsWith("--min-delta=")) {
 			flags.minDelta = parseFloat(arg.split("=")[1])
 		} else if (arg === "--min-delta" && args[i + 1]) {
@@ -797,9 +818,12 @@ if (flags.serve && !flags.noEngine) {
 	if (flags.topicList) initTopics.push(...flags.topicList)
 	if (!flags.quiet) console.log(`[CLI] Launching Background Daemon (initial topics: [${initTopics.join(", ")}])...`)
 	const engine = new Engine({ topics: initTopics })
+	const notifier = createNotifier({ db: engine.db })
+	notifier.attachToEngine(engine)
 	engine.start()
 	function shutdown() {
 		if (!flags.quiet) console.log("\n[CLI] Shutting down Daemon...")
+		notifier.clear()
 		engine.stop()
 		process.exit(0)
 	}
@@ -857,10 +881,20 @@ if (flags.serve && !flags.noEngine) {
 			const durDesc = lookbackMs > 0 ? `past ${flags.evaluateWindow}` : "all unrouted articles"
 			console.log(`[${appName}] Evaluating unrouted articles for ${scopeDesc} (${durDesc}, max ${maxArticles}/topic)...`)
 		}
+		const shouldNotify = Boolean(flags.notifyEvents || flags.notify.length > 0)
+		let notifier = null
+		if (shouldNotify) {
+			notifier = createNotifier({ db: engine.db })
+			notifier.attachToEngine(engine)
+		}
 		await engine.backfillUnevaluatedArticles(targetTopicRefs, {
 			lookbackMs: lookbackMs,
-			maxArticles: maxArticles
+			maxArticles: maxArticles,
+			notify: shouldNotify
 		})
+		if (notifier) {
+			await notifier.flush()
+		}
 		if (flags.json) {
 			console.log(JSON.stringify({ success: true, evaluated: true, topics: initialTopics, lookback_ms: lookbackMs, max_articles: maxArticles }))
 		} else {
