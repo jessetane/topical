@@ -412,3 +412,44 @@ test("RssSource resolves sec source from store and fetches filings for ACI and A
 	}
 })
 
+test("RssSource live scheduled polling retains articles within maxAgeMs even if caller passes tiny lookbackMs", async function() {
+	const source = new RssSource()
+	const { createDb } = await import("../db/index.js")
+	const bundle = createDb(":memory:")
+	const originalFetch = globalThis.fetch
+	const twoHoursAgoIso = new Date(Date.now() - 2 * 3600000).toISOString()
+	globalThis.fetch = async function(url) {
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			text: async function() {
+				return `<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0">
+  <channel>
+    <item>
+      <title>Delayed Syndication RSS Item</title>
+      <link>${url}/item-2h</link>
+      <description>Published 2 hours before feed poll</description>
+      <pubDate>${twoHoursAgoIso}</pubDate>
+    </item>
+  </channel>
+</rss>`
+			}
+		}
+	}
+	try {
+		const articles = await source.fetchArticles({
+			db: bundle,
+			leafTopics: [{ id: "CUSTOM_FEED", sources: ["https://example.com/rss.xml"] }],
+			respectSchedule: true,
+			lookbackMs: 120000
+		})
+		assert.equal(articles.length, 1, "Scheduled RSS poll must not drop items older than 2m lookbackMs")
+		assert.equal(articles[0].title, "Delayed Syndication RSS Item")
+	} finally {
+		globalThis.fetch = originalFetch
+		bundle.sqlite.close()
+	}
+})
+

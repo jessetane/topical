@@ -164,7 +164,7 @@ export class RssSource extends BaseSource {
 		const topicsToSearch = leafTopics
 		const db = options.db || null
 		const now = Date.now()
-		const effectiveMaxAge = options.lookbackMs || options.maxAgeMs || this.maxAgeMs
+		const effectiveMaxAge = options.maxAgeMs || (options.respectSchedule ? this.maxAgeMs : (options.lookbackMs || this.maxAgeMs))
 		const cutoff = now - effectiveMaxAge
 		const batch = this.createBatchContext()
 		const articles = []

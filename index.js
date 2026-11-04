@@ -218,7 +218,6 @@ export class Engine extends EventTarget {
 					const articles = await source.fetchArticles({
 						db: this.db,
 						leafTopics: activeLeafTopics,
-						lookbackMs: this.pollIntervalMs * 2,
 						respectSchedule: true
 					})
 					if (this.running && articles && articles.length > 0) {
@@ -566,8 +565,14 @@ export class Engine extends EventTarget {
 		}
 		if (!state) return null
 		const effectiveConfig = this.engineConfig || engineConfig
-		if (!needsSynthesis(state, effectiveConfig, { requireThesis: true })) return state
-		if (isCompositeTopic(effective)) {
+		const isComp = isCompositeTopic(effective)
+		const synthOpts = { requireThesis: true }
+		if (isComp && this.db.logs) {
+			synthOpts.factorAttribution = state.factor_attribution
+			synthOpts.baselineAttribution = this.db.logs.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || null
+		}
+		if (!needsSynthesis(state, effectiveConfig, synthOpts)) return state
+		if (isComp) {
 			const synthRes = await synthesizeAndPersistComposite(this.db, this.synthesizer, effective, state, Date.now() - 86400000, "Lazy on-read composite synthesis")
 			if (synthRes && !synthRes.failed) {
 				this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, state: state })
