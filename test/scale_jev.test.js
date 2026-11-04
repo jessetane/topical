@@ -512,8 +512,73 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
 	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")
 	assert.equal(evalRes.length, 1)
-	assert.equal(evalRes[0].analyzed.score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
+	assert.equal(evalRes[0].score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
+	assert.equal(evalRes[0].applied, false, "Score 2.0 zero-delta does not mutate state or emit analyzed log")
 	db.close()
+})
+
+test("JevScorer Stage-2 extraction rejection: returns match false when geminiScorer rejects or returns null", async function() {
+	const db = createDb(":memory:")
+	const originalFetch = global.fetch
+	try {
+		global.fetch = async function(url) {
+			if (String(url).includes("/jev/infer")) {
+				return {
+					ok: true,
+					status: 200,
+					json: async function() {
+						return {
+							results: {
+								t_0_match: { noul: 0.85 },
+								t_1_match: { noul: 0.90 }
+							}
+						}
+					}
+				}
+			}
+			throw new Error("Unexpected fetch URL: " + url)
+		}
+		const jev = new JevScorer(null, null, {
+			endpoint: "http://localhost:9999/jev/infer",
+			engineConfig: { gemini: { api_key: "dummy-gemini-key" } }
+		})
+		jev.geminiScorer.evaluateAnalysis = async function(topicRef) {
+			if (topicRef === "extract_reject") {
+				return { match: false, reason: "False positive: no insider transaction occurred", confidence: 0.95 }
+			}
+			return null
+		}
+		const article = {
+			id: "art_stage2_reject",
+			title: "Company mentions executive compensation policy",
+			content: "Annual proxy routine disclosure.",
+			published_at: Date.now()
+		}
+		const resultsMap = await jev.evaluateArticleMultiTopic(article, [
+			{
+				topicRef: "extract_reject",
+				topic: { id: "extract_reject", name: "Insider Buy", match: "Form 4 insider buy", extract: { insider: "string" } },
+				db
+			},
+			{
+				topicRef: "extract_null",
+				topic: { id: "extract_null", name: "M&A Deal", match: "Definitive merger agreement", extract: { acquirer: "string" } },
+				db
+			}
+		])
+		const resReject = resultsMap.get("extract_reject")
+		assert.ok(resReject, "Should record result for extract_reject")
+		assert.equal(resReject.match, false, "Stage-2 match: false must reject topic match")
+		assert.equal(resReject.entities, null, "Entities must be null on rejection")
+		assert.equal(resReject.reason, "False positive: no insider transaction occurred")
+		const resNull = resultsMap.get("extract_null")
+		assert.ok(resNull, "Should record result for extract_null")
+		assert.equal(resNull.match, false, "Stage-2 null result must reject topic match")
+		assert.equal(resNull.entities, null, "Entities must be null on null Stage-2 result")
+	} finally {
+		global.fetch = originalFetch
+		db.close()
+	}
 })
 
 test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 and cross-pollinates to FDX in Stage 2 while isolating niche topics", async function() {

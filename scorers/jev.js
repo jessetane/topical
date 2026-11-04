@@ -184,12 +184,23 @@ export class JevScorer extends BaseScorer {
 					{ ...spec.topic, extract: spec.extractSchema, score_formula: spec.scoreFormula },
 					{ topic: spec.topic }
 				)
-				if (gemRes && gemRes.match !== false) {
-					entities = gemRes.entities || null
-					if (gemRes.summary || gemRes.reason) reason = gemRes.summary || gemRes.reason
-					if (spec.scoreFormula && entities) {
-						scoreDelta = evaluateFormula(spec.scoreFormula, entities)
-					}
+				if (!gemRes || gemRes.match === false) {
+					const rejectedReason = gemRes?.reason || gemRes?.summary || ""
+					resultsMap.set(spec.qualifiedTopic, {
+						match: false,
+						score_delta: null,
+						confidence: null,
+						reason: rejectedReason,
+						summary: rejectedReason,
+						entities: null,
+						_latencyMs: latencyMs
+					})
+					continue
+				}
+				entities = gemRes.entities || null
+				if (gemRes.summary || gemRes.reason) reason = gemRes.summary || gemRes.reason
+				if (spec.scoreFormula && entities) {
+					scoreDelta = evaluateFormula(spec.scoreFormula, entities)
 				}
 			}
 			const out = {
