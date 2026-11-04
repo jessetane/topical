@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { parseTopicId } from "../topic.js"
-import { recomposeTopic, calculateTier1Rollup } from "../composite.js"
+import { recomposeTopic, calculateTier1Rollup, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
 import { Engine } from "../index.js"
 
 test("Recompose Composite: reconstructs score history with accurate multi-topic damping and shift events", async function(t) {
@@ -706,4 +706,206 @@ test("recomposeTopic: respects damping: false option and skips multi-constituent
 	assert.equal(result.factor_attribution["LEAF_U1"].damping_factor, 1.0)
 	assert.equal(result.factor_attribution["LEAF_U2"].damping_factor, 1.0)
 	assert.equal(result.final_score, 0.50)
+})
+
+test("Synthesis freshness (synthesized_at) is decoupled from score decay clock (updated_at) and triggers composite synthesis on constituent attribution shift or zero-crossing", async function(t) {
+	const db = createDb(":memory:")
+	let leafSynthCalls = 0
+	let compSynthCalls = 0
+	const engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: false, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } },
+		synthesizer: {
+			synthesizeLeafTopic: async function() {
+				leafSynthCalls++
+				return { thesis: "Updated leaf thesis", top_drivers: ["Driver A"] }
+			},
+			synthesizeComposite: async function() {
+				compSynthCalls++
+				return { thesis: `Composite thesis #${compSynthCalls}`, top_drivers: ["Constituent shift"] }
+			}
+		}
+	})
+	t.after(function() {
+		engine.db.close()
+	})
+	engine.db.topics.upsert({ id: "LEAF_A", owner_id: "", name: "Leaf A", extends: "equity" })
+	engine.db.topics.upsert({ id: "LEAF_B", owner_id: "", name: "Leaf B", extends: "equity" })
+	engine.db.topics.upsert({
+		id: "DIV_COMP",
+		owner_id: "",
+		name: "Diversified Composite",
+		dependencies: { "LEAF_A": 0.5, "LEAF_B": 0.5 }
+	})
+	const now = Date.now()
+	const twoDaysAgo = now - 2 * 86400000
+	const oneHourAgo = now - 3600000
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_A",
+		owner_id: "",
+		score: 0.20,
+		confidence: 0.9,
+		score_at_last_synthesis: 0.18,
+		synthesized_at: oneHourAgo,
+		thesis: "Recent leaf thesis",
+		top_drivers: ["Recent driver"],
+		updated_at: twoDaysAgo
+	})
+	const leafRawBefore = engine.db.topicState.get("LEAF_A", "", { raw: true })
+	assert.equal(needsSynthesis(leafRawBefore, { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }), false, "Old article updated_at must not trigger stale synthesis when synthesized_at is fresh")
+	const bigShiftState = { ...leafRawBefore, score: 0.45 }
+	await synthesizeAndPersistLeaf(engine.db, engine.synthesizer, { id: "LEAF_A", owner_id: "" }, bigShiftState)
+	const leafRawAfter = engine.db.topicState.get("LEAF_A", "", { raw: true })
+	assert.equal(leafRawAfter.updated_at, twoDaysAgo, "synthesizeAndPersistLeaf must not overwrite leaf score-decay updated_at clock")
+	assert.ok(leafRawAfter.synthesized_at >= now, "synthesizeAndPersistLeaf must update synthesized_at")
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_A",
+		owner_id: "",
+		score: 0.30,
+		confidence: 0.9,
+		last_article_id: "art_offset_1",
+		updated_at: now
+	})
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_B",
+		owner_id: "",
+		score: -0.20,
+		confidence: 0.9,
+		last_article_id: "art_offset_2",
+		updated_at: now
+	})
+	engine.db.topicState.upsert({
+		topic_id: "DIV_COMP",
+		owner_id: "",
+		score: 0.02,
+		confidence: 0.9,
+		score_at_last_synthesis: 0.02,
+		synthesized_at: oneHourAgo,
+		score_at_last_shift: 0.02,
+		thesis: "Prior neutral composite thesis",
+		top_drivers: ["Flat"],
+		factor_attribution: {
+			"LEAF_A": { norm_weight: 0.5, score: 0.02, effective_score: 0.02, contribution: 0.01 },
+			"LEAF_B": { norm_weight: 0.5, score: 0.02, effective_score: 0.02, contribution: 0.01 }
+		},
+		updated_at: oneHourAgo
+	})
+	const art1 = { id: "art_offset_1", title: "Leaf A step 1", published_at: now - 500 }
+	const art2 = { id: "art_offset_2", title: "Leaf B step 1", published_at: now - 400 }
+	engine.db.articles.insert(art1)
+	engine.db.articles.insert(art2)
+	engine.db.logs.insert({
+		event: "synthesized",
+		topic_id: "DIV_COMP",
+		owner_id: "",
+		old_score: 0.02,
+		new_score: 0.02,
+		score_delta: 0,
+		confidence: 0.9,
+		reason: "Baseline synthesis",
+		metadata_json: {
+			thesis: "Prior neutral composite thesis",
+			top_drivers: ["Flat"],
+			factor_attribution: {
+				"LEAF_A": { norm_weight: 0.5, score: 0.02, effective_score: 0.02, contribution: 0.01 },
+				"LEAF_B": { norm_weight: 0.5, score: 0.02, effective_score: 0.02, contribution: 0.01 }
+			}
+		},
+		created_at: oneHourAgo
+	})
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_A",
+		owner_id: "",
+		score: 0.10,
+		confidence: 0.9,
+		last_article_id: "art_offset_1",
+		updated_at: now - 500
+	})
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_B",
+		owner_id: "",
+		score: -0.04,
+		confidence: 0.9,
+		last_article_id: "art_offset_2",
+		updated_at: now - 400
+	})
+	engine.db.logs.insert({ event: "analyzed", article_id: "art_offset_1", topic_id: "LEAF_A", owner_id: "", old_score: 0.02, new_score: 0.10, score_delta: 0.08, created_at: now - 500 })
+	engine.db.logs.insert({ event: "analyzed", article_id: "art_offset_2", topic_id: "LEAF_B", owner_id: "", old_score: 0.02, new_score: -0.04, score_delta: -0.06, created_at: now - 400 })
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_A", "LEAF_B"], [art1, art2])
+	assert.equal(compSynthCalls, 0, "Wave 1 attribution shift (0.04 + 0.03 = 0.07 < 0.10) should not trigger synthesis yet")
+	const art3 = { id: "art_offset_3", title: "Leaf A step 2", published_at: now - 300 }
+	const art4 = { id: "art_offset_4", title: "Leaf B step 2", published_at: now - 200 }
+	engine.db.articles.insert(art3)
+	engine.db.articles.insert(art4)
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_A",
+		owner_id: "",
+		score: 0.22,
+		confidence: 0.9,
+		last_article_id: "art_offset_3",
+		updated_at: now - 300
+	})
+	engine.db.topicState.upsert({
+		topic_id: "LEAF_B",
+		owner_id: "",
+		score: -0.14,
+		confidence: 0.9,
+		last_article_id: "art_offset_4",
+		updated_at: now - 200
+	})
+	engine.db.logs.insert({ event: "analyzed", article_id: "art_offset_3", topic_id: "LEAF_A", owner_id: "", old_score: 0.10, new_score: 0.22, score_delta: 0.12, created_at: now - 300 })
+	engine.db.logs.insert({ event: "analyzed", article_id: "art_offset_4", topic_id: "LEAF_B", owner_id: "", old_score: -0.04, new_score: -0.14, score_delta: -0.10, created_at: now - 200 })
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_A", "LEAF_B"], [art3, art4])
+	assert.equal(compSynthCalls, 1, "Wave 2 cumulative attribution shift from last synthesized log (0.10 + 0.08 = 0.18 >= 0.10) must trigger synthesis despite net score drift (0.04 - 0.02 = 0.02 < 0.10)")
+})
+
+test("runCompositeWavePipeline: enforces monotonic Rollup log timestamps when live articles have backdated or duplicate published_at", async function(t) {
+	const db = createDb(":memory:")
+	const engine = new Engine({ db })
+	t.after(function() {
+		engine.db.close()
+	})
+	engine.db.topics.upsert({ id: "MONO_L1", owner_id: "", name: "Mono Leaf 1", extends: "equity" })
+	engine.db.topics.upsert({
+		id: "MONO_COMP",
+		owner_id: "",
+		name: "Monotonic Composite",
+		dependencies: { "MONO_L1": 1.0 }
+	})
+	const baseTime = 1700000050000
+	engine.db.topicState.upsert({
+		topic_id: "MONO_COMP",
+		owner_id: "",
+		score: 0.10,
+		confidence: 0.9,
+		score_at_last_shift: 0.10,
+		updated_at: baseTime
+	})
+	engine.db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "MONO_COMP",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.10,
+		score_delta: 0.10,
+		reason: "Prior Rollup",
+		created_at: baseTime
+	})
+	const backdatedTime = baseTime - 60000
+	const artBack1 = { id: "art_back_1", title: "Backdated 1", published_at: backdatedTime }
+	const artBack2 = { id: "art_back_2", title: "Backdated 2", published_at: backdatedTime }
+	engine.db.articles.insert(artBack1)
+	engine.db.articles.insert(artBack2)
+	engine.db.logs.insert({ event: "analyzed", article_id: "art_back_1", topic_id: "MONO_L1", owner_id: "", old_score: 0.10, new_score: 0.30, score_delta: 0.20, created_at: backdatedTime })
+	engine.db.logs.insert({ event: "analyzed", article_id: "art_back_2", topic_id: "MONO_L1", owner_id: "", old_score: 0.30, new_score: 0.55, score_delta: 0.25, created_at: backdatedTime })
+	engine.db.topicState.upsert({ topic_id: "MONO_L1", owner_id: "", score: 0.55, confidence: 0.9, last_article_id: "art_back_2", updated_at: backdatedTime })
+	await engine.executeCascadeRollupAndSynthesis(["MONO_L1"], [artBack1, artBack2])
+	const compLogs = engine.db.logs.getRecentForTopic("MONO_COMP", "", 10)
+	assert.equal(compLogs.length, 3)
+	assert.ok(compLogs[0].created_at > compLogs[1].created_at, "Latest rollup log must have strictly greater created_at than previous rollup log")
+	assert.ok(compLogs[1].created_at > compLogs[2].created_at, "First batch rollup log must have strictly greater created_at than pre-existing composite state timestamp")
+	assert.equal(compLogs[0].new_score, 0.55)
+	assert.equal(compLogs[1].new_score, 0.30)
+	assert.equal(compLogs[2].new_score, 0.10)
 })

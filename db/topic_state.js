@@ -12,6 +12,7 @@ export function init (db) {
 			score REAL NOT NULL DEFAULT 0.0,
 			confidence REAL NOT NULL DEFAULT 0.0,
 			score_at_last_synthesis REAL,
+			synthesized_at INTEGER,
 			score_at_last_shift REAL,
 			thesis TEXT,
 			top_drivers TEXT,
@@ -22,6 +23,10 @@ export function init (db) {
 			PRIMARY KEY (owner_id, topic_id)
 		);
 	`)
+	const cols = db.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })
+	if (!cols.includes("synthesized_at")) {
+		db.exec("ALTER TABLE topic_state ADD COLUMN synthesized_at INTEGER;")
+	}
 }
 
 export function hydrate (row) {
@@ -59,14 +64,17 @@ export function upsert (db, state) {
 	const now = state.updated_at || Date.now()
 	const lastRoutedSeq = state.last_routed_seq !== undefined && state.last_routed_seq !== null ? Number(state.last_routed_seq) : null
 	const hasSynthesisScore = Object.prototype.hasOwnProperty.call(state, "score_at_last_synthesis") ? 1 : 0
+	const hasSynthesizedAt = Object.prototype.hasOwnProperty.call(state, "synthesized_at") ? 1 : 0
+	const synthesizedAtVal = hasSynthesizedAt ? (state.synthesized_at ?? null) : null
 	const hasShiftScore = Object.prototype.hasOwnProperty.call(state, "score_at_last_shift") ? 1 : 0
 	db.prepare(`
-		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, score_at_last_shift, thesis, top_drivers, factor_attribution, last_article_id, last_routed_seq, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, 0), ?)
+		INSERT INTO topic_state (topic_id, owner_id, score, confidence, score_at_last_synthesis, synthesized_at, score_at_last_shift, thesis, top_drivers, factor_attribution, last_article_id, last_routed_seq, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, 0), ?)
 		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
 			score = excluded.score,
 			confidence = excluded.confidence,
 			score_at_last_synthesis = CASE WHEN ? = 1 THEN excluded.score_at_last_synthesis ELSE coalesce(excluded.score_at_last_synthesis, topic_state.score_at_last_synthesis) END,
+			synthesized_at = CASE WHEN ? = 1 THEN excluded.synthesized_at WHEN ? = 1 AND excluded.score_at_last_synthesis IS NULL THEN NULL ELSE topic_state.synthesized_at END,
 			score_at_last_shift = CASE WHEN ? = 1 THEN excluded.score_at_last_shift ELSE coalesce(excluded.score_at_last_shift, topic_state.score_at_last_shift) END,
 			thesis = excluded.thesis,
 			top_drivers = excluded.top_drivers,
@@ -80,6 +88,7 @@ export function upsert (db, state) {
 		state.score !== undefined ? Number(state.score) : 0.0,
 		state.confidence !== undefined ? Number(state.confidence) : 0.0,
 		state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : null,
+		synthesizedAtVal,
 		state.score_at_last_shift !== undefined ? state.score_at_last_shift : null,
 		state.thesis || "",
 		topDriversStr,
@@ -87,6 +96,8 @@ export function upsert (db, state) {
 		state.last_article_id || null,
 		lastRoutedSeq,
 		now,
+		hasSynthesisScore,
+		hasSynthesizedAt,
 		hasSynthesisScore,
 		hasShiftScore,
 		lastRoutedSeq

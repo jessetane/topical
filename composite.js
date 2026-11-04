@@ -54,12 +54,25 @@ export function computeCompositeBaselineScores(db, compTopic, cutoffMs) {
 export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	if (!state) return true
 	const scoreToCheck = options.score !== undefined ? options.score : state.score
+	const lastSynthScore = state.score_at_last_synthesis !== null && state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : scoreToCheck
 	const isFirst = state.score_at_last_synthesis === null || state.score_at_last_synthesis === undefined || (options.requireThesis && !state.thesis)
-	const drift = Math.abs(scoreToCheck - (state.score_at_last_synthesis !== null && state.score_at_last_synthesis !== undefined ? state.score_at_last_synthesis : scoreToCheck))
+	const drift = Math.abs(scoreToCheck - lastSynthScore)
 	const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
 	const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
-	const isStale = (Date.now() - (state.updated_at || 0)) > ttlMs
-	return isFirst || drift >= driftThresh || isStale
+	const synthAt = state.synthesized_at !== undefined && state.synthesized_at !== null ? state.synthesized_at : (isFirst ? 0 : (state.updated_at || 0))
+	const isStale = (Date.now() - synthAt) > ttlMs
+	let attributionShift = 0
+	const nextAttr = options.factorAttribution || null
+	const baseAttr = options.baselineAttribution || state.factor_attribution || null
+	if (nextAttr && baseAttr && typeof nextAttr === "object" && typeof baseAttr === "object") {
+		const keys = new Set([...Object.keys(nextAttr), ...Object.keys(baseAttr)])
+		for (const k of keys) {
+			const nextContrib = Number(nextAttr[k]?.contribution || 0)
+			const baseContrib = Number(baseAttr[k]?.contribution || 0)
+			attributionShift += Math.abs(nextContrib - baseContrib)
+		}
+	}
+	return isFirst || drift >= driftThresh || attributionShift >= driftThresh || isStale
 }
 
 export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis") {
@@ -68,10 +81,11 @@ export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafS
 	const materialLogs = db.logs.getMaterialForTopic(parsed.id, parsed.owner_id, 14 * 86400000, 15)
 	const synthRes = await synthesizer.synthesizeLeafTopic(leafTopic, leafState, materialLogs)
 	if (synthRes && !synthRes.failed) {
+		const synthNow = Date.now()
 		leafState.thesis = synthRes.thesis
 		leafState.top_drivers = synthRes.top_drivers
 		leafState.score_at_last_synthesis = leafState.score
-		leafState.updated_at = Date.now()
+		leafState.synthesized_at = synthNow
 		db.topicState.upsert(leafState)
 		db.logs.insert({
 			event: "synthesized",
@@ -87,7 +101,7 @@ export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafS
 				top_drivers: synthRes.top_drivers,
 				factor_attribution: leafState.factor_attribution
 			},
-			created_at: leafState.updated_at
+			created_at: synthNow
 		})
 	}
 	return synthRes
@@ -98,10 +112,12 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 	const baselineScoresMap = computeCompositeBaselineScores(db, compTopic, baselineCutoffMs)
 	const synthResult = await synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
 	if (synthResult && !synthResult.failed) {
+		const synthNow = Date.now()
 		compState.thesis = synthResult.thesis
 		compState.top_drivers = synthResult.top_drivers
 		compState.score_at_last_synthesis = compState.score
-		compState.updated_at = Date.now()
+		compState.synthesized_at = synthNow
+		compState.updated_at = compState.updated_at || synthNow
 		db.topicState.upsert(compState)
 		db.logs.insert({
 			event: "synthesized",
@@ -117,7 +133,7 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 				top_drivers: synthResult.top_drivers,
 				factor_attribution: compState.factor_attribution
 			},
-			created_at: compState.updated_at
+			created_at: synthNow
 		})
 	}
 	return synthResult
@@ -397,6 +413,7 @@ export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 		score: rollup.score,
 		confidence: rollup.confidence,
 		score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
+		synthesized_at: existingState ? existingState.synthesized_at : null,
 		score_at_last_shift: existingState ? existingState.score_at_last_shift : null,
 		thesis: existingState ? existingState.thesis : `Composite rolled up score: ${rollup.score}`,
 		top_drivers: existingState ? existingState.top_drivers : [],
@@ -441,7 +458,7 @@ export async function runCompositeWavePipeline({
 	for (const compInfo of rankedComposites) {
 		const parsed = parseTopicId(compInfo.id)
 		if (!stateMap.has(compInfo.id)) {
-			const compState = preserveExistingState ? db.topicState.get(parsed.id, parsed.owner_id) : null
+			const compState = preserveExistingState ? db.topicState.get(parsed.id, parsed.owner_id, { raw: true }) : null
 			stateMap.set(compInfo.id, {
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
@@ -452,6 +469,7 @@ export async function runCompositeWavePipeline({
 					? compState.score_at_last_shift
 					: (compState ? compState.score : 0.0),
 				score_at_last_synthesis: compState ? compState.score_at_last_synthesis : null,
+				synthesized_at: compState ? compState.synthesized_at : null,
 				thesis: compState ? compState.thesis : null,
 				factor_attribution: compState ? compState.factor_attribution : null,
 				top_drivers: compState ? compState.top_drivers : [],
@@ -519,6 +537,17 @@ export async function runCompositeWavePipeline({
 	const emittedShiftsCompSet = new Set()
 	const allShifts = []
 	const articleTimelines = new Map()
+	const lastRollupTimeByComp = new Map()
+	if (preserveExistingState) {
+		for (const compInfo of rankedComposites) {
+			const parsed = parseTopicId(compInfo.id)
+			const compQualified = toQualifiedTopicId(parsed)
+			const compState = stateMap.get(compInfo.id)
+			if (compState && compState.updated_at > 0) {
+				lastRollupTimeByComp.set(compQualified, compState.updated_at)
+			}
+		}
+	}
 	const rollupOpts = {
 		...engineConfig,
 		damping: damping !== undefined ? damping : engineConfig.damping,
@@ -534,6 +563,16 @@ export async function runCompositeWavePipeline({
 			articleTimelines: articleTimelines
 		})
 		for (const shift of shifts) {
+			const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
+			let shiftTime = shift.created_at || Date.now()
+			if (preserveExistingState) {
+				const priorTime = lastRollupTimeByComp.get(shiftQk) || 0
+				if (priorTime > 0 && shiftTime <= priorTime) {
+					shiftTime = priorTime + 1
+				}
+				lastRollupTimeByComp.set(shiftQk, shiftTime)
+				shift.created_at = shiftTime
+			}
 			const reason = shiftReason || shift.reason || "Rollup"
 			db.logs.insert({
 				event: "analyzed",
@@ -544,9 +583,8 @@ export async function runCompositeWavePipeline({
 				new_score: shift.new_score,
 				score_delta: shift.score_delta,
 				reason: reason,
-				created_at: shift.created_at || Date.now()
+				created_at: shiftTime
 			})
-			const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
 			emittedShiftsCompSet.add(shiftQk)
 			allShifts.push(shift)
 			if (typeof onShift === "function") {
@@ -565,6 +603,14 @@ export async function runCompositeWavePipeline({
 		const lastShiftScore = compState && compState.last_shift_score !== undefined ? compState.last_shift_score : 0.0
 		const cumulativeDelta = Math.round((finalRollup.score - lastShiftScore) * 10000) / 10000
 		if (emitTerminalShifts && !emittedShiftsCompSet.has(compQualified) && Math.abs(cumulativeDelta) >= shiftThreshold) {
+			const priorTime = preserveExistingState ? (lastRollupTimeByComp.get(compQualified) || 0) : 0
+			let termTime = Date.now()
+			if (priorTime > 0 && termTime <= priorTime) {
+				termTime = priorTime + 1
+			}
+			if (preserveExistingState) {
+				lastRollupTimeByComp.set(compQualified, termTime)
+			}
 			const termReason = shiftReason || "Rollup"
 			db.logs.insert({
 				event: "analyzed",
@@ -575,7 +621,7 @@ export async function runCompositeWavePipeline({
 				new_score: finalRollup.score,
 				score_delta: cumulativeDelta,
 				reason: termReason,
-				created_at: Date.now()
+				created_at: termTime
 			})
 			if (compState) compState.last_shift_score = finalRollup.score
 			const termShift = {
@@ -585,27 +631,42 @@ export async function runCompositeWavePipeline({
 				new_score: finalRollup.score,
 				score_delta: cumulativeDelta,
 				confidence: finalRollup.confidence,
-				reason: termReason
+				reason: termReason,
+				created_at: termTime
 			}
 			allShifts.push(termShift)
 			if (typeof onShift === "function") {
 				onShift(termShift, null)
 			}
 		}
-		const previousState = preserveExistingState ? db.topicState.get(parsed.id, parsed.owner_id) : null
-		const compNeedsSynth = forceSynthesize || needsSynthesis(previousState, engineConfig, { score: finalRollup.score })
+		const previousState = preserveExistingState ? db.topicState.get(parsed.id, parsed.owner_id, { raw: true }) : null
+		let baselineAttribution = previousState?.factor_attribution || null
+		if (preserveExistingState && db.logs) {
+			const latestSynth = db.logs.getLatestSynthesized(parsed.id, parsed.owner_id)
+			if (latestSynth?.metadata_json?.factor_attribution) {
+				baselineAttribution = latestSynth.metadata_json.factor_attribution
+			}
+		}
+		const compNeedsSynth = forceSynthesize || needsSynthesis(previousState, engineConfig, {
+			score: finalRollup.score,
+			factorAttribution: finalRollup.factor_attribution,
+			baselineAttribution: baselineAttribution
+		})
+		const priorRollupTime = lastRollupTimeByComp.get(compQualified) || 0
+		const updatedNow = Math.max(Date.now(), priorRollupTime)
 		const updatedState = {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
 			score: finalRollup.score,
 			confidence: finalRollup.confidence,
 			score_at_last_synthesis: previousState ? previousState.score_at_last_synthesis : null,
+			synthesized_at: previousState ? previousState.synthesized_at : null,
 			score_at_last_shift: compState ? compState.last_shift_score : 0.0,
 			thesis: previousState ? previousState.thesis : `Composite rolled up score: ${finalRollup.score}`,
 			top_drivers: previousState ? previousState.top_drivers : [],
 			factor_attribution: finalRollup.factor_attribution,
 			last_article_id: null,
-			updated_at: Date.now()
+			updated_at: updatedNow
 		}
 		db.topicState.upsert(updatedState)
 		stateMap.set(compQualified, {

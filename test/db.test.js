@@ -190,6 +190,7 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	assert.ok(appliedIds.includes("015_migrate_topics_to_3_stage.js"))
 	assert.ok(appliedIds.includes("016_clean_legacy_signal_scoring_rules.js"))
 	assert.ok(appliedIds.includes("023_flatten_topics_and_unify_logs.js"))
+	assert.ok(appliedIds.includes("025_add_synthesized_at.js"))
 	// Check that topicState for HTGC is accessible
 	const canonicalState = testDb.topicState.get("HTGC", "")
 	assert.ok(canonicalState)
@@ -526,6 +527,89 @@ test("023 migration - flattens topics, removes non-matched logs, unifies log eve
 	assert.deepEqual(JSON.parse(wl.triggers).events, ["analyzed", "synthesized"])
 	assert.deepEqual(JSON.parse(wl.topics)[0].triggers.events, ["analyzed", "synthesized"])
 	rawSqlite.close()
+})
+
+test("db/topic_state synthesized_at upsert semantics, logs.getLatestSynthesized, and migration 025 backfill", async function () {
+	const testDb = createDb(":memory:")
+	testDb.topicState.upsert({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: 0.35,
+		confidence: 0.9,
+		score_at_last_synthesis: 0.35,
+		updated_at: 1700000000000
+	})
+	const initial = testDb.topicState.get("NVDA", "", { raw: true })
+	assert.equal(initial.synthesized_at, null, "Omitting synthesized_at must not guess updated_at")
+	testDb.topicState.upsert({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: 0.35,
+		confidence: 0.9,
+		score_at_last_synthesis: 0.35,
+		synthesized_at: 1700000500000,
+		updated_at: 1700000000000
+	})
+	const withSynth = testDb.topicState.get("NVDA", "", { raw: true })
+	assert.equal(withSynth.synthesized_at, 1700000500000)
+	testDb.topicState.upsert({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: 0.40,
+		confidence: 0.9,
+		updated_at: 1700000900000
+	})
+	const preserved = testDb.topicState.get("NVDA", "", { raw: true })
+	assert.equal(preserved.synthesized_at, 1700000500000, "Omitting synthesized_at on score update must preserve existing synthesized_at")
+	testDb.topicState.upsert({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: 0.0,
+		confidence: 0.0,
+		score_at_last_synthesis: null,
+		updated_at: 1700001000000
+	})
+	const cleared = testDb.topicState.get("NVDA", "", { raw: true })
+	assert.equal(cleared.score_at_last_synthesis, null)
+	assert.equal(cleared.synthesized_at, null, "Resetting score_at_last_synthesis: null must also clear synthesized_at")
+	testDb.logs.insert({
+		event: "synthesized",
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.1,
+		new_score: 0.1,
+		score_delta: 0,
+		metadata_json: { thesis: "Older SPX", factor_attribution: { NVDA: { contribution: 0.05 } } },
+		created_at: 1700001000000
+	})
+	testDb.logs.insert({
+		event: "synthesized",
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.2,
+		new_score: 0.2,
+		score_delta: 0,
+		metadata_json: { thesis: "Latest SPX", factor_attribution: { NVDA: { contribution: 0.12 } } },
+		created_at: 1700002000000
+	})
+	const latestSynth = testDb.logs.getLatestSynthesized("SPX", "")
+	assert.ok(latestSynth)
+	assert.equal(latestSynth.created_at, 1700002000000)
+	assert.equal(latestSynth.metadata_json.thesis, "Latest SPX")
+	assert.equal(latestSynth.metadata_json.factor_attribution.NVDA.contribution, 0.12)
+	testDb.topicState.upsert({
+		topic_id: "SPX",
+		owner_id: "",
+		score: 0.2,
+		confidence: 0.9,
+		score_at_last_synthesis: 0.2,
+		updated_at: 1700003000000
+	})
+	const { up: up025 } = await import("../db/migrations/025_add_synthesized_at.js")
+	await up025({ sqlite: testDb.sqlite })
+	const spxAfterMig = testDb.topicState.get("SPX", "", { raw: true })
+	assert.equal(spxAfterMig.synthesized_at, 1700002000000, "Migration 025 must backfill synthesized_at from latest synthesized log")
+	testDb.close()
 })
 
 

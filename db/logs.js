@@ -94,6 +94,7 @@ export function createLogs (db, bundleRef = null) {
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
 		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
 		getStateAt: function(topicId, ownerId, cutoffMs) { return getStateAt(db, topicId, ownerId, cutoffMs) },
+		getLatestSynthesized: function(topicId, ownerId) { return getLatestSynthesized(db, topicId, ownerId) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) },
 		deleteSince: function(topicId, ownerId, sinceMs) { return deleteSince(db, topicId, ownerId, sinceMs) },
 		deleteForArticleTopic: function(articleId, topicId, ownerId, event) { return deleteForArticleTopic(db, articleId, topicId, ownerId, event) },
@@ -382,6 +383,17 @@ export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	return row ? row.new_score : null
 }
 
+export function getLatestSynthesized (db, topicId, ownerId = DEFAULT_OWNER) {
+	const parsed = parseTopicRef(topicId, ownerId)
+	const row = db.prepare(`
+		SELECT * FROM logs
+		WHERE owner_id = ? AND topic_id = ? AND event = 'synthesized'
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id)
+	return hydrate(row)
+}
+
 export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const scoreRow = db.prepare(`
@@ -416,6 +428,7 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	const scoreAtLastShift = hasScore ? score : null
 	const lastArticleId = artRow?.article_id || null
 	const scoreAtLastSynthesis = synthRow && synthRow.new_score !== null && synthRow.new_score !== undefined ? Number(synthRow.new_score) : null
+	const synthesizedAt = synthRow?.created_at || null
 	const thesis = synthMeta?.thesis || ""
 	const topDrivers = Array.isArray(synthMeta?.top_drivers) ? synthMeta.top_drivers : []
 	const factorAttribution = synthMeta?.factor_attribution || null
@@ -426,6 +439,7 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		score: score,
 		confidence: confidence,
 		score_at_last_synthesis: scoreAtLastSynthesis,
+		synthesized_at: synthesizedAt,
 		score_at_last_shift: scoreAtLastShift,
 		thesis: thesis,
 		top_drivers: topDrivers,
