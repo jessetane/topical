@@ -126,7 +126,7 @@ export function insertBatch (db, logs) {
 export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analyzed") {
 	if (!articleId) return false
 	const parsed = parseTopicRef(topicId, ownerId)
-	const row = db.prepare("SELECT id FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
+	const row = db.prepare("SELECT id FROM logs INDEXED BY idx_logs_article WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
 	return Boolean(row)
 }
 
@@ -449,13 +449,11 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 	let articles = raw.map(hydrateArticleRow)
 	const themeMatchedArticleIds = new Set()
 	if (parsedThemes.length > 0 && articles.length > 0) {
-		const checkStmt = db.prepare("SELECT 1 FROM logs WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = 'analyzed' LIMIT 1")
-		for (const art of articles) {
-			for (const pt of parsedThemes) {
-				if (checkStmt.get(art.id, pt.owner_id, pt.id)) {
-					themeMatchedArticleIds.add(art.id)
-					break
-				}
+		const themeStmt = db.prepare("SELECT article_id FROM logs WHERE owner_id = ? AND topic_id = ? AND event = 'analyzed' AND created_at >= ? AND article_id IS NOT NULL")
+		for (const pt of parsedThemes) {
+			const rows = themeStmt.all(pt.owner_id, pt.id, lookbackCutoff)
+			for (const r of rows) {
+				if (r.article_id) themeMatchedArticleIds.add(r.article_id)
 			}
 		}
 	}
