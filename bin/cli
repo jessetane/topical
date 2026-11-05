@@ -5,11 +5,9 @@ import { Engine } from "../index.js"
 import { createDb } from "../db/index.js"
 import { createServer } from "../server.js"
 import { parseTopicId, toQualifiedTopicId, isCompositeTopic, resolveEffectiveTopic, listTemplates, STANDARD_TOPICS } from "../topic.js"
-import { normalizeWeights, recomposeTopic } from "../composite.js"
-import { resolveTopicRef, extractTopicTickers, validateAndQualifyWatchlistTopics, validateAndQualifyDependencies, validateAndQualifyThemes } from "../resolver.js"
-import { backfillHistoricalArticles } from "../backfill.js"
+import { normalizeWeights } from "../composite.js"
+import { resolveTopicRef, validateAndQualifyWatchlistTopics, validateAndQualifyDependencies, validateAndQualifyThemes } from "../resolver.js"
 import { parseDurationMs } from "../util.js"
-import { createDefaultSynthesizer } from "../synthesizer.js"
 import { createNotifier, handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
 function printHelp() {
@@ -23,7 +21,6 @@ function printHelp() {
 		"  bin/cli --daemon [--topics SPY,NVDA,fed_rates]",
 		"  bin/cli --topics [--json]",
 		"  bin/cli --topic SPY [--config] [--window 24h] [--json]",
-		"  bin/cli --recompose SPY [--min-delta 0.05] [--json]",
 		"  bin/cli --backfill [DURATION] --topic ID [--json]",
 		"  bin/cli --evaluate [DURATION] [--topic ID] [--max NUM] [--notify] [--json]",
 		"  bin/cli --set-topic '<JSON>'",
@@ -51,7 +48,6 @@ function printHelp() {
 		"  --host ADDR            Host address to bind HTTP server (default: :: or process.env.HOST)",
 		"  --topics [LIST]        List all registered topics, or pass comma-separated topic IDs to target",
 		"  --topic ID             Inspect detailed narrative thesis and constituent factor attribution",
-		"  --recompose ID         Recompute composite score, damping, and shifts from article history",
 		"  -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)",
 		"  -e, --evaluate [DUR]   Evaluate/route unrouted articles in database (default: all unrouted articles)",
 		"  --max NUM              Max articles to process per topic in evaluation (default: 100)",
@@ -103,7 +99,6 @@ function parseArgs() {
 		evaluateWindow: null,
 		maxArticles: 100,
 		resetTopic: null,
-		recomposeTopic: null,
 		shifts: false,
 		json: false,
 		quiet: false,
@@ -158,11 +153,6 @@ function parseArgs() {
 			flags.config = true
 		} else if (arg === "--articles") {
 			flags.articles = true
-		} else if (arg.startsWith("--recompose=")) {
-			flags.recomposeTopic = arg.split("=")[1].trim()
-		} else if ((arg === "--recompose" || arg === "-r") && args[i + 1]) {
-			flags.recomposeTopic = args[i + 1].trim()
-			i++
 		} else if (arg.startsWith("--reset=")) {
 			flags.resetTopic = arg.split("=")[1].trim()
 		} else if (arg === "--reset" && args[i + 1]) {
@@ -838,30 +828,48 @@ if (flags.serve && !flags.noEngine) {
 		process.exit(1)
 	}
 	const windowStr = flags.backfillWindow || flags.windowStr || "3d"
-	const db = createDb()
+	const shouldNotify = Boolean(flags.notifyEvents || flags.notify.length > 0)
+	const engine = new Engine({ topics: targetTopicRefs })
 	try {
-		const res = await backfillHistoricalArticles({
-			db: db,
-			targetTopics: targetTopicRefs,
-			windowStr: windowStr,
-			onProgress: function(msg) {
-				if (!flags.quiet && !flags.json) console.log(msg)
+		if (engine.scorer && typeof engine.scorer.init === "function") {
+			await engine.scorer.init()
+		}
+		let notifier = null
+		if (shouldNotify) {
+			notifier = createNotifier({ db: engine.db })
+			notifier.attachToEngine(engine)
+		}
+		const results = []
+		for (const ref of targetTopicRefs) {
+			if (!flags.quiet && !flags.json) {
+				console.log(`[${appName}] Backfilling ${ref} (window: ${windowStr})...`)
 			}
-		})
+			const res = await engine.backfillTopic(ref, {
+				duration: windowStr,
+				maxArticles: flags.maxArticles,
+				fetchFeeds: true,
+				notify: shouldNotify
+			})
+			results.push(res)
+		}
+		if (notifier) {
+			await notifier.flush()
+		}
 		if (flags.json) {
-			console.log(JSON.stringify(res))
+			console.log(JSON.stringify(results.length === 1 ? results[0] : results))
 		} else {
-			console.log(`\n=== INGEST SUMMARY ===`)
-			console.log(`Total Articles Fetched: ${res.totalFetched}`)
-			console.log(`New Articles Inserted:  ${res.totalInserted}`)
-			console.log(`Duplicates Skipped:     ${res.totalDuplicates}`)
-			console.log(`Articles are saved in local DB. The daemon will automatically route and score them.`)
+			for (const res of results) {
+				console.log(`\n=== BACKFILL SUMMARY (${res.topic}) ===`)
+				console.log(`Articles Fetched: ${res.total_fetched}`)
+				console.log(`Articles Inserted: ${res.total_inserted}`)
+				console.log(`Articles Scored: ${res.total_scored}`)
+			}
 		}
 	} catch (err) {
 		console.error("[CLI Error] Backfill failed:", err.message)
 		process.exit(1)
 	} finally {
-		db.close()
+		engine.stop()
 	}
 	process.exit(0)
 } else if (flags.evaluate) {
@@ -905,36 +913,6 @@ if (flags.serve && !flags.noEngine) {
 		process.exit(1)
 	} finally {
 		engine.stop()
-	}
-	process.exit(0)
-} else if (flags.recomposeTopic) {
-	const parsed = parseTopicId(flags.recomposeTopic)
-	const qualified = toQualifiedTopicId(parsed)
-	const db = createDb()
-	try {
-		const synthesizer = createDefaultSynthesizer()
-		const res = await recomposeTopic(db, flags.recomposeTopic, {
-			synthesizer: synthesizer,
-			shiftThreshold: (typeof flags.minDelta === "number" && !isNaN(flags.minDelta)) ? flags.minDelta : undefined
-		})
-		if (flags.json) {
-			console.log(JSON.stringify({ success: true, direct_db: true, ...res }))
-		} else {
-			console.log(`\n[${appName}] Recomposed composite ${qualified} from article history:`)
-			console.log(`  Articles processed:   ${res.articles_processed}`)
-			console.log(`  Shifts emitted:       ${res.shifts_emitted}`)
-			console.log(`  Final Score:          ${res.final_score > 0 ? "+" : ""}${res.final_score.toFixed(4)}`)
-			console.log(`  Confidence:           ${(res.final_confidence * 100).toFixed(1)}%`)
-			console.log(`  Coverage Ratio:       ${(res.coverage_ratio * 100).toFixed(1)}%`)
-			if (res.state && res.state.thesis) {
-				console.log(`  Thesis:               ${res.state.thesis}`)
-			}
-		}
-	} catch (err) {
-		console.error(`\n[${appName}] Recomposition error for ${qualified}:`, err.message)
-		process.exit(1)
-	} finally {
-		db.close()
 	}
 	process.exit(0)
 } else if (flags.resetTopic) {
@@ -1015,9 +993,8 @@ if (flags.serve && !flags.noEngine) {
 				console.log(`${"=".repeat(80)}`)
 				if (effectiveTopic.extends) console.log(`Extends:               ${effectiveTopic.extends}`)
 				console.log(`Public:                ${effectiveTopic.is_public ? "yes" : "no"}`)
-				const topicTickers = extractTopicTickers(effectiveTopic)
-				if (topicTickers.length > 0) {
-					console.log(`Tickers:               ${topicTickers.join(", ")}`)
+				if (effectiveTopic.meta && typeof effectiveTopic.meta === "object" && Object.keys(effectiveTopic.meta).length > 0) {
+					console.log(`Meta:                  ${JSON.stringify(effectiveTopic.meta)}`)
 				}
 				if (effectiveTopic.sources && effectiveTopic.sources.length > 0) {
 					console.log(`Sources:               ${effectiveTopic.sources.join(", ")}`)
@@ -1086,13 +1063,11 @@ if (flags.serve && !flags.noEngine) {
 			for (const [constituentId, attr] of Object.entries(state.factor_attribution)) {
 				const normWeight = attr.norm_weight || 0.0
 				const currentScore = attr.score || 0.0
-				const dampingFactor = attr.damping_factor !== undefined ? attr.damping_factor : 1.0
-				const contrib = attr.contribution !== undefined ? attr.contribution : (normWeight * currentScore * dampingFactor)
+				const contrib = attr.contribution !== undefined ? attr.contribution : (normWeight * currentScore)
 				rows.push({
 					constituent: constituentId,
 					norm_weight: normWeight,
 					score: currentScore,
-					damping_factor: dampingFactor,
 					contribution: contrib
 				})
 			}
@@ -1100,22 +1075,21 @@ if (flags.serve && !flags.noEngine) {
 				return b.contribution - a.contribution
 			})
 			console.log(`\nConstituent Factor Attribution:`)
-			console.log(`  ${"Constituent".padEnd(20)} ${"Weight".padEnd(9)} ${"Score".padEnd(8)} ${"Damp".padEnd(8)} ${"Contribution".padEnd(14)} ${"Posture"}`)
-			console.log(`  ${"-".repeat(75)}`)
+			console.log(`  ${"Constituent".padEnd(20)} ${"Weight".padEnd(9)} ${"Score".padEnd(8)} ${"Contribution".padEnd(14)} ${"Posture"}`)
+			console.log(`  ${"-".repeat(66)}`)
 			for (const r of rows) {
 				const wStr = `${(r.norm_weight * 100 > 0 ? "+" : "")}${(r.norm_weight * 100).toFixed(1)}%`.padEnd(9)
 				const sStr = `${r.score > 0 ? "+" : ""}${r.score.toFixed(2)}`.padEnd(8)
-				const dStr = `${r.damping_factor !== undefined ? Number(r.damping_factor).toFixed(2) + "x" : "1.00x"}`.padEnd(8)
 				const cStr = `${r.contribution > 0 ? "+" : ""}${r.contribution.toFixed(3)}`.padEnd(14)
 				let posture = "— NEUTRAL"
 				if (r.contribution > 0.0005) {
-					posture = "▲ BULLISH"
+					posture = "▲ POSITIVE"
 				} else if (r.contribution < -0.0005) {
-					posture = "▼ BEARISH"
+					posture = "▼ NEGATIVE"
 				}
-				console.log(`  ${r.constituent.padEnd(20)} ${wStr} ${sStr} ${dStr} ${cStr} ${posture}`)
+				console.log(`  ${r.constituent.padEnd(20)} ${wStr} ${sStr} ${cStr} ${posture}`)
 			}
-			console.log(`  ${"-".repeat(75)}`)
+			console.log(`  ${"-".repeat(66)}`)
 			console.log(`  Composite Score:    ${scoreStr}`)
 		}
 		db.close()

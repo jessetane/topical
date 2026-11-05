@@ -1,10 +1,3 @@
-import { DAGResolver } from "./dag.js"
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
-import { parseDurationMs } from "./util.js"
-import { FinnhubSource } from "./sources/finnhub.js"
-import { StockTwitsSource } from "./sources/stocktwits.js"
-import { RssSource } from "./sources/rss.js"
-
 export function normalizeArticle(raw) {
 	if (!raw || typeof raw !== "object") return null
 	if (raw.specversion || (raw.type && raw.data && typeof raw.data === "object")) {
@@ -56,12 +49,12 @@ export function normalizeArticle(raw) {
 		author: raw.author || (raw.raw && typeof raw.raw === "object" ? raw.raw.author : null) || null,
 		metadata: raw.metadata || null,
 		raw: raw.raw || null,
-		target_topic_ids: Array.isArray(raw.target_topic_ids) ? raw.target_topic_ids : (raw.target_symbols || raw.symbols || null)
+		target_topic_ids: Array.isArray(raw.target_topic_ids) ? raw.target_topic_ids : null
 	}
 }
 
 export async function fetchAndIngestFromSources(options = {}) {
-	const { db, sources = [], leafTopics = [], lookbackMs, maxTickers, forceFetch = true, onArticleIngested, onSourceComplete, onSourceError } = options
+	const { db, sources = [], leafTopics = [], lookbackMs, forceFetch = true, onArticleIngested, onSourceComplete, onSourceError } = options
 	let totalFetched = 0
 	let totalInserted = 0
 	let totalDuplicates = 0
@@ -72,7 +65,6 @@ export async function fetchAndIngestFromSources(options = {}) {
 				db,
 				leafTopics,
 				lookbackMs,
-				maxTickers,
 				forceFetch
 			})
 			let srcInserted = 0
@@ -113,64 +105,4 @@ export async function fetchAndIngestFromSources(options = {}) {
 		}
 	}
 	return { totalFetched, totalInserted, totalDuplicates, breakdown }
-}
-
-export async function backfillHistoricalArticles(options = {}) {
-	const rawTargetTopics = Array.isArray(options.targetTopics)
-		? options.targetTopics
-		: (options.targetTopics ? [options.targetTopics] : (options.topics ? (Array.isArray(options.topics) ? options.topics : [options.topics]) : []))
-	const targetTopicRefs = rawTargetTopics.flatMap(function(t) {
-		return typeof t === "string" ? t.split(",").map(function(s) { return s.trim() }).filter(Boolean) : [t]
-	})
-	if (targetTopicRefs.length === 0) {
-		throw new Error("backfillHistoricalArticles requires specifying target topic(s)")
-	}
-	const windowStr = options.windowStr || options.duration || options.window || "3d"
-	const lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
-	const db = options.db
-	if (!db) {
-		throw new Error("Database instance (options.db) is required")
-	}
-	const dagResolver = options.dagResolver || new DAGResolver()
-	const onProgress = typeof options.onProgress === "function" ? options.onProgress : function() {}
-	const leafRefs = dagResolver.getActiveLeaves(targetTopicRefs, db)
-	const leafObjects = []
-	for (const ref of leafRefs) {
-		const parsed = parseTopicId(ref)
-		const topic = db.topics.get(parsed.id, parsed.owner_id)
-		if (topic) leafObjects.push(topic)
-	}
-	if (leafObjects.length === 0) {
-		throw new Error(`Could not resolve any valid leaf topics from [${targetTopicRefs.join(", ")}]`)
-	}
-	onProgress(`[Backfill] Resolved ${leafObjects.length} leaf topic(s) from [${targetTopicRefs.join(", ")}]`)
-	onProgress(`[Backfill] Lookback window: ${windowStr} (${Math.round(lookbackMs / 3600000)}h)`)
-	const sources = options.sources || [
-		new FinnhubSource(),
-		new StockTwitsSource(),
-		new RssSource()
-	]
-	const { totalFetched, totalInserted, totalDuplicates, breakdown } = await fetchAndIngestFromSources({
-		db,
-		sources,
-		leafTopics: leafObjects,
-		lookbackMs,
-		forceFetch: true,
-		onSourceComplete: function(source, info) {
-			onProgress(`[Backfill] [${source.name}] Fetched ${info.fetched} article(s) (${info.inserted} new, ${info.duplicates} duplicates/skipped)`)
-		},
-		onSourceError: function(source, err) {
-			onProgress(`[Backfill] [${source.name}] Fetch error: ${err.message}`)
-		}
-	})
-	return {
-		targetTopics: targetTopicRefs,
-		leafTopics: leafObjects.map(toQualifiedTopicId),
-		lookbackMs: lookbackMs,
-		windowStr: windowStr,
-		totalFetched: totalFetched,
-		totalInserted: totalInserted,
-		totalDuplicates: totalDuplicates,
-		breakdown: breakdown
-	}
 }

@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { backfillHistoricalArticles } from "../backfill.js"
+import { fetchAndIngestFromSources } from "../backfill.js"
 import { parseDurationMs } from "../util.js"
 import { BaseSource } from "../sources/base.js"
 import { Engine } from "../index.js"
@@ -49,69 +49,41 @@ test("parseDurationMs correctly converts string durations to milliseconds", func
 	assert.equal(parseDurationMs(null), 3 * 86400000)
 })
 
-test("backfillHistoricalArticles throws when target topics are missing", async function() {
-	const db = createDb(":memory:")
-	await assert.rejects(async function() {
-		await backfillHistoricalArticles({ db, targetTopics: [] })
-	}, /requires specifying target topic/)
-	db.close()
-})
-
-test("backfillHistoricalArticles fetches and inserts historical articles without routing or scoring", async function() {
+test("fetchAndIngestFromSources fetches and inserts historical articles and suppresses duplicates", async function() {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
-
-	db.topics.upsert({
+	const aciTopic = db.topics.upsert({
 		id: "ACI",
 		owner_id: "",
 		name: "Albertsons Companies",
 		extends: "equity",
 		meta: { tickers: ["ACI"] }
 	})
-
 	const mockSource = new MockHistoricalSource()
-	const progressLogs = []
-
-	const res = await backfillHistoricalArticles({
-		targetTopics: ["ACI"],
-		windowStr: "3d",
+	const res = await fetchAndIngestFromSources({
 		db: db,
 		sources: [mockSource],
-		onProgress: function(msg) {
-			progressLogs.push(msg)
-		}
+		leafTopics: [aciTopic],
+		lookbackMs: 3 * 86400000
 	})
-
 	assert.equal(res.totalFetched, 2)
 	assert.equal(res.totalInserted, 2)
 	assert.equal(res.totalDuplicates, 0)
 	assert.equal(mockSource.fetchCallCount, 1)
 	assert.equal(mockSource.lastOptions.lookbackMs, 3 * 86400000)
 	assert.equal(mockSource.lastOptions.leafTopics[0].id, "ACI")
-
 	const art1 = db.sqlite.prepare("SELECT * FROM articles WHERE id = ?").get("mock_art_1")
 	assert.ok(art1)
 	assert.equal(art1.title, "Albertsons Reports Q2 2026 Earnings")
-
-	// Ensure no routing logs or evaluation logs were generated (pure ingest)
-	const evalLogs = db.sqlite.prepare("SELECT * FROM logs WHERE topic_id = ?").all("ACI")
-	assert.equal(evalLogs.length, 0, "Backfill ingest should not evaluate articles directly")
-
-	const state = db.topicState.get("ACI", "")
-	assert.equal(state, null, "Backfill ingest should not alter topic state")
-
-	// Re-run backfill with same articles to verify duplicate suppression
-	const res2 = await backfillHistoricalArticles({
-		targetTopics: ["ACI"],
-		windowStr: "3d",
+	const res2 = await fetchAndIngestFromSources({
 		db: db,
-		sources: [mockSource]
+		sources: [mockSource],
+		leafTopics: [aciTopic],
+		lookbackMs: 3 * 86400000
 	})
-
 	assert.equal(res2.totalFetched, 2)
 	assert.equal(res2.totalInserted, 0)
 	assert.equal(res2.totalDuplicates, 2)
-
 	db.close()
 })
 
