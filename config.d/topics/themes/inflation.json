@@ -1,20 +1,17 @@
 {
 	"id": "inflation",
-	"name": "US Inflation & Price Indices (CPI, PPI, PCE)",
-	"description": "Macroeconomic inflation prints, Consumer Price Index (CPI), Producer Price Index (PPI), Personal Consumption Expenditures (PCE price index), headline and core inflation trends, wage pressures, and consumer purchasing power.",
+	"name": "Consumer & Producer Price Inflation (CPI, PPI, PCE)",
+	"description": "Consumer and producer price inflation (CPI, PPI, PCE), core inflation trends, wage growth pressures, cost of living, and purchasing power.",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for US inflation pressure (CPI, PPI, PCE): +1.0 indicates hotter-than-expected inflation prints, accelerating price pressures, sticky core inflation, or rising wage/cost push; -1.0 indicates disinflation, cooler-than-expected CPI/PPI/PCE prints, or easing price pressures.",
+	"score": "Score intrinsically for inflation pressure (CPI, PPI, PCE): +1.0 indicates hotter-than-expected inflation prints, accelerating price pressures, sticky core inflation, or rising wage/cost push; -1.0 indicates disinflation, cooler-than-expected CPI/PPI/PCE prints, or easing price pressures.",
 	"meta": {
 		"keywords": [
-			"CPI",
-			"PPI",
-			"PCE",
-			"inflation",
+			"consumer price index CPI",
+			"producer price index PPI",
+			"PCE inflation",
 			"core inflation",
-			"consumer price index",
-			"deflation",
-			"stagflation"
+			"wage inflation"
 		]
 	}
 }

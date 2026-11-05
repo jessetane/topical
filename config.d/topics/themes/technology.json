@@ -1,0 +1,17 @@
+{
+	"id": "technology",
+	"name": "Technology, Artificial Intelligence & Compute Infrastructure",
+	"description": "Computing platforms, artificial intelligence, semiconductors, cloud infrastructure, enterprise software, hardware ecosystems, and emerging paradigms (quantum computing, robotics, autonomous systems).",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for technology and compute sector momentum: +1.0 indicates technological breakthroughs, surging AI/cloud capex, accelerating adoption, or infrastructure expansion; -1.0 indicates capex pullbacks, sector-wide valuation contractions, hardware cyclical downturns, or platform obsolescence.",
+	"meta": {
+		"keywords": [
+			"artificial intelligence compute",
+			"semiconductor chip industry",
+			"cloud infrastructure capex",
+			"enterprise software",
+			"quantum computing"
+		]
+	}
+}

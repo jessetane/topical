@@ -10,6 +10,9 @@
 		]
 	},
 	"themes": [
+		"supply_chain",
+		"real_estate",
+		"energy",
 		"inflation",
 		"geopolitics"
 	]

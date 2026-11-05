@@ -26,6 +26,7 @@ import * as m022 from "./migrations/022_themes_and_lowercase_templates.js"
 import * as m023 from "./migrations/023_flatten_topics_and_unify_logs.js"
 import * as m024 from "./migrations/024_drop_source_health.js"
 import * as m025 from "./migrations/025_add_synthesized_at.js"
+import * as m026 from "./migrations/026_platform_theme_taxonomy.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -55,7 +56,8 @@ const BUILTIN_MIGRATIONS = [
 	["022_themes_and_lowercase_templates.js", m022],
 	["023_flatten_topics_and_unify_logs.js", m023],
 	["024_drop_source_health.js", m024],
-	["025_add_synthesized_at.js", m025]
+	["025_add_synthesized_at.js", m025],
+	["026_platform_theme_taxonomy.js", m026]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

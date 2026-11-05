@@ -1,0 +1,17 @@
+{
+	"id": "energy",
+	"name": "Global Energy Markets, Power Grid & Commodities",
+	"description": "Global energy markets, crude oil and natural gas pricing, power grid capacity, electricity generation, nuclear and renewable energy infrastructure, and OPEC+ supply policy.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for global energy and power price/supply pressure: +1.0 indicates rising energy/fuel prices, OPEC+ production cuts, power grid deficits, or supply disruptions; -1.0 indicates falling energy prices, OPEC+ output increases, oversupply, or inventory builds.",
+	"meta": {
+		"keywords": [
+			"crude oil OPEC",
+			"natural gas prices",
+			"power grid capacity",
+			"nuclear energy",
+			"energy supply"
+		]
+	}
+}

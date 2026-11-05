@@ -1400,8 +1400,8 @@ test("StockTwitsSource: tracks since message ID per symbol", async function () {
 test("Stage-1 theme scoping: unsubscribed themes only match their own sources while subscribed themes cross-pollinate", function () {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
-	const vix = db.topics.get("vix", "")
-	const fedRates = db.topics.get("fed_rates", "")
+	const vix = db.topics.get("VIX", "")
+	const monetaryPolicy = db.topics.get("monetary_policy", "")
 	const geopolitics = db.topics.get("geopolitics", "")
 	const nvda = db.topics.upsert({
 		id: "NVDA",
@@ -1412,9 +1412,9 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 		themes: ["geopolitics"]
 	})
 	const idx = new SubscriptionIndex()
-	idx.rebuild([vix, fedRates, geopolitics, nvda], db)
-	assert.equal(idx.activeThemes.has("vix"), false, "Unsubscribed theme vix must not be in activeThemes")
-	assert.equal(idx.activeThemes.has("fed_rates"), false, "Unsubscribed theme fed_rates must not be in activeThemes")
+	idx.rebuild([vix, monetaryPolicy, geopolitics, nvda], db)
+	assert.equal(idx.activeThemes.has("VIX"), false, "Standalone topic VIX must not be in activeThemes")
+	assert.equal(idx.activeThemes.has("monetary_policy"), false, "Unsubscribed theme monetary_policy must not be in activeThemes")
 	assert.equal(idx.activeThemes.has("geopolitics"), true, "Subscribed theme geopolitics must be in activeThemes")
 	const foreignArt = {
 		id: "art_nvda_st",
@@ -1430,18 +1430,18 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 		title: "CBOE Volatility Index spikes on market hedging",
 		content: "VIX jumps 18%",
 		source: "Google News RSS",
-		source_template: "https://news.google.com/rss/search?q={keywords}",
-		source_instance: "https://news.google.com/rss/search?q=VIX",
+		source_template: "https://news.google.com/rss/search?q=%24VIX",
+		source_instance: "https://news.google.com/rss/search?q=%24VIX",
 		published_at: Date.now()
 	}
 	db.articles.insert(foreignArt)
 	db.articles.insert(vixOwnArt)
 	const stage1Foreign = idx.matchStage1(foreignArt).map(function (t) { return t.id }).sort()
-	assert.deepEqual(stage1Foreign, ["NVDA", "geopolitics"], "Foreign source must only match direct subscriber NVDA and subscribed theme geopolitics, not vix or fed_rates")
+	assert.deepEqual(stage1Foreign, ["NVDA", "geopolitics"], "Foreign source must only match direct subscriber NVDA and subscribed theme geopolitics, not VIX or monetary_policy")
 	const stage1Vix = idx.matchStage1(vixOwnArt).map(function (t) { return t.id }).sort()
-	assert.deepEqual(stage1Vix, ["geopolitics", "vix"], "VIX own RSS source matches vix directly plus subscribed theme geopolitics")
-	const vixIncomplete = db.logs.getIncompleteArticlesForTopic(vix, { isSubscribedTheme: idx.activeThemes.has("vix") })
-	assert.deepEqual(vixIncomplete.map(function (a) { return a.id }), ["art_vix_rss"], "Unsubscribed theme vix must filter out foreign-source articles in getIncompleteArticlesForTopic")
+	assert.deepEqual(stage1Vix, ["VIX", "geopolitics"], "VIX own RSS source matches VIX directly plus subscribed theme geopolitics")
+	const vixIncomplete = db.logs.getIncompleteArticlesForTopic(vix, { isSubscribedTheme: idx.activeThemes.has("VIX") })
+	assert.deepEqual(vixIncomplete.map(function (a) { return a.id }), ["art_vix_rss"], "Standalone topic VIX must filter out foreign-source articles in getIncompleteArticlesForTopic")
 	const geoIncomplete = db.logs.getIncompleteArticlesForTopic(geopolitics, { isSubscribedTheme: idx.activeThemes.has("geopolitics") })
 	assert.equal(geoIncomplete.length, 2, "Subscribed theme geopolitics must include cross-source articles for Stage-1 evaluation")
 	db.close()

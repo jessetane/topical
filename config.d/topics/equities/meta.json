@@ -8,5 +8,11 @@
 		"tickers": [
 			"META"
 		]
-	}
+	},
+	"themes": [
+		"technology",
+		"consumer",
+		"regulation",
+		"entertainment"
+	]
 }

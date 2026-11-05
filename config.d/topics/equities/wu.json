@@ -8,5 +8,11 @@
 		"tickers": [
 			"WU"
 		]
-	}
+	},
+	"themes": [
+		"finance",
+		"consumer",
+		"geopolitics",
+		"inflation"
+	]
 }

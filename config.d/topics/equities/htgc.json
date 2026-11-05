@@ -10,6 +10,8 @@
 		]
 	},
 	"themes": [
-		"fed_rates"
+		"monetary_policy",
+		"finance",
+		"technology"
 	]
 }

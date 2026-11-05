@@ -8,5 +8,9 @@
 		"tickers": [
 			"JNJ"
 		]
-	}
+	},
+	"themes": [
+		"healthcare",
+		"regulation"
+	]
 }

@@ -1,0 +1,17 @@
+{
+	"id": "entertainment",
+	"name": "Entertainment, Streaming, Gaming & Media",
+	"description": "Film and television production, streaming platforms, music industry, video games, live events and ticketing, media rights, and the creator economy.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for entertainment and media industry growth: +1.0 indicates box office/streaming subscriber surges, hit franchise releases, lucrative media rights deals, or booming live event demand; -1.0 indicates subscriber churn, box office flops, production strikes, or advertising/media revenue contraction.",
+	"meta": {
+		"keywords": [
+			"streaming media platforms",
+			"box office film studios",
+			"video game industry",
+			"live entertainment events",
+			"media rights licensing"
+		]
+	}
+}

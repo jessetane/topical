@@ -1,0 +1,17 @@
+{
+	"id": "monetary_policy",
+	"name": "Central Bank Monetary Policy & Interest Rates",
+	"description": "Central bank monetary policy (Fed, ECB, BOJ, BOE), benchmark interest rates, sovereign bond yields, quantitative tightening/easing, and banking system liquidity.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for central bank monetary policy and interest rate trajectory: +1.0 indicates hawkish policy, rate hikes, rising yields, or liquidity tightening; -1.0 indicates dovish policy, rate cuts, falling yields, or liquidity easing.",
+	"meta": {
+		"keywords": [
+			"central bank interest rates",
+			"Federal Reserve FOMC",
+			"monetary policy",
+			"sovereign bond yields",
+			"rate hike rate cut"
+		]
+	}
+}

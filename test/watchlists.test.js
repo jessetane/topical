@@ -51,7 +51,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// Update watchlist
 		const updated = db.watchlists.update(list.id, {
 			name: "Updated Core Tech",
-			topics: ["SPX", "fed_rates"],
+			topics: ["SPX", "monetary_policy"],
 			triggers: {
 				min_delta: 0.10
 			}

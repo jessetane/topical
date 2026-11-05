@@ -10,7 +10,10 @@
 		]
 	},
 	"themes": [
-		"fed_rates",
-		"inflation"
+		"finance",
+		"monetary_policy",
+		"inflation",
+		"energy",
+		"climate"
 	]
 }

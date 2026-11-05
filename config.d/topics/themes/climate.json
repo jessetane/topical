@@ -1,0 +1,17 @@
+{
+	"id": "climate",
+	"name": "Extreme Weather, Natural Disasters & Climate Risk",
+	"description": "Extreme weather events (hurricanes, droughts, freezes, wildfires), natural disasters, agricultural and infrastructure weather disruptions, and environmental/emissions policy.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for climate and extreme weather disruption severity: +1.0 indicates severe weather disasters, catastrophic storm/wildfire damage, or acute climate-driven supply disruptions; -1.0 indicates benign weather conditions, disaster recovery, or mitigated environmental risk.",
+	"meta": {
+		"keywords": [
+			"extreme weather disaster",
+			"hurricane drought wildfire",
+			"climate infrastructure disruption",
+			"agricultural weather impact",
+			"catastrophe losses"
+		]
+	}
+}

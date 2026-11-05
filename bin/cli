@@ -18,7 +18,7 @@ function printHelp() {
 		"",
 		"Usage:",
 		"  bin/cli --serve [--port 8080] [--topics SPY,NVDA] [--no-engine]",
-		"  bin/cli --daemon [--topics SPY,NVDA,fed_rates]",
+		"  bin/cli --daemon [--topics SPY,NVDA,monetary_policy]",
 		"  bin/cli --topics [--json]",
 		"  bin/cli --topic SPY [--config] [--window 24h] [--json]",
 		"  bin/cli --backfill [DURATION] --topic ID [--json]",

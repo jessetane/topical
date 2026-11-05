@@ -8,5 +8,13 @@
 		"tickers": [
 			"TSLA"
 		]
-	}
+	},
+	"themes": [
+		"technology",
+		"energy",
+		"consumer",
+		"supply_chain",
+		"geopolitics",
+		"regulation"
+	]
 }

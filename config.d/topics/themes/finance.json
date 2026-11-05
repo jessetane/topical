@@ -1,0 +1,17 @@
+{
+	"id": "finance",
+	"name": "Banking, Credit Markets, Payments & Fintech",
+	"description": "Banking system stability, commercial and consumer credit, payment networks, cross-border remittance, insurance underwriting, capital markets, and digital assets/fintech.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for financial sector health and credit expansion: +1.0 indicates expanding credit availability, surging payment/transaction volumes, strong underwriting, or capital market inflows; -1.0 indicates credit crunches, rising loan defaults/delinquencies, banking stress, or liquidity outflows.",
+	"meta": {
+		"keywords": [
+			"banking credit markets",
+			"payment networks fintech",
+			"commercial lending defaults",
+			"capital markets liquidity",
+			"digital assets stablecoins"
+		]
+	}
+}

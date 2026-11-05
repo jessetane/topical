@@ -10,6 +10,9 @@
 		]
 	},
 	"themes": [
-		"inflation"
+		"consumer",
+		"inflation",
+		"regulation",
+		"supply_chain"
 	]
 }

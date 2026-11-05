@@ -15,5 +15,10 @@
 		"finnhub_company",
 		"stocktwits",
 		"https://news.google.com/rss/search?q=%24{tickers}"
+	],
+	"themes": [
+		"technology",
+		"supply_chain",
+		"geopolitics"
 	]
 }

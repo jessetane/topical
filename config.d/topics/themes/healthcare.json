@@ -1,0 +1,17 @@
+{
+	"id": "healthcare",
+	"name": "Healthcare, Pharmaceuticals, Biotech & Medical Policy",
+	"description": "Pharmaceuticals, biotechnology, FDA clinical trials and drug approvals, medical devices, managed care and health insurance reimbursement, and public health trends.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for healthcare and biopharma sector momentum: +1.0 indicates clinical trial breakthroughs, FDA approvals, expanding therapeutic demand, or favorable reimbursement policy; -1.0 indicates clinical trial failures, FDA rejections, drug pricing pressures, or rising medical loss ratios.",
+	"meta": {
+		"keywords": [
+			"FDA drug approval",
+			"clinical trial results",
+			"pharmaceutical biotech",
+			"Medicare health insurance",
+			"GLP-1 therapeutics"
+		]
+	}
+}

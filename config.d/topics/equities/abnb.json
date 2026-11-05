@@ -8,5 +8,10 @@
 		"tickers": [
 			"ABNB"
 		]
-	}
+	},
+	"themes": [
+		"consumer",
+		"real_estate",
+		"regulation"
+	]
 }

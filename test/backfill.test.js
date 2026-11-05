@@ -589,9 +589,9 @@ test("Scorer records article published_at in logs.created_at and backfillUnevalu
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	db.topics.upsert({
-		id: "fed_rates",
+		id: "monetary_policy",
 		owner_id: "",
-		name: "Fed Rates",
+		name: "Monetary Policy",
 		extends: "theme",
 		sources: ["https://finnhub.io/api/v1/news?category=general"]
 	})
@@ -601,7 +601,7 @@ test("Scorer records article published_at in logs.created_at and backfillUnevalu
 		name: "NVIDIA",
 		extends: "equity",
 		meta: { tickers: ["NVDA"] },
-		themes: ["fed_rates"]
+		themes: ["monetary_policy"]
 	})
 	const pastTime = Date.now() - (2 * 86400000)
 	db.articles.insert({
@@ -620,8 +620,8 @@ test("Scorer records article published_at in logs.created_at and backfillUnevalu
 		evaluateArticleMultiTopic: async function(article, topicsContextList) {
 			const out = new Map()
 			for (const item of topicsContextList) {
-				if (item.qualifiedTopic === "fed_rates") {
-					out.set("fed_rates", { match: true, score_delta: -0.25, confidence: 0.9, reason: "Fed rate cut signal" })
+				if (item.qualifiedTopic === "monetary_policy") {
+					out.set("monetary_policy", { match: true, score_delta: -0.25, confidence: 0.9, reason: "Fed rate cut signal" })
 				} else if (item.qualifiedTopic === "NVDA") {
 					out.set("NVDA", { match: true, score_delta: 0.4, confidence: 0.85, reason: "Lower rates boost AI capex" })
 				}
@@ -634,7 +634,7 @@ test("Scorer records article published_at in logs.created_at and backfillUnevalu
 	const nvdaLogs = db.logs.list({ topicId: "NVDA", ownerId: "", event: "analyzed" })
 	assert.equal(nvdaLogs.length, 1)
 	assert.equal(nvdaLogs[0].created_at, pastTime, "logs.created_at should match article.published_at")
-	const fedLogs = db.logs.list({ topicId: "fed_rates", ownerId: "", event: "analyzed" })
+	const fedLogs = db.logs.list({ topicId: "monetary_policy", ownerId: "", event: "analyzed" })
 	assert.equal(fedLogs.length, 1)
 	assert.equal(fedLogs[0].created_at, pastTime)
 	engine.stop()
@@ -1049,9 +1049,9 @@ test("backfillTopic advances last_routed_seq past capped older articles with hig
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	db.topics.upsert({
-		id: "oil_energy",
+		id: "energy",
 		owner_id: "",
-		name: "Oil & Energy",
+		name: "Global Energy Markets",
 		extends: "theme",
 		sources: ["https://feeds.example.com/energy.xml"]
 	})
@@ -1124,18 +1124,18 @@ test("backfillTopic advances last_routed_seq past capped older articles with hig
 		}
 	}
 	// 1. Run backfillTopic with maxArticles: 2 -> selects only the 2 newest articles (seq 1 and seq 2)
-	await engine.backfillTopic("oil_energy", { fetchFeeds: false, duration: "3d", maxArticles: 2 })
+	await engine.backfillTopic("energy", { fetchFeeds: false, duration: "3d", maxArticles: 2 })
 	assert.deepEqual(evaluatedIds, ["art_newest_2", "art_newest_1"], "backfillTopic must only evaluate the 2 newest articles")
-	const stateAfterBackfill = db.topicState.get("oil_energy", "", { raw: true })
+	const stateAfterBackfill = db.topicState.get("energy", "", { raw: true })
 	assert.equal(stateAfterBackfill.last_routed_seq, 5, "last_routed_seq must advance to maxSeqAtBackfill (5) even though capped older articles had higher seqs 3..5")
 	// 2. Subsequent poll cycle calling backfillUnevaluatedArticles must NOT trickle-evaluate the capped older articles (seq 3..5)!
 	evaluatedIds.length = 0
-	const pollRes = await engine.backfillUnevaluatedArticles(["oil_energy"], { lookbackMs: 7 * 86400000 })
+	const pollRes = await engine.backfillUnevaluatedArticles(["energy"], { lookbackMs: 7 * 86400000 })
 	assert.equal(pollRes.evaluated, 0, "Subsequent poll cycle must not trickle-evaluate older articles that were capped out by backfillTopic")
 	assert.equal(evaluatedIds.length, 0)
 	// 3. Even if topic_state had a higher pre-existing last_routed_seq (e.g. 900 from later non-matching articles),
 	// a successful backfillTopic replay must NEVER rewind last_routed_seq below 900.
-	db.topicState.setLastRoutedSeq("oil_energy", "", 900)
+	db.topicState.setLastRoutedSeq("energy", "", 900)
 	db.articles.insert({
 		id: "art_mid_window_new",
 		title: "Mid-window discovered article",
@@ -1145,8 +1145,8 @@ test("backfillTopic advances last_routed_seq past capped older articles with hig
 		source_instance: "https://feeds.example.com/energy.xml",
 		published_at: now - 3 * 3600000
 	})
-	await engine.backfillTopic("oil_energy", { fetchFeeds: false, duration: "3d", maxArticles: 1 })
-	const stateAfterReplay = db.topicState.get("oil_energy", "", { raw: true })
+	await engine.backfillTopic("energy", { fetchFeeds: false, duration: "3d", maxArticles: 1 })
+	const stateAfterReplay = db.topicState.get("energy", "", { raw: true })
 	assert.equal(stateAfterReplay.last_routed_seq, 900, "Successful backfillTopic must never rewind a higher pre-existing last_routed_seq")
 	// 4. If the very first candidate article (seq = 1) fails during evaluation, last_routed_seq is rewound to 0
 	db.topics.upsert({

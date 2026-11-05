@@ -1,0 +1,17 @@
+{
+	"id": "regulation",
+	"name": "Antitrust, Regulatory Enforcement & Corporate Law",
+	"description": "Antitrust enforcement (DOJ, FTC, EU), SEC/financial compliance, landmark legislation, regulatory approvals or injunctions, and corporate legal rulings.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for regulatory and legal stringency: +1.0 indicates stricter regulatory enforcement, antitrust lawsuits, merger blocks, hefty fines, or restrictive legislation; -1.0 indicates deregulation, merger clearances, legal dismissals, or favorable policy frameworks.",
+	"meta": {
+		"keywords": [
+			"antitrust enforcement lawsuit",
+			"FTC DOJ regulation",
+			"SEC regulatory compliance",
+			"merger block injunction",
+			"corporate regulation"
+		]
+	}
+}

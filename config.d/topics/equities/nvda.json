@@ -10,6 +10,9 @@
 		]
 	},
 	"themes": [
-		"geopolitics"
+		"technology",
+		"geopolitics",
+		"supply_chain",
+		"energy"
 	]
 }

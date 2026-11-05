@@ -8,5 +8,9 @@
 		"tickers": [
 			"LLY"
 		]
-	}
+	},
+	"themes": [
+		"healthcare",
+		"regulation"
+	]
 }

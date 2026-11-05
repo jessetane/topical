@@ -8,5 +8,10 @@
 		"tickers": [
 			"MSFT"
 		]
-	}
+	},
+	"themes": [
+		"technology",
+		"cybersecurity",
+		"regulation"
+	]
 }

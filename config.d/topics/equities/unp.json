@@ -8,5 +8,11 @@
 		"tickers": [
 			"UNP"
 		]
-	}
+	},
+	"themes": [
+		"supply_chain",
+		"energy",
+		"climate",
+		"geopolitics"
+	]
 }

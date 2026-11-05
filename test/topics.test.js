@@ -369,17 +369,19 @@ test("Database: idempotent migrations, deduplication, and referential integrity"
 
 	// Register theme topic and verify referential integrity on delete when referenced in themes
 	db.topics.upsert({
-		id: "oil_energy",
+		id: "energy",
 		owner_id: "",
+		extends: "theme",
+		meta: { keywords: ["oil"] },
 		sources: ["finnhub"]
 	})
 	db.topics.upsert({
 		id: "XOM_SUB",
 		owner_id: "",
-		themes: ["oil_energy"]
+		themes: ["energy"]
 	})
 	assert.throws(function() {
-		db.topics.delete("oil_energy", "")
+		db.topics.delete("energy", "")
 	}, /referenced as theme/)
 
 	// Register topic and verify watchlist safety guard
@@ -409,9 +411,9 @@ test("Database: idempotent migrations, deduplication, and referential integrity"
 test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async function() {
 	const index = new SubscriptionIndex()
 	const activeLeafTopics = [
-		{ id: "oil_energy", owner_id: "", extends: "theme", sources: ["https://feeds.marketwatch.com/marketwatch/topstories/"] },
+		{ id: "energy", owner_id: "", extends: "theme", sources: ["https://feeds.marketwatch.com/marketwatch/topstories/"] },
 		{ id: "NVDA", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], meta: { tickers: ["NVDA"] } },
-		{ id: "XOM", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["oil_energy"], meta: { tickers: ["XOM"] } }
+		{ id: "XOM", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["energy"], meta: { tickers: ["XOM"] } }
 	]
 	index.rebuild(activeLeafTopics, null)
 
@@ -425,9 +427,9 @@ test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async f
 	}
 
 	const stage1 = index.matchStage1(art).map(function(t) { return t.id }).sort()
-	assert.deepEqual(stage1, ["NVDA", "oil_energy"])
+	assert.deepEqual(stage1, ["NVDA", "energy"])
 
-	const stage2 = index.matchStage2(["oil_energy"], new Set(["NVDA", "oil_energy"])).map(function(t) { return t.id })
+	const stage2 = index.matchStage2(["energy"], new Set(["NVDA", "energy"])).map(function(t) { return t.id })
 	assert.deepEqual(stage2, ["XOM"])
 })
 
@@ -762,7 +764,9 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const spx = topics.find(function(t) { return t.id === "SPX" })
 	assert.ok(spx)
 	assert.ok(spx.dependencies)
-	assert.ok((spx.dependencies["spx_direct"]) > 0)
+	assert.equal(spx.dependencies["spx_direct"], undefined)
+	assert.equal(spx.dependencies["monetary_policy"], -0.10)
+	assert.equal(spx.dependencies["VIX"], -0.08)
 	assert.ok((spx.dependencies["NVDA"]) > 0)
 	assert.ok((spx.dependencies["AAPL"]) > 0)
 
@@ -771,14 +775,20 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.equal(nvda.extends, "equity")
 	assert.ok(nvda.meta.tickers.includes("NVDA"))
 
-	const fed = topics.find(function(t) { return t.id === "fed_rates" })
-	assert.ok(fed)
-	assert.equal(fed.extends, "theme")
-	assert.ok(fed.meta.keywords.includes("FOMC"))
+	const mp = topics.find(function(t) { return t.id === "monetary_policy" })
+	assert.ok(mp)
+	assert.equal(mp.extends, "theme")
+	assert.ok(mp.meta.keywords.includes("Federal Reserve FOMC"))
 
-	for (const themeId of ["fed_rates", "vix", "geopolitics", "inflation", "oil_energy", "spx_direct"]) {
+	const expectedThemes = [
+		"monetary_policy", "inflation", "geopolitics", "energy", "technology",
+		"cybersecurity", "finance", "regulation", "consumer", "supply_chain",
+		"climate", "healthcare", "real_estate", "fine_art", "entertainment"
+	]
+	for (const themeId of expectedThemes) {
 		const th = topics.find(function(t) { return t.id === themeId })
 		assert.ok(th, `Theme ${themeId} must exist in config.d/topics/themes/`)
+		assert.equal(th.extends, "theme")
 		assert.ok(typeof th.score === "string" && th.score.includes("+1.0") && th.score.includes("-1.0"), `Theme ${themeId} must define an explicit directional score rubric with +1.0 and -1.0 polarity`)
 	}
 
@@ -1157,8 +1167,11 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 				if (id === "GLOBAL_TOPIC" && ownerId === "") {
 					return { id: "GLOBAL_TOPIC", owner_id: "", is_public: 1 }
 				}
+				if (id === "geopolitics" && ownerId === "") {
+					return { id: "geopolitics", owner_id: "", extends: "theme", is_public: 1 }
+				}
 				if (id === "USER_LOCAL_TOPIC" && ownerId === "user_123") {
-					return { id: "USER_LOCAL_TOPIC", owner_id: "user_123", is_public: 0 }
+					return { id: "USER_LOCAL_TOPIC", owner_id: "user_123", extends: "theme", is_public: 0 }
 				}
 				if (id === "OTHER_PRIVATE" && ownerId === "user_456") {
 					return { id: "OTHER_PRIVATE", owner_id: "user_456", is_public: 0 }
@@ -1190,13 +1203,17 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	}, /Access to private topic denied/)
 
 	const qualifiedThemes = validateAndQualifyThemes([
-		"GLOBAL_TOPIC",
-		"~/USER_LOCAL_TOPIC"
+		"geopolitics"
 	], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
 	assert.deepEqual(qualifiedThemes, [
-		"GLOBAL_TOPIC",
-		"user_123/USER_LOCAL_TOPIC"
+		"geopolitics"
 	])
+	assert.throws(function() {
+		validateAndQualifyThemes(["GLOBAL_TOPIC"], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /is not a platform theme/)
+	assert.throws(function() {
+		validateAndQualifyThemes(["~/USER_LOCAL_TOPIC"], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
+	}, /is not a platform theme/)
 	assert.throws(function() {
 		validateAndQualifyThemes(["MY_COMP"], user, mockDb, { id: "MY_COMP", owner_id: "user_123" })
 	}, /cannot subscribe to itself/)
@@ -1324,7 +1341,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 		name: "Energy Equity Blueprint",
 		is_template: 1,
 		extends: "equity",
-		themes: ["oil_energy", "geopolitics"]
+		themes: ["energy", "geopolitics"]
 	})
 	db.topics.upsert({
 		id: "OXY",
@@ -1336,7 +1353,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 	const dag = new DAGResolver()
 	const activeLeaves = dag.getActiveLeaves(["OXY"], db)
 	assert.ok(activeLeaves.includes("OXY"))
-	assert.ok(activeLeaves.includes("oil_energy"), "getActiveLeaves must expand themes inherited from parent template")
+	assert.ok(activeLeaves.includes("energy"), "getActiveLeaves must expand themes inherited from parent template")
 	assert.ok(activeLeaves.includes("geopolitics"), "getActiveLeaves must expand all inherited themes")
 	db.close()
 
@@ -1353,7 +1370,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 		encoding: "utf8"
 	})
 	assert.ok(configOut.includes("TOPIC CONFIGURATION: XOM"), "bin/cli --topic XOM --config must render header")
-	assert.ok(configOut.includes("Themes:") && configOut.includes("oil_energy"), "bin/cli --topic XOM --config must display Themes")
+	assert.ok(configOut.includes("Themes:") && configOut.includes("energy"), "bin/cli --topic XOM --config must display Themes")
 })
 
 test("Template inheritance resolution in isScoredTopic, formatTopic, validateTopicDefinition, and GET /api/topics/:topic?include=state", async function() {
@@ -1797,6 +1814,170 @@ test("Multi-hop DAG cycle detection in validateAndQualifyDependencies and topicS
 	const rewound = db.topicState.get("COMP_A", "", { raw: true })
 	assert.equal(rewound.score_at_last_synthesis, null)
 	assert.equal(rewound.score_at_last_shift, null)
+	db.close()
+})
+
+test("Platform Theme Taxonomy (15 themes), VIX standalone separation, platform-only theme invariant, and Migration 026", async function() {
+	const topics = loadTopicsFromDir()
+	const expectedThemes = [
+		"monetary_policy", "inflation", "geopolitics", "energy", "technology",
+		"cybersecurity", "finance", "regulation", "consumer", "supply_chain",
+		"climate", "healthcare", "real_estate", "fine_art", "entertainment"
+	]
+	const loadedThemes = topics.filter(function(t) { return t.extends === "theme" && !t.is_template })
+	assert.equal(loadedThemes.length, 15, "Must have exactly 15 built-in platform themes")
+	assert.deepEqual(
+		loadedThemes.map(function(t) { return t.id }).sort(),
+		[...expectedThemes].sort()
+	)
+	for (const th of loadedThemes) {
+		assert.equal(th.owner_id, "")
+		assert.equal(th.is_public, 1)
+		assert.equal(th.extends, "theme")
+		assert.ok(typeof th.score === "string" && th.score.includes("+1.0") && th.score.includes("-1.0"))
+		assert.ok(Array.isArray(th.meta?.keywords) && th.meta.keywords.length >= 5 && th.meta.keywords.length <= 6)
+	}
+	assert.equal(topics.find(function(t) { return t.id === "spx_direct" }), undefined, "spx_direct must be removed")
+	assert.equal(topics.find(function(t) { return t.id === "vix" }), undefined, "lowercase vix theme must be removed")
+	assert.equal(topics.find(function(t) { return t.id === "fed_rates" }), undefined, "fed_rates must be removed")
+	assert.equal(topics.find(function(t) { return t.id === "oil_energy" }), undefined, "oil_energy must be removed")
+	const vix = topics.find(function(t) { return t.id === "VIX" })
+	assert.ok(vix, "VIX must exist as a standalone topic")
+	assert.equal(vix.extends, null, "VIX must not extend theme or equity")
+	assert.deepEqual(vix.meta.tickers, ["VIX"])
+	const spx = topics.find(function(t) { return t.id === "SPX" })
+	const totalAbsWeight = Object.values(spx.dependencies).reduce(function(acc, w) { return acc + Math.abs(w) }, 0)
+	assert.equal(Math.round(totalAbsWeight * 100) / 100, 1.0, "SPX constituent weights must sum to 1.00")
+	const db = createDb(":memory:")
+	const user = db.users.findOrCreateByEmail("user@example.com", { capabilities: ["paid"] })
+	db.topics.upsert({
+		id: "USER_THEME",
+		owner_id: user.id,
+		name: "User Custom Theme",
+		extends: "theme",
+		meta: { keywords: ["custom"] },
+		is_public: 1
+	})
+	assert.throws(function() {
+		validateAndQualifyThemes(["VIX"], user, db, { id: "MY_TOPIC", owner_id: user.id })
+	}, /Topic "VIX" is not a platform theme/)
+	assert.throws(function() {
+		validateAndQualifyThemes(["NVDA"], user, db, { id: "MY_TOPIC", owner_id: user.id })
+	}, /Topic "NVDA" is not a platform theme/)
+	assert.throws(function() {
+		validateAndQualifyThemes(["theme"], user, db, { id: "MY_TOPIC", owner_id: user.id })
+	}, /Topic "theme" is not a platform theme/)
+	assert.throws(function() {
+		validateAndQualifyThemes([`${user.id}/USER_THEME`], user, db, { id: "MY_TOPIC", owner_id: user.id })
+	}, /is not a platform theme/)
+	assert.throws(function() {
+		validateAndQualifyThemes(["VIX"], user, null, { id: "MY_TOPIC", owner_id: user.id })
+	}, /Topic "VIX" is not a platform theme/)
+	assert.deepEqual(
+		validateAndQualifyThemes(["monetary_policy", "energy"], user, db, { id: "MY_TOPIC", owner_id: user.id }),
+		["monetary_policy", "energy"]
+	)
+	const idx = new SubscriptionIndex()
+	const subTopic = {
+		id: "BAD_SUB",
+		owner_id: user.id,
+		sources: ["sec"],
+		themes: ["VIX", `${user.id}/USER_THEME`, "monetary_policy"]
+	}
+	idx.rebuild([
+		db.topics.get("VIX", ""),
+		db.topics.get("USER_THEME", user.id),
+		db.topics.get("monetary_policy", ""),
+		subTopic
+	], db)
+	assert.equal(idx.activeThemes.has("VIX"), false, "Non-theme topic VIX must never enter activeThemes")
+	assert.equal(idx.activeThemes.has(`${user.id}/USER_THEME`), false, "User-owned theme topic must never enter activeThemes")
+	assert.equal(idx.activeThemes.has("monetary_policy"), true, "Platform theme monetary_policy must enter activeThemes")
+	// Verify Migration 026 when seedStandardTopics has already seeded monetary_policy, energy, VIX
+	db.topics.upsert({ id: "fed_rates", owner_id: "", name: "Old Fed Rates", extends: "theme", meta: { keywords: ["fed"] } })
+	db.topics.upsert({ id: "oil_energy", owner_id: "", name: "Old Oil Energy", extends: "theme", meta: { keywords: ["oil"] } })
+	db.topics.upsert({ id: "vix", owner_id: "", name: "Old VIX", extends: "theme", meta: { keywords: ["vix"] } })
+	db.topics.upsert({ id: "spx_direct", owner_id: "", name: "Old SPX Direct", extends: "theme", meta: { keywords: ["spx"] } })
+	db.topicState.upsert({ topic_id: "fed_rates", owner_id: "", score: -0.45, confidence: 0.9, thesis: "Hawkish Fed thesis" })
+	db.topicState.upsert({ topic_id: "oil_energy", owner_id: "", score: 0.35, confidence: 0.85, thesis: "Tight oil thesis" })
+	db.topicState.upsert({ topic_id: "vix", owner_id: "", score: 0.60, confidence: 0.92, thesis: "Elevated volatility thesis" })
+	db.topicState.upsert({ topic_id: "spx_direct", owner_id: "", score: 0.20, confidence: 0.8, thesis: "Old SPX direct thesis" })
+	db.topicState.upsert({
+		topic_id: "SPX",
+		owner_id: "",
+		score: -0.5,
+		confidence: 0.8,
+		thesis: "SPX composite thesis",
+		factor_attribution: {
+			spx_direct: { score: -0.8, contribution: -0.2 },
+			fed_rates: { score: 0.9, contribution: -0.09 },
+			oil_energy: { score: 0.5, contribution: -0.02 },
+			vix: { score: 0.95, contribution: -0.05 },
+			NVDA: { score: -0.5, contribution: -0.02 }
+		}
+	})
+	db.logs.insert({
+		event: "synthesized",
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: -0.5,
+		new_score: -0.5,
+		score_delta: 0,
+		metadata_json: {
+			thesis: "SPX composite thesis",
+			factor_attribution: {
+				spx_direct: { score: -0.8, contribution: -0.2 },
+				fed_rates: { score: 0.9, contribution: -0.09 },
+				oil_energy: { score: 0.5, contribution: -0.02 },
+				vix: { score: 0.95, contribution: -0.05 },
+				NVDA: { score: -0.5, contribution: -0.02 }
+			}
+		}
+	})
+	db.logs.insert({ event: "analyzed", article_id: "art_m26_1", topic_id: "fed_rates", owner_id: "", score_delta: -0.2 })
+	db.logs.insert({ event: "analyzed", article_id: "art_m26_2", topic_id: "vix", owner_id: "", score_delta: 0.3 })
+	db.logs.insert({ event: "analyzed", article_id: "art_m26_3", topic_id: "spx_direct", owner_id: "", score_delta: 0.1 })
+	db.topics.upsert({
+		id: "CUSTOM_COMP",
+		owner_id: user.id,
+		dependencies: { fed_rates: -0.5, oil_energy: 0.3, vix: -0.2, spx_direct: 0.5 },
+		themes: ["fed_rates", "oil_energy", "vix", "spx_direct"]
+	})
+	db.topics.upsert({
+		id: "NYC_RE_PROJECTS",
+		owner_id: user.id,
+		sources: ["https://newyorkyimby.com/feed"],
+		match: "NYC construction filings"
+	})
+	const wl = db.watchlists.create({
+		user_id: user.id,
+		name: "Macro Watch",
+		topics: ["fed_rates", { topic: "oil_energy" }, "vix", "VIX", "spx_direct"]
+	})
+	const { up: up026 } = await import("../db/migrations/026_platform_theme_taxonomy.js")
+	await up026({ sqlite: db.sqlite })
+	assert.equal(db.topics.get("fed_rates", ""), null)
+	assert.equal(db.topics.get("oil_energy", ""), null)
+	assert.equal(db.topics.get("vix", ""), null)
+	assert.equal(db.topics.get("spx_direct", ""), null)
+	assert.equal(db.topicState.get("monetary_policy", "", { raw: true }).score, -0.45)
+	assert.equal(db.topicState.get("energy", "", { raw: true }).score, 0.35)
+	assert.equal(db.topicState.get("VIX", "", { raw: true }).score, 0.60)
+	assert.equal(db.topicState.get("spx_direct", "", { raw: true }), null)
+	const spxStateRaw = db.topicState.get("SPX", "", { raw: true })
+	assert.deepEqual(Object.keys(spxStateRaw.factor_attribution).sort(), ["NVDA", "VIX", "energy", "monetary_policy"].sort())
+	const spxSynthLog = db.logs.getLatestSynthesized("SPX", "")
+	assert.deepEqual(Object.keys(spxSynthLog.metadata_json.factor_attribution).sort(), ["NVDA", "VIX", "energy", "monetary_policy"].sort())
+	assert.equal(db.logs.list({ topicId: "monetary_policy", ownerId: "", event: "analyzed" }).length, 1)
+	assert.equal(db.logs.list({ topicId: "VIX", ownerId: "", event: "analyzed" }).length, 1)
+	assert.equal(db.logs.list({ topicId: "spx_direct", ownerId: "", event: "analyzed" }).length, 0)
+	const migratedComp = db.topics.get("CUSTOM_COMP", user.id)
+	assert.deepEqual(migratedComp.dependencies, { monetary_policy: -0.5, energy: 0.3, VIX: -0.2 })
+	assert.deepEqual(migratedComp.themes, ["monetary_policy", "energy"])
+	const untouchedUserTopic = db.topics.get("NYC_RE_PROJECTS", user.id)
+	assert.equal(untouchedUserTopic.themes, null, "User custom topics without legacy themes must remain untouched")
+	const migratedWl = db.watchlists.get(wl.id)
+	assert.deepEqual(migratedWl.topics, ["monetary_policy", { topic: "energy" }, "VIX"])
 	db.close()
 })
 

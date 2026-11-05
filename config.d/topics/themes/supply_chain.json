@@ -1,0 +1,17 @@
+{
+	"id": "supply_chain",
+	"name": "Global Supply Chains, Freight Logistics & Manufacturing",
+	"description": "Global freight and logistics, maritime shipping lanes, rail and port throughput, industrial manufacturing capacity, inventory cycles, and raw material bottlenecks.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for supply chain friction and logistics bottlenecks: +1.0 indicates severe supply chain bottlenecks, port/rail disruptions, freight rate spikes, or component shortages; -1.0 indicates supply chain normalization, falling freight costs, and smooth logistics throughput.",
+	"meta": {
+		"keywords": [
+			"global supply chain",
+			"maritime shipping freight",
+			"railroad port logistics",
+			"manufacturing bottlenecks",
+			"inventory backlog"
+		]
+	}
+}

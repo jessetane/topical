@@ -71,7 +71,7 @@ Add `score` (and optional `themes` subscriptions) when you want to track whether
 		"https://www.utilitydive.com/feeds/news/"
 	],
 	"themes": [
-		"oil_energy"
+		"energy"
 	],
 	"match": "Reports on transmission capacity, grid interconnect queues, transformer supply, or blackout risks.",
 	"score": "Score +1.0 for major new transmission approvals or capacity additions; +0.5 for moderate grid upgrades; 0 for routine commentary; -0.5 for interconnection delays; -1.0 for severe outages or capacity shortfalls.",
@@ -114,7 +114,7 @@ bin/cli --set-topic '{
 	"id": "GRID_RELIABILITY",
 	"name": "Regional Power Grid Reliability",
 	"sources": ["https://www.utilitydive.com/feeds/news/"],
-	"themes": ["oil_energy"],
+	"themes": ["energy"],
 	"match": "Reports on transmission capacity, grid interconnect queues, or blackout risks.",
 	"score": "Score +1.0 for major capacity additions; -1.0 for severe outages or bottlenecks."
 }'

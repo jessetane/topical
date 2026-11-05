@@ -7,7 +7,7 @@ This document details the internal architecture, evaluation pipeline, database s
 ## 1. Core Architectural Pillars
 
 * **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`, e.g. `"equity"`, `"theme"`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics are configured using concise top-level fields (`sources`, `themes`, `match`, `score`, `score_formula`, `extract`, `synthesize`).
-* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY`, `fed_rates`, or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
+* **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY`, `monetary_policy`, or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
 * **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and adaptive polling intervals (60s–3600s + exponential error backoff).
 * **Two-Stage $O(1)$ Inverted Subscription & Theme Cross-Pollination Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byDomain`, `subscribersByTheme`, `activeThemes`) maps incoming articles in two stages: Stage 1 evaluates direct source subscribers (`matchArticle`) plus active theme topics (`getActiveThemeTopics`); Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics (`matchStage2`), paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
 * **Single-Pass System 1 Evaluation (`Jev`) + Context-Aware Delta Scoring + Conditional System 2 Extraction (`Gemini`):**
@@ -104,9 +104,9 @@ PRAGMA foreign_keys = ON;
   * `extends`: Inherited template ID (e.g. `'equity'`, `'theme'`)
   * `is_template`: Blueprint flag (`1` for templates, `0` for active leaf/composite topics)
   * `sources`: JSON array of concrete RSS/Atom URLs, parameterized URL templates (`{tickers}`, `{keywords}`), or registered source IDs
-  * `themes`: JSON array of subscribed theme topic references (e.g. `["oil_energy", "geopolitics"]`) for Stage 2 cross-pollination routing
+  * `themes`: JSON array of subscribed platform theme topic references (`owner_id = ''`, `extends = 'theme'`, e.g. `["energy", "geopolitics"]`) for Stage 2 cross-pollination routing
   * `meta`: JSON object of template parameters and metadata
-  * `dependencies`: JSON weighted map for composite topics (`{"spx_direct": 0.15, "fed_rates": 0.08}`)
+  * `dependencies`: JSON weighted map for composite topics (`{"monetary_policy": -0.10, "inflation": -0.08, "VIX": -0.08}`)
   * `match` / `score` / `score_formula` / `extract` / `synthesize`: Top-level evaluation, extraction, and synthesis configuration columns
 * **`topic_state`**: Current runtime state, cursor, narrative synthesis, and factor attribution:
   * `(owner_id, topic_id)` Primary Key

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
 import { isAdmin } from "./db/users.js"
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
@@ -200,15 +200,17 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 		if (selfQualified && qualified === selfQualified) {
 			throw new Error(`Self-referential theme detected: ${selfQualified} cannot subscribe to itself`)
 		}
-		if (db && db.topics && typeof db.topics.get === "function") {
-			const topicObj = db.topics.get(parsed.id, parsed.owner_id)
-			if (!topicObj) {
-				throw new Error(`Theme topic "${rawRef}" does not exist`)
-			}
-			const isAllowed = topicObj.is_public === 1 || topicObj.is_public === true || parsed.owner_id === DEFAULT_OWNER || (user && parsed.owner_id === user.id) || isAdmin(user)
-			if (!isAllowed) {
-				throw new Error(`Forbidden: Access to private topic denied: ${rawRef}`)
-			}
+		if (parsed.owner_id !== DEFAULT_OWNER) {
+			throw new Error(`Topic "${rawRef}" is not a platform theme (must be a platform-owned topic with extends: "theme")`)
+		}
+		const topicObj = (db && db.topics && typeof db.topics.get === "function")
+			? db.topics.get(parsed.id, DEFAULT_OWNER)
+			: STANDARD_TOPICS.find(function(t) { return (!t.owner_id || t.owner_id === DEFAULT_OWNER) && t.id === parsed.id })
+		if (!topicObj) {
+			throw new Error(`Theme topic "${rawRef}" does not exist`)
+		}
+		if (String(topicObj.extends || "").toLowerCase().trim() !== "theme" || topicObj.is_template) {
+			throw new Error(`Topic "${rawRef}" is not a platform theme (must be a platform-owned topic with extends: "theme")`)
 		}
 		if (!out.includes(qualified)) {
 			out.push(qualified)
@@ -482,7 +484,8 @@ export class SubscriptionIndex {
 			}
 		}
 		for (const themeQId of this.subscribersByTheme.keys()) {
-			if (this.topicsById.has(themeQId)) {
+			const themeTopic = this.topicsById.get(themeQId)
+			if (themeTopic && (!themeTopic.owner_id || themeTopic.owner_id === DEFAULT_OWNER) && String(themeTopic.extends || "").toLowerCase().trim() === "theme" && !themeTopic.is_template) {
 				this.activeThemes.add(themeQId)
 			}
 		}

@@ -8,5 +8,11 @@
 		"tickers": [
 			"AMZN"
 		]
-	}
+	},
+	"themes": [
+		"technology",
+		"consumer",
+		"supply_chain",
+		"regulation"
+	]
 }

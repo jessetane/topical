@@ -9,5 +9,11 @@
 			"GOOGL",
 			"GOOG"
 		]
-	}
+	},
+	"themes": [
+		"technology",
+		"regulation",
+		"consumer",
+		"cybersecurity"
+	]
 }

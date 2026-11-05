@@ -1,19 +1,17 @@
 {
 	"id": "geopolitics",
 	"name": "Global Geopolitics, Sanctions & Trade Policy",
-	"description": "International trade tariffs, geopolitical tensions, trade agreements, military conflicts, international sanctions, strategic export controls, bilateral trade diplomacy, and global supply chain disruptions.",
+	"description": "International armed conflicts, geopolitical tensions, trade wars, tariffs, sovereign sanctions, strategic export controls, and diplomatic treaties.",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for geopolitical risk and trade friction: +1.0 indicates escalating military conflict, new trade tariffs, sanctions, export controls, or supply chain embargoes; -1.0 indicates de-escalation, ceasefires, diplomatic breakthroughs, trade agreements, or tariff relief.",
+	"score": "Score intrinsically for geopolitical risk and trade friction: +1.0 indicates escalating military conflict, new trade tariffs, sanctions, export controls, or supply embargoes; -1.0 indicates de-escalation, ceasefires, diplomatic breakthroughs, trade agreements, or tariff relief.",
 	"meta": {
 		"keywords": [
-			"tariffs",
-			"trade war",
-			"sanctions",
-			"geopolitical tension",
+			"trade tariffs",
+			"international sanctions",
+			"geopolitical conflict",
 			"export controls",
-			"military conflict",
-			"supply embargo"
+			"trade war"
 		]
 	}
 }
