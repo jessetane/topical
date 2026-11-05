@@ -172,6 +172,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		testDb.topics.upsert({
 			id: "SPY",
 			name: "S&P 500 ETF",
+			extends: "equity",
 			meta: { tickers: ["SPY"] }
 		})
 		testDb.topicState.upsert({

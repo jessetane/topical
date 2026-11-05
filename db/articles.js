@@ -19,18 +19,6 @@ export function init (db) {
 			ingested_at INTEGER,
 			raw TEXT
 		);
-	`)
-	const cols = db.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
-	if (!cols.includes("author")) {
-		db.exec("ALTER TABLE articles ADD COLUMN author TEXT;")
-	}
-	if (!cols.includes("source_instance")) {
-		db.exec("ALTER TABLE articles ADD COLUMN source_instance TEXT;")
-	}
-	if (!cols.includes("source_template")) {
-		db.exec("ALTER TABLE articles ADD COLUMN source_template TEXT;")
-	}
-	db.exec(`
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
 		CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);

@@ -20,33 +20,10 @@ export function init (db) {
 			created_at INTEGER NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_logs_article ON logs(article_id);
+		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 	`)
-	const cols = db.prepare("PRAGMA table_info(logs)").all().map(function(c) { return c.name })
-	if (cols.includes("created_at")) {
-		db.exec(`
-			CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
-			CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
-		`)
-	}
-	if (!cols.includes("matched")) {
-		const idxRow = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_unique_analyzed'").get()
-		if (idxRow && idxRow.sql && !idxRow.sql.includes("duplicate")) {
-			db.exec(`
-				DELETE FROM logs
-				WHERE event IN ('analyzed', 'duplicate')
-				  AND article_id IS NOT NULL
-				  AND id NOT IN (
-					SELECT MAX(id) FROM logs
-					WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL
-					GROUP BY article_id, owner_id, topic_id
-				  );
-				DROP INDEX idx_logs_unique_analyzed;
-			`)
-		}
-		db.exec(`
-			CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
-		`)
-	}
 }
 
 export function hydrate (row) {
@@ -103,7 +80,7 @@ export function createLogs (db, bundleRef = null) {
 }
 
 export function insert (db, log) {
-	const rawKey = log.topic_id || log.symbol || log.topic
+	const rawKey = log.topic_id || log.topic
 	const parsed = parseTopicRef(rawKey, log.owner_id)
 	const entitiesStr = log.entities !== undefined && log.entities !== null
 		? (typeof log.entities === "string" ? log.entities : JSON.stringify(log.entities))

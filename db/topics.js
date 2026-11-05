@@ -1,8 +1,6 @@
 import { parseTopicId, parseTopicRef, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, STANDARD_TOPICS, DEFAULT_OWNER } from "../topic.js"
 
 function seedBuiltinTemplates (db) {
-	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function (c) { return c.name })
-	if (topicCols.includes("routing") || !topicCols.includes("match")) return
 	for (const topic of STANDARD_TOPICS) {
 		if (!topic.is_template) continue
 		upsert(db, {
@@ -221,8 +219,6 @@ export function remove (db, id, ownerId = DEFAULT_OWNER, options = {}) {
 }
 
 export function seedStandardTopics (db, topicsDir = undefined) {
-	const topicCols = db.prepare("PRAGMA table_info(topics)").all().map(function (c) { return c.name })
-	if (topicCols.includes("routing") || !topicCols.includes("match")) return
 	const loaded = topicsDir ? loadTopicsFromDir(topicsDir) : STANDARD_TOPICS
 	for (const topic of loaded) {
 		upsert(db, { ...topic })
