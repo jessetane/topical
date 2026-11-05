@@ -370,7 +370,7 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	engine.stop()
 })
 
-test("JevScorer: engine-level threshold, >50 topics batch chunking, and score_formula fallback without Gemini key", async function() {
+test("JevScorer: engine-level threshold, >50 topics batch chunking, and fail-loud when Gemini key is absent on extract schema", async function() {
 	let fetchCalls = 0
 	const mockFetch = async function(url, opts) {
 		fetchCalls++
@@ -391,36 +391,56 @@ test("JevScorer: engine-level threshold, >50 topics batch chunking, and score_fo
 	const scorer = new JevScorer("test-key", "jev-latest", {
 		fetch: mockFetch,
 		threshold: 0.6,
-		maxTopicsPerCall: 50,
-		geminiScorer: { apiKey: "" }
+		maxTopicsPerCall: 50
 	})
+	const topicsList = []
+	for (let i = 0; i < 65; i++) {
+		topicsList.push({
+			topicRef: `TOPIC_${i}`,
+			topic: {
+				id: `TOPIC_${i}`,
+				name: `Topic ${i}`,
+				score: "Score catalyst"
+			}
+		})
+	}
+	const resMap = await scorer.evaluateArticleMultiTopic(
+		{ id: "art_chunk_1", title: "Market update", content: "Broad catalyst across sectors" },
+		topicsList
+	)
+	assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
+	assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
+	assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
+	assert.equal(resMap.get("TOPIC_1").score_delta, 0.5)
+	assert.equal(resMap.get("TOPIC_64").match, true)
 	const prevGemKey = process.env.GEMINI_API_KEY
 	const prevScorerKey = process.env.SCORER_API_KEY
 	delete process.env.GEMINI_API_KEY
 	delete process.env.SCORER_API_KEY
 	try {
-		const topicsList = []
-		for (let i = 0; i < 65; i++) {
-			topicsList.push({
-				topicRef: `TOPIC_${i}`,
-				topic: {
-					id: `TOPIC_${i}`,
-					name: `Topic ${i}`,
-					score: "Score catalyst",
-					score_formula: i === 1 ? "val * 0.5" : null,
-					extract: i === 1 ? { val: "number" } : null
-				}
-			})
-		}
-		const resMap = await scorer.evaluateArticleMultiTopic(
-			{ id: "art_chunk_1", title: "Market update", content: "Broad catalyst across sectors" },
-			topicsList
+		const failLoudScorer = new JevScorer("test-key", "jev-latest", {
+			fetch: mockFetch,
+			threshold: 0.5,
+			engineConfig: { scorer: { api_key: "" }, gemini: { api_key: "" } }
+		})
+		await assert.rejects(
+			async function() {
+				await failLoudScorer.evaluateArticleMultiTopic(
+					{ id: "art_extract_no_key", title: "Deal news", content: "Acquisition announced" },
+					[{
+						topicRef: "EXTRACT_TOPIC",
+						topic: {
+							id: "EXTRACT_TOPIC",
+							name: "Extract Topic",
+							score_formula: "val * 0.5",
+							extract: { val: "number" }
+						}
+					}]
+				)
+			},
+			/\[GeminiScorer\] No API key available/,
+			"JevScorer must fail loud when Stage-2 extract schema is required and Gemini API key is missing"
 		)
-		assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
-		assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
-		assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
-		assert.equal(resMap.get("TOPIC_1").score_delta, 0.5, "Topic with score_formula must fall back to Jev rubric score when Gemini key is absent")
-		assert.equal(resMap.get("TOPIC_64").match, true)
 	} finally {
 		if (prevGemKey !== undefined) process.env.GEMINI_API_KEY = prevGemKey
 		if (prevScorerKey !== undefined) process.env.SCORER_API_KEY = prevScorerKey
@@ -511,9 +531,20 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	assert.ok(!scoreQ.instructions.includes("Prior State:"), "Stateless score instructions must NOT include Prior State")
 	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
 	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")
+	assert.deepEqual(scoreQ.criteria, [
+		"strongest downward / negative shift per the Scoring Rubric (-1.0)",
+		"moderate downward / negative shift per the Scoring Rubric (-0.5)",
+		"neutral, immaterial, or low-credibility commentary without hard data (0.0)",
+		"moderate upward / positive shift per the Scoring Rubric (+0.5)",
+		"strongest upward / positive shift per the Scoring Rubric (+1.0)"
+	], "JEV_SCORE_CRITERIA must use rubric-aligned directional anchor labels rather than biased catalyst labels")
 	assert.equal(evalRes.length, 1)
 	assert.equal(evalRes[0].score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
-	assert.equal(evalRes[0].applied, false, "Score 2.0 zero-delta does not mutate state or emit analyzed log")
+	assert.equal(evalRes[0].applied, false, "Score 2.0 zero-delta does not mutate topic_state")
+	assert.ok(evalRes[0].analyzed, "Score 2.0 zero-delta matched article still returns analyzed object and persists analyzed log")
+	const logs = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true })
+	assert.equal(logs.length, 1, "Zero-delta matched article must persist analyzed log")
+	assert.equal(logs[0].score_delta, 0)
 	db.close()
 })
 

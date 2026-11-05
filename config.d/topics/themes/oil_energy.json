@@ -4,6 +4,7 @@
 	"description": "Global energy commodity markets, Brent and WTI crude oil prices, natural gas benchmark pricing, OPEC+ production quotas and spare capacity, refinery utilization, Strategic Petroleum Reserve (SPR) actions, and energy supply security.",
 	"is_public": true,
 	"extends": "theme",
+	"score": "Score intrinsically for crude oil and energy price pressure: +1.0 indicates rising crude oil or natural gas prices, OPEC+ production cuts, supply disruptions, or inventory draws; -1.0 indicates falling energy prices, OPEC+ output increases, oversupply, SPR releases, or inventory builds.",
 	"meta": {
 		"keywords": [
 			"OPEC",

@@ -6,11 +6,11 @@ import { loadEngineConfig } from "../config.js"
 const engineConfig = loadEngineConfig()
 
 const JEV_SCORE_CRITERIA = [
-	"major net-new negative catalyst (-1.0)",
-	"moderate net-new negative catalyst (-0.5)",
+	"strongest downward / negative shift per the Scoring Rubric (-1.0)",
+	"moderate downward / negative shift per the Scoring Rubric (-0.5)",
 	"neutral, immaterial, or low-credibility commentary without hard data (0.0)",
-	"moderate net-new positive catalyst (+0.5)",
-	"major net-new positive catalyst (+1.0)"
+	"moderate upward / positive shift per the Scoring Rubric (+0.5)",
+	"strongest upward / positive shift per the Scoring Rubric (+1.0)"
 ]
 
 export class JevScorer extends BaseScorer {
@@ -173,8 +173,7 @@ export class JevScorer extends BaseScorer {
 			}
 			let entities = null
 			let reason = this._buildGroundedSummary(article, spec.topicLabel, scoreDelta)
-			const hasGeminiKey = Boolean(this.geminiScorer?.apiKey || process.env.SCORER_API_KEY || process.env.GEMINI_API_KEY)
-			if (spec.extractSchema && Object.keys(spec.extractSchema).length > 0 && hasGeminiKey) {
+			if (spec.extractSchema && Object.keys(spec.extractSchema).length > 0) {
 				const gemRes = await this.geminiScorer.evaluateAnalysis(
 					spec.qualifiedTopic,
 					spec.currentState,

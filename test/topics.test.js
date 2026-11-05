@@ -776,6 +776,12 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.equal(fed.extends, "theme")
 	assert.ok(fed.meta.keywords.includes("FOMC"))
 
+	for (const themeId of ["fed_rates", "vix", "geopolitics", "inflation", "oil_energy", "spx_direct"]) {
+		const th = topics.find(function(t) { return t.id === themeId })
+		assert.ok(th, `Theme ${themeId} must exist in config.d/topics/themes/`)
+		assert.ok(typeof th.score === "string" && th.score.includes("+1.0") && th.score.includes("-1.0"), `Theme ${themeId} must define an explicit directional score rubric with +1.0 and -1.0 polarity`)
+	}
+
 	const equityTemplate = topics.find(function(t) { return t.id === "equity" })
 	assert.ok(equityTemplate)
 	assert.equal(equityTemplate.is_template, true)

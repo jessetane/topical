@@ -4,6 +4,7 @@
 	"description": "International trade tariffs, geopolitical tensions, trade agreements, military conflicts, international sanctions, strategic export controls, bilateral trade diplomacy, and global supply chain disruptions.",
 	"is_public": true,
 	"extends": "theme",
+	"score": "Score intrinsically for geopolitical risk and trade friction: +1.0 indicates escalating military conflict, new trade tariffs, sanctions, export controls, or supply chain embargoes; -1.0 indicates de-escalation, ceasefires, diplomatic breakthroughs, trade agreements, or tariff relief.",
 	"meta": {
 		"keywords": [
 			"tariffs",
