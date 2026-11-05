@@ -7,8 +7,8 @@ import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
-import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, runCompositeWavePipeline } from "./composite.js"
-import { normalizeArticle, fetchAndIngestFromSources, backfillHistoricalArticles } from "./backfill.js"
+import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
+import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
 import Queue from "queue"
@@ -38,9 +38,6 @@ export class Engine extends EventTarget {
 		this.watchedTopics = new Set(this.staticTopics)
 		this.running = false
 		this.timer = null
-		this.debounceTimer = null
-		this.debounceDelayMs = 2000
-		this.pendingDebouncedArticles = []
 		this.failedEvaluations = new Map()
 		this.maxEvaluationRetries = options.maxEvaluationRetries !== undefined ? options.maxEvaluationRetries : 2
 		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 300000
@@ -122,17 +119,6 @@ export class Engine extends EventTarget {
 		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
 	}
 
-	debounceArticleIngest(rawArticle, delayMs = 1500) {
-		this.pendingDebouncedArticles.push(rawArticle)
-		if (this.debounceTimer) clearTimeout(this.debounceTimer)
-		this.debounceTimer = setTimeout(function() {
-			const batch = this.pendingDebouncedArticles.splice(0)
-			this.ingestArticles(batch).catch(function(err) {
-				console.error("[Engine] Debounced ingest error:", err.message)
-			})
-		}.bind(this), delayMs)
-	}
-
 	scheduleNextPoll() {
 		if (this.timer) clearTimeout(this.timer)
 		if (!this.running) return
@@ -147,7 +133,7 @@ export class Engine extends EventTarget {
 	}
 
 	async hydrateCompositeMath(compositeTopic) {
-		return hydrateCompositeMath(this.db, compositeTopic, this.engineConfig || engineConfig)
+		return hydrateCompositeMath(this.db, compositeTopic)
 	}
 
 	async getActiveLeafTopics() {
@@ -505,7 +491,6 @@ export class Engine extends EventTarget {
 		const scopeTopics = this.watchedTopics && this.watchedTopics.size > 0 ? Array.from(this.watchedTopics) : this.db.topics.list()
 		const ancestorComposites = this.dagResolver.getAncestorComposites(modifiedLeafRefs, scopeTopics, this.db)
 		if (ancestorComposites.length === 0) return
-		const modifiedSet = new Set((modifiedLeafRefs || []).map(toQualifiedTopicId))
 		const compShiftThreshold = effectiveConfig.composite_shift_threshold ?? effectiveConfig.shift_threshold ?? 0.02
 		const uniqueArticlesMap = new Map()
 		if (Array.isArray(scoredArticles)) {
@@ -523,15 +508,11 @@ export class Engine extends EventTarget {
 				rankedComposites.push({ topic: compTopic, rank: compInfo.rank, id: compInfo.id })
 			}
 		}
-		await runCompositeWavePipeline({
+		await rollupAndSynthesizeComposites({
 			db: this.db,
 			rankedComposites: rankedComposites,
 			articles: Array.from(uniqueArticlesMap.values()),
-			modifiedSet: modifiedSet,
-			preserveExistingState: true,
-			shiftReason: "Rollup",
 			shiftThreshold: compShiftThreshold,
-			emitTerminalShifts: true,
 			synthesizer: this.synthesizer,
 			lazySynthesis: lazySynthesis,
 			engineConfig: effectiveConfig,
@@ -804,7 +785,6 @@ export class Engine extends EventTarget {
 	stop() {
 		this.running = false
 		if (this.timer) clearTimeout(this.timer)
-		if (this.debounceTimer) clearTimeout(this.debounceTimer)
 		if (this.scorer && typeof this.scorer.shutdown === "function") {
 			this.scorer.shutdown()
 		}

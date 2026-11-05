@@ -23,10 +23,6 @@ export function init (db) {
 			PRIMARY KEY (owner_id, topic_id)
 		);
 	`)
-	const cols = db.prepare("PRAGMA table_info(topic_state)").all().map(function(c) { return c.name })
-	if (!cols.includes("synthesized_at")) {
-		db.exec("ALTER TABLE topic_state ADD COLUMN synthesized_at INTEGER;")
-	}
 }
 
 export function hydrate (row) {
@@ -57,7 +53,7 @@ export function createTopicState (db, bundleRef = null) {
 }
 
 export function upsert (db, state) {
-	const rawKey = state.topic_id || state.id || state.symbol
+	const rawKey = state.topic_id || state.id
 	const parsed = parseTopicRef(rawKey, state.owner_id)
 	const topDriversStr = Array.isArray(state.top_drivers) ? JSON.stringify(state.top_drivers) : (state.top_drivers || "[]")
 	const factorAttrStr = typeof state.factor_attribution === "object" ? JSON.stringify(state.factor_attribution) : (state.factor_attribution || null)
@@ -158,25 +154,16 @@ function applyOnDemandDecay (db, state, options = {}, bundle = null) {
 	if (isCompositeTopic(topic)) {
 		const rawDeps = parseDependencies(topic)
 		const constituentStateMap = new Map()
-		const dampingOptions = {}
 		for (const depRef of Object.keys(rawDeps)) {
 			const depParsed = resolveTopicRef(depRef, { id: state.owner_id }, effectiveBundle) || parseTopicId(depRef)
 			const depQk = toQualifiedTopicId(depParsed)
 			const depState = get(db, depParsed.id, depParsed.owner_id, options, effectiveBundle)
 			if (depState) {
-				const priorAttr = state.factor_attribution && (state.factor_attribution[depQk] || state.factor_attribution[depRef])
-				const baseScore = (priorAttr && typeof priorAttr.base_score === "number" && typeof priorAttr.score === "number" && priorAttr.score !== 0 && depState.score !== 0)
-					? Math.round((priorAttr.base_score * (depState.score / priorAttr.score)) * 10000) / 10000
-					: (priorAttr && typeof priorAttr.base_score === "number" ? priorAttr.base_score : 0.0)
-				if (priorAttr && priorAttr.damping_factor !== undefined && priorAttr.damping_factor < 1.0) {
-					dampingOptions.damping = true
-				}
-				const mapped = { ...depState, base_score: baseScore }
-				constituentStateMap.set(depQk, mapped)
-				constituentStateMap.set(depRef, mapped)
+				constituentStateMap.set(depQk, depState)
+				constituentStateMap.set(depRef, depState)
 			}
 		}
-		const rollup = calculateTier1Rollup(topic, constituentStateMap, dampingOptions)
+		const rollup = calculateTier1Rollup(topic, constituentStateMap)
 		if (rollup.coverage_ratio > 0) {
 			return {
 				...state,
