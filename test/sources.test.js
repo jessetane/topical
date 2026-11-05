@@ -6,7 +6,7 @@ import { FinnhubSource } from "../sources/finnhub.js"
 import { RssSource } from "../sources/rss.js"
 import { StockTwitsSource } from "../sources/stocktwits.js"
 import { createFeeds } from "../db/feeds.js"
-import { isArticleSourceAllowedForTopic, extractTopicTickers, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
+import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
 import { SemanticDeduplicator } from "../dedup.js"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
@@ -577,7 +577,7 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 })
 
 test("Domain and provider sources isolate when configured", function() {
-	const secTopic = { id: "NVDA", type: "EQUITY", sources: ["sec"] }
+	const secTopic = { id: "NVDA", extends: "equity", sources: ["sec"], meta: { tickers: ["NVDA"] } }
 	const customTopic = { id: "NYC_RE_PROJECTS", type: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }
 	const secFiling = {
 		id: "sec_nvda_123",
@@ -642,20 +642,6 @@ test("db.articles.get returns hydrated article with sources", function() {
 	assert.equal(updated.sources.length, 3)
 	assert.ok(updated.sources.includes("stocktwits"))
 	db.close()
-})
-
-test("extractTopicTickers extracts explicitly declared tickers and returns empty for untracked topics", function() {
-	const equityTopic = { id: "NVDA", extends: "equity", meta: { tickers: ["NVDA"] } }
-	assert.deepEqual(extractTopicTickers(equityTopic), ["NVDA"])
-
-	const multiTickerTopic = { id: "ENERGY", extends: "theme", meta: { tickers: ["USO", "XLE"] } }
-	assert.deepEqual(extractTopicTickers(multiTickerTopic), ["USO", "XLE"])
-
-	const macroUntracked = { id: "inflation", extends: "theme", meta: { queries: ["CPI", "PPI"] } }
-	assert.deepEqual(extractTopicTickers(macroUntracked), [])
-
-	const customUntracked = { id: "alex/NYC_RE_PROJECTS", sources: ["https://example.com/rss"] }
-	assert.deepEqual(extractTopicTickers(customUntracked), [])
 })
 
 test("FinnhubSource: only fetches general news and skips company-news for macro topics without tickers", async function() {

@@ -159,7 +159,7 @@ export class Synthesizer {
 		const score = leafThesis ? leafThesis.score : 0.0
 		const confidence = leafThesis ? leafThesis.confidence : 0.0
 		const description = (leafTopic && leafTopic.description) ? leafTopic.description : ""
-		const domainStr = description || "General market asset"
+		const domainStr = description || "General intelligence topic"
 		let eventLines = []
 		if (materialLogs.length === 0) {
 			eventLines.push("  (No verified sentiment shift events recorded in the lookback window)")

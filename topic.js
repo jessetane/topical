@@ -211,7 +211,6 @@ export function isScoredTopic(t, db = null) {
 	if (typeof effective.score === "string" && effective.score.trim().length > 0) return true
 	if (typeof effective.score_formula === "string" && effective.score_formula.trim().length > 0) return true
 	if (isCompositeTopic(effective)) return true
-	if (Array.isArray(effective.meta?.tickers) && effective.meta.tickers.length > 0) return true
 	return false
 }
 
@@ -274,12 +273,6 @@ export function validateTopicDefinition(topic, db = null) {
 			throw new Error("Topic 'extends' must be a non-empty string")
 		}
 		validateTemplateRequirements(topic, db)
-	}
-	if (topic.dependencies && typeof topic.dependencies === "object" && Object.keys(topic.dependencies).length > 0) {
-		const hasTickers = topic.meta && Array.isArray(topic.meta.tickers) && topic.meta.tickers.length > 0
-		if (hasTickers) {
-			throw new Error("Composite topics cannot declare direct tickers; they aggregate constituents.")
-		}
 	}
 	if (topic.match !== undefined && topic.match !== null && typeof topic.match !== "string") {
 		throw new Error("Topic 'match' must be a string")

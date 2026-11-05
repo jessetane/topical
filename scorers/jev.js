@@ -13,8 +13,6 @@ const JEV_SCORE_CRITERIA = [
 	"major net-new positive catalyst (+1.0)"
 ]
 
-const CREDIBILITY_DIRECTIVE = "Evaluate this article statelessly on its own merits based on the topic description, source credibility, author authority, and primary factual depth. Primary regulatory filings (SEC 8-K, 10-Q, 10-K) and institutional journalism (Reuters, Bloomberg, WSJ, CNBC, FT) reporting hard financial figures (revenue/EPS beats or misses, FCF/CapEx surprises, guidance changes) command full deltas, whereas brief social media posts (StockTwits), retail commentary, pundit opinions, and isolated executive pep-talk quotes without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0."
-
 export class JevScorer extends BaseScorer {
 	constructor(apiKey = null, model = null, options = {}) {
 		super("JevScorer")
@@ -90,7 +88,7 @@ export class JevScorer extends BaseScorer {
 				const rubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
 				allQuestions[scoreKey] = {
 					type: "score",
-					instructions: `${topicLabel} Scoring Rubric: ${rubric}\n${CREDIBILITY_DIRECTIVE}`,
+					instructions: `${topicLabel} Scoring Rubric: ${rubric}`,
 					criteria: JEV_SCORE_CRITERIA
 				}
 			}

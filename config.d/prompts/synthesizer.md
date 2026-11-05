@@ -13,8 +13,8 @@ Constituent Contributions & Latest Theses:
 
 {{custom_rules}}
 Task:
-1. Synthesize a concise 2-3 sentence narrative "thesis" explaining the broad macroeconomic, equity, or basket regime. Highlight the key tensions, cross-currents, or drivers creating the current score.
-2. Provide a list of 2-5 active catalysts in "top_drivers" capturing the primary constituent movers driving the net bias (e.g. "Hawkish Fed policy commentary (-0.11 contribution)").
+1. Synthesize a concise 2-3 sentence narrative "thesis" explaining the composite topic's overall posture and regime. Highlight the key tensions, cross-currents, or drivers creating the current score.
+2. Provide a list of 2-5 active catalysts in "top_drivers" capturing the primary constituent movers driving the net bias (e.g. "Constituent A shift (-0.11 contribution)").
 
 Respond ONLY with strict JSON matching this schema:
 {

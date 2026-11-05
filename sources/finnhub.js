@@ -1,5 +1,5 @@
 import { BaseSource } from "./base.js"
-import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
+import { resolveTopicSources } from "../resolver.js"
 
 export class TokenBucket {
 	constructor(maxTokens = 30, refillIntervalMs = 60000, minIntervalMs = 250) {
@@ -84,7 +84,7 @@ export class FinnhubSource extends BaseSource {
 				}
 			}
 			if (topicHasGeneral || topicHasCompany) {
-				const tickers = extractTopicTickers(topic)
+				const tickers = Array.isArray(topic?.meta?.tickers) ? topic.meta.tickers : []
 				for (const t of tickers) {
 					const upper = t.toUpperCase()
 					if (!targetTickers.includes(upper)) targetTickers.push(upper)
@@ -171,8 +171,7 @@ export class FinnhubSource extends BaseSource {
 			const defaultFromStr = new Date(now - effectiveWindowMs).toISOString().split("T")[0]
 			let tickersToPoll = []
 			if (isBackfill || options.forceFetch) {
-				const maxTickers = options.maxTickers || targetTickers.length
-				tickersToPoll = targetTickers.slice(0, maxTickers)
+				tickersToPoll = [...targetTickers]
 			} else {
 				const maxPerCycle = options.maxLiveTickersPerCycle ?? this.maxLiveTickersPerCycle ?? 5
 				const cooldownMs = options.companyCooldownMs ?? this.companyCooldownMs ?? 180000

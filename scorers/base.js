@@ -52,7 +52,7 @@ export class BaseScorer {
 				.replace("{{target_schema}}", targetSchema)
 				.replace("{{extraction_instructions}}", extractionInstructions)
 				.replace("{{formatted_articles}}", formattedArticles)
-			: `You are an expert quantitative intelligence analyst.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\nTask:\nEvaluate each incoming article statelessly on its own merits against the topic matching criteria and Source & Author Credibility.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\n${extractionInstructions}Incoming Articles:\n${formattedArticles}`
+			: `You are an expert quantitative intelligence analyst.\n\nTopic: ${topicLabel}\n\nMatching Criteria:\n${matchCriteria}\n\nTask:\nEvaluate each incoming article statelessly on its own merits against the topic matching criteria.\nRespond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:\n{\n  "results": [\n    ${targetSchema}\n  ]\n}\n\n${extractionInstructions}Incoming Articles:\n${formattedArticles}`
 		return {
 			prompt,
 			qualifiedTopic,
@@ -166,7 +166,7 @@ export class BaseScorer {
 			const qTopic = toQualifiedTopicId(item.topicRef || item.topic)
 			const res = await this.evaluateAnalysis(item.topicRef || qTopic, item.currentState || null, article, item.topic || {}, {
 				topic: item.topic,
-				metadata: { symbol: item.topic?.id, name: item.topic?.name },
+				metadata: { name: item.topic?.name },
 				db: item.db || null
 			})
 			resultsMap.set(qTopic, res)

@@ -266,12 +266,6 @@ export function resolveTopicSources(topic, db = null) {
 	return resolved
 }
 
-export function extractTopicTickers(topic) {
-	if (!topic) return []
-	if (topic.meta && Array.isArray(topic.meta.tickers)) return topic.meta.tickers
-	return []
-}
-
 export function extractDomainDescriptors(urlOrDomain) {
 	if (!urlOrDomain || typeof urlOrDomain !== "string") return []
 	const raw = urlOrDomain.trim()
@@ -300,23 +294,31 @@ export function extractDomainDescriptors(urlOrDomain) {
 export function getTopicTemplateContext(topic) {
 	if (!topic) return {}
 	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : (typeof topic.meta === "string" ? (function() { try { return JSON.parse(topic.meta) } catch { return {} } })() : {})
-	const rawTickers = extractTopicTickers(topic)
-	const tickers = rawTickers.length > 0 ? rawTickers : (topic.id ? [topic.id] : [])
 	const merged = { ...meta, ...topic }
 	const cleanCtx = {}
 	for (const [k, v] of Object.entries(merged)) {
+		let parsedVal = v
 		if (typeof v === "string" && ((v.startsWith("[") && v.endsWith("]")) || (v.startsWith("{") && v.endsWith("}")))) {
-			try { cleanCtx[k] = JSON.parse(v) } catch { cleanCtx[k] = v }
-		} else {
-			cleanCtx[k] = v
+			try { parsedVal = JSON.parse(v) } catch { parsedVal = v }
+		}
+		cleanCtx[k] = parsedVal
+		if (Array.isArray(parsedVal) && parsedVal.length > 0 && k.endsWith("s") && k.length > 1) {
+			const singularKey = k.slice(0, -1)
+			if (cleanCtx[singularKey] === undefined) {
+				cleanCtx[singularKey] = parsedVal[0]
+			}
+		} else if (!Array.isArray(parsedVal) && parsedVal !== undefined && parsedVal !== null && parsedVal !== "" && typeof parsedVal !== "object") {
+			const pluralKey = `${k}s`
+			if (cleanCtx[pluralKey] === undefined) {
+				cleanCtx[pluralKey] = [String(parsedVal)]
+			}
 		}
 	}
 	return {
 		...cleanCtx,
-		id: topic.id || "",
+		id: topic.id ? [String(topic.id)] : [],
 		name: topic.name || topic.id || "",
-		owner_id: topic.owner_id || "",
-		tickers: tickers
+		owner_id: topic.owner_id || ""
 	}
 }
 

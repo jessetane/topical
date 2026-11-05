@@ -1,6 +1,6 @@
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { resolveTopicSources, extractTopicTickers } from "../resolver.js"
+import { resolveTopicSources } from "../resolver.js"
 import Queue from "queue"
 
 const stocktwitsConfig = loadSourceConfig("stocktwits")
@@ -124,7 +124,7 @@ export class StockTwitsSource extends BaseSource {
 			if (!sources.some(function(s) { return typeof s === "string" && (s === "stocktwits" || s.startsWith("stocktwits:") || s.includes("stocktwits.com")) })) {
 				continue
 			}
-			const tickers = extractTopicTickers(topic)
+			const tickers = Array.isArray(topic?.meta?.tickers) ? topic.meta.tickers : []
 			for (const t of tickers) {
 				const upper = t.toUpperCase()
 				if (!targetSymbols.includes(upper)) targetSymbols.push(upper)

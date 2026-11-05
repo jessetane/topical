@@ -6,7 +6,7 @@ Matching Criteria:
 {{match_criteria}}
 
 Task:
-Evaluate each incoming article statelessly on its own merits against the topic matching criteria and Source & Author Credibility.
+Evaluate each incoming article statelessly on its own merits against the topic matching criteria.
 Respond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:
 {
   "results": [

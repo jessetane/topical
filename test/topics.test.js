@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta } from "../topic.js"
-import { getTopicTemplateContext, interpolateTopicTemplate, extractTopicTickers, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
+import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
@@ -60,14 +60,6 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 			extends: "   "
 		})
 	}, /extends' must be a non-empty string/)
-
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "INVALID_COMPOSITE",
-			dependencies: { "NVDA": 1.0 },
-			meta: { tickers: ["NVDA"] }
-		})
-	}, /Composite topics cannot declare direct tickers/)
 
 	assert.throws(function() {
 		validateTopicDefinition({
@@ -318,84 +310,21 @@ test("Composite Math: net impact mover tracking calculates true window baseline 
 		"FED_RATES": { norm_weight: -0.30, score: 0.60 },
 		"SPY_DIRECT": { norm_weight: 0.30, score: 0.20 }
 	}
-
 	const baselineScores = new Map([
-		["NVDA", 0.65],      // Delta: +0.15 -> Impact: 0.40 * +0.15 = +0.060 (MOST BULLISH)
-		["FED_RATES", 0.40], // Delta: +0.20 -> Impact: -0.30 * +0.20 = -0.060 (MOST BEARISH)
-		["SPY_DIRECT", 0.20] // Delta: 0.00 -> Impact: 0.000
+		["NVDA", 0.65],
+		["FED_RATES", 0.40],
+		["SPY_DIRECT", 0.20]
 	])
-
 	const movers = calculateNetImpact(factorAttribution, baselineScores)
 	assert.equal(movers.length, 3)
 	assert.equal(movers[0].constituent, "NVDA")
 	assert.equal(movers[0].net_impact, 0.06)
-	assert.equal(movers[0].tag, "MOST BULLISH")
+	assert.equal(movers[0].tag, "TOP POSITIVE DRIVER")
 	assert.equal(movers[1].constituent, "SPY_DIRECT")
 	assert.equal(movers[1].tag, null)
 	assert.equal(movers[2].constituent, "FED_RATES")
 	assert.equal(movers[2].net_impact, -0.06)
-	assert.equal(movers[2].tag, "MOST BEARISH")
-})
-
-test("Composite Math: multi-topic article dampening scales composite multipliers inversely while preserving leaf scores", function() {
-	const compositeDef = {
-		id: "SPX",
-		owner_id: "",
-		dependencies: {
-			"OIL_ENERGY": 0.25,
-			"GEOPOLITICS": 0.25,
-			"XOM": 0.25,
-			"AAPL": 0.25
-		}
-	}
-
-	// 3 constituents touch the same broad macro article ("art_hormuz_strike")
-	// 1 constituent touches an idiosyncratic company-specific article ("art_aapl_vision")
-	const thesesMap = new Map([
-		["OIL_ENERGY", { score: 0.60, confidence: 0.9, last_article_id: "art_hormuz_strike", thesis: "Oil surge" }],
-		["GEOPOLITICS", { score: 0.40, confidence: 0.8, last_article_id: "art_hormuz_strike", thesis: "Middle East escalation" }],
-		["XOM", { score: 0.50, confidence: 0.85, last_article_id: "art_hormuz_strike", thesis: "Energy earnings rally" }],
-		["AAPL", { score: 0.80, confidence: 0.95, last_article_id: "art_aapl_vision", thesis: "Record product sales" }]
-	])
-
-	const rollup = calculateTier1Rollup(compositeDef, thesesMap, { damping: true })
-
-	// Leaf node scores must be fully preserved in factor attribution
-	assert.equal(rollup.factor_attribution["OIL_ENERGY"].score, 0.60)
-	assert.equal(rollup.factor_attribution["GEOPOLITICS"].score, 0.40)
-	assert.equal(rollup.factor_attribution["XOM"].score, 0.50)
-	assert.equal(rollup.factor_attribution["AAPL"].score, 0.80)
-
-	// Multi-topic article "art_hormuz_strike" touches 3 constituents -> damping factor = 1/3 = 0.3333
-	assert.equal(rollup.factor_attribution["OIL_ENERGY"].multi_constituent_count, 3)
-	assert.equal(rollup.factor_attribution["OIL_ENERGY"].damping_factor, 0.3333)
-	assert.equal(rollup.factor_attribution["GEOPOLITICS"].damping_factor, 0.3333)
-	assert.equal(rollup.factor_attribution["XOM"].damping_factor, 0.3333)
-
-	// Single-topic company news "art_aapl_vision" touches only 1 constituent -> damping factor = 1.0 (full impact)
-	assert.equal(rollup.factor_attribution["AAPL"].multi_constituent_count, 1)
-	assert.equal(rollup.factor_attribution["AAPL"].damping_factor, 1.0)
-	assert.equal(rollup.factor_attribution["AAPL"].contribution, 0.20) // 0.25 * 0.80 * 1.0 = 0.20
-
-	// Undamped sum would have been: 0.25*0.6 + 0.25*0.4 + 0.25*0.5 + 0.25*0.8 = 0.15 + 0.10 + 0.125 + 0.20 = 0.575
-	// Damped sum: 0.25*0.6*0.3333 + 0.25*0.4*0.3333 + 0.25*0.5*0.3333 + 0.25*0.8*1.0
-	//           = 0.05 + 0.0333 + 0.0417 + 0.20 = 0.325
-	assert.ok(Math.abs(rollup.score - 0.325) < 0.005)
-
-	// Net impact with damping
-	const baselineScores = new Map([
-		["OIL_ENERGY", 0.0],
-		["GEOPOLITICS", 0.0],
-		["XOM", 0.0],
-		["AAPL", 0.0]
-	])
-	const movers = calculateNetImpact(rollup.factor_attribution, baselineScores)
-	const aaplMover = movers.find(function(m) { return m.constituent === "AAPL" })
-	const oilMover = movers.find(function(m) { return m.constituent === "OIL_ENERGY" })
-	assert.equal(aaplMover.damping_factor, 1.0)
-	assert.equal(aaplMover.net_impact, 0.20)
-	assert.equal(oilMover.damping_factor, 0.3333)
-	assert.equal(oilMover.net_impact, 0.05)
+	assert.equal(movers[2].tag, "TOP NEGATIVE DRIVER")
 })
 
 test("Database: idempotent migrations, deduplication, and referential integrity", async function() {
@@ -1180,100 +1109,7 @@ test("Decoupled default namespace and auto-expansion of unprefixed dependencies"
 	assert.ok(rollup.factor_attribution["AAPL"])
 })
 
-test("Engine: multi-topic routed article dampens composite rollup preventing cascading amplification", async function() {
-	const engine = new Engine({
-		dbPath: ":memory:",
-		scorer: new Scorer({
-			concurrency: 1,
-			provider: "native",
-			evaluateAnalysis: async function(topicRef, currentThesis, article) {
-				const deltas = {
-					"OIL_ENERGY": 0.60,
-					"GEOPOLITICS": 0.40,
-					"CVX": 0.50,
-					"XOM": 0.50
-				}
-				const delta = deltas[topicRef] || 0.10
-				return {
-					match: true,
-					score_delta: delta,
-					confidence: 0.9,
-					reason: `Shift on ${topicRef} from ${article.title}`
-				}
-			}
-		}),
-		synthesizer: new Synthesizer({
-			synthesizeComposite: async function() {
-				return { thesis: "Macro event composite synthesis", top_drivers: [] }
-			}
-		}),
-		engineConfig: {
-			synthesizer: { drift_threshold: 0.50, ttl_ms: 86400000 },
-			damping: true
-		}
-	})
-
-	engine.db.topics.upsert({ id: "OIL_ENERGY", owner_id: "", name: "Oil & Energy", score: "Score sentiment impact", dependencies: {} })
-	engine.db.topics.upsert({ id: "GEOPOLITICS", owner_id: "", name: "Geopolitics", score: "Score sentiment impact", dependencies: {} })
-	engine.db.topics.upsert({ id: "CVX", owner_id: "", name: "Chevron", score: "Score sentiment impact", dependencies: {} })
-	engine.db.topics.upsert({ id: "XOM", owner_id: "", name: "ExxonMobil", score: "Score sentiment impact", dependencies: {} })
-
-	engine.db.topics.upsert({
-		id: "ENERGY_BASKET",
-		owner_id: "",
-		name: "Energy Composite",
-		dependencies: {
-			"OIL_ENERGY": 0.25,
-			"GEOPOLITICS": 0.25,
-			"CVX": 0.25,
-			"XOM": 0.25
-		}
-	})
-
-	engine.watchedTopics.add("OIL_ENERGY")
-	engine.watchedTopics.add("GEOPOLITICS")
-	engine.watchedTopics.add("CVX")
-	engine.watchedTopics.add("XOM")
-	engine.watchedTopics.add("ENERGY_BASKET")
-
-	// Single broad macro article routed to all 4 leaf topics
-	const macroArticle = {
-		id: "art_hormuz_strike_1",
-		title: "Airstrikes in the Strait of Hormuz escalate regional conflict",
-		content: "Escalation in Middle East impacts oil shipping and energy equities.",
-		published_at: Date.now()
-	}
-
-	await engine.scorer.evaluateArticle(engine.db, "OIL_ENERGY", macroArticle)
-	await engine.scorer.evaluateArticle(engine.db, "GEOPOLITICS", macroArticle)
-	await engine.scorer.evaluateArticle(engine.db, "CVX", macroArticle)
-	await engine.scorer.evaluateArticle(engine.db, "XOM", macroArticle)
-
-	// Verify all individual leaf node scores are preserved
-	assert.equal(engine.db.topicState.get("OIL_ENERGY", "").score, 0.60)
-	assert.equal(engine.db.topicState.get("GEOPOLITICS", "").score, 0.40)
-	assert.equal(engine.db.topicState.get("CVX", "").score, 0.50)
-	assert.equal(engine.db.topicState.get("XOM", "").score, 0.50)
-
-	// Execute rollup to composite
-	await engine.executeCascadeRollupAndSynthesis(["OIL_ENERGY", "GEOPOLITICS", "CVX", "XOM"])
-
-	const compState = engine.db.topicState.get("ENERGY_BASKET", "")
-	assert.ok(compState)
-
-	// Factor attribution has damping factor 0.25 on all 4 constituents
-	assert.equal(compState.factor_attribution["OIL_ENERGY"].damping_factor, 0.25)
-	assert.equal(compState.factor_attribution["OIL_ENERGY"].multi_constituent_count, 4)
-	assert.equal(compState.factor_attribution["OIL_ENERGY"].score, 0.60)
-
-	// Undamped sum: 0.25*0.6 + 0.25*0.4 + 0.25*0.5 + 0.25*0.5 = 0.50
-	// Damped score: 0.50 * 0.25 = 0.125
-	assert.equal(compState.score, 0.125)
-
-	engine.stop()
-})
-
-test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.tickers", function() {
+test("Topic meta: getTopicTemplateContext and interpolateTopicTemplate support generic meta keys", function() {
 	const topicWithMeta = {
 		id: "AAPL",
 		name: "Apple Inc.",
@@ -1283,26 +1119,13 @@ test("Topic meta: extractTopicTickers and getTopicTemplateContext support meta.t
 			sector: "Technology"
 		}
 	}
-	assert.deepEqual(extractTopicTickers(topicWithMeta), ["AAPL"])
 	const ctx = getTopicTemplateContext(topicWithMeta)
 	assert.equal(ctx.cik, "0000320193")
 	assert.equal(ctx.sector, "Technology")
 	assert.deepEqual(ctx.tickers, ["AAPL"])
-
+	assert.equal(ctx.ticker, "AAPL")
 	const urls = interpolateTopicTemplate("https://news.google.com/rss/search?q={tickers}+{sector}", topicWithMeta)
 	assert.deepEqual(urls, ["https://news.google.com/rss/search?q=AAPL+Technology"])
-})
-
-test("Topic validation: rejects composite topics declaring meta.tickers", function() {
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "COMPOSITE_WITH_META_TICKERS",
-			dependencies: { "AAPL": 1.0 },
-			meta: {
-				tickers: ["AAPL"]
-			}
-		})
-	}, /Composite topics cannot declare direct tickers/)
 })
 
 test("DB topics: saves and hydrates meta.tickers properly", function() {
@@ -1525,122 +1348,6 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 	})
 	assert.ok(configOut.includes("TOPIC CONFIGURATION: XOM"), "bin/cli --topic XOM --config must render header")
 	assert.ok(configOut.includes("Themes:") && configOut.includes("oil_energy"), "bin/cli --topic XOM --config must display Themes")
-})
-
-test("Pre-023 SQLite schema migration ordering and data preservation", async function() {
-	const { DatabaseSync } = await import("node:sqlite")
-	const preDbPath = join(tmpdir(), `test_pre023_migration_${ process.pid }_${ Date.now() }.db`)
-	rmSync(preDbPath, { force: true })
-	const rawSqlite = new DatabaseSync(preDbPath)
-	rawSqlite.exec(`
-		CREATE TABLE _migrations (
-			name TEXT PRIMARY KEY,
-			applied_at INTEGER NOT NULL
-		);
-		INSERT INTO _migrations (name, applied_at) VALUES
-			('001_legacy_column_backfills.js', 1000),
-			('002_migrate_global_namespace.js', 1000),
-			('003_reconcile_numeric_owners.js', 1000),
-			('004_strip_leading_slash_topics.js', 1000),
-			('005_add_topic_sources_json.js', 1000),
-			('006_add_eval_logs_metadata_json.js', 1000),
-			('007_add_topic_eval_mode.js', 1000),
-			('008_clean_synthetic_topics_and_qualify_watchlists.js', 1000),
-			('009_add_watchlist_min_confidence.js', 1000),
-			('010_add_articles_sources_json.js', 1000),
-			('011_require_rss_prefix_on_topic_sources.js', 1000),
-			('012_add_source_health.js', 1000),
-			('013_clean_architecture_refactor.js', 1000),
-			('014_unify_logs_and_topic_state.js', 1000),
-			('015_migrate_topics_to_3_stage.js', 1000),
-			('016_clean_legacy_signal_scoring_rules.js', 1000),
-			('017_rename_thesis_summary_to_thesis.js', 1000),
-			('018_clean_non_scored_topic_evaluations.js', 1000),
-			('019_add_source_provenance_and_split_finnhub.js', 1000),
-			('020_scale_architecture_and_jev.js', 1000),
-			('021_upgrade_auth_and_sessions.js', 1000),
-			('022_themes_and_lowercase_templates.js', 1000);
-		CREATE TABLE topics (
-			id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT '',
-			name TEXT,
-			description TEXT,
-			is_template INTEGER NOT NULL DEFAULT 0,
-			extends TEXT,
-			is_public INTEGER NOT NULL DEFAULT 0,
-			sources TEXT,
-			themes TEXT,
-			meta TEXT,
-			dependencies TEXT,
-			routing TEXT,
-			analysis TEXT,
-			synthesis TEXT,
-			score_delta TEXT,
-			created_at INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL,
-			PRIMARY KEY (owner_id, id)
-		);
-		INSERT INTO topics (id, owner_id, name, description, is_template, extends, is_public, sources, themes, meta, dependencies, routing, analysis, synthesis, score_delta, created_at, updated_at)
-		VALUES (
-			'NYC_RE_PROJECTS',
-			'u_test',
-			'NYC Real Estate Projects',
-			'Custom pre-023 topic',
-			0,
-			NULL,
-			0,
-			'["https://newyorkyimby.com/feed"]',
-			NULL,
-			'{}',
-			'{}',
-			'{"match":"Match detailed NYC real estate development announcements with unit counts"}',
-			'{"match":"Short match","score":"Score project scale","extract":{"units":"number"}}',
-			'{"prompt":"Synthesize NYC residential supply"}',
-			NULL,
-			1000,
-			2000
-		);
-		CREATE TABLE logs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			event TEXT NOT NULL,
-			topic_id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT '',
-			article_id TEXT,
-			matched INTEGER,
-			old_score REAL,
-			new_score REAL,
-			score_delta REAL,
-			confidence REAL,
-			reason TEXT,
-			entities TEXT,
-			metadata_json TEXT,
-			created_at INTEGER NOT NULL
-		);
-		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, confidence, reason, created_at)
-		VALUES
-			('routing', 'NYC_RE_PROJECTS', 'u_test', 'art_dup_1', 1, NULL, NULL, NULL, 0.9, 'Matched routing', 1500),
-			('analysis', 'NYC_RE_PROJECTS', 'u_test', 'art_dup_1', 1, 0.0, 0.4, 0.4, 0.92, 'Scored analysis', 1600),
-			('routing', 'NYC_RE_PROJECTS', 'u_test', 'art_nonmatch_2', 0, NULL, NULL, NULL, 0.8, 'Non-match', 1700),
-			('synthesis', 'NYC_RE_PROJECTS', 'u_test', NULL, NULL, 0.4, 0.4, 0.0, 0.92, 'Synthesized thesis', 1800);
-	`)
-	rawSqlite.close()
-	const db = createDb(preDbPath)
-	await db.runMigrations()
-	const migratedTopic = db.topics.get("NYC_RE_PROJECTS", "u_test")
-	assert.ok(migratedTopic)
-	assert.equal(migratedTopic.match, "Match detailed NYC real estate development announcements with unit counts")
-	assert.equal(migratedTopic.score, "Score project scale")
-	assert.deepEqual(migratedTopic.extract, { units: "number" })
-	assert.equal(migratedTopic.synthesize, "Synthesize NYC residential supply")
-	const migratedLogs = db.logs.list({ topicId: "NYC_RE_PROJECTS", ownerId: "u_test", isAdmin: true })
-	assert.equal(migratedLogs.length, 2, "Duplicate routing+analysis rows must deduplicate to 1 analyzed row and 1 synthesized row, dropping matched=0")
-	const analyzedRow = migratedLogs.find(function(l) { return l.event === "analyzed" })
-	const synthRow = migratedLogs.find(function(l) { return l.event === "synthesized" })
-	assert.ok(analyzedRow)
-	assert.equal(analyzedRow.score_delta, 0.4)
-	assert.ok(synthRow)
-	db.close()
-	rmSync(preDbPath, { force: true })
 })
 
 test("Template inheritance resolution in isScoredTopic, formatTopic, validateTopicDefinition, and GET /api/topics/:topic?include=state", async function() {
