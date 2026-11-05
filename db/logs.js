@@ -459,9 +459,9 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 			}
 		}
 	}
-	const isThemeTopic = effective.extends && String(effective.extends).toLowerCase().trim() === "theme"
+	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
 	articles = articles.filter(function(art) {
-		return isThemeTopic || themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)
+		return isSubscribedTheme || themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)
 	})
 	if (ignoreWatermark) {
 		return articles.slice(0, maxArticles).reverse()

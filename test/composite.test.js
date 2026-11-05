@@ -75,8 +75,8 @@ test("Engine: backfillUnevaluatedArticles passes candidate articles through casc
 	t.after(function() {
 		db.close()
 	})
-	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme" })
-	db.topics.upsert({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme" })
+	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme", sources: ["finnhub_general"] })
+	db.topics.upsert({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme", sources: ["finnhub_general"] })
 	db.topics.upsert({
 		id: "MACRO_ENERGY",
 		owner_id: "",

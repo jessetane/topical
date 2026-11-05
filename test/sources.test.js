@@ -1397,3 +1397,53 @@ test("StockTwitsSource: tracks since message ID per symbol", async function () {
 	}
 })
 
+test("Stage-1 theme scoping: unsubscribed themes only match their own sources while subscribed themes cross-pollinate", function () {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const vix = db.topics.get("vix", "")
+	const fedRates = db.topics.get("fed_rates", "")
+	const geopolitics = db.topics.get("geopolitics", "")
+	const nvda = db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		extends: "equity",
+		meta: { tickers: ["NVDA"] },
+		themes: ["geopolitics"]
+	})
+	const idx = new SubscriptionIndex()
+	idx.rebuild([vix, fedRates, geopolitics, nvda], db)
+	assert.equal(idx.activeThemes.has("vix"), false, "Unsubscribed theme vix must not be in activeThemes")
+	assert.equal(idx.activeThemes.has("fed_rates"), false, "Unsubscribed theme fed_rates must not be in activeThemes")
+	assert.equal(idx.activeThemes.has("geopolitics"), true, "Subscribed theme geopolitics must be in activeThemes")
+	const foreignArt = {
+		id: "art_nvda_st",
+		title: "[StockTwits: NVDA] Chip export controls discussed",
+		content: "Semiconductor export restrictions update",
+		source: "StockTwits",
+		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
+		published_at: Date.now()
+	}
+	const vixOwnArt = {
+		id: "art_vix_rss",
+		title: "CBOE Volatility Index spikes on market hedging",
+		content: "VIX jumps 18%",
+		source: "Google News RSS",
+		source_template: "https://news.google.com/rss/search?q={keywords}",
+		source_instance: "https://news.google.com/rss/search?q=VIX",
+		published_at: Date.now()
+	}
+	db.articles.insert(foreignArt)
+	db.articles.insert(vixOwnArt)
+	const stage1Foreign = idx.matchStage1(foreignArt).map(function (t) { return t.id }).sort()
+	assert.deepEqual(stage1Foreign, ["NVDA", "geopolitics"], "Foreign source must only match direct subscriber NVDA and subscribed theme geopolitics, not vix or fed_rates")
+	const stage1Vix = idx.matchStage1(vixOwnArt).map(function (t) { return t.id }).sort()
+	assert.deepEqual(stage1Vix, ["geopolitics", "vix"], "VIX own RSS source matches vix directly plus subscribed theme geopolitics")
+	const vixIncomplete = db.logs.getIncompleteArticlesForTopic(vix, { isSubscribedTheme: idx.activeThemes.has("vix") })
+	assert.deepEqual(vixIncomplete.map(function (a) { return a.id }), ["art_vix_rss"], "Unsubscribed theme vix must filter out foreign-source articles in getIncompleteArticlesForTopic")
+	const geoIncomplete = db.logs.getIncompleteArticlesForTopic(geopolitics, { isSubscribedTheme: idx.activeThemes.has("geopolitics") })
+	assert.equal(geoIncomplete.length, 2, "Subscribed theme geopolitics must include cross-source articles for Stage-1 evaluation")
+	db.close()
+})
+

@@ -1076,3 +1076,85 @@ test("Watermark safety: target_topic_ids and per-topic maxArticles caps never sk
 	db.close()
 })
 
+test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, and runPollCycle execute sequentially without interleaving", async function () {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity", meta: { tickers: ["AAPL"] } })
+	const now = Date.now()
+	db.articles.insert({
+		id: "art_hist_1",
+		title: "Apple Historical Catalyst",
+		content: "Historical news",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
+		published_at: now - 3600000
+	})
+	const executionOrder = []
+	let activeScorerCalls = 0
+	let maxConcurrentScorerCalls = 0
+	const engine = new Engine({
+		db,
+		sources: [{
+			name: "MockPollSource",
+			fetchArticles: async function () {
+				executionOrder.push("poll:fetch")
+				return [{
+					id: "art_poll_3",
+					title: "Apple Poll Catalyst",
+					content: "Polled news",
+					source: "Finnhub News",
+					source_template: "finnhub_general",
+					source_instance: "finnhub_general",
+					published_at: now - 500
+				}]
+			}
+		}],
+		scorer: new Scorer({
+			name: "SlowMockScorer",
+			evaluateArticleMultiTopic: async function (article, topicEntries) {
+				activeScorerCalls++
+				if (activeScorerCalls > maxConcurrentScorerCalls) {
+					maxConcurrentScorerCalls = activeScorerCalls
+				}
+				executionOrder.push(`score:start:${article.id}`)
+				await new Promise(function (r) { setTimeout(r, 15) })
+				executionOrder.push(`score:end:${article.id}`)
+				activeScorerCalls--
+				const map = new Map()
+				for (const entry of topicEntries) {
+					map.set(entry.qualifiedTopic, { match: true, score_delta: 0.2, confidence: 0.9, reason: `Scored ${article.id}` })
+				}
+				return map
+			}
+		})
+	})
+	engine.addWatchedTopic("AAPL")
+	engine.running = true
+	const pBackfill = engine.backfillTopic("AAPL", { fetchFeeds: false, duration: "3d" })
+	const pIngest = engine.ingestArticles([{
+		id: "art_live_2",
+		title: "Apple Live Ingest Catalyst",
+		content: "Live news",
+		source: "Finnhub News",
+		source_template: "finnhub_general",
+		source_instance: "finnhub_general",
+		published_at: now - 1000
+	}])
+	const pPoll = engine.runPollCycle()
+	await Promise.all([pBackfill, pIngest, pPoll])
+	assert.equal(maxConcurrentScorerCalls, 1, "Pipeline operations must never interleave scorer evaluations concurrently")
+	assert.deepEqual(executionOrder, [
+		"score:start:art_hist_1",
+		"score:end:art_hist_1",
+		"score:start:art_live_2",
+		"score:end:art_live_2",
+		"poll:fetch",
+		"score:start:art_poll_3",
+		"score:end:art_poll_3"
+	], "backfillTopic, ingestArticles, and runPollCycle must execute strictly sequentially in queue order")
+	const logs = db.logs.list({ topicId: "AAPL", event: "analyzed" })
+	assert.equal(logs.length, 3, "All 3 articles must be preserved in analyzed logs without backfill wiping live ingested logs")
+	engine.stop()
+})
+

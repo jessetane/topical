@@ -41,7 +41,14 @@ export class Engine extends EventTarget {
 		this.failedEvaluations = new Map()
 		this.maxEvaluationRetries = options.maxEvaluationRetries !== undefined ? options.maxEvaluationRetries : 2
 		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 300000
+		this._pipelineLock = Promise.resolve()
 		this.loadActiveWatchlistTopics()
+	}
+
+	_enqueuePipeline(fn) {
+		const next = this._pipelineLock.then(fn, fn)
+		this._pipelineLock = next.catch(function() {})
+		return next
 	}
 
 	loadActiveWatchlistTopics() {
@@ -152,6 +159,12 @@ export class Engine extends EventTarget {
 	}
 
 	async ingestArticles(rawArticles) {
+		return this._enqueuePipeline(function() {
+			return this._ingestArticles(rawArticles)
+		}.bind(this))
+	}
+
+	async _ingestArticles(rawArticles) {
 		if (!rawArticles) return { ingested: 0, articles: [] }
 		const rawList = Array.isArray(rawArticles) ? rawArticles : (rawArticles?.items && Array.isArray(rawArticles.items) ? rawArticles.items : [rawArticles])
 		if (rawList.length === 0) return { ingested: 0, articles: [] }
@@ -188,39 +201,52 @@ export class Engine extends EventTarget {
 	}
 
 	async runPollCycle() {
+		return this._enqueuePipeline(function() {
+			return this._runPollCycle()
+		}.bind(this))
+	}
+
+	async _runPollCycle() {
 		if (!this.running) return
-		const startTime = Date.now()
-		const activeLeafTopics = await this.getActiveLeafTopics()
-		if (!this.running || activeLeafTopics.length === 0) {
-			if (this.running) this.scheduleNextPoll()
-			return
-		}
-		console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
-		const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
-		for (const source of this.sources) {
-			pollQueue.push(async function() {
-				if (!this.running) return
-				try {
-					const articles = await source.fetchArticles({
-						db: this.db,
-						leafTopics: activeLeafTopics,
-						respectSchedule: true
-					})
-					if (this.running && articles && articles.length > 0) {
-						await this.ingestArticles(articles)
+		try {
+			const startTime = Date.now()
+			const activeLeafTopics = await this.getActiveLeafTopics()
+			if (!this.running || activeLeafTopics.length === 0) return
+			console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
+			const fetchedArticles = []
+			const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
+			for (const source of this.sources) {
+				pollQueue.push(async function() {
+					if (!this.running) return
+					try {
+						const articles = await source.fetchArticles({
+							db: this.db,
+							leafTopics: activeLeafTopics,
+							respectSchedule: true
+						})
+						if (this.running && articles && articles.length > 0) {
+							fetchedArticles.push(...articles)
+						}
+					} catch (err) {
+						console.error(`[Engine] Error polling source ${source.name}:`, err.message)
 					}
-				} catch (err) {
-					console.error(`[Engine] Error polling source ${source.name}:`, err.message)
-				}
-			}.bind(this))
+				}.bind(this))
+			}
+			if (pollQueue.length > 0) {
+				await pollQueue.start()
+			}
+			if (!this.running) return
+			if (fetchedArticles.length > 0) {
+				await this._ingestArticles(fetchedArticles)
+			}
+			if (this.running) {
+				await this._backfillUnevaluatedArticles(activeLeafTopics, { notify: true })
+			}
+			const elapsed = Date.now() - startTime
+			console.log(`[Engine] Poll cycle completed in ${elapsed}ms`)
+		} finally {
+			if (this.running) this.scheduleNextPoll()
 		}
-		if (pollQueue.length > 0) {
-			await pollQueue.start()
-		}
-		if (!this.running) return
-		const elapsed = Date.now() - startTime
-		console.log(`[Engine] Poll cycle completed in ${elapsed}ms`)
-		this.scheduleNextPoll()
 	}
 
 	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic) {
@@ -297,7 +323,7 @@ export class Engine extends EventTarget {
 				stage1Candidates = subIndex.matchStage1(art)
 			} else {
 				stage1Candidates = leafTopics.filter(function(t) {
-					return isArticleSourceAllowedForTopic(t, art, this.db) || t.extends === "theme"
+					return isArticleSourceAllowedForTopic(t, art, this.db)
 				}.bind(this))
 			}
 			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic)
@@ -336,7 +362,7 @@ export class Engine extends EventTarget {
 				])
 				const anyThemeAttemptFailed = stage1Candidates.some(function(t) {
 					const qId = toQualifiedTopicId(t)
-					return (t.extends === "theme" || (subIndex && subIndex.activeThemes && subIndex.activeThemes.has(qId))) && !succeededIds.has(qId)
+					return Boolean(subIndex && subIndex.activeThemes && subIndex.activeThemes.has(qId)) && !succeededIds.has(qId)
 				})
 				for (const topic of leafTopics) {
 					const qTopic = toQualifiedTopicId(topic)
@@ -574,6 +600,12 @@ export class Engine extends EventTarget {
 	}
 
 	async backfillTopic(topicRef, options = {}) {
+		return this._enqueuePipeline(function() {
+			return this._backfillTopic(topicRef, options)
+		}.bind(this))
+	}
+
+	async _backfillTopic(topicRef, options = {}) {
 		const notify = Boolean(options.notify)
 		const parsed = parseTopicId(topicRef)
 		const qualified = toQualifiedTopicId(parsed)
@@ -625,7 +657,7 @@ export class Engine extends EventTarget {
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true })
+			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, isSubscribedTheme: scopedIndex.activeThemes.has(qTopic) })
 			if (unanalyzed.length === 0) continue
 			const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
 			const matchedSinceOldest = this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt })
@@ -702,6 +734,12 @@ export class Engine extends EventTarget {
 	}
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
+		return this._enqueuePipeline(function() {
+			return this._backfillUnevaluatedArticles(targetTopics, options)
+		}.bind(this))
+	}
+
+	async _backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const notify = Boolean(options.notify)
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
 		if (rawTopics.length === 0) return { evaluated: 0 }
@@ -745,7 +783,7 @@ export class Engine extends EventTarget {
 		const now = Date.now()
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff })
+			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified) })
 			let maxTopicSeq = 0
 			for (const art of unanalyzed) {
 				const failKey = `${qualified}:${art.id || ""}`
