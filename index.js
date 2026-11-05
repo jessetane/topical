@@ -296,7 +296,7 @@ export class Engine extends EventTarget {
 
 	async _evaluateArticlesAgainstSubscriptionIndex(articles, leafTopics, subIndex, options = {}) {
 		if (!articles || articles.length === 0 || !leafTopics || leafTopics.length === 0) {
-			return { modifiedLeaves: new Set(), totalEvaluated: 0 }
+			return { modifiedLeaves: new Set(), totalEvaluated: 0, sortedArticles: [], minFailedSeqByTopic: new Map() }
 		}
 		const shouldNotify = options.notify !== undefined ? Boolean(options.notify) : true
 		const sortedArticles = [...articles].sort(function(a, b) {
@@ -424,16 +424,24 @@ export class Engine extends EventTarget {
 				}
 			}
 		}
-		for (const [qTopic, maxSeq] of maxSeqByTopic.entries()) {
-			const minFailedSeq = minFailedSeqByTopic.get(qTopic)
-			const safeSeq = minFailedSeq !== undefined ? Math.min(maxSeqBeforeFailureByTopic.get(qTopic) || 0, minFailedSeq - 1) : maxSeq
-			if (safeSeq <= 0) continue
+		for (const [qTopic, minFailedSeq] of minFailedSeqByTopic.entries()) {
 			const parsed = parseTopicId(qTopic)
-			if (typeof this.db.topicState?.updateLastRoutedSeq === "function") {
-				this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, safeSeq)
+			const safeBeforeFailure = maxSeqBeforeFailureByTopic.get(qTopic) || 0
+			const clampedSeq = Math.max(0, minFailedSeq - 1)
+			const currentState = this.db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+			const currentWatermark = Number(currentState ? currentState.last_routed_seq : 0)
+			if (currentWatermark > clampedSeq) {
+				this.db.topicState.setLastRoutedSeq(parsed.id, parsed.owner_id, clampedSeq)
+			} else if (safeBeforeFailure > 0) {
+				this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, Math.min(safeBeforeFailure, clampedSeq))
 			}
 		}
-		return { modifiedLeaves, totalEvaluated, sortedArticles }
+		for (const [qTopic, maxSeq] of maxSeqByTopic.entries()) {
+			if (minFailedSeqByTopic.has(qTopic) || maxSeq <= 0) continue
+			const parsed = parseTopicId(qTopic)
+			this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, maxSeq)
+		}
+		return { modifiedLeaves, totalEvaluated, sortedArticles, minFailedSeqByTopic }
 	}
 
 	async routeArticles(articles) {
@@ -652,8 +660,8 @@ export class Engine extends EventTarget {
 		}
 		const scopedIndex = new SubscriptionIndex()
 		scopedIndex.rebuild(leafTopics, this.db)
+		const maxSeqAtBackfill = this.db.articles.getMaxSeq()
 		const candidateById = new Map()
-		const now = Date.now()
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
@@ -677,23 +685,11 @@ export class Engine extends EventTarget {
 			})
 			if (topicArticles.length === 0) continue
 			const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
-			let minSeq = Infinity
-			for (const art of topicArticles) {
-				if (art && art.seq > 0 && art.seq < minSeq) {
-					minSeq = art.seq
-				}
-			}
 			const baselineState = this.db.logs.getStateAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 			this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 			this.db.topicState.upsert(baselineState)
-			if (minSeq < Infinity && typeof this.db.topicState.setLastRoutedSeq === "function") {
-				this.db.topicState.setLastRoutedSeq(lParsed.id, lParsed.owner_id, minSeq - 1)
-			}
 			this.clearExecutionErrors(qTopic)
 			for (const art of topicArticles) {
-				const failKey = `${qTopic}:${art.id || ""}`
-				const failEntry = this.failedEvaluations.get(failKey)
-				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) continue
 				if (art && art.id && !candidateById.has(art.id)) {
 					candidateById.set(art.id, art)
 				}
@@ -702,10 +698,13 @@ export class Engine extends EventTarget {
 		const allBackfillArticles = Array.from(candidateById.values())
 		let totalRouted = allBackfillArticles.length
 		let totalScored = allBackfillArticles.length
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
+		const { modifiedLeaves, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
+			if (maxSeqAtBackfill > 0 && !minFailedSeqByTopic.has(qTopic)) {
+				this.db.topicState.updateLastRoutedSeq(lParsed.id, lParsed.owner_id, maxSeqAtBackfill)
+			}
 			if (this.db.topicState.get(lParsed.id, lParsed.owner_id)) {
 				modifiedLeaves.add(qTopic)
 			}

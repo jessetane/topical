@@ -1045,6 +1045,125 @@ test("notifier.flush() immediately dispatches pending debounced watchlist notifi
 	db.close()
 })
 
-
-
+test("backfillTopic advances last_routed_seq past capped older articles with higher rowid and preserves higher watermarks so poll cycles never trickle-evaluate skipped history", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.topics.upsert({
+		id: "oil_energy",
+		owner_id: "",
+		name: "Oil & Energy",
+		extends: "theme",
+		sources: ["https://feeds.example.com/energy.xml"]
+	})
+	const now = Date.now()
+	// Simulate RSS feed ingestion where newest articles by published_at are inserted FIRST (lower rowid/seq = 1, 2)
+	// and older articles in the 3-day window are inserted LAST (higher rowid/seq = 3, 4, 5).
+	db.articles.insert({
+		id: "art_newest_1",
+		title: "Crude oil inventories drop 5M barrels today",
+		content: "EIA reports sharp draw today",
+		source: "RSS",
+		source_template: "https://feeds.example.com/energy.xml",
+		source_instance: "https://feeds.example.com/energy.xml",
+		published_at: now - 1 * 3600000
+	})
+	db.articles.insert({
+		id: "art_newest_2",
+		title: "OPEC+ extends voluntary production cuts",
+		content: "Cartel maintains output ceiling",
+		source: "RSS",
+		source_template: "https://feeds.example.com/energy.xml",
+		source_instance: "https://feeds.example.com/energy.xml",
+		published_at: now - 2 * 3600000
+	})
+	for (let i = 1; i <= 3; i++) {
+		db.articles.insert({
+			id: `art_older_skipped_${i}`,
+			title: `Older Energy Commentary ${i}`,
+			content: `Historical commentary from 2 days ago ${i}`,
+			source: "RSS",
+			source_template: "https://feeds.example.com/energy.xml",
+			source_instance: "https://feeds.example.com/energy.xml",
+			published_at: now - (48 + i) * 3600000
+		})
+	}
+	const evaluatedIds = []
+	const engine = new Engine({ db })
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
+			evaluatedIds.push(article.id)
+			const out = []
+			for (const t of candidateTopics) {
+				d.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: 0,
+					new_score: 0.2,
+					score_delta: 0.2,
+					confidence: 0.9,
+					reason: `Scored ${article.id}`,
+					created_at: article.published_at
+				})
+				const stateObj = { topic_id: t.id, owner_id: t.owner_id || "", score: 0.2, confidence: 0.9, thesis: "Thesis" }
+				d.topicState.upsert(stateObj)
+				out.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: t.id,
+					state: stateObj,
+					analyzed: { old_score: 0, new_score: 0.2, score_delta: 0.2, confidence: 0.9, reason: `Scored ${article.id}` },
+					isShift: true,
+					score_delta: 0.2,
+					match: true
+				})
+			}
+			return out
+		}
+	}
+	// 1. Run backfillTopic with maxArticles: 2 -> selects only the 2 newest articles (seq 1 and seq 2)
+	await engine.backfillTopic("oil_energy", { fetchFeeds: false, duration: "3d", maxArticles: 2 })
+	assert.deepEqual(evaluatedIds, ["art_newest_2", "art_newest_1"], "backfillTopic must only evaluate the 2 newest articles")
+	const stateAfterBackfill = db.topicState.get("oil_energy", "", { raw: true })
+	assert.equal(stateAfterBackfill.last_routed_seq, 5, "last_routed_seq must advance to maxSeqAtBackfill (5) even though capped older articles had higher seqs 3..5")
+	// 2. Subsequent poll cycle calling backfillUnevaluatedArticles must NOT trickle-evaluate the capped older articles (seq 3..5)!
+	evaluatedIds.length = 0
+	const pollRes = await engine.backfillUnevaluatedArticles(["oil_energy"], { lookbackMs: 7 * 86400000 })
+	assert.equal(pollRes.evaluated, 0, "Subsequent poll cycle must not trickle-evaluate older articles that were capped out by backfillTopic")
+	assert.equal(evaluatedIds.length, 0)
+	// 3. Even if topic_state had a higher pre-existing last_routed_seq (e.g. 900 from later non-matching articles),
+	// a successful backfillTopic replay must NEVER rewind last_routed_seq below 900.
+	db.topicState.setLastRoutedSeq("oil_energy", "", 900)
+	db.articles.insert({
+		id: "art_mid_window_new",
+		title: "Mid-window discovered article",
+		content: "Discovered catalyst",
+		source: "RSS",
+		source_template: "https://feeds.example.com/energy.xml",
+		source_instance: "https://feeds.example.com/energy.xml",
+		published_at: now - 3 * 3600000
+	})
+	await engine.backfillTopic("oil_energy", { fetchFeeds: false, duration: "3d", maxArticles: 1 })
+	const stateAfterReplay = db.topicState.get("oil_energy", "", { raw: true })
+	assert.equal(stateAfterReplay.last_routed_seq, 900, "Successful backfillTopic must never rewind a higher pre-existing last_routed_seq")
+	// 4. If the very first candidate article (seq = 1) fails during evaluation, last_routed_seq is rewound to 0
+	db.topics.upsert({
+		id: "first_fail_topic",
+		owner_id: "",
+		name: "First Fail Topic",
+		extends: "theme",
+		sources: ["https://feeds.example.com/energy.xml"]
+	})
+	db.topicState.setLastRoutedSeq("first_fail_topic", "", 50)
+	engine.scorer.evaluateArticleAcrossTopics = async function() {
+		throw new Error("Immediate LLM failure on first article")
+	}
+	await engine.backfillTopic("first_fail_topic", { fetchFeeds: false, duration: "3d", maxArticles: 1 })
+	const stateAfterFirstFail = db.topicState.get("first_fail_topic", "", { raw: true })
+	assert.equal(stateAfterFirstFail.last_routed_seq, 0, "When seq 1 fails and no prior article succeeded, last_routed_seq must rewind to 0")
+	engine.stop()
+	db.close()
+})
 
