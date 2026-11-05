@@ -353,7 +353,7 @@ export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare(`
 		SELECT new_score FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND score_delta IS NOT NULL
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0
 		ORDER BY created_at DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
@@ -375,7 +375,7 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	const parsed = parseTopicRef(topicId, ownerId)
 	const scoreRow = db.prepare(`
 		SELECT new_score, confidence, article_id, created_at FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND score_delta IS NOT NULL
+		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0
 		ORDER BY created_at DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
@@ -403,7 +403,7 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	const score = hasScore ? Number(scoreRow.new_score) : 0.0
 	const confidence = scoreRow && scoreRow.confidence !== null && scoreRow.confidence !== undefined ? Number(scoreRow.confidence) : (synthRow && synthRow.confidence !== null && synthRow.confidence !== undefined ? Number(synthRow.confidence) : 0.0)
 	const scoreAtLastShift = hasScore ? score : null
-	const lastArticleId = artRow?.article_id || null
+	const lastArticleId = scoreRow?.article_id || artRow?.article_id || null
 	const scoreAtLastSynthesis = synthRow && synthRow.new_score !== null && synthRow.new_score !== undefined ? Number(synthRow.new_score) : null
 	const synthesizedAt = synthRow?.created_at || null
 	const thesis = synthMeta?.thesis || ""

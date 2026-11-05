@@ -171,7 +171,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 	db.close()
 })
 
-test("Scorer skips state mutation, decay, and analyzed log on zero-delta noise for scored topics", async function() {
+test("Scorer skips state mutation and decay but persists analyzed log on zero-delta matched articles for scored topics", async function() {
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "ABNB",
@@ -191,12 +191,13 @@ test("Scorer skips state mutation, decay, and analyzed log on zero-delta noise f
 		last_article_id: "art_genuine_1",
 		updated_at: initialUpdatedAt
 	})
+	const pubAt = Date.now()
 	db.articles.insert({
 		id: "art_noise_airtag",
-		title: "Apple AirTag 2 Drops to Best Price Ever",
-		content: "Amazon dropped the price on AirTag.",
+		title: "Airbnb Minor Local Regulatory Commentary",
+		content: "City council discussed short-term rental rules without action.",
 		source: "RSS",
-		published_at: Date.now()
+		published_at: pubAt
 	})
 	const mockProvider = {
 		evaluateAnalysis: async function() {
@@ -204,21 +205,25 @@ test("Scorer skips state mutation, decay, and analyzed log on zero-delta noise f
 				match: true,
 				score_delta: 0.0,
 				confidence: 0.85,
-				reason: "Article is about Apple AirTag and is irrelevant to Airbnb."
+				reason: "Immaterial municipal commentary with no net-new impact."
 			}
 		}
 	}
 	const scorer = new Scorer(mockProvider, null)
+	const inMemory = []
 	const res = await scorer.evaluateArticle(db, "ABNB", {
 		id: "art_noise_airtag",
-		title: "Apple AirTag 2 Drops to Best Price Ever",
-		content: "Amazon dropped the price on AirTag.",
-		published_at: Date.now()
-	})
+		title: "Airbnb Minor Local Regulatory Commentary",
+		content: "City council discussed short-term rental rules without action.",
+		published_at: pubAt
+	}, inMemory)
 	assert.equal(res.isShift, false)
 	assert.equal(res.applied, false)
-	assert.equal(res.analyzed, null)
+	assert.ok(res.analyzed, "Zero-delta matched article must return analyzed result")
+	assert.equal(res.analyzed.reason, "Immaterial municipal commentary with no net-new impact.")
 	assert.equal(res.score_delta, 0)
+	assert.equal(res.match, true)
+	assert.equal(inMemory.length, 1, "Zero-delta matched article must be added to inMemoryList for dedup")
 	const stateAfter = db.topicState.get("ABNB", "", { raw: true })
 	assert.equal(stateAfter.score, 0.15, "Zero-delta article must not bake decay into topic_state.score")
 	assert.equal(stateAfter.updated_at, initialUpdatedAt, "Zero-delta article must not overwrite topic_state.updated_at")
@@ -226,8 +231,79 @@ test("Scorer skips state mutation, decay, and analyzed log on zero-delta noise f
 	assert.equal(stateAfter.thesis, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
 	assert.deepEqual(stateAfter.top_drivers, ["International booking growth", "EU compliance framework"])
 	assert.equal(stateAfter.last_article_id, "art_genuine_1")
-	const logs = db.logs.list({ topicId: "ABNB", ownerId: "" })
-	assert.equal(logs.length, 0, "Zero-delta article on scored topic must not emit analyzed log")
+	const logs = db.logs.list({ topicId: "ABNB", ownerId: "", event: "analyzed" })
+	assert.equal(logs.length, 1, "Zero-delta matched article on scored topic must persist analyzed log")
+	assert.equal(logs[0].article_id, "art_noise_airtag")
+	assert.equal(logs[0].score_delta, 0)
+	db.close()
+})
+
+test("db.logs.getStateAt and db.logs.getScoreAt ignore zero-delta analyzed logs and preserve parity with live topic_state", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "AAPL",
+		owner_id: "",
+		name: "Apple",
+		extends: "equity",
+		meta: { tickers: ["AAPL"] }
+	})
+	const tShift = Date.now() - 7200000
+	const tZeroAfter = Date.now() - 3600000
+	const tZeroBefore = Date.now() - 10800000
+	const mockProvider = {
+		evaluateAnalysis: async function(topicRef, currentState, article) {
+			if (article.id === "art_shift") return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Earnings beat" }
+			return { match: true, score_delta: 0.0, confidence: 0.55, reason: "Immaterial commentary" }
+		}
+	}
+	const scorer = new Scorer(mockProvider, null)
+	await scorer.evaluateArticle(db, "AAPL", { id: "art_shift", title: "Apple Beat", content: "Beat", published_at: tShift })
+	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_after", title: "Apple Noise 1", content: "Noise", published_at: tZeroAfter })
+	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", published_at: tZeroBefore })
+	const liveState = db.topicState.get("AAPL", "", { raw: true })
+	const reconstructed = db.logs.getStateAt("AAPL", "", Date.now())
+	assert.equal(reconstructed.score, liveState.score)
+	assert.equal(reconstructed.confidence, 0.9, "getStateAt must not overwrite confidence with zero-delta log confidence (0.55)")
+	assert.equal(reconstructed.last_article_id, "art_shift", "getStateAt must preserve last shift article_id over zero-delta logs")
+	assert.equal(reconstructed.updated_at, tShift, "getStateAt must preserve last shift timestamp over zero-delta logs")
+	assert.equal(db.logs.getScoreAt("AAPL", "", tShift - 1000), null, "Out-of-order zero-delta log before tShift must not leak post-tShift score into earlier cutoffs")
+	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now()), 0.5)
+	db.close()
+})
+
+test("Scorer enforces monotonic topic_state.updated_at when out-of-order older articles arrive after newer ones", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		extends: "equity",
+		meta: { tickers: ["NVDA"] }
+	})
+	const now = Date.now()
+	const tNewer = now - 3600000
+	const tOlder = now - 24 * 3600000
+	const tNewest = now
+	const mockProvider = {
+		evaluateAnalysis: async function(topicRef, currentState, article) {
+			if (article.id === "art_newer") return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Newer catalyst" }
+			if (article.id === "art_older_ooo") return { match: true, score_delta: 0.2, confidence: 0.85, reason: "Out-of-order older catalyst" }
+			return { match: true, score_delta: 0.2, confidence: 0.9, reason: "Newest catalyst" }
+		}
+	}
+	const scorer = new Scorer(mockProvider, null)
+	await scorer.evaluateArticle(db, "NVDA", { id: "art_newer", title: "Newer", content: "C1", published_at: tNewer })
+	const state1 = db.topicState.get("NVDA", "", { raw: true })
+	assert.equal(state1.score, 0.5)
+	assert.equal(state1.updated_at, tNewer)
+	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
+	const state2 = db.topicState.get("NVDA", "", { raw: true })
+	assert.equal(state2.score, 0.6, "Out-of-order older article applies delta without decaying or rewinding updated_at")
+	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
+	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
+	const state3 = db.topicState.get("NVDA", "", { raw: true })
+	assert.equal(state3.updated_at, tNewest)
+	assert.ok(state3.score > 0.65, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
 	db.close()
 })
 

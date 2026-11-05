@@ -52,95 +52,63 @@ export class Scorer {
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
 		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
 		const hasScoring = isScoredTopic(effectiveTopic, db)
-		if (!hasScoring) {
-			if (article.id) {
-				db.logs.insert({
-					event: "analyzed",
-					article_id: article.id,
+		let state = null
+		let baseScore = null
+		let newScore = null
+		let delta = null
+		let appliedDelta = null
+		let isShift = false
+		if (hasScoring) {
+			const isLeaf = !isCompositeTopic(effectiveTopic)
+			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+			const oldScore = currentState ? currentState.score : 0.0
+			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
+			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
+			const effectiveUpdatedAt = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
+			baseScore = oldScore
+			if (isLeaf && oldScore !== 0) {
+				const elapsedMs = Math.max(0, validArticleTime - validLastUpdated)
+				if (elapsedMs > 0) {
+					const halfLifeMs = typeof db.topicState.resolveHalfLifeMs === "function"
+						? db.topicState.resolveHalfLifeMs(effectiveTopic, validArticleTime)
+						: computeDynamicHalfLifeMs(0)
+					baseScore = decayScore(oldScore, elapsedMs, halfLifeMs)
+				}
+			}
+			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
+			newScore = applyScoreDelta(baseScore, delta)
+			appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
+			isShift = appliedDelta !== 0
+			state = currentState
+			if (isShift) {
+				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
+				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
+				state = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
-					old_score: null,
-					new_score: null,
-					score_delta: null,
-					confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
-					reason: analysisResult?.summary || analysisResult?.reason || "",
-					entities: analysisResult?.entities ? analysisResult.entities : null,
-					created_at: validArticleTime
-				})
-			}
-			if (Array.isArray(inMemoryList)) {
-				inMemoryList.push(article)
-			}
-			return {
-				article: article,
-				topicId: parsed.id,
-				ownerId: parsed.owner_id,
-				qualifiedId: qTopic,
-				state: null,
-				analyzed: analysisResult,
-				isShift: false,
-				score_delta: null,
-				match: true
+					score: newScore,
+					confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0),
+					score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
+					synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
+					score_at_last_shift: newScore,
+					thesis: finalThesis,
+					top_drivers: finalTopDrivers,
+					factor_attribution: currentState?.factor_attribution || null,
+					last_article_id: article.id,
+					updated_at: effectiveUpdatedAt
+				}
+				db.topicState.upsert(state)
 			}
 		}
-		const isLeaf = !isCompositeTopic(effectiveTopic)
-		const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
-		const oldScore = currentState ? currentState.score : 0.0
-		const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
-		const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
-		let baseScore = oldScore
-		if (isLeaf && oldScore !== 0) {
-			const elapsedMs = Math.max(0, validArticleTime - validLastUpdated)
-			if (elapsedMs > 0) {
-				const halfLifeMs = typeof db.topicState.resolveHalfLifeMs === "function"
-					? db.topicState.resolveHalfLifeMs(effectiveTopic, validArticleTime)
-					: computeDynamicHalfLifeMs(0)
-				baseScore = decayScore(oldScore, elapsedMs, halfLifeMs)
-			}
-		}
-		const delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-		const newScore = applyScoreDelta(baseScore, delta)
-		const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
-		if (appliedDelta === 0) {
-			return {
-				article: article,
-				topicId: parsed.id,
-				ownerId: parsed.owner_id,
-				qualifiedId: qTopic,
-				state: currentState,
-				analyzed: null,
-				applied: false,
-				isShift: false,
-				score_delta: 0,
-				match: true
-			}
-		}
-		const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
-		const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
-		const updatedState = {
-			topic_id: parsed.id,
-			owner_id: parsed.owner_id,
-			score: newScore,
-			confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0),
-			score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
-			synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
-			score_at_last_shift: newScore,
-			thesis: finalThesis,
-			top_drivers: finalTopDrivers,
-			factor_attribution: currentState?.factor_attribution || null,
-			last_article_id: article.id,
-			updated_at: validArticleTime
-		}
-		db.topicState.upsert(updatedState)
 		if (article.id) {
 			db.logs.insert({
 				event: "analyzed",
 				article_id: article.id,
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
-				old_score: baseScore,
-				new_score: newScore,
-				score_delta: delta,
+				old_score: hasScoring ? baseScore : null,
+				new_score: hasScoring ? newScore : null,
+				score_delta: hasScoring ? (isShift ? delta : 0) : null,
 				confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
 				reason: analysisResult?.summary || analysisResult?.reason || "",
 				entities: analysisResult?.entities ? analysisResult.entities : null,
@@ -155,11 +123,11 @@ export class Scorer {
 			topicId: parsed.id,
 			ownerId: parsed.owner_id,
 			qualifiedId: qTopic,
-			state: updatedState,
-			analyzed: { ...(analysisResult || {}), old_score: baseScore, new_score: newScore },
-			applied: true,
-			isShift: true,
-			score_delta: appliedDelta,
+			state: state,
+			analyzed: hasScoring ? { ...(analysisResult || {}), old_score: baseScore, new_score: newScore } : analysisResult,
+			applied: hasScoring ? isShift : undefined,
+			isShift: isShift,
+			score_delta: hasScoring ? appliedDelta : null,
 			match: true
 		}
 	}
