@@ -448,6 +448,21 @@ export function formatCoalescedEmail (events, ctx) {
 	if (catalystSummary) {
 		sections.push(`Summary:\n${catalystSummary}`)
 	}
+	const entityLines = []
+	for (const a of analyzedEvents) {
+		const ev = a.eventData
+		const entities = ev.entities || (ev.result && ev.result.entities)
+		if (entities && typeof entities === "object") {
+			const entries = Array.isArray(entities) ? entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(entities)
+			for (const [k, v] of entries) {
+				if (v === null || v === undefined || v === "") continue
+				entityLines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
+			}
+		}
+	}
+	if (entityLines.length > 0) {
+		sections.push(`Extracted Data:\n${entityLines.join("\n")}`)
+	}
 	const articlesSeen = new Set()
 	const articleSnippets = []
 	for (const a of analyzedEvents) {
@@ -467,7 +482,7 @@ export function formatCoalescedEmail (events, ctx) {
 	if (articleSnippets.length > 0) {
 		sections.push(articleSnippets.join("\n\n"))
 	}
-	if (synthesizedEvents.length > 0 || (latestState && latestState.thesis)) {
+	if (synthesizedEvents.length > 0) {
 		const th = latestState || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.state) || {}
 		if (th.thesis) {
 			sections.push(`Thesis:\n${th.thesis}`)
@@ -694,6 +709,38 @@ export function createNotifier (options = {}) {
 		}
 		debouncers.clear()
 	}
+	function shouldDispatchCoalescedBuffer (eventBuffer, effectiveMinDelta = 0) {
+		if (!Array.isArray(eventBuffer) || eventBuffer.length === 0) return false
+		const hasSynthesized = eventBuffer.some(function(e) { return e.eventType === "synthesized" })
+		if (hasSynthesized) return true
+		const analyzedEvents = eventBuffer.filter(function(e) { return e.eventType === "analyzed" })
+		if (analyzedEvents.length <= 1) return true
+		let totalDelta = 0
+		let hasScoredEvent = false
+		let hasSignalOnlyEvent = false
+		for (const item of analyzedEvents) {
+			const ev = item.eventData || {}
+			const res = ev.result || ev
+			const oldScore = ev.old_score !== undefined ? ev.old_score : (res.old_score !== undefined ? res.old_score : null)
+			const newScore = ev.new_score !== undefined ? ev.new_score : (res.new_score !== undefined ? res.new_score : (ev.state ? ev.state.score : null))
+			const delta = ev.score_delta !== undefined ? ev.score_delta : res.score_delta
+			const isScored = oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
+			if (isScored) {
+				hasScoredEvent = true
+				totalDelta += Number(delta || 0)
+			} else {
+				hasSignalOnlyEvent = true
+			}
+		}
+		if (hasScoredEvent && !hasSignalOnlyEvent) {
+			const roundedNetDelta = Math.round(totalDelta * 10000) / 10000
+			if (roundedNetDelta === 0) return false
+			if (effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0) {
+				if (Math.abs(roundedNetDelta) < effectiveMinDelta) return false
+			}
+		}
+		return true
+	}
 	async function flush () {
 		const pending = Array.from(debouncers.values())
 		debouncers.clear()
@@ -701,6 +748,7 @@ export function createNotifier (options = {}) {
 		for (const entry of pending) {
 			if (!entry) continue
 			if (entry.timer) clearTimeout(entry.timer)
+			if (!shouldDispatchCoalescedBuffer(entry.buffer, entry.minDelta)) continue
 			if (entry.type === "email") {
 				tasks.push(dispatchCoalescedEmail(entry.email, entry.buffer, entry.list, entry.topicQualified))
 			} else if (entry.type === "webhook") {
@@ -827,12 +875,14 @@ export function createNotifier (options = {}) {
 				if (entry) {
 					clearTimeout(entry.timer)
 					entry.buffer.push({ eventType, eventData })
+					entry.minDelta = effectiveMinDelta
 				} else {
-					entry = { type: "email", email, list, topicQualified, buffer: [{ eventType, eventData }] }
+					entry = { type: "email", email, list, topicQualified, minDelta: effectiveMinDelta, buffer: [{ eventType, eventData }] }
 					debouncers.set(key, entry)
 				}
 				entry.timer = setTimeout(function() {
 					debouncers.delete(key)
+					if (!shouldDispatchCoalescedBuffer(entry.buffer, entry.minDelta)) return
 					dispatchCoalescedEmail(email, entry.buffer, list, topicQualified)
 				}, debounceTime)
 				if (entry.timer.unref) entry.timer.unref()
@@ -845,12 +895,14 @@ export function createNotifier (options = {}) {
 				if (entry) {
 					clearTimeout(entry.timer)
 					entry.buffer.push({ eventType, eventData })
+					entry.minDelta = effectiveMinDelta
 				} else {
-					entry = { type: "webhook", target: wh, list, topicQualified, buffer: [{ eventType, eventData }] }
+					entry = { type: "webhook", target: wh, list, topicQualified, minDelta: effectiveMinDelta, buffer: [{ eventType, eventData }] }
 					debouncers.set(key, entry)
 				}
 				entry.timer = setTimeout(function() {
 					debouncers.delete(key)
+					if (!shouldDispatchCoalescedBuffer(entry.buffer, entry.minDelta)) return
 					dispatchCoalescedWebhook(wh, entry.buffer, list, topicQualified)
 				}, debounceTime)
 				if (entry.timer.unref) entry.timer.unref()

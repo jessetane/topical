@@ -165,10 +165,22 @@ function applyOnDemandDecay (db, state, options = {}, bundle = null) {
 		}
 		const rollup = calculateTier1Rollup(topic, constituentStateMap)
 		if (rollup.coverage_ratio > 0) {
+			let lastSynthScore = state.score_at_last_synthesis
+			if (lastSynthScore !== null && lastSynthScore !== undefined && typeof state.score === "number") {
+				const pendingSynthDrift = state.score - lastSynthScore
+				lastSynthScore = Math.max(-1.0, Math.min(1.0, Math.round((rollup.score - pendingSynthDrift) * 10000) / 10000))
+			}
+			let lastShiftScore = state.score_at_last_shift
+			if (lastShiftScore !== null && lastShiftScore !== undefined && typeof state.score === "number") {
+				const pendingShiftDrift = state.score - lastShiftScore
+				lastShiftScore = Math.max(-1.0, Math.min(1.0, Math.round((rollup.score - pendingShiftDrift) * 10000) / 10000))
+			}
 			return {
 				...state,
 				score: rollup.score,
 				confidence: rollup.confidence,
+				score_at_last_synthesis: lastSynthScore,
+				score_at_last_shift: lastShiftScore,
 				factor_attribution: rollup.factor_attribution
 			}
 		}
@@ -177,9 +189,22 @@ function applyOnDemandDecay (db, state, options = {}, bundle = null) {
 	if (typeof state.score !== "number" || state.score === 0) return state
 	const halfLifeMs = resolveTopicHalfLifeMs(db, topic, now)
 	if (!halfLifeMs) return state
+	const decayedScore = decayScore(state.score, elapsedMs, halfLifeMs)
+	let lastSynthScore = state.score_at_last_synthesis
+	if (lastSynthScore !== null && lastSynthScore !== undefined) {
+		const pendingSynthDrift = state.score - lastSynthScore
+		lastSynthScore = Math.max(-1.0, Math.min(1.0, Math.round((decayedScore - pendingSynthDrift) * 10000) / 10000))
+	}
+	let lastShiftScore = state.score_at_last_shift
+	if (lastShiftScore !== null && lastShiftScore !== undefined) {
+		const pendingShiftDrift = state.score - lastShiftScore
+		lastShiftScore = Math.max(-1.0, Math.min(1.0, Math.round((decayedScore - pendingShiftDrift) * 10000) / 10000))
+	}
 	return {
 		...state,
-		score: decayScore(state.score, elapsedMs, halfLifeMs)
+		score: decayedScore,
+		score_at_last_synthesis: lastSynthScore,
+		score_at_last_shift: lastShiftScore
 	}
 }
 

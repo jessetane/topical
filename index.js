@@ -7,7 +7,7 @@ import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
-import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
+import { needsSynthesis, adjustAttributionForPassiveDecay, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
@@ -312,6 +312,7 @@ export class Engine extends EventTarget {
 		const maxSeqBeforeFailureByTopic = new Map()
 		const modifiedLeaves = new Set()
 		const shiftArticlesByLeaf = new Map()
+		const preBatchScoreByLeaf = new Map()
 		const inMemoryByTopic = new Map()
 		let totalEvaluated = 0
 		for (const art of sortedArticles) {
@@ -421,6 +422,9 @@ export class Engine extends EventTarget {
 				}
 				const isShift = res.isShift !== undefined ? res.isShift : (res.score_delta !== undefined && res.score_delta !== null ? res.score_delta !== 0 : Boolean(res.state))
 				if (isShift && res.state) {
+					if (!preBatchScoreByLeaf.has(res.qualifiedId) && res.analyzed && res.analyzed.old_score !== undefined && res.analyzed.old_score !== null) {
+						preBatchScoreByLeaf.set(res.qualifiedId, Number(res.analyzed.old_score))
+					}
 					modifiedLeaves.add(res.qualifiedId)
 					let leafArts = shiftArticlesByLeaf.get(res.qualifiedId)
 					if (!leafArts) {
@@ -448,7 +452,7 @@ export class Engine extends EventTarget {
 			const parsed = parseTopicId(qTopic)
 			this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, maxSeq)
 		}
-		return { modifiedLeaves, shiftArticlesByLeaf, totalEvaluated, sortedArticles, minFailedSeqByTopic }
+		return { modifiedLeaves, shiftArticlesByLeaf, preBatchScoreByLeaf, totalEvaluated, sortedArticles, minFailedSeqByTopic }
 	}
 
 	async routeArticles(articles) {
@@ -457,9 +461,9 @@ export class Engine extends EventTarget {
 		if (activeLeafTopics.length === 0) return
 		const articlesToRoute = articles.filter(function(a) { return a && a.id })
 		if (articlesToRoute.length === 0) return
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex)
+		const { modifiedLeaves, shiftArticlesByLeaf, preBatchScoreByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex)
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles, { shiftArticlesByLeaf })
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles, { shiftArticlesByLeaf, preBatchScoreByLeaf })
 		}
 	}
 
@@ -578,6 +582,7 @@ export class Engine extends EventTarget {
 			articles: Array.from(uniqueArticlesMap.values()),
 			articlesByComposite: articlesByComposite,
 			modifiedLeaves: modifiedLeafRefs,
+			preBatchScoreByLeaf: options.preBatchScoreByLeaf || null,
 			shiftThreshold: compShiftThreshold,
 			synthesizer: this.synthesizer,
 			lazySynthesis: lazySynthesis,
@@ -624,7 +629,12 @@ export class Engine extends EventTarget {
 		const synthOpts = { requireThesis: true }
 		if (isComp && this.db.logs) {
 			synthOpts.factorAttribution = state.factor_attribution
-			synthOpts.baselineAttribution = this.db.logs.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || null
+			const rawState = this.db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+			let baseAttr = this.db.logs.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || null
+			if (baseAttr && rawState?.factor_attribution && state.factor_attribution) {
+				baseAttr = adjustAttributionForPassiveDecay(effective, baseAttr, rawState.factor_attribution, state.factor_attribution, this.db).attribution
+			}
+			synthOpts.baselineAttribution = baseAttr
 		}
 		if (!needsSynthesis(state, effectiveConfig, synthOpts)) return state
 		if (isComp) {
@@ -732,7 +742,7 @@ export class Engine extends EventTarget {
 		const allBackfillArticles = Array.from(candidateById.values())
 		let totalRouted = allBackfillArticles.length
 		let totalScored = allBackfillArticles.length
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
+		const { modifiedLeaves, shiftArticlesByLeaf, preBatchScoreByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
@@ -744,7 +754,7 @@ export class Engine extends EventTarget {
 			}
 		}
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify, shiftArticlesByLeaf })
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify, shiftArticlesByLeaf, preBatchScoreByLeaf })
 		}
 		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
@@ -832,9 +842,9 @@ export class Engine extends EventTarget {
 		}
 		const verifiedArticles = Array.from(candidateById.values())
 		if (verifiedArticles.length === 0) return { evaluated: 0 }
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, isBackfill: true, notify })
+		const { modifiedLeaves, shiftArticlesByLeaf, preBatchScoreByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, isBackfill: true, notify })
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf })
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf, preBatchScoreByLeaf })
 		}
 		return { evaluated: verifiedArticles.length }
 	}

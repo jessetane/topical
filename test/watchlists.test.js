@@ -713,6 +713,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			score_delta: -0.05,
 			confidence: 0.88,
 			reason: "Summer cancellation policy adjustments reduce host fee yields",
+			entities: { fee_impact_bps: -40, empty_field: null },
 			article: {
 				id: "art_abnb_1",
 				title: "Airbnb updates co-hosting features and cancellation policies for summer travel",
@@ -738,6 +739,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Score Shift:  -0.05"))
 		assert.ok(dispatched[0].text.includes("Summary:"))
 		assert.ok(dispatched[0].text.includes("Summer cancellation policy adjustments reduce host fee yields"))
+		assert.ok(dispatched[0].text.includes("Extracted Data:\n  • fee_impact_bps: -40"))
+		assert.ok(!dispatched[0].text.includes("empty_field"))
 		assert.ok(dispatched[0].text.includes("https://example.com/news/abnb-policy"))
 		assert.ok(dispatched[0].text.includes("Thesis:"))
 		assert.ok(dispatched[0].text.includes("Airbnb faces mild margin compression headwinds"))
@@ -1116,6 +1119,134 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(receivedWebhook)
 		assert.equal(receivedWebhook.timestamp, synthTs, "Synthesized webhook must use synthesized_at rather than old decay updated_at")
 		server.close()
+		testDb.close()
+	})
+	await t.test("Notifier suppresses coalesced analyzed batches when net delta cancels out below min_delta or to zero", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("cancel@example.com", { capabilities: ["paid"] })
+		testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Net Delta Watch",
+			topics: [
+				{ topic: "NVDA", triggers: { min_delta: 0.05 } },
+				{ topic: "AAPL", triggers: { min_delta: 0 } }
+			],
+			destinations: {
+				emails: ["cancel@example.com"]
+			},
+			triggers: { min_delta: 0.05 },
+			delivery: { cadence: "realtime", debounce_ms: 15 }
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 15,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		// Case 1: Two NVDA analyzed events (+0.08 then -0.06) coalesce to +0.02 (< min_delta 0.05) -> suppressed
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.10,
+			new_score: 0.18,
+			score_delta: 0.08,
+			confidence: 0.90,
+			reason: "Initial positive rumor"
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.18,
+			new_score: 0.12,
+			score_delta: -0.06,
+			confidence: 0.90,
+			reason: "Company denies rumor"
+		})
+		// Case 2: Two AAPL analyzed events (+0.05 then -0.05) coalesce to 0.00 on min_delta: 0 -> suppressed
+		notifier.handleEvent("analyzed", {
+			topic_id: "AAPL",
+			owner_id: "",
+			old_score: 0.20,
+			new_score: 0.25,
+			score_delta: 0.05,
+			confidence: 0.90,
+			reason: "Gain"
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "AAPL",
+			owner_id: "",
+			old_score: 0.25,
+			new_score: 0.20,
+			score_delta: -0.05,
+			confidence: 0.90,
+			reason: "Reversal"
+		})
+		await new Promise(function (resolve) { setTimeout(resolve, 45) })
+		assert.equal(dispatched.length, 0, "Coalesced batches with net delta below min_delta or equal to 0 must be suppressed")
+		// Case 3: Flush also enforces net-delta gate, while net delta >= min_delta dispatches
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.12,
+			new_score: 0.20,
+			score_delta: 0.08,
+			confidence: 0.90,
+			reason: "Move 1"
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.20,
+			new_score: 0.15,
+			score_delta: -0.05,
+			confidence: 0.90,
+			reason: "Move 2 (net +0.03 < 0.05)"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 0, "flush() must also suppress coalesced buffer when net delta < min_delta")
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.15,
+			new_score: 0.25,
+			score_delta: 0.10,
+			confidence: 0.90,
+			reason: "Move 3"
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.25,
+			new_score: 0.19,
+			score_delta: -0.06,
+			confidence: 0.90,
+			reason: "Move 4 (net +0.04 < 0.05)"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 0, "flush() must also suppress coalesced buffer when net delta +0.04 < min_delta 0.05")
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.19,
+			new_score: 0.31,
+			score_delta: 0.12,
+			confidence: 0.90,
+			reason: "Move 5"
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.31,
+			new_score: 0.26,
+			score_delta: -0.05,
+			confidence: 0.90,
+			reason: "Move 6 (net +0.07 >= 0.05)"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 1, "Coalesced batch with net delta +0.07 >= 0.05 must dispatch")
+		assert.ok(dispatched[0].subject.includes("(+0.07)"))
 		testDb.close()
 	})
 })

@@ -72,6 +72,7 @@ export function createLogs (db, bundleRef = null) {
 		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
 		getStateAt: function(topicId, ownerId, cutoffMs) { return getStateAt(db, topicId, ownerId, cutoffMs) },
 		getLatestSynthesized: function(topicId, ownerId) { return getLatestSynthesized(db, topicId, ownerId) },
+		updateMetadata: function(logId, metadata) { return updateMetadata(db, logId, metadata) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) },
 		deleteSince: function(topicId, ownerId, sinceMs) { return deleteSince(db, topicId, ownerId, sinceMs) },
 		deleteForArticleTopic: function(articleId, topicId, ownerId, event) { return deleteForArticleTopic(db, articleId, topicId, ownerId, event) },
@@ -369,6 +370,14 @@ export function getLatestSynthesized (db, topicId, ownerId = DEFAULT_OWNER) {
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id)
 	return hydrate(row)
+}
+
+export function updateMetadata (db, logId, metadata) {
+	if (!logId) return null
+	const metaStr = metadata !== undefined && metadata !== null
+		? (typeof metadata === "string" ? metadata : JSON.stringify(metadata))
+		: null
+	return db.prepare("UPDATE logs SET metadata_json = ? WHERE id = ?").run(metaStr, logId)
 }
 
 export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {

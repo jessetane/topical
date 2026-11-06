@@ -37,11 +37,12 @@ export class JevScorer extends BaseScorer {
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
 	}
 
-	_mapJevScoreToDelta(rawScore) {
+	_mapJevScoreToDelta(rawScore, confidence = 1.0) {
 		if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
 		const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
 		if (Math.abs(u) < JEV_POLARITY_DEADBAND) return 0.0
-		const delta = Math.round(this.maxDelta * u * Math.abs(u) * 10000) / 10000
+		const confFactor = (typeof confidence === "number" && !isNaN(confidence)) ? Math.max(0.0, Math.min(1.0, confidence)) : 1.0
+		const delta = Math.round(this.maxDelta * u * Math.abs(u) * confFactor * 10000) / 10000
 		const clamped = Math.max(-1.0, Math.min(1.0, delta))
 		return clamped === 0 ? 0.0 : clamped
 	}
@@ -178,11 +179,11 @@ export class JevScorer extends BaseScorer {
 			let confidence = Math.max(0.0, Math.min(1.0, Math.round(noul * 10000) / 10000))
 			if (spec.hasRubricScoring) {
 				const scoreAns = answers[spec.scoreKey]
-				const rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
-				scoreDelta = this._mapJevScoreToDelta(rawScore)
-				if (scoreAns && typeof scoreAns.confidence === "number") {
+				if (scoreAns && typeof scoreAns.confidence === "number" && !isNaN(scoreAns.confidence)) {
 					confidence = Math.max(0.0, Math.min(1.0, Math.round(scoreAns.confidence * 10000) / 10000))
 				}
+				const rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
+				scoreDelta = this._mapJevScoreToDelta(rawScore, confidence)
 			}
 			let entities = null
 			let stage2Reason = null

@@ -83,12 +83,17 @@ export class Scorer {
 			if (isShift) {
 				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
 				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
+				let lastSynthScore = currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null
+				if (lastSynthScore !== null && lastSynthScore !== undefined && baseScore !== oldScore) {
+					const pendingSynthDrift = oldScore - lastSynthScore
+					lastSynthScore = Math.max(-1.0, Math.min(1.0, Math.round((baseScore - pendingSynthDrift) * 10000) / 10000))
+				}
 				state = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					score: newScore,
 					confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0),
-					score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
+					score_at_last_synthesis: lastSynthScore,
 					synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
 					score_at_last_shift: newScore,
 					thesis: finalThesis,
