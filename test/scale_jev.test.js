@@ -258,7 +258,7 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 	const msftEval = multiRes.get("MSFT")
 	const unrelEval = multiRes.get("UNRELATED")
 	assert.equal(msftEval.match, true)
-	assert.equal(msftEval.score_delta, 0.8)
+	assert.equal(msftEval.score_delta, 0.192)
 	assert.deepEqual(msftEval.entities, { partner: "Constellation Energy", capacity_mw: 2000 })
 	assert.equal(unrelEval.match, false)
 	assert.equal(unrelEval.score_delta, 0.0)
@@ -361,7 +361,7 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	assert.equal(systemOneCalls, 1, "Unified Jev path must make exactly 1 HTTP request for both routing and scoring across all K candidate topics")
 	const nvdaState = engine.db.topicState.get("NVDA", "")
 	const amdState = engine.db.topicState.get("AMD", "")
-	assert.equal(nvdaState.score, 0.7)
+	assert.equal(nvdaState.score, 0.147)
 	assert.equal(nvdaState.last_routed_seq, 1)
 	assert.equal(amdState.last_routed_seq, 1)
 	const aLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
@@ -411,7 +411,7 @@ test("JevScorer: engine-level threshold, >50 topics batch chunking, and fail-lou
 	assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
 	assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
 	assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
-	assert.equal(resMap.get("TOPIC_1").score_delta, 0.5)
+	assert.equal(resMap.get("TOPIC_1").score_delta, 0.075)
 	assert.equal(resMap.get("TOPIC_64").match, true)
 	const prevGemKey = process.env.GEMINI_API_KEY
 	const prevScorerKey = process.env.SCORER_API_KEY
@@ -532,11 +532,11 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
 	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")
 	assert.deepEqual(scoreQ.criteria, [
-		"strongest downward / negative shift per the Scoring Rubric (-1.0)",
-		"moderate downward / negative shift per the Scoring Rubric (-0.5)",
-		"neutral, immaterial, or low-credibility commentary without hard data (0.0)",
-		"moderate upward / positive shift per the Scoring Rubric (+0.5)",
-		"strongest upward / positive shift per the Scoring Rubric (+1.0)"
+		"transformative downward / negative catalyst with hard primary data per the Scoring Rubric (-1.0)",
+		"moderate downward / negative shift with credible reporting or data per the Scoring Rubric (-0.5)",
+		"neutral, immaterial, already priced-in, or low-credibility commentary without hard data (0.0)",
+		"moderate upward / positive shift with credible reporting or data per the Scoring Rubric (+0.5)",
+		"transformative upward / positive catalyst with hard primary data per the Scoring Rubric (+1.0)"
 	], "JEV_SCORE_CRITERIA must use rubric-aligned directional anchor labels rather than biased catalyst labels")
 	assert.equal(evalRes.length, 1)
 	assert.equal(evalRes[0].score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
@@ -545,6 +545,41 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	const logs = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true })
 	assert.equal(logs.length, 1, "Zero-delta matched article must persist analyzed log")
 	assert.equal(logs[0].score_delta, 0)
+	await scorer.evaluateArticleAcrossTopics(
+		db,
+		{
+			id: "art_stateless_theme_1",
+			url: "https://example.com/stateless-theme1",
+			title: "FOMC minutes show hawkish rate consensus",
+			content: "Federal Reserve officials signaled rates will remain restrictive.",
+			source: "Reuters",
+			published_at: Date.now()
+		},
+		["monetary_policy"]
+	)
+	const themeScoreQ = capturedBody.questions.t_0_score
+	assert.ok(themeScoreQ, "Score question must be generated for monetary_policy")
+	assert.ok(themeScoreQ.instructions.includes("central bank monetary policy"), "Child theme directional score rules must be included")
+	assert.ok(themeScoreQ.instructions.includes("Scale score_delta by source and author credibility"), "Child theme overriding score must still enforce source and author credibility guidance")
+	await scorer.evaluateArticleAcrossTopics(
+		db,
+		{
+			id: "art_stateless_cred_word",
+			url: "https://example.com/stateless-cred",
+			title: "Central bank policy credibility tested",
+			content: "Analysts debate central bank inflation-fighting credibility.",
+			source: "Reuters",
+			published_at: Date.now()
+		},
+		[{
+			id: "CUSTOM_CRED",
+			owner_id: "",
+			name: "Custom Credibility Topic",
+			match: "Match central bank credibility articles",
+			score: "Score central bank inflation-fighting credibility and forward guidance"
+		}]
+	)
+	assert.ok(capturedBody.questions.t_0_score.instructions.includes("Scale score_delta by source and author credibility"), "Domain use of the word 'credibility' must not suppress JEV_CREDIBILITY_GUIDANCE")
 	db.close()
 })
 

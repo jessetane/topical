@@ -91,7 +91,7 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 	engine.stop()
 })
 
-test("Scorer passes metadata context and applies asymmetric headroom damping to score_delta", async function() {
+test("Scorer passes metadata context and applies symmetric additive score_delta", async function() {
 	const db = createDb(":memory:")
 	const now = Date.now()
 	db.topics.upsert({
@@ -161,7 +161,7 @@ test("Scorer passes metadata context and applies asymmetric headroom damping to 
 	}
 	const result = await scorer.evaluateArticle(db, "AAPL", newArticle)
 	assert.ok(result.state)
-	assert.equal(result.state.score, 0.44)
+	assert.equal(result.state.score, 0.5)
 	assert.ok(capturedContext)
 	assert.equal(capturedContext.metadata.name, "Apple Inc.")
 	assert.equal(capturedContext.recentLogs, undefined)
@@ -298,12 +298,12 @@ test("Scorer enforces monotonic topic_state.updated_at when out-of-order older a
 	assert.equal(state1.updated_at, tNewer)
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
 	const state2 = db.topicState.get("NVDA", "", { raw: true })
-	assert.equal(state2.score, 0.6, "Out-of-order older article applies delta without decaying or rewinding updated_at")
+	assert.equal(state2.score, 0.7, "Out-of-order older article applies delta without decaying or rewinding updated_at")
 	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
 	const state3 = db.topicState.get("NVDA", "", { raw: true })
 	assert.equal(state3.updated_at, tNewest)
-	assert.ok(state3.score > 0.65, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
+	assert.ok(state3.score > 0.85, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
 	db.close()
 })
 
@@ -427,8 +427,15 @@ test("JevScorer maps Jev System 1 score rubric and deadband accurately", async f
 	})
 	const res = await scorer.evaluateAnalysis("AAPL", null, { id: "a1", title: "Apple beats Q3 earnings", content: "Revenue up 15%" }, { match: "Match AAPL", score: "Score earnings" })
 	assert.equal(res.match, true)
-	assert.equal(res.score_delta, 0.75)
+	assert.equal(res.score_delta, 0.1687)
 	assert.equal(res.confidence, 0.88)
+	assert.equal(scorer._mapJevScoreToDelta(2.0), 0.0)
+	assert.equal(scorer._mapJevScoreToDelta(2.3), 0.0)
+	assert.equal(scorer._mapJevScoreToDelta(1.7), 0.0)
+	assert.equal(scorer._mapJevScoreToDelta(3.0), 0.075)
+	assert.equal(scorer._mapJevScoreToDelta(1.0), -0.075)
+	assert.equal(scorer._mapJevScoreToDelta(4.0), 0.3)
+	assert.equal(scorer._mapJevScoreToDelta(0.0), -0.3)
 })
 
 test("Scorer preserves immutable article titles and never updates them", async function() {

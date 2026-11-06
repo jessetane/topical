@@ -5,12 +5,17 @@ import { loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
 
-const JEV_SCORE_CRITERIA = [
-	"strongest downward / negative shift per the Scoring Rubric (-1.0)",
-	"moderate downward / negative shift per the Scoring Rubric (-0.5)",
-	"neutral, immaterial, or low-credibility commentary without hard data (0.0)",
-	"moderate upward / positive shift per the Scoring Rubric (+0.5)",
-	"strongest upward / positive shift per the Scoring Rubric (+1.0)"
+export const MAX_JEV_DELTA = 0.30
+export const JEV_POLARITY_DEADBAND = 0.20
+
+export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility: primary official filings/releases (SEC 8-K/10-Q/10-K, Federal Reserve, BLS, Treasury) and institutional financial journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting hard net-new data command full weight; retail social media posts (StockTwits), pundit opinions, and commentary without net-new hard data must be scored as neutral Bucket 2 (0.0)."
+
+export const JEV_SCORE_CRITERIA = [
+	"transformative downward / negative catalyst with hard primary data per the Scoring Rubric (-1.0)",
+	"moderate downward / negative shift with credible reporting or data per the Scoring Rubric (-0.5)",
+	"neutral, immaterial, already priced-in, or low-credibility commentary without hard data (0.0)",
+	"moderate upward / positive shift with credible reporting or data per the Scoring Rubric (+0.5)",
+	"transformative upward / positive catalyst with hard primary data per the Scoring Rubric (+1.0)"
 ]
 
 export class JevScorer extends BaseScorer {
@@ -23,7 +28,10 @@ export class JevScorer extends BaseScorer {
 		const envConcurrency = process.env.SCORER_CONCURRENCY
 		this.concurrency = typeof options.concurrency === "number" ? options.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : (cfg.scorer?.concurrency || 10))
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
-		this.threshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
+		const rawThreshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
+		this.threshold = !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 0.5
+		const rawMaxDelta = typeof options.maxDelta === "number" ? options.maxDelta : Number(cfg.scorer?.max_delta ?? MAX_JEV_DELTA)
+		this.maxDelta = !isNaN(rawMaxDelta) && rawMaxDelta > 0 ? rawMaxDelta : MAX_JEV_DELTA
 		this.engineConfig = cfg
 		this.fetchImpl = options.fetch || globalThis.fetch
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
@@ -31,16 +39,18 @@ export class JevScorer extends BaseScorer {
 
 	_mapJevScoreToDelta(rawScore) {
 		if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
-		const delta = Math.round(((rawScore - 2) / 2) * 10000) / 10000
+		const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
+		if (Math.abs(u) < JEV_POLARITY_DEADBAND) return 0.0
+		const delta = Math.round(this.maxDelta * u * Math.abs(u) * 10000) / 10000
 		const clamped = Math.max(-1.0, Math.min(1.0, delta))
-		return Math.abs(clamped) < 0.08 ? 0.0 : clamped
+		return clamped === 0 ? 0.0 : clamped
 	}
 
 	_buildGroundedSummary(article, topicLabel, scoreDelta) {
 		const title = (article?.title || "Article event").trim()
-		if (scoreDelta >= 0.5) return `Positive catalyst for ${topicLabel}: ${title}`
+		if (scoreDelta >= 0.15) return `Positive catalyst for ${topicLabel}: ${title}`
 		if (scoreDelta > 0) return `Moderate positive signal for ${topicLabel}: ${title}`
-		if (scoreDelta <= -0.5) return `Negative catalyst for ${topicLabel}: ${title}`
+		if (scoreDelta <= -0.15) return `Negative catalyst for ${topicLabel}: ${title}`
 		if (scoreDelta < 0) return `Moderate negative signal for ${topicLabel}: ${title}`
 		return `Evaluated for ${topicLabel}: ${title}`
 	}
@@ -78,14 +88,16 @@ export class JevScorer extends BaseScorer {
 			const scoreFormula = topic.score_formula || null
 			const extractSchema = topic.extract || null
 			const hasScoring = isScoredTopic(topic, item.db || null) || Boolean(scoreRules || scoreFormula)
+			const hasRubricScoring = hasScoring && !scoreFormula
 			const matchKey = `t_${i}_match`
 			const scoreKey = `t_${i}_score`
 			allQuestions[matchKey] = {
 				type: "noul",
 				instructions: `${topicLabel}: ${matchCriteria}`
 			}
-			if (hasScoring) {
-				const rubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+			if (hasRubricScoring) {
+				const baseRubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+				const rubric = baseRubric.includes(JEV_CREDIBILITY_GUIDANCE) ? baseRubric : `${baseRubric} ${JEV_CREDIBILITY_GUIDANCE}`
 				allQuestions[scoreKey] = {
 					type: "score",
 					instructions: `${topicLabel} Scoring Rubric: ${rubric}`,
@@ -99,6 +111,7 @@ export class JevScorer extends BaseScorer {
 				topicLabel,
 				currentState: item.currentState || null,
 				hasScoring,
+				hasRubricScoring,
 				scoreFormula,
 				extractSchema,
 				matchKey,
@@ -163,7 +176,7 @@ export class JevScorer extends BaseScorer {
 			}
 			let scoreDelta = 0.0
 			let confidence = Math.max(0.0, Math.min(1.0, Math.round(noul * 10000) / 10000))
-			if (spec.hasScoring) {
+			if (spec.hasRubricScoring) {
 				const scoreAns = answers[spec.scoreKey]
 				const rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
 				scoreDelta = this._mapJevScoreToDelta(rawScore)
@@ -172,7 +185,7 @@ export class JevScorer extends BaseScorer {
 				}
 			}
 			let entities = null
-			let reason = this._buildGroundedSummary(article, spec.topicLabel, scoreDelta)
+			let stage2Reason = null
 			if (spec.extractSchema && Object.keys(spec.extractSchema).length > 0) {
 				const gemRes = await this.geminiScorer.evaluateAnalysis(
 					spec.qualifiedTopic,
@@ -195,11 +208,17 @@ export class JevScorer extends BaseScorer {
 					continue
 				}
 				entities = gemRes.entities || null
-				if (gemRes.summary || gemRes.reason) reason = gemRes.summary || gemRes.reason
-				if (spec.scoreFormula && entities) {
-					scoreDelta = evaluateFormula(spec.scoreFormula, entities)
+				if (gemRes.summary || gemRes.reason) stage2Reason = gemRes.summary || gemRes.reason
+				if (!spec.hasRubricScoring && typeof gemRes.confidence === "number") {
+					confidence = Math.max(0.0, Math.min(1.0, Math.round(gemRes.confidence * 10000) / 10000))
 				}
+				if (spec.scoreFormula) {
+					scoreDelta = evaluateFormula(spec.scoreFormula, entities || {})
+				}
+			} else if (spec.scoreFormula) {
+				scoreDelta = evaluateFormula(spec.scoreFormula, {})
 			}
+			const reason = stage2Reason || this._buildGroundedSummary(article, spec.topicLabel, scoreDelta)
 			const out = {
 				match: true,
 				score_delta: scoreDelta,

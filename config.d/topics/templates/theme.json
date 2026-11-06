@@ -8,7 +8,7 @@
 		"https://news.google.com/rss/search?q={keywords}"
 	],
 	"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics.",
-	"score": "Score intrinsically for the underlying thematic, industry, or macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion. Scale score_delta by source and author credibility: primary official releases (Federal Reserve, BLS, Treasury) and institutional journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting hard data command full deltas, whereas social media posts (StockTwits), retail commentary, pundit opinions, and isolated soundbites without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0. Custom Topic Scoring Rules take strict precedence.",
+	"score": "Score intrinsically for the underlying thematic, industry, or macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion.",
 	"synthesize": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
 	"meta": {
 		"keywords": [

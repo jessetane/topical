@@ -12,7 +12,7 @@ This document details the internal architecture, evaluation pipeline, database s
 * **Two-Stage $O(1)$ Inverted Subscription & Theme Cross-Pollination Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byDomain`, `subscribersByTheme`, `activeThemes`) maps incoming articles in two stages: Stage 1 evaluates direct source subscribers (`matchArticle`) plus active theme topics (`getActiveThemeTopics`); Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics (`matchStage2`), paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
 * **Single-Pass System 1 Evaluation (`Jev`) + Context-Aware Delta Scoring + Conditional System 2 Extraction (`Gemini`):**
   * **System 1 Gate & Context-Aware Rubric Scoring (`Jev`):** Evaluates each incoming article across all $K$ subscribed candidate topics in a single parallel `POST https://api.typesafe.ai/v1/systemone` request (chunked at 50 topics/call), simultaneously answering probabilistic relevance (`type: "noul"`) and 5-point catalyst rubrics (`type: "score"`).
-  * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), yielding continuous `score_delta` values (e.g. `+0.38`, `-0.64`) with a $\pm 0.08$ neutral deadband.
+  * **Continuous Probability-Weighted Delta Resolution:** Even though the rubric defines 5 discrete anchor points (`-1.0`, `-0.5`, `0.0`, `+0.5`, `+1.0`), `Jev` computes the expectation over its output token probability distribution (`0.00` to `4.00`), mapped via a quadratic response curve (`maxDelta = 0.30`) with a $|u| < 0.20$ polarity deadband around neutral (`rawScore` in $(1.6, 2.4) \to 0.0$).
   * **Stateless Rubric-Driven Scoring:** Each article is evaluated statelessly on its own merits given the topic description, `Source`, `Author`, and full `Content`, where each topic's scoring rubric (`topic.score`, inherited from templates like `equity` or `theme` or defined per-topic) governs how `Source`, `Author`, and primary factual depth weight `score_delta`.
   * **System 2 Structured Extraction (`Gemini`):** Only for the small fraction of articles confirmed as matches (`noul >= threshold`) on topics that define an `extract` schema, `GeminiScorer` (`gemini-3.1-flash-lite`) extracts structured JSON entity fields (`entities`) and evaluates deterministic `score_formula` expressions.
 * **Sparse Evaluation Ledger & Monotonic Cursor (`last_routed_seq`):** Only positive matches (`event = 'analyzed'`), semantic duplicates (`event = 'duplicate'`), narrative syntheses (`event = 'synthesized'`), and quarantined failures (`event = 'error'`) are written to `logs`, eliminating $O(A \times T)$ negative-log write amplification while tracking per-topic evaluation progress via `articles.rowid` (`seq`) and `topic_state.last_routed_seq`.
@@ -137,7 +137,7 @@ PRAGMA foreign_keys = ON;
 
 ## 4. State Accumulation, Time Decay & Composite Math
 
-### Leaf Score Accumulation, Dynamic Frequency Decay & Asymmetric Headroom Damping
+### Leaf Score Accumulation, Dynamic Frequency Decay & Symmetric Additive Deltas
 
 Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
 
@@ -145,8 +145,8 @@ Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
    $$H = \text{clamp}\left(\frac{N}{k} \cdot W,\; 6\text{h},\; 14\text{d}\right)$$
 2. **Exponential Decay (`decayScore`):** On read (`db.topicState.get` / `db.topicState.list`) and before applying a new article delta at timestamp $t_{\text{new}}$ after previous state update $t_{\text{prev}}$:
    $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$
-3. **Asymmetric Headroom Damping (`applyScoreDelta`):** Reinforcing same-sign deltas scale by remaining headroom $(1 - |S_{\text{base}}|)$ so scores approach $\pm 1.0$ asymptotically without saturating, while opposite-sign reversals apply full linear force $\Delta$:
-   $$S_{\text{new}} = \begin{cases} \text{clamp}(S_{\text{base}} + \Delta \cdot (1 - |S_{\text{base}}|), -1.0, +1.0) & \text{if } S_{\text{base}} \neq 0 \text{ and } \text{sign}(\Delta) = \text{sign}(S_{\text{base}}) \\ \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0) & \text{otherwise} \end{cases}$$
+3. **Symmetric Additive Deltas (`applyScoreDelta`):** Both reinforcing same-sign deltas and opposite-sign reversals apply symmetrically by linear addition clamped to $[-1.0, +1.0]$ and rounded to 4 decimal places:
+   $$S_{\text{new}} = \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0)$$
 
 ### Deterministic Composite Rollup (Tier 1)
 

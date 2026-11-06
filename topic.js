@@ -162,14 +162,7 @@ export function applyScoreDelta(baseScore, delta) {
 	const base = typeof baseScore === "number" && !isNaN(baseScore) ? baseScore : 0.0
 	const d = typeof delta === "number" && !isNaN(delta) ? delta : 0.0
 	if (d === 0) return base
-	let rawNew
-	if (base === 0) {
-		rawNew = d
-	} else if (Math.sign(d) === Math.sign(base)) {
-		rawNew = base + d * (1 - Math.abs(base))
-	} else {
-		rawNew = base + d
-	}
+	const rawNew = base + d
 	const clamped = Math.max(-1.0, Math.min(1.0, rawNew))
 	const rounded = Math.round(clamped * 10000) / 10000
 	return rounded === 0 ? 0.0 : rounded

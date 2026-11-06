@@ -15,6 +15,6 @@
 		"https://news.google.com/rss/search?q=%24{tickers}"
 	],
 	"match": "Focus on corporate developments, earnings, SEC filings, product cycles, leadership changes, regulatory actions, and market share shifts directly impacting the equity.",
-	"score": "Score expected price pressure vs consensus (earnings/guidance surprises, material contracts, regulatory actions). Scale score_delta by source and author credibility: primary SEC filings (8-K, 10-Q, 10-K) and institutional financial journalism (Reuters, Bloomberg, WSJ, CNBC, FT) reporting hard financial figures (revenue/EPS beats or misses, FCF/CapEx surprises, guidance changes) command full deltas, whereas brief social media posts (StockTwits), retail commentary, pundit opinions, and isolated executive pep-talk quotes without net-new hard data receive minimal weight (|score_delta| <= 0.05) or 0.0.",
+	"score": "Score expected price pressure vs consensus (earnings/guidance surprises, material contracts, regulatory actions, product cycles, and market share shifts).",
 	"synthesize": "Synthesize fundamental narrative trajectory, key earnings drivers, and valuation sentiment."
 }

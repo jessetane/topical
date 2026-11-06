@@ -108,7 +108,7 @@ export class Scorer {
 				owner_id: parsed.owner_id,
 				old_score: hasScoring ? baseScore : null,
 				new_score: hasScoring ? newScore : null,
-				score_delta: hasScoring ? (isShift ? delta : 0) : null,
+				score_delta: hasScoring ? appliedDelta : null,
 				confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
 				reason: analysisResult?.summary || analysisResult?.reason || "",
 				entities: analysisResult?.entities ? analysisResult.entities : null,
