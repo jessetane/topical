@@ -224,13 +224,16 @@ export const defaultEventHandlers = {
 			}
 			let entitiesSection = ""
 			const entities = event.entities || (event.result && event.result.entities)
-			if (entities && typeof entities === "object" && Object.keys(entities).length > 0) {
+			if (entities && typeof entities === "object") {
 				const lines = []
 				const entries = Array.isArray(entities) ? entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(entities)
 				for (const [k, v] of entries) {
+					if (v === null || v === undefined || v === "") continue
 					lines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
 				}
-				entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
+				if (lines.length > 0) {
+					entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
+				}
 			}
 			let constituentSection = ""
 			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)

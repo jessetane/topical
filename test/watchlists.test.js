@@ -410,7 +410,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				reason: "Topping out reached for Gowanus development.",
 				entities: {
 					project_name: "The Mill Building",
-					address: "450 Union St"
+					address: "450 Union St",
+					developer: null,
+					interior_designer: undefined,
+					common_areas: ""
 				}
 			},
 			article: {
@@ -436,6 +439,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Confidence:   95%"))
 		assert.ok(dispatched[0].text.includes("Extracted Data:"))
 		assert.ok(dispatched[0].text.includes("project_name: The Mill Building"))
+		assert.ok(!dispatched[0].text.includes("developer:"))
+		assert.ok(!dispatched[0].text.includes("interior_designer:"))
+		assert.ok(!dispatched[0].text.includes("common_areas:"))
 		assert.ok(dispatched[0].text.includes("Triggering Article:"))
 		assert.ok(dispatched[0].text.includes("Major Gowanus Project Reaches Topping Out"))
 	})
