@@ -905,4 +905,163 @@ test("Synthesis drift: excludes passive clock decay for both leaf and composite 
 	assert.equal(compSynthCalls, 2, "ensureTopicSynthesized after a small (+0.027) rollup following 7d passive decay must NOT falsely synthesize")
 })
 
+test("Engine: composite rollup anchors preBatchScoreByLeaf and earliestBatchLog fallback at wall-clock Date.now() when historical published_at articles are evaluated", async function(t) {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	let engine = null
+	t.after(function() {
+		if (engine) engine.stop()
+		else db.close()
+	})
+	db.topics.upsert({ id: "LEAF_HIST_ART", owner_id: "", name: "Leaf Hist Art", extends: "equity", meta: { tickers: ["LEAF_HIST_ART"] } })
+	db.topics.upsert({
+		id: "COMP_HIST_ART",
+		owner_id: "",
+		name: "Comp Hist Art",
+		dependencies: { "LEAF_HIST_ART": 1.0 }
+	})
+	const now = Date.now()
+	const fiveDaysAgo = now - 5 * 86400000
+	const twoDaysAgo = now - 2 * 86400000
+	// Seed LEAF_HIST_ART and COMP_HIST_ART at 0.80 5 days ago
+	db.topicState.upsert({
+		topic_id: "LEAF_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		updated_at: fiveDaysAgo
+	})
+	db.topicState.upsert({
+		topic_id: "COMP_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		factor_attribution: {
+			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
+		},
+		updated_at: fiveDaysAgo
+	})
+	// Now ingest an article whose published_at is 2 days ago (in the past relative to wall-clock now) with a tiny +0.01 delta (< 0.02 shiftThreshold)
+	let mockDelta = 0.01
+	engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: true },
+		scorer: new Scorer({
+			name: "MockHistArtScorer",
+			evaluateArticleMultiTopic: async function(article, entries) {
+				const map = new Map()
+				for (const entry of entries) {
+					map.set(entry.qualifiedTopic, { match: true, score_delta: mockDelta, confidence: 0.9, reason: "Tiny historical article" })
+				}
+				return map
+			}
+		}, null)
+	})
+	engine.addWatchedTopic("LEAF_HIST_ART")
+	engine.addWatchedTopic("COMP_HIST_ART")
+	const art1 = { id: "art_hist_2d", title: "2d old article with +0.01 delta", published_at: twoDaysAgo, target_topic_ids: ["LEAF_HIST_ART"] }
+	db.articles.insert(art1)
+	await engine.routeArticles([art1])
+	const compShifts1 = db.logs.getShifts("COMP_HIST_ART", "")
+	assert.equal(compShifts1.length, 0, "A +0.01 move on a 2-day-old article must NOT trigger a fake negative Rollup shift from 2 days of post-article passive decay")
+	// Also verify fallback path (when executeCascadeRollupAndSynthesis is called without preBatchScoreByLeaf)
+	db.topicState.upsert({
+		topic_id: "LEAF_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		updated_at: fiveDaysAgo
+	})
+	db.topicState.upsert({
+		topic_id: "COMP_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		factor_attribution: {
+			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
+		},
+		updated_at: fiveDaysAgo
+	})
+	const art2 = { id: "art_hist_2d_fallback", title: "2d old article fallback path", published_at: twoDaysAgo }
+	db.articles.insert(art2)
+	await engine.scorer.evaluateArticle(db, "LEAF_HIST_ART", art2)
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_HIST_ART"], [art2])
+	const compShifts2 = db.logs.getShifts("COMP_HIST_ART", "")
+	assert.equal(compShifts2.length, 0, "Fallback earliestBatchLog path must also decay old_score to Date.now() and not emit a fake Rollup shift")
+	// Scenario 3 ([F1]): Dynamic half-life step-down (k=5 -> k=6) during batch must not emit a fake negative Rollup shift
+	const sixDaysAgo = now - 6 * 86400000
+	const threeDaysAgo = now - 3 * 86400000
+	db.topicState.upsert({
+		topic_id: "LEAF_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		updated_at: sixDaysAgo
+	})
+	db.topicState.upsert({
+		topic_id: "COMP_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		factor_attribution: {
+			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
+		},
+		updated_at: sixDaysAgo
+	})
+	// Seed logs so that total matched articles in the 7d window before art3 is k=5 (2 already inserted above + 3 more = 5)
+	for (let i = 1; i <= 3; i++) {
+		db.logs.insert({
+			event: "analyzed",
+			article_id: `art_hl_seed_${i}`,
+			topic_id: "LEAF_HIST_ART",
+			owner_id: "",
+			old_score: 0.80,
+			new_score: 0.80,
+			score_delta: 0.0,
+			confidence: 0.9,
+			reason: "Seed",
+			created_at: now - (4 * 86400000) + i * 1000
+		})
+	}
+	mockDelta = -0.005
+	const art3 = { id: "art_hl_step", title: "3d old article crossing k=5->6 half-life boundary", published_at: threeDaysAgo, target_topic_ids: ["LEAF_HIST_ART"] }
+	db.articles.insert(art3)
+	await engine.routeArticles([art3])
+	const compShifts3 = db.logs.getShifts("COMP_HIST_ART", "")
+	assert.equal(compShifts3.length, 0, "Dynamic half-life step-down (k=5->6) on a -0.005 move must NOT emit a fake negative Rollup shift")
+	// Scenario 4 ([F2]): Out-of-order older article (published_at < leaf.updated_at) via fallback path must not double-decay old_score
+	const oneHourAgo = now - 3600000
+	db.topicState.upsert({
+		topic_id: "LEAF_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		updated_at: oneHourAgo
+	})
+	db.topicState.upsert({
+		topic_id: "COMP_HIST_ART",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		factor_attribution: {
+			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
+		},
+		updated_at: oneHourAgo
+	})
+	mockDelta = 0.005
+	const art4 = { id: "art_ooo_fallback", title: "Out of order 2d old article when leaf updated 1h ago", published_at: twoDaysAgo }
+	db.articles.insert(art4)
+	await engine.scorer.evaluateArticle(db, "LEAF_HIST_ART", art4)
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_HIST_ART"], [art4])
+	const compShifts4 = db.logs.getShifts("COMP_HIST_ART", "")
+	assert.equal(compShifts4.length, 0, "Out-of-order older article in fallback path must anchor decay at leaf updated_at (1h ago) and not emit a fake positive Rollup shift")
+})
 

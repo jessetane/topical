@@ -1,4 +1,4 @@
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, computeDynamicHalfLifeMs, decayScore } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import Queue from "queue"
 
@@ -380,10 +380,11 @@ export async function rollupAndSynthesizeComposites({
 						? childCompEntry.decayBaselineScore
 						: priorDepAttr.score
 					if (!childCompEntry) {
+						let preBatchRawScore = null
 						if (preBatchScoreByLeaf instanceof Map && (preBatchScoreByLeaf.has(depQualified) || preBatchScoreByLeaf.has(depRef))) {
-							baselineDepScore = preBatchScoreByLeaf.has(depQualified)
+							preBatchRawScore = Number(preBatchScoreByLeaf.has(depQualified)
 								? preBatchScoreByLeaf.get(depQualified)
-								: preBatchScoreByLeaf.get(depRef)
+								: preBatchScoreByLeaf.get(depRef))
 						} else if (validCompArticles.length > 0 && db && typeof db.logs?.list === "function") {
 							const batchArticleIds = new Set(validCompArticles.map(function(a) { return a.id }))
 							const recentLogs = db.logs.list({ topic_id: depParsed.id, owner_id: depParsed.owner_id, event: "analyzed", limit: Math.max(20, validCompArticles.length * 2) })
@@ -396,7 +397,25 @@ export async function rollupAndSynthesizeComposites({
 								}
 							}
 							if (earliestBatchLog) {
-								baselineDepScore = Number(earliestBatchLog.old_score)
+								preBatchRawScore = Number(earliestBatchLog.old_score)
+							}
+						}
+						if (preBatchRawScore !== null && !isNaN(preBatchRawScore)) {
+							baselineDepScore = preBatchRawScore
+							if (baselineDepScore !== 0 && db && typeof db.topicState?.get === "function") {
+								const rawDepState = db.topicState.get(depParsed.id, depParsed.owner_id, { raw: true })
+								const depUpdatedAt = rawDepState?.updated_at ? (typeof rawDepState.updated_at === "number" ? rawDepState.updated_at : new Date(rawDepState.updated_at).getTime()) : 0
+								const nowMs = Date.now()
+								const elapsedFromUpdatedMs = depUpdatedAt > 0 ? Math.max(0, nowMs - depUpdatedAt) : 0
+								if (elapsedFromUpdatedMs > 0) {
+									const depTopic = (typeof db.topics?.get === "function" ? db.topics.get(depParsed.id, depParsed.owner_id) : null) || { id: depParsed.id, owner_id: depParsed.owner_id }
+									const halfLifeMs = typeof db.topicState.resolveHalfLifeMs === "function"
+										? db.topicState.resolveHalfLifeMs(depTopic, nowMs)
+										: computeDynamicHalfLifeMs(0)
+									if (halfLifeMs > 0) {
+										baselineDepScore = decayScore(baselineDepScore, elapsedFromUpdatedMs, halfLifeMs)
+									}
+								}
 							}
 						}
 					}
