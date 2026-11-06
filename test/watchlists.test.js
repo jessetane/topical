@@ -228,6 +228,86 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("Weight: 40.0%"))
 		testDb.close()
 	})
+	await t.test("Notifier analyzed email for composite Rollup shift highlights shift-specific constituent drivers sorted by impact magnitude", async function () {
+		const testDb = createDb(":memory:")
+		const userD = testDb.users.findOrCreateByEmail("rollup_driver@example.com")
+		testDb.watchlists.create({
+			id: "wl_rollup_driver",
+			user_id: userD.id,
+			name: "Composite Shift Watch",
+			topics: ["SPX"],
+			destinations: {
+				emails: ["rollup_driver@example.com"]
+			},
+			triggers: {
+				events: ["analyzed"],
+				min_delta: 0.02
+			},
+			delivery: {
+				cadence: "realtime",
+				debounce_ms: 10
+			}
+		})
+		testDb.topics.upsert({
+			id: "SPX",
+			owner_id: "",
+			name: "S&P 500 Index",
+			dependencies: { "NVDA": 0.5, "AAPL": 0.3, "VIX": -0.2 }
+		})
+		testDb.logs.insert({
+			event: "analyzed",
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.10,
+			new_score: 0.80,
+			score_delta: 0.70,
+			reason: "Earlier 24h rally in NVDA",
+			created_at: Date.now() - 3600000 * 12
+		})
+		const previousAttribution = {
+			"NVDA": { norm_weight: 0.5, score: 0.80, confidence: 0.9, contribution: 0.40, thesis: "AI rally" },
+			"AAPL": { norm_weight: 0.3, score: 0.20, confidence: 0.8, contribution: 0.06, thesis: "Steady iPhone" },
+			"VIX": { norm_weight: -0.2, score: 0.00, confidence: 0.8, contribution: 0.00, thesis: "Calm vol" }
+		}
+		const currentAttribution = {
+			"NVDA": { norm_weight: 0.5, score: 0.80, confidence: 0.9, contribution: 0.40, thesis: "AI rally" },
+			"AAPL": { norm_weight: 0.3, score: -0.10, confidence: 0.8, contribution: -0.03, thesis: "Supply chain warning" },
+			"VIX": { norm_weight: -0.2, score: 0.00, confidence: 0.8, contribution: 0.00, thesis: "Calm vol" }
+		}
+		testDb.topicState.upsert({
+			topic_id: "SPX",
+			owner_id: "",
+			score: 0.37,
+			confidence: 0.85,
+			factor_attribution: currentAttribution
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 10,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "SPX",
+			owner_id: "",
+			old_score: 0.46,
+			new_score: 0.37,
+			score_delta: -0.09,
+			confidence: 0.85,
+			reason: "Rollup",
+			factor_attribution: currentAttribution,
+			previous_factor_attribution: previousAttribution
+		})
+		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		assert.equal(dispatched.length, 1)
+		const emailText = dispatched[0].text
+		assert.ok(emailText.includes("Constituent Drivers:"), "Must include Constituent Drivers section")
+		assert.ok(emailText.includes("AAPL (-0.30 | +0.20 → -0.10) [Weight: 30.0%, Impact: -0.090] [TOP NEGATIVE DRIVER]"), "Must show AAPL as the shift driver that caused the -0.09 drop")
+		assert.ok(!emailText.includes("NVDA (+0.70"), "Must NOT show stale 24h NVDA move when NVDA did not move in this shift")
+		testDb.close()
+	})
 	await t.test("HTTP Watchlists Endpoints (GET, POST, PUT, DELETE)", async function () {
 		const session = db.sessions.create(user.id, { type: "bearer" })
 		const authToken = session.token

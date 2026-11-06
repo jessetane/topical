@@ -11,7 +11,7 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	const ownerCtx = { id: parsed.owner_id }
 	const topic = (db.topics && typeof db.topics.get === "function") ? db.topics.get(parsed.id, parsed.owner_id) : null
 	const thesis = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(parsed.id, parsed.owner_id) : null
-	let attribution = (thesis && thesis.factor_attribution) ? thesis.factor_attribution : null
+	let attribution = options.factorAttribution || (thesis && thesis.factor_attribution ? thesis.factor_attribution : null)
 	let rawDeps = topic ? topic.dependencies : null
 	if (typeof rawDeps === "string") {
 		try {
@@ -36,19 +36,30 @@ export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!attribution || Object.keys(attribution).length === 0) {
 		return []
 	}
-	const baselineCutoff = Date.now() - 86400000
 	const baselineScoresMap = new Map()
-	for (const depRef of Object.keys(attribution)) {
-		const depParsed = resolveTopicRef(depRef, ownerCtx, db) || parseTopicId(depRef)
-		let baseScore = null
-		if (db.logs && typeof db.logs.getBaselineScore === "function") {
-			baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
-		}
-		if (baseScore !== null) {
+	const prevAttr = options.previousFactorAttribution || null
+	if (prevAttr && typeof prevAttr === "object") {
+		for (const [depRef, depData] of Object.entries(prevAttr)) {
+			const depParsed = resolveTopicRef(depRef, ownerCtx, db) || parseTopicId(depRef)
+			const baseScore = (depData && typeof depData === "object" && depData.score !== undefined) ? depData.score : Number(depData || 0.0)
 			baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
+			baselineScoresMap.set(depRef, baseScore)
+		}
+	} else {
+		const baselineCutoff = Date.now() - 86400000
+		for (const depRef of Object.keys(attribution)) {
+			const depParsed = resolveTopicRef(depRef, ownerCtx, db) || parseTopicId(depRef)
+			let baseScore = null
+			if (db.logs && typeof db.logs.getBaselineScore === "function") {
+				baseScore = db.logs.getBaselineScore(depParsed.id, depParsed.owner_id, baselineCutoff)
+			}
+			if (baseScore !== null) {
+				baselineScoresMap.set(toQualifiedTopicId(depParsed), baseScore)
+				baselineScoresMap.set(depRef, baseScore)
+			}
 		}
 	}
-	const movers = calculateNetImpact(attribution, baselineScoresMap)
+	const movers = calculateNetImpact(attribution, baselineScoresMap, { sortByMagnitude: !options.all })
 	for (const mover of movers) {
 		const depParsed = resolveTopicRef(mover.constituent, ownerCtx, db) || parseTopicId(mover.constituent)
 		const attr = attribution[mover.constituent] || {}
@@ -80,7 +91,8 @@ export function formatConstituentDriversSection (movers, options = {}) {
 	const changed = movers.filter(function(m) {
 		return Math.abs(m.delta_score || 0) >= 0.0001 || Math.abs(m.net_impact || 0) >= 0.0001
 	})
-	const targetList = options.all ? movers : (changed.length > 0 ? changed : movers.slice(0, 8))
+	const maxDrivers = options.maxDrivers || 5
+	const targetList = options.all ? movers : (changed.length > 0 ? changed.slice(0, maxDrivers) : movers.slice(0, 8))
 	if (targetList.length === 0) return ""
 	const lines = []
 	for (const m of targetList) {
@@ -236,7 +248,13 @@ export const defaultEventHandlers = {
 				}
 			}
 			let constituentSection = ""
-			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id)
+			const eventMeta = (event.metadata_json && typeof event.metadata_json === "object") ? event.metadata_json : null
+			const factorAttr = event.factor_attribution || eventMeta?.factor_attribution || (event.state && event.state.factor_attribution) || null
+			const prevFactorAttr = event.previous_factor_attribution || eventMeta?.previous_factor_attribution || null
+			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, {
+				factorAttribution: factorAttr,
+				previousFactorAttribution: prevFactorAttr
+			})
 			if (movers.length > 0) {
 				constituentSection = formatConstituentDriversSection(movers)
 			}
@@ -433,7 +451,10 @@ export function formatCoalescedEmail (events, ctx) {
 	const articlesSeen = new Set()
 	const articleSnippets = []
 	for (const a of analyzedEvents) {
-		const art = a.eventData.article || (a.eventData.result && a.eventData.result.article) || null
+		const ev = a.eventData
+		const meta = (ev.metadata_json && typeof ev.metadata_json === "object") ? ev.metadata_json : null
+		const trigIds = Array.isArray(ev.trigger_article_ids) ? ev.trigger_article_ids : (Array.isArray(meta?.trigger_article_ids) ? meta.trigger_article_ids : [])
+		const art = ev.article || (ev.result && ev.result.article) || resolveTriggerArticle(ctx.db, trigIds)
 		if (art && (art.id || art.url || art.title)) {
 			const artKey = art.id || art.url || art.title
 			if (!articlesSeen.has(artKey)) {
@@ -455,9 +476,24 @@ export function formatCoalescedEmail (events, ctx) {
 			sections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
 		}
 	}
-	const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, { all: true })
+	const hasSynthesized = synthesizedEvents.length > 0
+	let factorAttr = null
+	let prevFactorAttr = null
+	if (analyzedEvents.length > 0) {
+		const firstEv = analyzedEvents[0].eventData
+		const lastEv = analyzedEvents[analyzedEvents.length - 1].eventData
+		const firstMeta = (firstEv.metadata_json && typeof firstEv.metadata_json === "object") ? firstEv.metadata_json : null
+		const lastMeta = (lastEv.metadata_json && typeof lastEv.metadata_json === "object") ? lastEv.metadata_json : null
+		prevFactorAttr = firstEv.previous_factor_attribution || firstMeta?.previous_factor_attribution || null
+		factorAttr = lastEv.factor_attribution || lastMeta?.factor_attribution || (lastEv.state && lastEv.state.factor_attribution) || null
+	}
+	const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, {
+		all: hasSynthesized,
+		factorAttribution: factorAttr,
+		previousFactorAttribution: prevFactorAttr
+	})
 	if (movers.length > 0) {
-		sections.push(formatConstituentDriversSection(movers, { title: "Constituents", all: true }).trim())
+		sections.push(formatConstituentDriversSection(movers, { title: hasSynthesized ? "Constituents" : "Constituent Drivers", all: hasSynthesized }).trim())
 	}
 	return {
 		subject: subject,

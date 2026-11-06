@@ -415,3 +415,247 @@ test("Synthesis freshness (synthesized_at) is decoupled from score decay clock (
 	assert.equal(compSynthCalls, 1, "Wave 2 cumulative attribution shift from last synthesized log (0.10 + 0.08 = 0.18 >= 0.10) must trigger synthesis despite net score drift (0.04 - 0.02 = 0.02 < 0.10)")
 })
 
+test("Engine: composite rollup scopes trigger_article_ids only to articles that shifted leaves in the composite dependency DAG", async function(t) {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	t.after(function() {
+		db.close()
+	})
+	db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] }, sources: ["finnhub_general"] })
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] }, sources: ["finnhub_general"] })
+	db.topics.upsert({ id: "UNRELATED_BIO", owner_id: "", name: "Biotech", extends: "equity", meta: { tickers: ["UNRELATED_BIO"] }, sources: ["finnhub_general"] })
+	db.topics.upsert({
+		id: "SEMI_COMP",
+		owner_id: "",
+		name: "Semiconductor Composite",
+		dependencies: { "NVDA": 0.6, "AAPL": 0.4 }
+	})
+	db.topics.upsert({
+		id: "BIO_COMP",
+		owner_id: "",
+		name: "Biotech Composite",
+		dependencies: { "UNRELATED_BIO": 1.0 }
+	})
+	const engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: true },
+		scorer: {
+			concurrency: 1,
+			provider: "native",
+			evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
+				const results = []
+				for (const topic of candidateTopics) {
+					const qId = topic.owner_id ? `${topic.owner_id}/${topic.id}` : topic.id
+					let delta = 0
+					let match = false
+					if (article.id === "art_nvda_shift" && qId === "NVDA") {
+						delta = 0.40
+						match = true
+					} else if (article.id === "art_aapl_zero" && qId === "AAPL") {
+						delta = 0.0
+						match = true
+					} else if (article.id === "art_bio_shift" && qId === "UNRELATED_BIO") {
+						delta = 0.50
+						match = true
+					}
+					if (!match) {
+						results.push({ topicId: topic.id, ownerId: topic.owner_id || "", qualifiedId: qId, isShift: false, score_delta: 0, match: false })
+						continue
+					}
+					const isShift = delta !== 0
+					d.logs.insert({
+						event: "analyzed",
+						article_id: article.id,
+						topic_id: topic.id,
+						owner_id: topic.owner_id || "",
+						old_score: 0.0,
+						new_score: delta,
+						score_delta: delta,
+						confidence: 0.9,
+						reason: `Evaluated ${article.id}`,
+						created_at: article.published_at
+					})
+					if (isShift) {
+						d.topicState.upsert({
+							topic_id: topic.id,
+							owner_id: topic.owner_id || "",
+							score: delta,
+							confidence: 0.9,
+							score_at_last_shift: delta,
+							last_article_id: article.id,
+							updated_at: article.published_at
+						})
+					}
+					results.push({
+						topicId: topic.id,
+						ownerId: topic.owner_id || "",
+						qualifiedId: qId,
+						state: d.topicState.get(topic.id, topic.owner_id || ""),
+						score_delta: delta,
+						isShift: isShift,
+						match: true
+					})
+				}
+				return results
+			}
+		}
+	})
+	engine.addWatchedTopic("SEMI_COMP")
+	engine.addWatchedTopic("BIO_COMP")
+	const now = Date.now()
+	const emittedCompositeShifts = new Map()
+	engine.addEventListener("analyzed", function(ev) {
+		const detail = ev.detail || ev
+		if (detail.reason === "Rollup") {
+			emittedCompositeShifts.set(detail.topic_id, detail)
+		}
+	})
+	await engine.ingestArticles([
+		{ id: "art_noise", title: "Unmatched general news", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 4000 },
+		{ id: "art_aapl_zero", title: "Apple minor mention (zero delta)", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 3000 },
+		{ id: "art_nvda_shift", title: "NVIDIA major GPU breakthrough", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 2000 },
+		{ id: "art_bio_shift", title: "Biotech FDA approval", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 1000 }
+	])
+	const semiShifts = db.logs.getShifts("SEMI_COMP", "")
+	assert.equal(semiShifts.length, 1)
+	assert.deepEqual(semiShifts[0].metadata_json?.trigger_article_ids, ["art_nvda_shift"], "SEMI_COMP must only include art_nvda_shift (excluding non-match, zero-delta, and unrelated BIO article)")
+	const semiEvent = emittedCompositeShifts.get("SEMI_COMP")
+	assert.ok(semiEvent)
+	assert.deepEqual(semiEvent.trigger_article_ids, ["art_nvda_shift"])
+	assert.equal(semiEvent.article?.id, "art_nvda_shift")
+	const bioShifts = db.logs.getShifts("BIO_COMP", "")
+	assert.equal(bioShifts.length, 1)
+	assert.deepEqual(bioShifts[0].metadata_json?.trigger_article_ids, ["art_bio_shift"], "BIO_COMP must only include art_bio_shift")
+	const bioEvent = emittedCompositeShifts.get("BIO_COMP")
+	assert.ok(bioEvent)
+	assert.deepEqual(bioEvent.trigger_article_ids, ["art_bio_shift"])
+	assert.equal(bioEvent.article?.id, "art_bio_shift")
+})
+
+test("Engine: passive half-life clock decay across untouched constituents does not trigger fake Rollup shifts", async function(t) {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	t.after(function() {
+		db.close()
+	})
+	db.topics.upsert({ id: "LEAF_DECAYING", owner_id: "", name: "Decaying Leaf", extends: "equity", meta: { tickers: ["LEAF_DECAYING"] } })
+	db.topics.upsert({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", extends: "equity", meta: { tickers: ["LEAF_ACTIVE"] } })
+	db.topics.upsert({
+		id: "DECAY_COMP",
+		owner_id: "",
+		name: "Decay Test Composite",
+		dependencies: { "LEAF_DECAYING": 0.9, "LEAF_ACTIVE": 0.1 }
+	})
+	db.topics.upsert({
+		id: "PARENT_DECAY_COMP",
+		owner_id: "",
+		name: "Parent Decay Test Composite",
+		dependencies: { "DECAY_COMP": 1.0 }
+	})
+	const now = Date.now()
+	const sevenDaysAgo = now - 7 * 86400000
+	db.topicState.upsert({
+		topic_id: "LEAF_DECAYING",
+		owner_id: "",
+		score: 0.80,
+		confidence: 0.9,
+		score_at_last_shift: 0.80,
+		updated_at: sevenDaysAgo
+	})
+	db.topicState.upsert({
+		topic_id: "LEAF_ACTIVE",
+		owner_id: "",
+		score: 0.0,
+		confidence: 0.9,
+		score_at_last_shift: 0.0,
+		updated_at: sevenDaysAgo
+	})
+	db.topicState.upsert({
+		topic_id: "DECAY_COMP",
+		owner_id: "",
+		score: 0.72,
+		confidence: 0.9,
+		score_at_last_shift: 0.72,
+		factor_attribution: {
+			"LEAF_DECAYING": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
+			"LEAF_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
+		},
+		updated_at: sevenDaysAgo
+	})
+	db.topicState.upsert({
+		topic_id: "PARENT_DECAY_COMP",
+		owner_id: "",
+		score: 0.72,
+		confidence: 0.9,
+		score_at_last_shift: 0.72,
+		factor_attribution: {
+			"DECAY_COMP": { norm_weight: 1.0, score: 0.72, confidence: 0.9, contribution: 0.72, evaluated: true }
+		},
+		updated_at: sevenDaysAgo
+	})
+	const decayedLeaf = db.topicState.get("LEAF_DECAYING", "")
+	assert.ok(decayedLeaf.score < 0.65, `Expected LEAF_DECAYING to have passively decayed significantly from 0.80, got ${decayedLeaf.score}`)
+	const artTiny = { id: "art_tiny_move", title: "Tiny move on active leaf", published_at: now }
+	db.articles.insert(artTiny)
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_tiny_move",
+		topic_id: "LEAF_ACTIVE",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.05,
+		score_delta: 0.05,
+		confidence: 0.9,
+		created_at: now
+	})
+	db.topicState.upsert({
+		topic_id: "LEAF_ACTIVE",
+		owner_id: "",
+		score: 0.05,
+		confidence: 0.9,
+		score_at_last_shift: 0.05,
+		last_article_id: "art_tiny_move",
+		updated_at: now
+	})
+	const engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: true }
+	})
+	engine.watchedTopics.add("PARENT_DECAY_COMP")
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_ACTIVE"], [artTiny])
+	const compShifts = db.logs.getShifts("DECAY_COMP", "")
+	assert.equal(compShifts.length, 0, "A +0.005 news move (0.1 * 0.05) must NOT trigger a fake Rollup shift due to passive clock decay on LEAF_DECAYING")
+	const parentShifts = db.logs.getShifts("PARENT_DECAY_COMP", "")
+	assert.equal(parentShifts.length, 0, "Rank 2 parent composite must NOT trigger a fake Rollup shift due to passive clock decay on Rank 1 child composite")
+	const artBig = { id: "art_big_move", title: "Big move on active leaf", published_at: now + 1000 }
+	db.articles.insert(artBig)
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_big_move",
+		topic_id: "LEAF_ACTIVE",
+		owner_id: "",
+		old_score: 0.05,
+		new_score: 0.35,
+		score_delta: 0.30,
+		confidence: 0.9,
+		created_at: now + 1000
+	})
+	db.topicState.upsert({
+		topic_id: "LEAF_ACTIVE",
+		owner_id: "",
+		score: 0.35,
+		confidence: 0.9,
+		score_at_last_shift: 0.35,
+		last_article_id: "art_big_move",
+		updated_at: now + 1000
+	})
+	await engine.executeCascadeRollupAndSynthesis(["LEAF_ACTIVE"], [artBig])
+	const compShiftsAfter = db.logs.getShifts("DECAY_COMP", "")
+	assert.equal(compShiftsAfter.length, 1, "Cumulative +0.035 news move (0.1 * 0.35 >= 0.02) must emit a genuine Rollup shift")
+	assert.equal(compShiftsAfter[0].score_delta, 0.035, "Shift delta must reflect only the true news-driven move (+0.035), not passive decay")
+	const parentShiftsAfter = db.logs.getShifts("PARENT_DECAY_COMP", "")
+	assert.equal(parentShiftsAfter.length, 1, "Rank 2 parent composite must emit a genuine Rollup shift once cumulative news move crosses threshold")
+	assert.equal(parentShiftsAfter[0].score_delta, 0.035, "Rank 2 parent shift delta must reflect only the true news-driven move (+0.035)")
+})
+
+

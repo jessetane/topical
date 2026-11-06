@@ -215,11 +215,13 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map()) {
 	}
 }
 
-export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = new Map()) {
+export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = new Map(), options = {}) {
 	const movers = []
 	for (const [constituentId, attr] of Object.entries(factorAttribution)) {
 		const currentScore = attr.score || 0.0
-		const baselineScore = baselineScoresMap.has(constituentId) ? baselineScoresMap.get(constituentId) : currentScore
+		const baselineScore = (baselineScoresMap instanceof Map && baselineScoresMap.has(constituentId))
+			? baselineScoresMap.get(constituentId)
+			: currentScore
 		const deltaScore = currentScore - baselineScore
 		const normWeight = attr.norm_weight || 0.0
 		const netImpact = normWeight * deltaScore
@@ -237,10 +239,23 @@ export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = n
 		return b.net_impact - a.net_impact
 	})
 	if (movers.length === 1) {
-		movers[0].tag = movers[0].net_impact >= 0 ? "TOP POSITIVE DRIVER" : "TOP NEGATIVE DRIVER"
+		if (movers[0].net_impact > 0) movers[0].tag = "TOP POSITIVE DRIVER"
+		else if (movers[0].net_impact < 0) movers[0].tag = "TOP NEGATIVE DRIVER"
+		else movers[0].tag = "TOP POSITIVE DRIVER"
 	} else if (movers.length > 1) {
-		movers[0].tag = "TOP POSITIVE DRIVER"
-		movers[movers.length - 1].tag = "TOP NEGATIVE DRIVER"
+		if (movers[0].net_impact > 0 || movers.every(function(m) { return m.net_impact === 0 })) {
+			movers[0].tag = "TOP POSITIVE DRIVER"
+		}
+		if (movers[movers.length - 1].net_impact < 0 || movers.every(function(m) { return m.net_impact === 0 })) {
+			movers[movers.length - 1].tag = "TOP NEGATIVE DRIVER"
+		}
+	}
+	if (options.sortByMagnitude) {
+		movers.sort(function(a, b) {
+			const diff = Math.abs(b.net_impact) - Math.abs(a.net_impact)
+			if (diff !== 0) return diff
+			return Math.abs(b.delta_score) - Math.abs(a.delta_score)
+		})
 	}
 	return movers
 }
@@ -272,6 +287,8 @@ export async function rollupAndSynthesizeComposites({
 	db,
 	rankedComposites = [],
 	articles = [],
+	articlesByComposite = null,
+	modifiedLeaves = null,
 	shiftThreshold = 0.02,
 	synthesizer = null,
 	lazySynthesis = false,
@@ -283,25 +300,78 @@ export async function rollupAndSynthesizeComposites({
 	const stateMap = new Map()
 	const allShifts = []
 	const dirtyComposites = []
-	const validArticles = (articles || []).filter(function(a) { return a && a.id })
-	const triggerArticleIds = validArticles.map(function(a) { return a.id })
-	const triggerArticle = validArticles.length > 0 ? validArticles[validArticles.length - 1] : null
+	const modifiedLeafSet = modifiedLeaves
+		? new Set(Array.from(modifiedLeaves).map(toQualifiedTopicId))
+		: null
+	const fallbackArticles = (articles || []).filter(function(a) { return a && a.id })
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic || compInfo
 		const parsed = parseTopicId(compInfo.id || compTopic)
 		const compQualified = toQualifiedTopicId(parsed)
 		const previousState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
 		const oldScore = previousState ? previousState.score : 0.0
-		const lastShiftScore = (previousState && previousState.score_at_last_shift !== null && previousState.score_at_last_shift !== undefined)
+		const rawLastShiftScore = (previousState && previousState.score_at_last_shift !== null && previousState.score_at_last_shift !== undefined)
 			? previousState.score_at_last_shift
 			: oldScore
 		const constituentMap = buildConstituentStateMap(compTopic, stateMap, db)
 		const rollup = calculateTier1Rollup(compTopic, constituentMap)
 		if (rollup.coverage_ratio === 0 && !previousState) continue
+		let lastShiftScore = rawLastShiftScore
+		let effectivePriorAttribution = previousState?.factor_attribution || null
+		let decayBaselineScore = oldScore
+		if (previousState && previousState.factor_attribution && typeof previousState.factor_attribution === "object") {
+			const baselineConstituentMap = new Map()
+			const ownerCtx = { id: compTopic.owner_id }
+			const rawDeps = parseDependencies(compTopic)
+			const adjustedPriorAttr = {}
+			for (const depRef of Object.keys(rawDeps)) {
+				const depParsed = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
+				const depQualified = toQualifiedTopicId(depParsed)
+				const currentDepState = constituentMap.get(depQualified) || constituentMap.get(depRef)
+				const priorDepAttr = previousState.factor_attribution[depQualified] || previousState.factor_attribution[depRef]
+				const childCompEntry = stateMap.get(depQualified) || stateMap.get(depRef)
+				const isModified = !modifiedLeafSet || modifiedLeafSet.has(depQualified) || Boolean(childCompEntry)
+				if (!isModified && currentDepState) {
+					baselineConstituentMap.set(depQualified, currentDepState)
+					baselineConstituentMap.set(depRef, currentDepState)
+					adjustedPriorAttr[depQualified] = { ...(priorDepAttr || {}), score: currentDepState.score }
+				} else if (priorDepAttr && priorDepAttr.evaluated !== false) {
+					const baselineDepScore = (childCompEntry && childCompEntry.decayBaselineScore !== undefined)
+						? childCompEntry.decayBaselineScore
+						: priorDepAttr.score
+					const priorState = {
+						score: baselineDepScore,
+						confidence: priorDepAttr.confidence,
+						thesis: priorDepAttr.thesis
+					}
+					baselineConstituentMap.set(depQualified, priorState)
+					baselineConstituentMap.set(depRef, priorState)
+					adjustedPriorAttr[depQualified] = { ...priorDepAttr, score: baselineDepScore }
+				}
+			}
+			effectivePriorAttribution = adjustedPriorAttr
+			const baselineRollup = calculateTier1Rollup(compTopic, baselineConstituentMap)
+			decayBaselineScore = baselineRollup.score
+			const pendingSubThresholdDrift = oldScore - rawLastShiftScore
+			lastShiftScore = Math.max(-1.0, Math.min(1.0, Math.round((decayBaselineScore - pendingSubThresholdDrift) * 10000) / 10000))
+		}
 		const cumulativeDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
 		let scoreAtLastShift = lastShiftScore
 		const now = Date.now()
+		const compArticlesRaw = (articlesByComposite instanceof Map && articlesByComposite.has(compQualified))
+			? articlesByComposite.get(compQualified)
+			: fallbackArticles
+		const validCompArticles = (compArticlesRaw || []).filter(function(a) { return a && a.id })
+		const triggerArticleIds = validCompArticles.map(function(a) { return a.id })
+		const triggerArticle = validCompArticles.length > 0 ? validCompArticles[validCompArticles.length - 1] : null
 		if (Math.abs(cumulativeDelta) >= shiftThreshold) {
+			const shiftMeta = {
+				factor_attribution: rollup.factor_attribution,
+				previous_factor_attribution: effectivePriorAttribution
+			}
+			if (triggerArticleIds.length > 0) {
+				shiftMeta.trigger_article_ids = triggerArticleIds
+			}
 			db.logs.insert({
 				event: "analyzed",
 				article_id: null,
@@ -312,7 +382,7 @@ export async function rollupAndSynthesizeComposites({
 				score_delta: cumulativeDelta,
 				confidence: rollup.confidence,
 				reason: "Rollup",
-				metadata_json: triggerArticleIds.length > 0 ? { trigger_article_ids: triggerArticleIds } : null,
+				metadata_json: shiftMeta,
 				created_at: now
 			})
 			scoreAtLastShift = rollup.score
@@ -325,6 +395,8 @@ export async function rollupAndSynthesizeComposites({
 				confidence: rollup.confidence,
 				reason: "Rollup",
 				trigger_article_ids: triggerArticleIds.length > 0 ? triggerArticleIds : undefined,
+				factor_attribution: rollup.factor_attribution,
+				previous_factor_attribution: effectivePriorAttribution,
 				created_at: now
 			}
 			allShifts.push(shift)
@@ -361,6 +433,7 @@ export async function rollupAndSynthesizeComposites({
 		db.topicState.upsert(updatedState)
 		stateMap.set(compQualified, {
 			...updatedState,
+			decayBaselineScore: decayBaselineScore,
 			coverage_ratio: rollup.coverage_ratio,
 			evaluated: true
 		})

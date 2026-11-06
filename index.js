@@ -296,7 +296,7 @@ export class Engine extends EventTarget {
 
 	async _evaluateArticlesAgainstSubscriptionIndex(articles, leafTopics, subIndex, options = {}) {
 		if (!articles || articles.length === 0 || !leafTopics || leafTopics.length === 0) {
-			return { modifiedLeaves: new Set(), totalEvaluated: 0, sortedArticles: [], minFailedSeqByTopic: new Map() }
+			return { modifiedLeaves: new Set(), shiftArticlesByLeaf: new Map(), totalEvaluated: 0, sortedArticles: [], minFailedSeqByTopic: new Map() }
 		}
 		const shouldNotify = options.notify !== undefined ? Boolean(options.notify) : true
 		const sortedArticles = [...articles].sort(function(a, b) {
@@ -311,6 +311,7 @@ export class Engine extends EventTarget {
 		const minFailedSeqByTopic = new Map()
 		const maxSeqBeforeFailureByTopic = new Map()
 		const modifiedLeaves = new Set()
+		const shiftArticlesByLeaf = new Map()
 		const inMemoryByTopic = new Map()
 		let totalEvaluated = 0
 		for (const art of sortedArticles) {
@@ -421,6 +422,12 @@ export class Engine extends EventTarget {
 				const isShift = res.isShift !== undefined ? res.isShift : (res.score_delta !== undefined && res.score_delta !== null ? res.score_delta !== 0 : Boolean(res.state))
 				if (isShift && res.state) {
 					modifiedLeaves.add(res.qualifiedId)
+					let leafArts = shiftArticlesByLeaf.get(res.qualifiedId)
+					if (!leafArts) {
+						leafArts = []
+						shiftArticlesByLeaf.set(res.qualifiedId, leafArts)
+					}
+					leafArts.push(art)
 				}
 			}
 		}
@@ -441,7 +448,7 @@ export class Engine extends EventTarget {
 			const parsed = parseTopicId(qTopic)
 			this.db.topicState.updateLastRoutedSeq(parsed.id, parsed.owner_id, maxSeq)
 		}
-		return { modifiedLeaves, totalEvaluated, sortedArticles, minFailedSeqByTopic }
+		return { modifiedLeaves, shiftArticlesByLeaf, totalEvaluated, sortedArticles, minFailedSeqByTopic }
 	}
 
 	async routeArticles(articles) {
@@ -450,9 +457,9 @@ export class Engine extends EventTarget {
 		if (activeLeafTopics.length === 0) return
 		const articlesToRoute = articles.filter(function(a) { return a && a.id })
 		if (articlesToRoute.length === 0) return
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex)
+		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex)
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles)
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles, { shiftArticlesByLeaf })
 		}
 	}
 
@@ -535,17 +542,42 @@ export class Engine extends EventTarget {
 			}
 		}
 		const rankedComposites = []
+		const articlesByComposite = options.shiftArticlesByLeaf instanceof Map ? new Map() : null
 		for (const compInfo of ancestorComposites) {
 			const parsed = parseTopicId(compInfo.id)
 			const compTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 			if (compTopic) {
+				const compQualified = toQualifiedTopicId(parsed)
 				rankedComposites.push({ topic: compTopic, rank: compInfo.rank, id: compInfo.id })
+				if (articlesByComposite) {
+					const depLeaves = this.dagResolver.getFlatLeafDependencies(compQualified, this.db)
+					const compArtsMap = new Map()
+					for (const leafQk of depLeaves) {
+						const leafArts = options.shiftArticlesByLeaf.get(leafQk) || []
+						for (const art of leafArts) {
+							if (art && art.id && !compArtsMap.has(art.id)) {
+								compArtsMap.set(art.id, art)
+							}
+						}
+					}
+					const compArts = Array.from(compArtsMap.values()).sort(function(a, b) {
+						const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
+						const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
+						if (timeA !== timeB) return timeA - timeB
+						const idA = String(a.id || "")
+						const idB = String(b.id || "")
+						return idA < idB ? -1 : (idA > idB ? 1 : 0)
+					})
+					articlesByComposite.set(compQualified, compArts)
+				}
 			}
 		}
 		await rollupAndSynthesizeComposites({
 			db: this.db,
 			rankedComposites: rankedComposites,
 			articles: Array.from(uniqueArticlesMap.values()),
+			articlesByComposite: articlesByComposite,
+			modifiedLeaves: modifiedLeafRefs,
 			shiftThreshold: compShiftThreshold,
 			synthesizer: this.synthesizer,
 			lazySynthesis: lazySynthesis,
@@ -564,7 +596,9 @@ export class Engine extends EventTarget {
 					confidence: shift.confidence,
 					reason: "Rollup",
 					article: article || undefined,
-					trigger_article_ids: shift.trigger_article_ids || (article?.id ? [article.id] : undefined)
+					trigger_article_ids: shift.trigger_article_ids || (article?.id ? [article.id] : undefined),
+					factor_attribution: shift.factor_attribution,
+					previous_factor_attribution: shift.previous_factor_attribution
 				})
 			}.bind(this),
 			onSynthesized: function(compTopic, compState) {
@@ -698,7 +732,7 @@ export class Engine extends EventTarget {
 		const allBackfillArticles = Array.from(candidateById.values())
 		let totalRouted = allBackfillArticles.length
 		let totalScored = allBackfillArticles.length
-		const { modifiedLeaves, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
+		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
@@ -710,7 +744,7 @@ export class Engine extends EventTarget {
 			}
 		}
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify })
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify, shiftArticlesByLeaf })
 		}
 		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
@@ -798,9 +832,9 @@ export class Engine extends EventTarget {
 		}
 		const verifiedArticles = Array.from(candidateById.values())
 		if (verifiedArticles.length === 0) return { evaluated: 0 }
-		const { modifiedLeaves, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, isBackfill: true, notify })
+		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, isBackfill: true, notify })
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify })
+			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf })
 		}
 		return { evaluated: verifiedArticles.length }
 	}
