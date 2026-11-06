@@ -1249,5 +1249,133 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].subject.includes("(+0.07)"))
 		testDb.close()
 	})
+	await t.test("Notifier buffers sub-threshold analyzed events and coalesces them when cumulative batch delta meets min_delta", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("batch_coalesce@example.com", { capabilities: ["paid"] })
+		testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Batch Coalesce Watch",
+			topics: [
+				{ topic: "ABNB", triggers: { min_delta: 0.05 } },
+				{ topic: "MSFT", triggers: { min_delta: 0.05 } }
+			],
+			destinations: {
+				emails: ["batch_coalesce@example.com"]
+			},
+			triggers: { events: ["analyzed", "synthesized"], min_delta: 0.05 },
+			delivery: { cadence: "realtime", debounce_ms: 20 }
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 20,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		// Scenario 1: ABNB batch where Article 1 is +0.0717 (>= 0.05) and Articles 2 (+0.0323) and 3 (+0.0212) are individually < 0.05
+		notifier.handleEvent("analyzed", {
+			topic_id: "ABNB",
+			owner_id: "",
+			old_score: 0.8626,
+			new_score: 0.9343,
+			score_delta: 0.0717,
+			confidence: 0.90,
+			reason: "Article 1 catalyst",
+			article: { id: "art_abnb_b1", title: "ABNB Article 1", url: "https://example.com/abnb1" }
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "ABNB",
+			owner_id: "",
+			old_score: 0.9240,
+			new_score: 0.9563,
+			score_delta: 0.0323,
+			confidence: 0.90,
+			reason: "Article 2 catalyst",
+			article: { id: "art_abnb_b2", title: "ABNB Article 2", url: "https://example.com/abnb2" }
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "ABNB",
+			owner_id: "",
+			old_score: 0.9528,
+			new_score: 0.9740,
+			score_delta: 0.0212,
+			confidence: 0.90,
+			reason: "Article 3 catalyst",
+			article: { id: "art_abnb_b3", title: "ABNB Article 3", url: "https://example.com/abnb3" }
+		})
+		// Scenario 2: MSFT batch where 3 articles each have +0.025 (< 0.05 individually, but +0.075 >= 0.05 cumulatively)
+		notifier.handleEvent("analyzed", {
+			topic_id: "MSFT",
+			owner_id: "",
+			old_score: 0.10,
+			new_score: 0.125,
+			score_delta: 0.025,
+			confidence: 0.90,
+			reason: "MSFT incremental catalyst 1",
+			article: { id: "art_msft_b1", title: "MSFT Article 1", url: "https://example.com/msft1" }
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "MSFT",
+			owner_id: "",
+			old_score: 0.125,
+			new_score: 0.15,
+			score_delta: 0.025,
+			confidence: 0.90,
+			reason: "MSFT incremental catalyst 2",
+			article: { id: "art_msft_b2", title: "MSFT Article 2", url: "https://example.com/msft2" }
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "MSFT",
+			owner_id: "",
+			old_score: 0.15,
+			new_score: 0.175,
+			score_delta: 0.025,
+			confidence: 0.90,
+			reason: "MSFT incremental catalyst 3",
+			article: { id: "art_msft_b3", title: "MSFT Article 3", url: "https://example.com/msft3" }
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 2, "Both ABNB and MSFT coalesced batches must dispatch")
+		const abnbMail = dispatched.find(function (d) { return d.subject.includes("ABNB") })
+		assert.ok(abnbMail)
+		assert.ok(abnbMail.subject.includes("[3 updates]"), "ABNB email must coalesce all 3 articles")
+		assert.ok(abnbMail.text.includes("(+0.86 → +0.97)"), "ABNB score shift must span from Article 1 old_score to Article 3 new_score")
+		assert.ok(abnbMail.text.includes("Article 1 catalyst"))
+		assert.ok(abnbMail.text.includes("Article 2 catalyst"))
+		assert.ok(abnbMail.text.includes("Article 3 catalyst"))
+		assert.ok(abnbMail.text.includes("https://example.com/abnb1"))
+		assert.ok(abnbMail.text.includes("https://example.com/abnb2"))
+		assert.ok(abnbMail.text.includes("https://example.com/abnb3"))
+		const msftMail = dispatched.find(function (d) { return d.subject.includes("MSFT") })
+		assert.ok(msftMail)
+		assert.ok(msftMail.subject.includes("(+0.08) [3 updates]"), "MSFT email must coalesce 3 sub-threshold articles into +0.075 (+0.08)")
+		assert.ok(msftMail.text.includes("(+0.10 → +0.17)") || msftMail.text.includes("(+0.10 → +0.18)"))
+		// Scenario 3: Sub-threshold analyzed (+0.01 < 0.05) paired with synthesized event -> strips sub-threshold analyzed event and dispatches pure synthesized email
+		dispatched.length = 0
+		notifier.handleEvent("analyzed", {
+			topic_id: "ABNB",
+			owner_id: "",
+			old_score: 0.50,
+			new_score: 0.51,
+			score_delta: 0.01,
+			confidence: 0.90,
+			reason: "Tiny sub-threshold move"
+		})
+		notifier.handleEvent("synthesized", {
+			topic_id: "ABNB",
+			owner_id: "",
+			state: {
+				score: 0.51,
+				confidence: 0.90,
+				thesis: "Synthesized narrative after TTL"
+			}
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 1)
+		assert.equal(dispatched[0].subject, "[Batch Coalesce Watch] ABNB - Narrative Synthesized")
+		assert.ok(!dispatched[0].text.includes("Tiny sub-threshold move"))
+		testDb.close()
+	})
 })
 
