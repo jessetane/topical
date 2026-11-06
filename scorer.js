@@ -117,6 +117,7 @@ export class Scorer {
 				confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
 				reason: analysisResult?.summary || analysisResult?.reason || "",
 				entities: analysisResult?.entities ? analysisResult.entities : null,
+				metadata_json: analysisResult?.metadata_json || null,
 				created_at: validArticleTime
 			})
 		}

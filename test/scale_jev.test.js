@@ -258,8 +258,16 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 	const msftEval = multiRes.get("MSFT")
 	const unrelEval = multiRes.get("UNRELATED")
 	assert.equal(msftEval.match, true)
-	assert.equal(msftEval.score_delta, 0.2136)
+	assert.equal(msftEval.score_delta, 0.5069)
 	assert.deepEqual(msftEval.entities, { partner: "Constellation Energy", capacity_mw: 2000 })
+	assert.deepEqual(msftEval.metadata_json, {
+		jev: {
+			noul: 0.91,
+			match: { noul: 0.91 },
+			raw_score: 3.6,
+			score: { score: 3.6, confidence: 0.89 }
+		}
+	})
 	assert.equal(unrelEval.match, false)
 	assert.equal(unrelEval.score_delta, 0.0)
 })
@@ -361,12 +369,20 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	assert.equal(systemOneCalls, 1, "Unified Jev path must make exactly 1 HTTP request for both routing and scoring across all K candidate topics")
 	const nvdaState = engine.db.topicState.get("NVDA", "")
 	const amdState = engine.db.topicState.get("AMD", "")
-	assert.equal(nvdaState.score, 0.1911)
+	assert.equal(nvdaState.score, 0.4058)
 	assert.equal(nvdaState.last_routed_seq, 1)
 	assert.equal(amdState.last_routed_seq, 1)
 	const aLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
 	assert.equal(aLogs.length, 1)
 	assert.equal(aLogs[0].topic_id, "NVDA")
+	assert.deepEqual(aLogs[0].metadata_json, {
+		jev: {
+			noul: 0.92,
+			match: { noul: 0.92 },
+			raw_score: 3.4,
+			score: { score: 3.4, confidence: 0.91 }
+		}
+	})
 	engine.stop()
 })
 
@@ -411,7 +427,7 @@ test("JevScorer: engine-level threshold, >50 topics batch chunking, and fail-lou
 	assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
 	assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
 	assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
-	assert.equal(resMap.get("TOPIC_1").score_delta, 0.1275)
+	assert.equal(resMap.get("TOPIC_1").score_delta, 0.1806)
 	assert.equal(resMap.get("TOPIC_64").match, true)
 	const prevGemKey = process.env.GEMINI_API_KEY
 	const prevScorerKey = process.env.SCORER_API_KEY
@@ -545,6 +561,14 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	const logs = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true })
 	assert.equal(logs.length, 1, "Zero-delta matched article must persist analyzed log")
 	assert.equal(logs[0].score_delta, 0)
+	assert.deepEqual(logs[0].metadata_json, {
+		jev: {
+			noul: 0.94,
+			match: { noul: 0.94 },
+			raw_score: 2.0,
+			score: { score: 2.0, confidence: 0.99 }
+		}
+	})
 	await scorer.evaluateArticleAcrossTopics(
 		db,
 		{

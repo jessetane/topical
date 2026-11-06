@@ -5,8 +5,7 @@ import { loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
 
-export const MAX_JEV_DELTA = 0.30
-export const JEV_POLARITY_DEADBAND = 0.20
+export const JEV_MIN_DELTA = 0.01
 
 export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility: primary official filings/releases (SEC 8-K/10-Q/10-K, Federal Reserve, BLS, Treasury) and institutional financial journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting hard net-new data command full weight; retail social media posts (StockTwits), pundit opinions, and commentary without net-new hard data must be scored as neutral Bucket 2 (0.0)."
 
@@ -30,8 +29,6 @@ export class JevScorer extends BaseScorer {
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
 		const rawThreshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
 		this.threshold = !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 0.5
-		const rawMaxDelta = typeof options.maxDelta === "number" ? options.maxDelta : Number(cfg.scorer?.max_delta ?? MAX_JEV_DELTA)
-		this.maxDelta = !isNaN(rawMaxDelta) && rawMaxDelta > 0 ? rawMaxDelta : MAX_JEV_DELTA
 		this.engineConfig = cfg
 		this.fetchImpl = options.fetch || globalThis.fetch
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
@@ -40,11 +37,12 @@ export class JevScorer extends BaseScorer {
 	_mapJevScoreToDelta(rawScore, confidence = 1.0) {
 		if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
 		const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
-		if (Math.abs(u) < JEV_POLARITY_DEADBAND) return 0.0
 		const confFactor = (typeof confidence === "number" && !isNaN(confidence)) ? Math.max(0.0, Math.min(1.0, confidence)) : 1.0
-		const delta = Math.round(this.maxDelta * u * confFactor * 10000) / 10000
-		const clamped = Math.max(-1.0, Math.min(1.0, delta))
-		return clamped === 0 ? 0.0 : clamped
+		const damped = u * confFactor
+		const curved = damped * Math.abs(damped)
+		const delta = Math.max(-1.0, Math.min(1.0, Math.round(curved * 10000) / 10000))
+		if (Math.abs(delta) < JEV_MIN_DELTA) return 0.0
+		return delta
 	}
 
 	_buildGroundedSummary(article, topicLabel, scoreDelta) {
@@ -177,12 +175,13 @@ export class JevScorer extends BaseScorer {
 			}
 			let scoreDelta = 0.0
 			let confidence = Math.max(0.0, Math.min(1.0, Math.round(noul * 10000) / 10000))
+			const scoreAns = spec.hasRubricScoring ? answers[spec.scoreKey] : undefined
+			let rawScore = null
 			if (spec.hasRubricScoring) {
-				const scoreAns = answers[spec.scoreKey]
 				if (scoreAns && typeof scoreAns.confidence === "number" && !isNaN(scoreAns.confidence)) {
 					confidence = Math.max(0.0, Math.min(1.0, Math.round(scoreAns.confidence * 10000) / 10000))
 				}
-				const rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
+				rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
 				scoreDelta = this._mapJevScoreToDelta(rawScore, confidence)
 			}
 			let entities = null
@@ -219,6 +218,12 @@ export class JevScorer extends BaseScorer {
 			} else if (spec.scoreFormula) {
 				scoreDelta = evaluateFormula(spec.scoreFormula, {})
 			}
+			const jevMeta = { noul }
+			if (matchAns !== undefined) jevMeta.match = matchAns
+			if (spec.hasRubricScoring && scoreAns !== undefined) {
+				jevMeta.raw_score = rawScore
+				jevMeta.score = scoreAns
+			}
 			const reason = stage2Reason || this._buildGroundedSummary(article, spec.topicLabel, scoreDelta)
 			const out = {
 				match: true,
@@ -227,6 +232,7 @@ export class JevScorer extends BaseScorer {
 				reason: reason,
 				summary: reason,
 				entities: entities,
+				metadata_json: { jev: jevMeta },
 				_latencyMs: latencyMs
 			}
 			this.validateAnalysisOutput(out, { scoreFormula: spec.scoreFormula })

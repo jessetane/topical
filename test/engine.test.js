@@ -7,7 +7,7 @@ import { Engine } from "../index.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { BaseScorer } from "../scorers/base.js"
 import { MockScorer } from "../scorers/mock.js"
-import { JevScorer } from "../scorers/jev.js"
+import { JevScorer, JEV_MIN_DELTA } from "../scorers/jev.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { createMcpHandler } from "../mcp.js"
 import { getSourceConfig } from "../config.js"
@@ -409,7 +409,7 @@ test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when c
 	assert.equal(gemProvider.name, "GeminiScorer")
 })
 
-test("JevScorer maps Jev System 1 score rubric and deadband accurately", async function() {
+test("JevScorer maps Jev System 1 score rubric via confidence-damped quadratic curve and JEV_MIN_DELTA floor", async function() {
 	const scorer = new JevScorer("test-key", "jev-latest", {
 		fetch: async function() {
 			return {
@@ -425,20 +425,33 @@ test("JevScorer maps Jev System 1 score rubric and deadband accurately", async f
 			}
 		}
 	})
+	assert.equal(JEV_MIN_DELTA, 0.01)
 	const res = await scorer.evaluateAnalysis("AAPL", null, { id: "a1", title: "Apple beats Q3 earnings", content: "Revenue up 15%" }, { match: "Match AAPL", score: "Score earnings" })
 	assert.equal(res.match, true)
-	assert.equal(res.score_delta, 0.198)
+	assert.equal(res.score_delta, 0.4356)
 	assert.equal(res.confidence, 0.88)
+	assert.deepEqual(res.metadata_json, {
+		jev: {
+			noul: 0.92,
+			match: { noul: 0.92 },
+			raw_score: 3.5,
+			score: { score: 3.5, confidence: 0.88 }
+		}
+	})
 	assert.equal(scorer._mapJevScoreToDelta(2.0), 0.0)
-	assert.equal(scorer._mapJevScoreToDelta(2.3), 0.0)
-	assert.equal(scorer._mapJevScoreToDelta(1.7), 0.0)
-	assert.equal(scorer._mapJevScoreToDelta(3.0), 0.15)
-	assert.equal(scorer._mapJevScoreToDelta(1.0), -0.15)
-	assert.equal(scorer._mapJevScoreToDelta(4.0), 0.3)
-	assert.equal(scorer._mapJevScoreToDelta(0.0), -0.3)
-	assert.equal(scorer._mapJevScoreToDelta(4.0, 0.5), 0.15)
-	assert.equal(scorer._mapJevScoreToDelta(0.0, 0.5), -0.15)
-	assert.equal(scorer._mapJevScoreToDelta(3.0, 0.8), 0.12)
+	assert.equal(scorer._mapJevScoreToDelta(2.19), 0.0)
+	assert.equal(scorer._mapJevScoreToDelta(1.81), 0.0)
+	assert.equal(scorer._mapJevScoreToDelta(2.2), 0.01)
+	assert.equal(scorer._mapJevScoreToDelta(1.8), -0.01)
+	assert.equal(scorer._mapJevScoreToDelta(2.3), 0.0225)
+	assert.equal(scorer._mapJevScoreToDelta(1.7), -0.0225)
+	assert.equal(scorer._mapJevScoreToDelta(3.0), 0.25)
+	assert.equal(scorer._mapJevScoreToDelta(1.0), -0.25)
+	assert.equal(scorer._mapJevScoreToDelta(4.0), 1.0)
+	assert.equal(scorer._mapJevScoreToDelta(0.0), -1.0)
+	assert.equal(scorer._mapJevScoreToDelta(4.0, 0.5), 0.25)
+	assert.equal(scorer._mapJevScoreToDelta(0.0, 0.5), -0.25)
+	assert.equal(scorer._mapJevScoreToDelta(3.0, 0.8), 0.16)
 	assert.equal(scorer._mapJevScoreToDelta(4.0, 0.0), 0.0)
 })
 
