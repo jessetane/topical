@@ -258,7 +258,7 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 	const msftEval = multiRes.get("MSFT")
 	const unrelEval = multiRes.get("UNRELATED")
 	assert.equal(msftEval.match, true)
-	assert.equal(msftEval.score_delta, 0.1709)
+	assert.equal(msftEval.score_delta, 0.2136)
 	assert.deepEqual(msftEval.entities, { partner: "Constellation Energy", capacity_mw: 2000 })
 	assert.equal(unrelEval.match, false)
 	assert.equal(unrelEval.score_delta, 0.0)
@@ -361,7 +361,7 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	assert.equal(systemOneCalls, 1, "Unified Jev path must make exactly 1 HTTP request for both routing and scoring across all K candidate topics")
 	const nvdaState = engine.db.topicState.get("NVDA", "")
 	const amdState = engine.db.topicState.get("AMD", "")
-	assert.equal(nvdaState.score, 0.1338)
+	assert.equal(nvdaState.score, 0.1911)
 	assert.equal(nvdaState.last_routed_seq, 1)
 	assert.equal(amdState.last_routed_seq, 1)
 	const aLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
@@ -411,7 +411,7 @@ test("JevScorer: engine-level threshold, >50 topics batch chunking, and fail-lou
 	assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
 	assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
 	assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
-	assert.equal(resMap.get("TOPIC_1").score_delta, 0.0638)
+	assert.equal(resMap.get("TOPIC_1").score_delta, 0.1275)
 	assert.equal(resMap.get("TOPIC_64").match, true)
 	const prevGemKey = process.env.GEMINI_API_KEY
 	const prevScorerKey = process.env.SCORER_API_KEY

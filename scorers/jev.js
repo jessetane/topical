@@ -42,7 +42,7 @@ export class JevScorer extends BaseScorer {
 		const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
 		if (Math.abs(u) < JEV_POLARITY_DEADBAND) return 0.0
 		const confFactor = (typeof confidence === "number" && !isNaN(confidence)) ? Math.max(0.0, Math.min(1.0, confidence)) : 1.0
-		const delta = Math.round(this.maxDelta * u * Math.abs(u) * confFactor * 10000) / 10000
+		const delta = Math.round(this.maxDelta * u * confFactor * 10000) / 10000
 		const clamped = Math.max(-1.0, Math.min(1.0, delta))
 		return clamped === 0 ? 0.0 : clamped
 	}
