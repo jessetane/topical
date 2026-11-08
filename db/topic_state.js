@@ -1,6 +1,6 @@
 import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
 import { get as getTopic } from "./topics.js"
-import { countMatchedArticlesInWindow } from "./logs.js"
+import { getWindowShiftStats } from "./logs.js"
 import { resolveTopicRef } from "../resolver.js"
 import { calculateTier1Rollup } from "../composite.js"
 
@@ -137,8 +137,9 @@ export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, sc
 export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now()) {
 	if (!topic) return null
 	const validRefTime = typeof refTime === "number" && !isNaN(refTime) && refTime > 0 ? refTime : Date.now()
-	const matchedCount = countMatchedArticlesInWindow(db, topic.id, topic.owner_id ?? DEFAULT_OWNER, validRefTime - DECAY_LOOKBACK_WINDOW_MS, validRefTime)
-	return computeDynamicHalfLifeMs(matchedCount)
+	const stats = getWindowShiftStats(db, topic.id, topic.owner_id ?? DEFAULT_OWNER, validRefTime - DECAY_LOOKBACK_WINDOW_MS, validRefTime)
+	const silenceMs = stats.lastShiftAt ? Math.max(0, validRefTime - stats.lastShiftAt) : 0
+	return computeDynamicHalfLifeMs(stats.count, silenceMs)
 }
 
 function applyOnDemandDecay (db, state, options = {}, bundle = null) {

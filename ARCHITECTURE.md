@@ -141,8 +141,8 @@ PRAGMA foreign_keys = ON;
 
 Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
 
-1. **Dynamic Frequency Half-Life ($H$):** $H$ adapts automatically to the topic's matched article frequency $k$ over the lookback window $W = 7\text{d}$ ($N = 10$ target articles per half-life), clamped to $[6\text{h}, 14\text{d}]$:
-   $$H = \text{clamp}\left(\frac{N}{k} \cdot W,\; 6\text{h},\; 14\text{d}\right)$$
+1. **Dynamic Frequency Half-Life ($H$):** $H$ adapts automatically to the topic's non-zero shift frequency $k$ (`score_delta != 0`) over the lookback window $W = 7\text{d}$ ($N = 10$ target shifts per half-life), exponentially damped by the silence duration $\Delta t_{\text{silence}}$ since the most recent shift ($H_{\text{silence}} = 24\text{h}$) and clamped to $[6\text{h}, 14\text{d}]$:
+   $$k_{\text{eff}} = k \times 0.5^{\Delta t_{\text{silence}} / 24\text{h}}, \quad H = \text{clamp}\left(\frac{N}{k_{\text{eff}}} \cdot W,\; 6\text{h},\; 14\text{d}\right)$$
 2. **Exponential Decay (`decayScore`):** On read (`db.topicState.get` / `db.topicState.list`) and before applying a new article delta at timestamp $t_{\text{new}}$ after previous state update $t_{\text{prev}}$:
    $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$
 3. **Symmetric Additive Deltas (`applyScoreDelta`):** Both reinforcing same-sign deltas and opposite-sign reversals apply symmetrically by linear addition clamped to $[-1.0, +1.0]$ and rounded to 4 decimal places:

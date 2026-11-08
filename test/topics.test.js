@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS } from "../topic.js"
 import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
@@ -1615,14 +1615,32 @@ test("Dynamic frequency decay, on-demand read decay, and symmetric additive scor
 			article_id: `art_freq_${i}`,
 			topic_id: "TEST_DYNAMIC_DECAY",
 			owner_id: "",
+			score_delta: 0.1,
 			created_at: tRef - (i * 3600000)
 		})
 	}
+	for (let i = 0; i < 20; i++) {
+		db.logs.insert({
+			event: "analyzed",
+			article_id: `art_neutral_${i}`,
+			topic_id: "TEST_DYNAMIC_DECAY",
+			owner_id: "",
+			score_delta: 0,
+			created_at: tRef - (i * 1800000)
+		})
+	}
+	assert.equal(db.logs.countMatchedArticlesInWindow("TEST_DYNAMIC_DECAY", "", tRef - 7 * 86400000, tRef), 10, "Neutral score_delta=0 matches must not count toward shift frequency")
 	const onDemand7d = db.topicState.get("TEST_DYNAMIC_DECAY", "", { now: tRef })
 	assert.equal(onDemand7d.score, 0.40)
 	const listStates = db.topicState.list({ now: tRef })
 	const listed = listStates.find(function(s) { return s.topic_id === "TEST_DYNAMIC_DECAY" })
 	assert.equal(listed.score, 0.40)
+	assert.equal(SILENCE_HALF_LIFE_MS, 24 * 3600000)
+	assert.equal(computeDynamicHalfLifeMs(20, 0), 3.5 * 86400000)
+	assert.equal(computeDynamicHalfLifeMs(20, 24 * 3600000), 7 * 86400000)
+	assert.equal(computeDynamicHalfLifeMs(20, 48 * 3600000), 14 * 86400000)
+	assert.equal(db.topicState.resolveHalfLifeMs({ id: "TEST_DYNAMIC_DECAY", owner_id: "" }, tRef), 7 * 86400000)
+	assert.equal(db.topicState.resolveHalfLifeMs({ id: "TEST_DYNAMIC_DECAY", owner_id: "" }, tRef + 24 * 3600000), 14 * 86400000)
 	db.topics.upsert({
 		id: "TEST_HIST_PUB",
 		owner_id: "",
@@ -1643,10 +1661,12 @@ test("Dynamic frequency decay, on-demand read decay, and symmetric additive scor
 			article_id: `art_hist_${i}`,
 			topic_id: "TEST_HIST_PUB",
 			owner_id: "",
+			score_delta: 0.1,
 			created_at: Date.now()
 		})
 	}
 	assert.equal(db.topicState.resolveHalfLifeMs({ id: "TEST_HIST_PUB", owner_id: "" }, tHistRef), 7 * 86400000)
+	assert.equal(db.topicState.resolveHalfLifeMs({ id: "TEST_HIST_PUB", owner_id: "" }, tHistRef + 24 * 3600000), 14 * 86400000)
 	db.topics.upsert({
 		id: "COMP_DECAY_PARENT",
 		owner_id: "",

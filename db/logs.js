@@ -63,6 +63,7 @@ export function createLogs (db, bundleRef = null) {
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
+		getWindowShiftStats: function(topicId, ownerId, sinceMs, untilMs) { return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs) },
 		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
 		has: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		getEntitiesForTopic: function(topicId, ownerId, options) { return getEntitiesForTopic(db, topicId, ownerId, options) },
@@ -230,16 +231,24 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 	return rows.map(hydrate)
 }
 
-export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
+export function getWindowShiftStats (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare(`
-		SELECT COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt
+		SELECT COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt,
+		       MAX(COALESCE(a.published_at, l.created_at)) AS last_shift_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND COALESCE(a.published_at, l.created_at) >= ? AND COALESCE(a.published_at, l.created_at) <= ?
 	`).get(parsed.owner_id, parsed.id, sinceMs, untilMs)
-	return row && typeof row.cnt === "number" ? row.cnt : 0
+	const count = row && typeof row.cnt === "number" ? row.cnt : 0
+	const lastShiftAt = row && typeof row.last_shift_at === "number" ? row.last_shift_at : null
+	return { count, lastShiftAt }
+}
+
+export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
+	return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs).count
 }
 
 export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {

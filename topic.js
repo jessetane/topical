@@ -141,11 +141,15 @@ export const MIN_HALF_LIFE_MS = 6 * 3600000
 export const MAX_HALF_LIFE_MS = 14 * 86400000
 export const DECAY_LOOKBACK_WINDOW_MS = 7 * 86400000
 export const TARGET_ARTICLES_PER_HALF_LIFE = 10
+export const SILENCE_HALF_LIFE_MS = 24 * 3600000
 
-export function computeDynamicHalfLifeMs(matchedCount) {
+export function computeDynamicHalfLifeMs(matchedCount, silenceMs = 0) {
 	const k = typeof matchedCount === "number" ? matchedCount : 0
 	if (k <= 0) return MAX_HALF_LIFE_MS
-	const raw = Math.round((TARGET_ARTICLES_PER_HALF_LIFE / k) * DECAY_LOOKBACK_WINDOW_MS)
+	const validSilenceMs = (typeof silenceMs === "number" && !isNaN(silenceMs) && silenceMs > 0) ? silenceMs : 0
+	const effectiveK = validSilenceMs > 0 ? k * Math.pow(0.5, validSilenceMs / SILENCE_HALF_LIFE_MS) : k
+	if (effectiveK <= 0) return MAX_HALF_LIFE_MS
+	const raw = Math.round((TARGET_ARTICLES_PER_HALF_LIFE / effectiveK) * DECAY_LOOKBACK_WINDOW_MS)
 	return Math.max(MIN_HALF_LIFE_MS, Math.min(MAX_HALF_LIFE_MS, raw))
 }
 
