@@ -8,8 +8,8 @@
 		"finnhub_general",
 		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
 	],
-	"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics impacting the United States, G7, or major global economies (China, Eurozone, Japan) or carrying systemic global market significance.",
-	"score": "Score intrinsically for the underlying thematic, industry, or macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion.",
+	"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics impacting the United States, G7, or major global economies (China, Eurozone, Japan) or carrying systemic global market significance. Reject localized emerging-market or small-economy prints lacking global systemic spillover.",
+	"score": "Score intrinsically for the underlying global thematic, industry, or macroeconomic metric or trajectory, weighted by global systemic footprint (US, G7, Eurozone, China, Japan, or global commodities command full weight; localized non-systemic emerging-market prints must be scored as neutral Bucket 2 / 0.0): +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion.",
 	"synthesize": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
 	"meta": {
 		"keywords": [

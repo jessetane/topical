@@ -4,7 +4,7 @@
 	"description": "Retail sales, consumer confidence, household balance sheets and credit delinquencies, e-commerce and brick-and-mortar retail trends, grocery and packaged goods demand, and travel and hospitality spending.",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for consumer spending and retail sector strength: +1.0 indicates strong retail sales, rising consumer confidence, resilient travel/discretionary spending, and healthy household balance sheets; -1.0 indicates consumer spending pullbacks, falling confidence, rising household credit delinquencies, or retail demand contraction.",
+	"score": "Score intrinsically for global/major-market consumer spending and retail sector strength (US, G7, Eurozone, China; score localized small-economy retail prints as 0.0): +1.0 indicates strong retail sales, rising consumer confidence, resilient travel/discretionary spending, and healthy household balance sheets; -1.0 indicates consumer spending pullbacks, falling confidence, rising household credit delinquencies, or retail demand contraction.",
 	"meta": {
 		"keywords": [
 			"consumer spending retail sales",

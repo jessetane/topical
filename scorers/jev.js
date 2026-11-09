@@ -7,7 +7,7 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility: primary official filings/releases (SEC 8-K/10-Q/10-K, Federal Reserve, BLS, Treasury) and institutional financial journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting hard net-new data command full weight; retail social media posts (StockTwits), pundit opinions, and commentary without net-new hard data must be scored as neutral Bucket 2 (0.0)."
+export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility and systemic/geographic materiality: primary official filings/releases (SEC 8-K/10-Q/10-K, Federal Reserve, BLS, Treasury, G7 central banks) and institutional financial journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting net-new hard data command full weight; localized non-systemic small-economy prints, retrospective price-action recaps, retail social media posts (StockTwits), and pundit opinions without net-new hard data must be scored as neutral Bucket 2 (0.0)."
 
 export const JEV_SCORE_CRITERIA = [
 	"transformative downward / negative catalyst with hard primary data per the Scoring Rubric (-1.0)",

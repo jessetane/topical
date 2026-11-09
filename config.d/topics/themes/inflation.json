@@ -4,7 +4,7 @@
 	"description": "Consumer and producer price inflation (CPI, PPI, PCE), core inflation trends, wage growth pressures, cost of living, and purchasing power.",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for inflation pressure (CPI, PPI, PCE): +1.0 indicates hotter-than-expected inflation prints, accelerating price pressures, sticky core inflation, or rising wage/cost push; -1.0 indicates disinflation, cooler-than-expected CPI/PPI/PCE prints, or easing price pressures.",
+	"score": "Score intrinsically for global/systemic inflation pressure (US/G7/Eurozone/China CPI, PPI, PCE, or global commodity shocks; score localized small-economy inflation prints as 0.0): +1.0 indicates hotter-than-expected inflation prints, accelerating price pressures, sticky core inflation, or rising wage/cost push; -1.0 indicates disinflation, cooler-than-expected CPI/PPI/PCE prints, or easing price pressures.",
 	"meta": {
 		"keywords": [
 			"consumer price index CPI",

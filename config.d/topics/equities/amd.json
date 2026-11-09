@@ -1,0 +1,17 @@
+{
+	"id": "AMD",
+	"name": "Advanced Micro Devices, Inc.",
+	"description": "Semiconductor designer of EPYC data center server CPUs, Instinct MI-series AI GPU accelerators, Ryzen client processors, Radeon graphics, and Pensando data center DPU and networking solutions.",
+	"is_public": true,
+	"extends": "equity",
+	"meta": {
+		"tickers": [
+			"AMD"
+		]
+	},
+	"themes": [
+		"technology",
+		"geopolitics",
+		"supply_chain"
+	]
+}
