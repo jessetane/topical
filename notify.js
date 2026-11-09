@@ -1,6 +1,6 @@
 import crypto from "node:crypto"
 import { sendMail } from "./util.js"
-import { parseTopicId, toQualifiedTopicId, isCompositeTopic } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic, isScoredTopic } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import { calculateTier1Rollup, calculateNetImpact, hydrateCompositeMath } from "./composite.js"
 
@@ -1014,6 +1014,7 @@ export function createNotifier (options = {}) {
 				if (!priorEntry || typeof priorEntry.score !== "number" || typeof priorEntry.at !== "number") continue
 				if ((now - priorEntry.at) < maxSilenceMs) continue
 				const topicObj = (db.topics && typeof db.topics.get === "function") ? db.topics.get(match.id, match.owner_id) : null
+				if (topicObj && !isScoredTopic(topicObj, db)) continue
 				const isComp = Boolean(topicObj && isCompositeTopic(topicObj) && db.topicState)
 				const priorCompState = isComp ? db.topicState.get(match.id, match.owner_id, { raw: true }) : null
 				if (isComp) {

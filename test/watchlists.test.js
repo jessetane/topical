@@ -1388,6 +1388,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		testDb.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] } })
 		testDb.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] } })
 		testDb.topics.upsert({ id: "UNSCORED_NEW", owner_id: "", name: "Unscored New", extends: "equity", meta: { tickers: ["UNSCORED_NEW"] } })
+		testDb.topics.upsert({ id: "EXTRACT_ONLY", owner_id: "", name: "Extract Only", match: "NYC project", extract: { address: "Address" } })
+		testDb.topicState.updateLastRoutedSeq("EXTRACT_ONLY", "", 42)
 		testDb.topics.upsert({
 			id: "SPX",
 			owner_id: "",
@@ -1404,17 +1406,18 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				dispatched.push(opts)
 			}
 		})
-		// 1. db.watchlists.create synchronously seeds topic_state for scored topics (including rolling up composite SPX beforehand) and leaves UNSCORED_NEW unseeded
+		// 1. db.watchlists.create synchronously seeds topic_state for scored topics (including rolling up composite SPX beforehand) and leaves UNSCORED_NEW and unscored EXTRACT_ONLY unseeded
 		const list = testDb.watchlists.create({
 			user_id: testUser.id,
 			name: "Stateful Watch",
-			topics: ["SPX", "UNSCORED_NEW"],
+			topics: ["SPX", "UNSCORED_NEW", "EXTRACT_ONLY"],
 			destinations: { emails: ["stateful@example.com"] },
 			triggers: { events: ["analyzed"], min_delta: 0.05 },
 			delivery: { cadence: "realtime", debounce_ms: 10 }
 		})
 		assert.equal(list.topic_state["SPX"].score, 0.50, "SPX synchronously seeded at +0.50 on db.watchlists.create")
 		assert.equal(list.topic_state["UNSCORED_NEW"], undefined, "Unevaluated topic left unseeded in watchlist.topic_state")
+		assert.equal(list.topic_state["EXTRACT_ONLY"], undefined, "Unscored extraction topic is never seeded into watchlist.topic_state even when topic_state has a watermark row")
 		assert.equal(testDb.topicState.get("SPX", "", { raw: true }).score_at_last_shift, 0.50, "hydrateCompositeMath preserves score_at_last_shift on initial rollup")
 		await notifier.handleWatchlistCreate(list)
 		assert.equal(dispatched.length, 1, "Welcome digest email sent")

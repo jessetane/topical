@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { parseTopicId, toQualifiedTopicId, isCompositeTopic } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic, isScoredTopic } from "../topic.js"
 import { resolveTopicRef } from "../resolver.js"
 import { hydrateCompositeMath } from "../composite.js"
 
@@ -125,9 +125,13 @@ function seedTopicsState (bundle, userId, topicItems, existingState = {}, now = 
 		if (!rawTopic || typeof rawTopic !== "string" || rawTopic === "*") continue
 		const parsed = (bundle.topics ? resolveTopicRef(rawTopic, ownerCtx, bundle) : null) || parseTopicId(rawTopic)
 		const qualified = toQualifiedTopicId(parsed)
-		if (nextState[qualified] !== undefined) continue
 		if (bundle.topics && bundle.topicState) {
 			const topicObj = bundle.topics.get(parsed.id, parsed.owner_id)
+			if (topicObj && !isScoredTopic(topicObj, bundle)) {
+				delete nextState[qualified]
+				continue
+			}
+			if (nextState[qualified] !== undefined) continue
 			if (topicObj && isCompositeTopic(topicObj)) {
 				hydrateCompositeMath(bundle, topicObj, { now })
 			}
@@ -303,8 +307,8 @@ export function update (db, id, data, bundle = null) {
 				}
 			}
 		}
-		nextTopicState = seedTopicsState(bundle, existing.user_id, nextTopics, nextTopicState, now)
 	}
+	nextTopicState = seedTopicsState(bundle, existing.user_id, nextTopics, nextTopicState, now)
 	const topicStateStr = JSON.stringify(nextTopicState)
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : (existing.is_active ? 1 : 0)
 	db.prepare(`
