@@ -1,11 +1,9 @@
-import { pipeline, env } from "@xenova/transformers"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseTopicId } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-env.cacheDir = join(__dirname, "var/cache/transformers")
 
 const STOP_WORDS = new Set([
 	"a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "he", "in", "is", "it",
@@ -19,7 +17,15 @@ let sharedExtractorPromise = null
 
 export async function getSharedExtractor(model = "Xenova/all-MiniLM-L6-v2", quantized = true) {
 	if (!sharedExtractorPromise) {
-		sharedExtractorPromise = pipeline("feature-extraction", model, { quantized: quantized })
+		sharedExtractorPromise = (async function() {
+			try {
+				const mod = await import("@xenova/transformers")
+				mod.env.cacheDir = join(__dirname, "var/cache/transformers")
+				return await mod.pipeline("feature-extraction", model, { quantized: quantized })
+			} catch (err) {
+				return null
+			}
+		})()
 	}
 	return sharedExtractorPromise
 }
@@ -259,6 +265,7 @@ export class SemanticDeduplicator {
 
 	async getEmbedding(text) {
 		const extractor = await this.getExtractor()
+		if (!extractor) return null
 		const cleanText = text && text.trim() ? text.trim() : "empty document"
 		const output = await extractor(cleanText, { pooling: "mean", normalize: true })
 		return Array.from(output.data)
