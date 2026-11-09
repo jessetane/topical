@@ -533,133 +533,7 @@ test("Engine: composite rollup scopes trigger_article_ids only to articles that 
 	assert.equal(bioEvent.article?.id, "art_bio_shift")
 })
 
-test("Engine: passive half-life clock decay across untouched constituents does not trigger fake Rollup shifts", async function(t) {
-	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
-	t.after(function() {
-		db.close()
-	})
-	db.topics.upsert({ id: "LEAF_DECAYING", owner_id: "", name: "Decaying Leaf", extends: "equity", meta: { tickers: ["LEAF_DECAYING"] } })
-	db.topics.upsert({ id: "LEAF_ACTIVE", owner_id: "", name: "Active Leaf", extends: "equity", meta: { tickers: ["LEAF_ACTIVE"] } })
-	db.topics.upsert({
-		id: "DECAY_COMP",
-		owner_id: "",
-		name: "Decay Test Composite",
-		dependencies: { "LEAF_DECAYING": 0.9, "LEAF_ACTIVE": 0.1 }
-	})
-	db.topics.upsert({
-		id: "PARENT_DECAY_COMP",
-		owner_id: "",
-		name: "Parent Decay Test Composite",
-		dependencies: { "DECAY_COMP": 1.0 }
-	})
-	const now = Date.now()
-	const sevenDaysAgo = now - 7 * 86400000
-	db.topicState.upsert({
-		topic_id: "LEAF_DECAYING",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		updated_at: sevenDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "LEAF_ACTIVE",
-		owner_id: "",
-		score: 0.0,
-		confidence: 0.9,
-		score_at_last_shift: 0.0,
-		updated_at: sevenDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "DECAY_COMP",
-		owner_id: "",
-		score: 0.72,
-		confidence: 0.9,
-		score_at_last_shift: 0.72,
-		factor_attribution: {
-			"LEAF_DECAYING": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-			"LEAF_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
-		},
-		updated_at: sevenDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "PARENT_DECAY_COMP",
-		owner_id: "",
-		score: 0.72,
-		confidence: 0.9,
-		score_at_last_shift: 0.72,
-		factor_attribution: {
-			"DECAY_COMP": { norm_weight: 1.0, score: 0.72, confidence: 0.9, contribution: 0.72, evaluated: true }
-		},
-		updated_at: sevenDaysAgo
-	})
-	const decayedLeaf = db.topicState.get("LEAF_DECAYING", "")
-	assert.ok(decayedLeaf.score < 0.65, `Expected LEAF_DECAYING to have passively decayed significantly from 0.80, got ${decayedLeaf.score}`)
-	const artTiny = { id: "art_tiny_move", title: "Tiny move on active leaf", published_at: now }
-	db.articles.insert(artTiny)
-	db.logs.insert({
-		event: "analyzed",
-		article_id: "art_tiny_move",
-		topic_id: "LEAF_ACTIVE",
-		owner_id: "",
-		old_score: 0.0,
-		new_score: 0.05,
-		score_delta: 0.05,
-		confidence: 0.9,
-		created_at: now
-	})
-	db.topicState.upsert({
-		topic_id: "LEAF_ACTIVE",
-		owner_id: "",
-		score: 0.05,
-		confidence: 0.9,
-		score_at_last_shift: 0.05,
-		last_article_id: "art_tiny_move",
-		updated_at: now
-	})
-	const engine = new Engine({
-		db,
-		engineConfig: { lazy_synthesis: true }
-	})
-	engine.watchedTopics.add("PARENT_DECAY_COMP")
-	await engine.executeCascadeRollupAndSynthesis(["LEAF_ACTIVE"], [artTiny])
-	const compShifts = db.logs.getShifts("DECAY_COMP", "")
-	assert.equal(compShifts.length, 0, "A +0.005 news move (0.1 * 0.05) must NOT trigger a fake Rollup shift due to passive clock decay on LEAF_DECAYING")
-	const parentShifts = db.logs.getShifts("PARENT_DECAY_COMP", "")
-	assert.equal(parentShifts.length, 0, "Rank 2 parent composite must NOT trigger a fake Rollup shift due to passive clock decay on Rank 1 child composite")
-	const artBig = { id: "art_big_move", title: "Big move on active leaf", published_at: now + 1000 }
-	db.articles.insert(artBig)
-	db.logs.insert({
-		event: "analyzed",
-		article_id: "art_big_move",
-		topic_id: "LEAF_ACTIVE",
-		owner_id: "",
-		old_score: 0.05,
-		new_score: 0.35,
-		score_delta: 0.30,
-		confidence: 0.9,
-		created_at: now + 1000
-	})
-	db.topicState.upsert({
-		topic_id: "LEAF_ACTIVE",
-		owner_id: "",
-		score: 0.35,
-		confidence: 0.9,
-		score_at_last_shift: 0.35,
-		last_article_id: "art_big_move",
-		updated_at: now + 1000
-	})
-	await engine.executeCascadeRollupAndSynthesis(["LEAF_ACTIVE"], [artBig])
-	const compShiftsAfter = db.logs.getShifts("DECAY_COMP", "")
-	assert.equal(compShiftsAfter.length, 1, "Cumulative +0.035 news move (0.1 * 0.35 >= 0.02) must emit a genuine Rollup shift")
-	assert.equal(compShiftsAfter[0].score_delta, 0.035, "Shift delta must reflect only the true news-driven move (+0.035), not passive decay")
-	const parentShiftsAfter = db.logs.getShifts("PARENT_DECAY_COMP", "")
-	assert.equal(parentShiftsAfter.length, 1, "Rank 2 parent composite must emit a genuine Rollup shift once cumulative news move crosses threshold")
-	assert.equal(parentShiftsAfter[0].score_delta, 0.035, "Rank 2 parent shift delta must reflect only the true news-driven move (+0.035)")
-})
-
-test("Synthesis drift: excludes passive clock decay for both leaf and composite topics while triggering on cumulative active drift", async function(t) {
+test("Engine: composite rollup and synthesis operate on pure absolute score differences against score_at_last_shift and score_at_last_synthesis", async function(t) {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	let engine = null
@@ -667,84 +541,64 @@ test("Synthesis drift: excludes passive clock decay for both leaf and composite 
 		if (engine) engine.stop()
 		else db.close()
 	})
-	db.topics.upsert({ id: "LEAF_SYNTH_DECAY", owner_id: "", name: "Leaf Synth Decay", extends: "equity", meta: { tickers: ["LEAF_SYNTH_DECAY"] } })
-	db.topics.upsert({ id: "LEAF_SYNTH_ACTIVE", owner_id: "", name: "Leaf Synth Active", extends: "equity", meta: { tickers: ["LEAF_SYNTH_ACTIVE"] } })
+	db.topics.upsert({ id: "LEAF_ALPHA", owner_id: "", name: "Leaf Alpha", extends: "equity", meta: { tickers: ["LEAF_ALPHA"] } })
+	db.topics.upsert({ id: "LEAF_BETA", owner_id: "", name: "Leaf Beta", extends: "equity", meta: { tickers: ["LEAF_BETA"] } })
 	db.topics.upsert({
-		id: "COMP_SYNTH_DECAY",
+		id: "COMP_ABS",
 		owner_id: "",
-		name: "Comp Synth Decay",
-		dependencies: { "LEAF_SYNTH_DECAY": 0.9, "LEAF_SYNTH_ACTIVE": 0.1 }
+		name: "Absolute Score Composite",
+		dependencies: { "LEAF_ALPHA": 0.5, "LEAF_BETA": 0.5 }
 	})
 	const now = Date.now()
-	const sevenDaysAgo = now - 7 * 86400000
-	const twoHoursAgo = now - 2 * 3600000
+	const oneHourAgo = now - 3600000
 	db.topicState.upsert({
-		topic_id: "LEAF_SYNTH_DECAY",
+		topic_id: "LEAF_ALPHA",
 		owner_id: "",
-		score: 0.80,
+		score: 0.40,
 		confidence: 0.9,
-		score_at_last_synthesis: 0.80,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.80,
-		thesis: "Prior leaf thesis",
-		top_drivers: ["Prior driver"],
-		updated_at: sevenDaysAgo
+		score_at_last_synthesis: 0.40,
+		synthesized_at: oneHourAgo,
+		score_at_last_shift: 0.40,
+		thesis: "Initial Alpha thesis",
+		top_drivers: ["Driver A"],
+		updated_at: now
 	})
 	db.topicState.upsert({
-		topic_id: "LEAF_SYNTH_ACTIVE",
+		topic_id: "LEAF_BETA",
 		owner_id: "",
-		score: 0.0,
+		score: 0.20,
 		confidence: 0.9,
-		score_at_last_synthesis: 0.0,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.0,
-		thesis: "Prior active thesis",
-		top_drivers: ["Flat"],
-		updated_at: sevenDaysAgo
+		score_at_last_synthesis: 0.20,
+		synthesized_at: oneHourAgo,
+		score_at_last_shift: 0.20,
+		thesis: "Initial Beta thesis",
+		top_drivers: ["Driver B"],
+		updated_at: now
 	})
 	db.topicState.upsert({
-		topic_id: "COMP_SYNTH_DECAY",
+		topic_id: "COMP_ABS",
 		owner_id: "",
-		score: 0.72,
+		score: 0.30,
 		confidence: 0.9,
-		score_at_last_synthesis: 0.72,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.72,
-		thesis: "Prior composite thesis",
-		top_drivers: ["Prior comp driver"],
+		score_at_last_synthesis: 0.30,
+		synthesized_at: oneHourAgo,
+		score_at_last_shift: 0.30,
+		thesis: "Initial Composite thesis",
+		top_drivers: ["Initial comp driver"],
 		factor_attribution: {
-			"LEAF_SYNTH_DECAY": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-			"LEAF_SYNTH_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
+			"LEAF_ALPHA": { norm_weight: 0.5, score: 0.40, confidence: 0.9, contribution: 0.20, evaluated: true },
+			"LEAF_BETA": { norm_weight: 0.5, score: 0.20, confidence: 0.9, contribution: 0.10, evaluated: true }
 		},
-		updated_at: sevenDaysAgo
-	})
-	db.logs.insert({
-		event: "synthesized",
-		topic_id: "COMP_SYNTH_DECAY",
-		owner_id: "",
-		old_score: 0.72,
-		new_score: 0.72,
-		score_delta: 0,
-		confidence: 0.9,
-		reason: "Baseline synthesis",
-		metadata_json: {
-			thesis: "Prior composite thesis",
-			top_drivers: ["Prior comp driver"],
-			factor_attribution: {
-				"LEAF_SYNTH_DECAY": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-				"LEAF_SYNTH_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
-			}
-		},
-		created_at: twoHoursAgo
+		updated_at: now
 	})
 	let leafSynthCalls = 0
 	let compSynthCalls = 0
-	let mockDelta = 0.05
+	let mockDelta = 0.02
 	engine = new Engine({
 		db,
-		engineConfig: { lazy_synthesis: false, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } },
+		engineConfig: { lazy_synthesis: false, composite_shift_threshold: 0.02, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } },
 		scorer: new Scorer({
-			name: "MockSynthDecayScorer",
+			name: "MockAbsScorer",
 			evaluateArticleMultiTopic: async function(article, entries) {
 				const map = new Map()
 				for (const entry of entries) {
@@ -756,156 +610,55 @@ test("Synthesis drift: excludes passive clock decay for both leaf and composite 
 		synthesizer: {
 			synthesizeLeafTopic: async function() {
 				leafSynthCalls++
-				return { thesis: `New leaf thesis #${leafSynthCalls}`, top_drivers: ["Active catalyst"] }
+				return { thesis: `Alpha thesis #${leafSynthCalls}`, top_drivers: ["Alpha catalyst"] }
 			},
 			synthesizeComposite: async function() {
 				compSynthCalls++
-				return { thesis: `New comp thesis #${compSynthCalls}`, top_drivers: ["Active constituent catalyst"] }
+				return { thesis: `Comp thesis #${compSynthCalls}`, top_drivers: ["Comp catalyst"] }
 			}
 		}
 	})
-	engine.addWatchedTopic("LEAF_SYNTH_DECAY")
-	engine.addWatchedTopic("LEAF_SYNTH_ACTIVE")
-	engine.addWatchedTopic("COMP_SYNTH_DECAY")
-	// 1. On-demand read of decayed state before any new articles: passive decay alone must NOT trigger ensureTopicSynthesized
-	const readLeafBefore = await engine.ensureTopicSynthesized("LEAF_SYNTH_DECAY")
-	assert.ok(readLeafBefore.score < 0.65, "Leaf score should reflect passive half-life decay on read")
-	assert.equal(readLeafBefore.score, readLeafBefore.score_at_last_synthesis, "score_at_last_synthesis on read must decay in lockstep when active drift is 0")
-	assert.equal(leafSynthCalls, 0, "ensureTopicSynthesized on leaf must not trigger from passive decay alone")
-	const readCompBefore = await engine.ensureTopicSynthesized("COMP_SYNTH_DECAY")
-	assert.ok(readCompBefore.score < 0.60, "Composite score should reflect passive constituent decay on read")
-	assert.equal(compSynthCalls, 0, "ensureTopicSynthesized on composite must not trigger from passive decay alone")
-	// 2. Small +0.05 article on LEAF_SYNTH_DECAY after 7d decay -> active drift is +0.05 (< 0.10), must NOT synthesize leaf or composite
-	const art1 = { id: "art_sd_1", title: "Minor update", published_at: now - 1000 }
+	engine.addWatchedTopic("LEAF_ALPHA")
+	engine.addWatchedTopic("LEAF_BETA")
+	engine.addWatchedTopic("COMP_ABS")
+	// 1. Sub-threshold rollup move: LEAF_ALPHA +0.02 (0.40 -> 0.42), composite moves +0.01 (0.30 -> 0.31 < 0.02 shiftThreshold)
+	const art1 = { id: "art_abs_1", title: "Step 1", published_at: now + 100, target_topic_ids: ["LEAF_ALPHA"] }
 	db.articles.insert(art1)
-	await engine.scorer.evaluateArticle(db, "LEAF_SYNTH_DECAY", art1)
-	await engine.executeCascadeRollupAndSynthesis(["LEAF_SYNTH_DECAY"], [art1])
-	assert.equal(leafSynthCalls, 0, "A +0.05 active move after passive decay must NOT trigger leaf synthesis (< 0.10 threshold)")
-	assert.equal(compSynthCalls, 0, "A +0.045 active composite move (0.9 * 0.05) after passive decay must NOT trigger composite synthesis (< 0.10 threshold)")
-	const leafMid = db.topicState.get("LEAF_SYNTH_DECAY", "", { raw: true })
-	assert.equal(Math.round((leafMid.score - leafMid.score_at_last_synthesis) * 10000) / 10000, 0.05, "Leaf active synthesis drift must be preserved at +0.05")
-	// 3. Second +0.07 article on LEAF_SYNTH_DECAY -> cumulative active leaf drift is +0.12 (>= 0.10), composite active drift is 0.9 * 0.12 = +0.108 (>= 0.10) -> both synthesize!
-	mockDelta = 0.07
-	const art2 = { id: "art_sd_2", title: "Follow-up catalyst", published_at: now }
+	await engine.routeArticles([art1])
+	assert.equal(db.logs.getShifts("COMP_ABS", "").length, 0, "Sub-threshold composite move (+0.01 < 0.02) must not emit a Rollup shift yet")
+	const compState1 = db.topicState.get("COMP_ABS", "", { raw: true })
+	assert.equal(compState1.score, 0.31)
+	assert.equal(compState1.score_at_last_shift, 0.30, "score_at_last_shift remains anchored at 0.30 until shiftThreshold is crossed")
+	assert.equal(leafSynthCalls, 0)
+	assert.equal(compSynthCalls, 0)
+	// 2. Second move crosses composite shiftThreshold: LEAF_ALPHA +0.04 (0.42 -> 0.46), composite reaches 0.33 (|0.33 - 0.30| = 0.03 >= 0.02)
+	mockDelta = 0.04
+	const art2 = { id: "art_abs_2", title: "Step 2", published_at: now + 200, target_topic_ids: ["LEAF_ALPHA"] }
 	db.articles.insert(art2)
-	await engine.scorer.evaluateArticle(db, "LEAF_SYNTH_DECAY", art2)
-	await engine.executeCascadeRollupAndSynthesis(["LEAF_SYNTH_DECAY"], [art2])
-	assert.equal(leafSynthCalls, 1, "Cumulative +0.12 active leaf drift must trigger leaf synthesis")
-	assert.equal(compSynthCalls, 1, "Cumulative +0.108 active composite drift must trigger composite synthesis")
-	// 4. Single-batch large catalyst (+0.12) after 7d decay via routeArticles: leaf synthesizes in-batch AND composite still rolls up (+0.108) and synthesizes!
-	db.topicState.upsert({
-		topic_id: "LEAF_SYNTH_DECAY",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_synthesis: 0.80,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.80,
-		thesis: "Reset leaf thesis",
-		top_drivers: ["Prior driver"],
-		updated_at: sevenDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "COMP_SYNTH_DECAY",
-		owner_id: "",
-		score: 0.72,
-		confidence: 0.9,
-		score_at_last_synthesis: 0.72,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.72,
-		thesis: "Reset composite thesis",
-		top_drivers: ["Prior comp driver"],
-		factor_attribution: {
-			"LEAF_SYNTH_DECAY": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-			"LEAF_SYNTH_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
-		},
-		updated_at: sevenDaysAgo
-	})
-	db.logs.insert({
-		event: "synthesized",
-		topic_id: "COMP_SYNTH_DECAY",
-		owner_id: "",
-		old_score: 0.72,
-		new_score: 0.72,
-		score_delta: 0,
-		confidence: 0.9,
-		reason: "Reset baseline synthesis",
-		metadata_json: {
-			thesis: "Reset composite thesis",
-			top_drivers: ["Prior comp driver"],
-			factor_attribution: {
-				"LEAF_SYNTH_DECAY": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-				"LEAF_SYNTH_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
-			}
-		},
-		created_at: twoHoursAgo + 10
-	})
-	mockDelta = 0.12
-	const art3 = { id: "art_sd_3", title: "Major single-batch catalyst", published_at: now + 1000, target_topic_ids: ["LEAF_SYNTH_DECAY"] }
+	await engine.routeArticles([art2])
+	const compShifts2 = db.logs.getShifts("COMP_ABS", "")
+	assert.equal(compShifts2.length, 1, "Cumulative move (+0.03 >= 0.02) must emit a Rollup shift")
+	assert.equal(compShifts2[0].old_score, 0.30)
+	assert.equal(compShifts2[0].new_score, 0.33)
+	assert.equal(compShifts2[0].score_delta, 0.03)
+	const compState2 = db.topicState.get("COMP_ABS", "", { raw: true })
+	assert.equal(compState2.score_at_last_shift, 0.33, "score_at_last_shift updates to 0.33 when shift is emitted")
+	assert.equal(leafSynthCalls, 0, "Leaf absolute drift |0.46 - 0.40| = 0.06 < 0.10")
+	assert.equal(compSynthCalls, 0, "Comp absolute drift |0.33 - 0.30| = 0.03 < 0.10")
+	// 3. Third move crosses leaf & composite synthesis drift_threshold (0.10): LEAF_ALPHA +0.16 (0.46 -> 0.62), composite reaches 0.41 (|0.41 - 0.30| = 0.11 >= 0.10)
+	mockDelta = 0.16
+	const art3 = { id: "art_abs_3", title: "Step 3", published_at: now + 300, target_topic_ids: ["LEAF_ALPHA"] }
 	db.articles.insert(art3)
 	await engine.routeArticles([art3])
-	assert.equal(leafSynthCalls, 2, "Single-batch +0.12 catalyst after 7d decay must synthesize leaf")
-	assert.equal(compSynthCalls, 2, "Single-batch +0.12 leaf catalyst after 7d decay must also synthesize composite (not masked by in-batch leaf synthesis)")
-	const compShiftsAfterArt3 = db.logs.getShifts("COMP_SYNTH_DECAY", "", 5)
-	assert.equal(compShiftsAfterArt3[0].score_delta, 0.108, "Composite rollup shift delta must equal exact active weighted impact (+0.108)")
-	// 5. Lazy synthesis mode: non-synthesizing rollup after 7d decay persists decay-adjusted synthesis attribution so later ensureTopicSynthesized does not falsely trigger
-	engine.engineConfig.lazy_synthesis = true
-	db.topicState.upsert({
-		topic_id: "LEAF_SYNTH_DECAY",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_synthesis: 0.80,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.80,
-		thesis: "Lazy leaf thesis",
-		top_drivers: ["Prior driver"],
-		updated_at: sevenDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "COMP_SYNTH_DECAY",
-		owner_id: "",
-		score: 0.72,
-		confidence: 0.9,
-		score_at_last_synthesis: 0.72,
-		synthesized_at: twoHoursAgo,
-		score_at_last_shift: 0.72,
-		thesis: "Lazy composite thesis",
-		top_drivers: ["Prior comp driver"],
-		factor_attribution: {
-			"LEAF_SYNTH_DECAY": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-			"LEAF_SYNTH_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
-		},
-		updated_at: sevenDaysAgo
-	})
-	db.logs.insert({
-		event: "synthesized",
-		topic_id: "COMP_SYNTH_DECAY",
-		owner_id: "",
-		old_score: 0.72,
-		new_score: 0.72,
-		score_delta: 0,
-		confidence: 0.9,
-		reason: "Lazy baseline synthesis",
-		metadata_json: {
-			thesis: "Lazy composite thesis",
-			top_drivers: ["Prior comp driver"],
-			factor_attribution: {
-				"LEAF_SYNTH_DECAY": { norm_weight: 0.9, score: 0.80, confidence: 0.9, contribution: 0.72, evaluated: true },
-				"LEAF_SYNTH_ACTIVE": { norm_weight: 0.1, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
-			}
-		},
-		created_at: now + 1500
-	})
-	mockDelta = 0.03
-	const art4 = { id: "art_sd_4", title: "Small lazy-mode catalyst", published_at: now + 2000, target_topic_ids: ["LEAF_SYNTH_DECAY"] }
-	db.articles.insert(art4)
-	await engine.routeArticles([art4])
-	await engine.ensureTopicSynthesized("COMP_SYNTH_DECAY")
-	assert.equal(compSynthCalls, 2, "ensureTopicSynthesized after a small (+0.027) rollup following 7d passive decay must NOT falsely synthesize")
+	assert.equal(leafSynthCalls, 1, "Leaf synthesis triggers when |0.62 - 0.40| = 0.22 >= 0.10")
+	assert.equal(compSynthCalls, 1, "Composite synthesis triggers when |0.41 - 0.30| = 0.11 >= 0.10")
+	const leafAfter3 = db.topicState.get("LEAF_ALPHA", "", { raw: true })
+	const compAfter3 = db.topicState.get("COMP_ABS", "", { raw: true })
+	assert.equal(leafAfter3.score_at_last_synthesis, 0.62)
+	assert.equal(compAfter3.score_at_last_synthesis, 0.41)
 })
 
-test("Engine: composite rollup anchors preBatchScoreByLeaf and earliestBatchLog fallback at wall-clock Date.now() when historical published_at articles are evaluated", async function(t) {
+test("Engine: on-demand decay leaves score_at_last_shift and score_at_last_synthesis untouched and ensureTopicSynthesized refreshes composite math first", async function(t) {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	let engine = null
@@ -913,155 +666,65 @@ test("Engine: composite rollup anchors preBatchScoreByLeaf and earliestBatchLog 
 		if (engine) engine.stop()
 		else db.close()
 	})
-	db.topics.upsert({ id: "LEAF_HIST_ART", owner_id: "", name: "Leaf Hist Art", extends: "equity", meta: { tickers: ["LEAF_HIST_ART"] } })
+	db.topics.upsert({ id: "LEAF_DECAY_READ", owner_id: "", name: "Leaf Decay Read", extends: "equity", meta: { tickers: ["LEAF_DECAY_READ"] } })
 	db.topics.upsert({
-		id: "COMP_HIST_ART",
+		id: "COMP_DECAY_READ",
 		owner_id: "",
-		name: "Comp Hist Art",
-		dependencies: { "LEAF_HIST_ART": 1.0 }
+		name: "Comp Decay Read",
+		dependencies: { "LEAF_DECAY_READ": 1.0 }
 	})
 	const now = Date.now()
-	const fiveDaysAgo = now - 5 * 86400000
-	const twoDaysAgo = now - 2 * 86400000
-	// Seed LEAF_HIST_ART and COMP_HIST_ART at 0.80 5 days ago
-	db.topicState.upsert({
-		topic_id: "LEAF_HIST_ART",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		updated_at: fiveDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "COMP_HIST_ART",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		factor_attribution: {
-			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
-		},
-		updated_at: fiveDaysAgo
-	})
-	// Now ingest an article whose published_at is 2 days ago (in the past relative to wall-clock now) with a tiny +0.01 delta (< 0.02 shiftThreshold)
-	let mockDelta = 0.01
-	engine = new Engine({
-		db,
-		engineConfig: { lazy_synthesis: true },
-		scorer: new Scorer({
-			name: "MockHistArtScorer",
-			evaluateArticleMultiTopic: async function(article, entries) {
-				const map = new Map()
-				for (const entry of entries) {
-					map.set(entry.qualifiedTopic, { match: true, score_delta: mockDelta, confidence: 0.9, reason: "Tiny historical article" })
-				}
-				return map
-			}
-		}, null)
-	})
-	engine.addWatchedTopic("LEAF_HIST_ART")
-	engine.addWatchedTopic("COMP_HIST_ART")
-	const art1 = { id: "art_hist_2d", title: "2d old article with +0.01 delta", published_at: twoDaysAgo, target_topic_ids: ["LEAF_HIST_ART"] }
-	db.articles.insert(art1)
-	await engine.routeArticles([art1])
-	const compShifts1 = db.logs.getShifts("COMP_HIST_ART", "")
-	assert.equal(compShifts1.length, 0, "A +0.01 move on a 2-day-old article must NOT trigger a fake negative Rollup shift from 2 days of post-article passive decay")
-	// Also verify fallback path (when executeCascadeRollupAndSynthesis is called without preBatchScoreByLeaf)
-	db.topicState.upsert({
-		topic_id: "LEAF_HIST_ART",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		updated_at: fiveDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "COMP_HIST_ART",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		factor_attribution: {
-			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
-		},
-		updated_at: fiveDaysAgo
-	})
-	const art2 = { id: "art_hist_2d_fallback", title: "2d old article fallback path", published_at: twoDaysAgo }
-	db.articles.insert(art2)
-	await engine.scorer.evaluateArticle(db, "LEAF_HIST_ART", art2)
-	await engine.executeCascadeRollupAndSynthesis(["LEAF_HIST_ART"], [art2])
-	const compShifts2 = db.logs.getShifts("COMP_HIST_ART", "")
-	assert.equal(compShifts2.length, 0, "Fallback earliestBatchLog path must also decay old_score to Date.now() and not emit a fake Rollup shift")
-	// Scenario 3 ([F1]): Dynamic half-life step-down (k=5 -> k=6) during batch must not emit a fake negative Rollup shift
-	const sixDaysAgo = now - 6 * 86400000
-	const threeDaysAgo = now - 3 * 86400000
-	db.topicState.upsert({
-		topic_id: "LEAF_HIST_ART",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		updated_at: sixDaysAgo
-	})
-	db.topicState.upsert({
-		topic_id: "COMP_HIST_ART",
-		owner_id: "",
-		score: 0.80,
-		confidence: 0.9,
-		score_at_last_shift: 0.80,
-		factor_attribution: {
-			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
-		},
-		updated_at: sixDaysAgo
-	})
-	// Seed logs so that total matched articles in the 7d window before art3 is k=5 (2 already inserted above + 3 more = 5)
-	for (let i = 1; i <= 3; i++) {
-		db.logs.insert({
-			event: "analyzed",
-			article_id: `art_hl_seed_${i}`,
-			topic_id: "LEAF_HIST_ART",
-			owner_id: "",
-			old_score: 0.80,
-			new_score: 0.80,
-			score_delta: 0.0,
-			confidence: 0.9,
-			reason: "Seed",
-			created_at: now - (4 * 86400000) + i * 1000
-		})
-	}
-	mockDelta = -0.005
-	const art3 = { id: "art_hl_step", title: "3d old article crossing k=5->6 half-life boundary", published_at: threeDaysAgo, target_topic_ids: ["LEAF_HIST_ART"] }
-	db.articles.insert(art3)
-	await engine.routeArticles([art3])
-	const compShifts3 = db.logs.getShifts("COMP_HIST_ART", "")
-	assert.equal(compShifts3.length, 0, "Dynamic half-life step-down (k=5->6) on a -0.005 move must NOT emit a fake negative Rollup shift")
-	// Scenario 4 ([F2]): Out-of-order older article (published_at < leaf.updated_at) via fallback path must not double-decay old_score
+	const sevenDaysAgo = now - 7 * 86400000
 	const oneHourAgo = now - 3600000
 	db.topicState.upsert({
-		topic_id: "LEAF_HIST_ART",
+		topic_id: "LEAF_DECAY_READ",
 		owner_id: "",
 		score: 0.80,
 		confidence: 0.9,
+		score_at_last_synthesis: 0.80,
+		synthesized_at: oneHourAgo,
 		score_at_last_shift: 0.80,
-		updated_at: oneHourAgo
+		thesis: "Prior leaf thesis",
+		top_drivers: ["Prior driver"],
+		updated_at: sevenDaysAgo
 	})
 	db.topicState.upsert({
-		topic_id: "COMP_HIST_ART",
+		topic_id: "COMP_DECAY_READ",
 		owner_id: "",
 		score: 0.80,
 		confidence: 0.9,
+		score_at_last_synthesis: 0.80,
+		synthesized_at: oneHourAgo,
 		score_at_last_shift: 0.80,
+		thesis: "Prior comp thesis",
+		top_drivers: ["Prior comp driver"],
 		factor_attribution: {
-			"LEAF_HIST_ART": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
+			"LEAF_DECAY_READ": { norm_weight: 1.0, score: 0.80, confidence: 0.9, contribution: 0.80, evaluated: true }
 		},
-		updated_at: oneHourAgo
+		updated_at: sevenDaysAgo
 	})
-	mockDelta = 0.005
-	const art4 = { id: "art_ooo_fallback", title: "Out of order 2d old article when leaf updated 1h ago", published_at: twoDaysAgo }
-	db.articles.insert(art4)
-	await engine.scorer.evaluateArticle(db, "LEAF_HIST_ART", art4)
-	await engine.executeCascadeRollupAndSynthesis(["LEAF_HIST_ART"], [art4])
-	const compShifts4 = db.logs.getShifts("COMP_HIST_ART", "")
-	assert.equal(compShifts4.length, 0, "Out-of-order older article in fallback path must anchor decay at leaf updated_at (1h ago) and not emit a fake positive Rollup shift")
+	const readLeaf = db.topicState.get("LEAF_DECAY_READ", "", { now })
+	assert.ok(readLeaf.score < 0.65, "Leaf score decays on read")
+	assert.equal(readLeaf.score_at_last_synthesis, 0.80, "score_at_last_synthesis is a stored historical baseline and must not be mutated on read")
+	assert.equal(readLeaf.score_at_last_shift, 0.80, "score_at_last_shift is a stored historical baseline and must not be mutated on read")
+	const readComp = db.topicState.get("COMP_DECAY_READ", "", { now })
+	assert.equal(readComp.score, readLeaf.score, "Composite score rolls up live decayed constituent score on read")
+	assert.equal(readComp.score_at_last_synthesis, 0.80, "Composite score_at_last_synthesis remains 0.80 on read")
+	assert.equal(readComp.score_at_last_shift, 0.80, "Composite score_at_last_shift remains 0.80 on read")
+	let compSynthCalls = 0
+	engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: true, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } },
+		synthesizer: {
+			synthesizeComposite: async function() {
+				compSynthCalls++
+				return { thesis: "Synthesized after constituent decay", top_drivers: ["Decay"] }
+			}
+		}
+	})
+	const synthComp = await engine.ensureTopicSynthesized("COMP_DECAY_READ")
+	assert.equal(compSynthCalls, 1, "ensureTopicSynthesized refreshes hydrateCompositeMath first and synthesizes when |decayedScore - 0.80| >= 0.10")
+	assert.equal(synthComp.score_at_last_synthesis, synthComp.score)
 })
+
 

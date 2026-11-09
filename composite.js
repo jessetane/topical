@@ -1,4 +1,4 @@
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, computeDynamicHalfLifeMs, decayScore } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import Queue from "queue"
 
@@ -74,37 +74,6 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 		}
 	}
 	return isFirst || drift >= driftThresh || attributionShift >= driftThresh || isStale
-}
-
-export function adjustAttributionForPassiveDecay(compTopic, baselineAttribution, priorAttribution, decayedPriorAttribution, db = null) {
-	if (!baselineAttribution || typeof baselineAttribution !== "object" || !priorAttribution || typeof priorAttribution !== "object" || !decayedPriorAttribution || typeof decayedPriorAttribution !== "object") {
-		return { attribution: baselineAttribution, changed: false }
-	}
-	const adjustedSynthAttr = { ...baselineAttribution }
-	let changed = false
-	const ownerCtx = { id: compTopic.owner_id }
-	const rawDeps = parseDependencies(compTopic)
-	for (const depRef of Object.keys(rawDeps)) {
-		const depParsed = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
-		const depQualified = toQualifiedTopicId(depParsed)
-		const priorDepAttr = priorAttribution[depQualified] || priorAttribution[depRef]
-		const effPriorDepAttr = decayedPriorAttribution[depQualified] || decayedPriorAttribution[depRef]
-		const synthDepAttr = baselineAttribution[depQualified] || baselineAttribution[depRef]
-		const targetKey = baselineAttribution[depQualified] !== undefined ? depQualified : depRef
-		if (priorDepAttr && effPriorDepAttr && synthDepAttr && effPriorDepAttr.score !== priorDepAttr.score) {
-			const passiveScoreDecay = effPriorDepAttr.score - priorDepAttr.score
-			const normWeight = Number(synthDepAttr.norm_weight ?? priorDepAttr.norm_weight ?? 0)
-			const newBaseScore = Number((Number(synthDepAttr.score || 0) + passiveScoreDecay).toFixed(4))
-			const newBaseContrib = Number((Number(synthDepAttr.contribution || 0) + normWeight * passiveScoreDecay).toFixed(4))
-			adjustedSynthAttr[targetKey] = {
-				...synthDepAttr,
-				score: newBaseScore,
-				contribution: newBaseContrib
-			}
-			changed = true
-		}
-	}
-	return { attribution: adjustedSynthAttr, changed: changed }
 }
 
 export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis") {
@@ -319,8 +288,6 @@ export async function rollupAndSynthesizeComposites({
 	rankedComposites = [],
 	articles = [],
 	articlesByComposite = null,
-	modifiedLeaves = null,
-	preBatchScoreByLeaf = null,
 	shiftThreshold = 0.02,
 	synthesizer = null,
 	lazySynthesis = false,
@@ -332,9 +299,6 @@ export async function rollupAndSynthesizeComposites({
 	const stateMap = new Map()
 	const allShifts = []
 	const dirtyComposites = []
-	const modifiedLeafSet = modifiedLeaves
-		? new Set(Array.from(modifiedLeaves).map(toQualifiedTopicId))
-		: null
 	const fallbackArticles = (articles || []).filter(function(a) { return a && a.id })
 	for (const compInfo of rankedComposites) {
 		const compTopic = compInfo.topic || compInfo
@@ -342,103 +306,20 @@ export async function rollupAndSynthesizeComposites({
 		const compQualified = toQualifiedTopicId(parsed)
 		const previousState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
 		const oldScore = previousState ? previousState.score : 0.0
-		const rawLastShiftScore = (previousState && previousState.score_at_last_shift !== null && previousState.score_at_last_shift !== undefined)
-			? previousState.score_at_last_shift
-			: oldScore
 		const constituentMap = buildConstituentStateMap(compTopic, stateMap, db)
 		const rollup = calculateTier1Rollup(compTopic, constituentMap)
 		if (rollup.coverage_ratio === 0 && !previousState) continue
-		let lastShiftScore = rawLastShiftScore
-		const rawLastSynthScore = (previousState && previousState.score_at_last_synthesis !== null && previousState.score_at_last_synthesis !== undefined)
+		const lastShiftScore = (previousState && previousState.score_at_last_shift !== null && previousState.score_at_last_shift !== undefined)
+			? previousState.score_at_last_shift
+			: oldScore
+		const lastSynthScore = (previousState && previousState.score_at_last_synthesis !== null && previousState.score_at_last_synthesis !== undefined)
 			? previousState.score_at_last_synthesis
 			: null
-		let lastSynthScore = rawLastSynthScore
-		let effectivePriorAttribution = previousState?.factor_attribution || null
-		let decayBaselineScore = oldScore
+		const effectivePriorAttribution = previousState?.factor_attribution || null
 		const compArticlesRaw = (articlesByComposite instanceof Map && articlesByComposite.has(compQualified))
 			? articlesByComposite.get(compQualified)
 			: fallbackArticles
 		const validCompArticles = (compArticlesRaw || []).filter(function(a) { return a && a.id })
-		if (previousState && previousState.factor_attribution && typeof previousState.factor_attribution === "object") {
-			const baselineConstituentMap = new Map()
-			const ownerCtx = { id: compTopic.owner_id }
-			const rawDeps = parseDependencies(compTopic)
-			const adjustedPriorAttr = {}
-			for (const depRef of Object.keys(rawDeps)) {
-				const depParsed = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
-				const depQualified = toQualifiedTopicId(depParsed)
-				const currentDepState = constituentMap.get(depQualified) || constituentMap.get(depRef)
-				const priorDepAttr = previousState.factor_attribution[depQualified] || previousState.factor_attribution[depRef]
-				const childCompEntry = stateMap.get(depQualified) || stateMap.get(depRef)
-				const isModified = !modifiedLeafSet || modifiedLeafSet.has(depQualified) || Boolean(childCompEntry)
-				if (!isModified && currentDepState) {
-					baselineConstituentMap.set(depQualified, currentDepState)
-					baselineConstituentMap.set(depRef, currentDepState)
-					adjustedPriorAttr[depQualified] = { ...(priorDepAttr || {}), score: currentDepState.score }
-				} else if (priorDepAttr && priorDepAttr.evaluated !== false) {
-					let baselineDepScore = (childCompEntry && childCompEntry.decayBaselineScore !== undefined)
-						? childCompEntry.decayBaselineScore
-						: priorDepAttr.score
-					if (!childCompEntry) {
-						let preBatchRawScore = null
-						if (preBatchScoreByLeaf instanceof Map && (preBatchScoreByLeaf.has(depQualified) || preBatchScoreByLeaf.has(depRef))) {
-							preBatchRawScore = Number(preBatchScoreByLeaf.has(depQualified)
-								? preBatchScoreByLeaf.get(depQualified)
-								: preBatchScoreByLeaf.get(depRef))
-						} else if (validCompArticles.length > 0 && db && typeof db.logs?.list === "function") {
-							const batchArticleIds = new Set(validCompArticles.map(function(a) { return a.id }))
-							const recentLogs = db.logs.list({ topic_id: depParsed.id, owner_id: depParsed.owner_id, event: "analyzed", limit: Math.max(20, validCompArticles.length * 2) })
-							let earliestBatchLog = null
-							for (let i = recentLogs.length - 1; i >= 0; i--) {
-								const l = recentLogs[i]
-								if (l && l.article_id && batchArticleIds.has(l.article_id) && l.old_score !== null && l.old_score !== undefined) {
-									earliestBatchLog = l
-									break
-								}
-							}
-							if (earliestBatchLog) {
-								preBatchRawScore = Number(earliestBatchLog.old_score)
-							}
-						}
-						if (preBatchRawScore !== null && !isNaN(preBatchRawScore)) {
-							baselineDepScore = preBatchRawScore
-							if (baselineDepScore !== 0 && db && typeof db.topicState?.get === "function") {
-								const rawDepState = db.topicState.get(depParsed.id, depParsed.owner_id, { raw: true })
-								const depUpdatedAt = rawDepState?.updated_at ? (typeof rawDepState.updated_at === "number" ? rawDepState.updated_at : new Date(rawDepState.updated_at).getTime()) : 0
-								const nowMs = Date.now()
-								const elapsedFromUpdatedMs = depUpdatedAt > 0 ? Math.max(0, nowMs - depUpdatedAt) : 0
-								if (elapsedFromUpdatedMs > 0) {
-									const depTopic = (typeof db.topics?.get === "function" ? db.topics.get(depParsed.id, depParsed.owner_id) : null) || { id: depParsed.id, owner_id: depParsed.owner_id }
-									const halfLifeMs = typeof db.topicState.resolveHalfLifeMs === "function"
-										? db.topicState.resolveHalfLifeMs(depTopic, nowMs)
-										: computeDynamicHalfLifeMs(0)
-									if (halfLifeMs > 0) {
-										baselineDepScore = decayScore(baselineDepScore, elapsedFromUpdatedMs, halfLifeMs)
-									}
-								}
-							}
-						}
-					}
-					const priorState = {
-						score: baselineDepScore,
-						confidence: priorDepAttr.confidence,
-						thesis: priorDepAttr.thesis
-					}
-					baselineConstituentMap.set(depQualified, priorState)
-					baselineConstituentMap.set(depRef, priorState)
-					adjustedPriorAttr[depQualified] = { ...priorDepAttr, score: baselineDepScore }
-				}
-			}
-			effectivePriorAttribution = adjustedPriorAttr
-			const baselineRollup = calculateTier1Rollup(compTopic, baselineConstituentMap)
-			decayBaselineScore = baselineRollup.score
-			const pendingSubThresholdDrift = oldScore - rawLastShiftScore
-			lastShiftScore = Math.max(-1.0, Math.min(1.0, Math.round((decayBaselineScore - pendingSubThresholdDrift) * 10000) / 10000))
-			if (rawLastSynthScore !== null) {
-				const pendingSynthDrift = oldScore - rawLastSynthScore
-				lastSynthScore = Math.max(-1.0, Math.min(1.0, Math.round((decayBaselineScore - pendingSynthDrift) * 10000) / 10000))
-			}
-		}
 		const cumulativeDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
 		let scoreAtLastShift = lastShiftScore
 		const now = Date.now()
@@ -484,26 +365,8 @@ export async function rollupAndSynthesizeComposites({
 				onShift(shift, triggerArticle)
 			}
 		}
-		let baselineAttribution = previousState?.factor_attribution || null
-		let latestSynth = null
-		if (db.logs) {
-			latestSynth = db.logs.getLatestSynthesized(parsed.id, parsed.owner_id)
-			if (latestSynth?.metadata_json?.factor_attribution) {
-				baselineAttribution = latestSynth.metadata_json.factor_attribution
-			}
-		}
-		if (baselineAttribution && previousState?.factor_attribution && effectivePriorAttribution) {
-			const { attribution: adjustedSynthAttr, changed } = adjustAttributionForPassiveDecay(compTopic, baselineAttribution, previousState.factor_attribution, effectivePriorAttribution, db)
-			baselineAttribution = adjustedSynthAttr
-			if (changed && latestSynth && latestSynth.id && typeof db.logs?.updateMetadata === "function") {
-				db.logs.updateMetadata(latestSynth.id, {
-					...(latestSynth.metadata_json || {}),
-					factor_attribution: adjustedSynthAttr
-				})
-			}
-		}
-		const stateForSynthCheck = previousState ? { ...previousState, score_at_last_synthesis: lastSynthScore } : previousState
-		const compNeedsSynth = needsSynthesis(stateForSynthCheck, engineConfig, {
+		const baselineAttribution = db.logs?.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || previousState?.factor_attribution || null
+		const compNeedsSynth = needsSynthesis(previousState, engineConfig, {
 			score: rollup.score,
 			factorAttribution: rollup.factor_attribution,
 			baselineAttribution: baselineAttribution
@@ -525,7 +388,6 @@ export async function rollupAndSynthesizeComposites({
 		db.topicState.upsert(updatedState)
 		stateMap.set(compQualified, {
 			...updatedState,
-			decayBaselineScore: decayBaselineScore,
 			coverage_ratio: rollup.coverage_ratio,
 			evaluated: true
 		})
