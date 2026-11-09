@@ -1,8 +1,10 @@
 import crypto from "node:crypto"
 import { sendMail } from "./util.js"
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
-import { calculateTier1Rollup, calculateNetImpact } from "./composite.js"
+import { calculateTier1Rollup, calculateNetImpact, hydrateCompositeMath } from "./composite.js"
+
+export const WATCHLIST_MAX_SILENCE_MS = 7 * 86400000
 
 export function getConstituentMovers (db, topicId, ownerId, options = {}) {
 	if (!db) return []
@@ -220,6 +222,12 @@ export const defaultEventHandlers = {
 					const oldStr = (oldScore > 0 ? "+" : "") + Number(oldScore).toFixed(2)
 					const newStr = (newScore > 0 ? "+" : "") + Number(newScore).toFixed(2)
 					scoreShiftLine = `\nScore Shift:  ${deltaFormatted} (${oldStr} → ${newStr})`
+					if (ctx.priorNotifiedScore !== undefined && ctx.priorNotifiedScore !== null && Math.abs(Number(oldScore) - Number(ctx.priorNotifiedScore)) >= 0.005) {
+						const netSinceAlert = Math.round((Number(newScore) - Number(ctx.priorNotifiedScore)) * 10000) / 10000
+						const netFormatted = (netSinceAlert > 0 ? "+" : "") + netSinceAlert.toFixed(2)
+						const priorStr = (ctx.priorNotifiedScore > 0 ? "+" : "") + Number(ctx.priorNotifiedScore).toFixed(2)
+						scoreShiftLine += `\nSince Alert:  ${netFormatted} (${priorStr} → ${newStr})`
+					}
 				} else {
 					scoreShiftLine = `\nScore Shift:  ${deltaFormatted}`
 				}
@@ -270,15 +278,22 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 		formatWebhook: function(event, ctx) {
 			const topicLabel = toQualifiedTopicId(ctx.topicRef)
 			const res = event.result || event
+			const newScoreVal = event.new_score !== undefined ? event.new_score : (res.new_score !== undefined ? res.new_score : (event.state ? event.state.score : (res.score !== undefined ? res.score : null)))
 			const payload = {
 				event: "analyzed",
 				topic: topicLabel,
 				score_delta: event.score_delta !== undefined ? event.score_delta : res.score_delta,
-				score: event.state ? event.state.score : (res.score !== undefined ? res.score : null),
+				score: newScoreVal,
 				confidence: res.confidence !== undefined ? res.confidence : (event.state ? event.state.confidence : null),
 				reason: res.reason || "",
 				entities: res.entities || event.entities || null,
 				timestamp: event.timestamp || Date.now()
+			}
+			if (ctx.priorNotifiedScore !== undefined && ctx.priorNotifiedScore !== null) {
+				payload.previous_notified_score = ctx.priorNotifiedScore
+				if (newScoreVal !== null && newScoreVal !== undefined) {
+					payload.net_score_delta = Math.round((Number(newScoreVal) - Number(ctx.priorNotifiedScore)) * 10000) / 10000
+				}
 			}
 			if (event.article) {
 				payload.article = {
@@ -424,6 +439,12 @@ export function formatCoalescedEmail (events, ctx) {
 			const oldStr = (oldScore > 0 ? "+" : "") + Number(oldScore).toFixed(2)
 			const newStr = (newScore > 0 ? "+" : "") + Number(newScore).toFixed(2)
 			scoreShiftLine = `\nScore Shift:  ${deltaFormatted} (${oldStr} → ${newStr})`
+			if (ctx.priorNotifiedScore !== undefined && ctx.priorNotifiedScore !== null && Math.abs(Number(oldScore) - Number(ctx.priorNotifiedScore)) >= 0.005) {
+				const netSinceAlert = Math.round((Number(newScore) - Number(ctx.priorNotifiedScore)) * 10000) / 10000
+				const netFormatted = (netSinceAlert > 0 ? "+" : "") + netSinceAlert.toFixed(2)
+				const priorStr = (ctx.priorNotifiedScore > 0 ? "+" : "") + Number(ctx.priorNotifiedScore).toFixed(2)
+				scoreShiftLine += `\nSince Alert:  ${netFormatted} (${priorStr} → ${newStr})`
+			}
 		} else {
 			scoreShiftLine = `\nScore Shift:  ${deltaFormatted}`
 		}
@@ -547,7 +568,7 @@ export function formatCoalescedWebhook (events, ctx) {
 
 export function formatWatchlistWelcomeEmail (watchlist, options = {}) {
 	if (!watchlist) return { subject: "", text: "" }
-	const db = options.db || dbModule
+	const db = options.db
 	const appName = options.appName || process.env.APP_NAME || ""
 	const tagHeader = watchlist.name || appName || "Alert"
 	const rawTopics = options.topics !== undefined ? options.topics : (watchlist.topics || [])
@@ -574,6 +595,9 @@ Your notification channel has been configured for this watchlist. Real-time inte
 		const qualified = toQualifiedTopicId(parsed)
 		const bareTopic = parsed.id
 		const topic = (db && db.topics && typeof db.topics.get === "function") ? db.topics.get(bareTopic, parsed.owner_id) : null
+		if (topic && isCompositeTopic(topic) && db && db.topicState) {
+			hydrateCompositeMath(db, topic)
+		}
 		const topicName = topic?.name && topic.name !== bareTopic ? topic.name : ""
 		const state = (db && db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(bareTopic, parsed.owner_id) : null
 		const nameSuffix = topicName ? ` (${topicName})` : ""
@@ -627,12 +651,13 @@ export async function dispatchWatchlistWelcomeEmail (watchlist, options = {}) {
 	if (!db) throw new Error("Database instance (options.db) is required")
 	const appName = options.appName || process.env.APP_NAME || ""
 	const sendMailFn = options.sendMail || sendMail
+	const topicsToProcess = options.topics !== undefined ? options.topics : watchlist.topics
 	const destEmails = options.targetEmails || (Array.isArray(watchlist.destinations?.emails) ? watchlist.destinations.emails : [])
 	if (!destEmails || destEmails.length === 0) return []
 	const emailContent = formatWatchlistWelcomeEmail(watchlist, {
 		db,
 		appName,
-		topics: options.topics !== undefined ? options.topics : watchlist.topics
+		topics: topicsToProcess
 	})
 	if (!emailContent.subject) return []
 	const results = []
@@ -718,29 +743,80 @@ export function createNotifier (options = {}) {
 		const delta = ev.score_delta !== undefined ? ev.score_delta : res.score_delta
 		return oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
 	}
-	function filterCoalescedBuffer (eventBuffer, effectiveMinDelta = 0) {
-		if (!Array.isArray(eventBuffer) || eventBuffer.length === 0) return []
+	function filterCoalescedBuffer (eventBuffer, effectiveMinDelta = 0, priorNotifiedScore = null) {
+		if (!Array.isArray(eventBuffer) || eventBuffer.length === 0) return { filteredBuffer: [], latestNewScore: null, firstOldScore: null }
 		const analyzedEvents = eventBuffer.filter(function(e) { return e.eventType === "analyzed" })
-		if (analyzedEvents.length === 0) return eventBuffer
+		if (analyzedEvents.length === 0) {
+			const synthEvents = eventBuffer.filter(function(e) { return e.eventType === "synthesized" })
+			const lastSynthScore = synthEvents.length > 0 && synthEvents[synthEvents.length - 1].eventData?.state?.score !== undefined
+				? synthEvents[synthEvents.length - 1].eventData.state.score
+				: null
+			return { filteredBuffer: eventBuffer, latestNewScore: lastSynthScore, firstOldScore: null }
+		}
 		let totalDelta = 0
 		let hasScoredEvent = false
+		let firstOldScore = null
+		let latestNewScore = null
 		for (const item of analyzedEvents) {
 			const ev = item.eventData || {}
 			if (isScoredAnalyzedEvent(ev)) {
 				const res = ev.result || ev
 				const delta = ev.score_delta !== undefined ? ev.score_delta : res.score_delta
+				const oldSc = ev.old_score !== undefined ? ev.old_score : (res.old_score !== undefined ? res.old_score : null)
+				const newSc = ev.new_score !== undefined ? ev.new_score : (res.new_score !== undefined ? res.new_score : (ev.state ? ev.state.score : null))
+				if (!hasScoredEvent && oldSc !== null && oldSc !== undefined) {
+					firstOldScore = Number(oldSc)
+				}
+				if (newSc !== null && newSc !== undefined) {
+					latestNewScore = Number(newSc)
+				}
 				hasScoredEvent = true
 				totalDelta += Number(delta || 0)
 			}
 		}
 		if (hasScoredEvent) {
 			const roundedNetDelta = Math.round(totalDelta * 10000) / 10000
-			const belowMinDelta = roundedNetDelta === 0 || (effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 && Math.abs(roundedNetDelta) < effectiveMinDelta)
+			const baselineScore = (priorNotifiedScore !== null && priorNotifiedScore !== undefined) ? Number(priorNotifiedScore) : firstOldScore
+			const effectiveDelta = (baselineScore !== null && baselineScore !== undefined && latestNewScore !== null && latestNewScore !== undefined)
+				? Math.round((latestNewScore - baselineScore) * 10000) / 10000
+				: roundedNetDelta
+			const belowMinDelta = effectiveDelta === 0 || (effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 && Math.abs(effectiveDelta) < effectiveMinDelta)
 			if (belowMinDelta) {
-				return eventBuffer.filter(function(e) { return e.eventType !== "analyzed" || !isScoredAnalyzedEvent(e.eventData) })
+				const remaining = eventBuffer.filter(function(e) { return e.eventType !== "analyzed" || !isScoredAnalyzedEvent(e.eventData) })
+				return { filteredBuffer: remaining, latestNewScore: null, firstOldScore: firstOldScore }
 			}
 		}
-		return eventBuffer
+		return { filteredBuffer: eventBuffer, latestNewScore: latestNewScore, firstOldScore: firstOldScore }
+	}
+	function resolvePriorNotifiedScore (list, topicQualified) {
+		if (!list || !list.id) return null
+		const freshList = (db && db.watchlists && typeof db.watchlists.get === "function") ? db.watchlists.get(list.id) : list
+		const st = freshList?.topic_state?.[topicQualified]
+		return (st && typeof st.score === "number") ? st.score : null
+	}
+	function evaluateAndRecordWatchlistBuffer (entry) {
+		const priorScore = entry.priorNotifiedScore !== undefined ? entry.priorNotifiedScore : resolvePriorNotifiedScore(entry.list, entry.topicQualified)
+		const { filteredBuffer, latestNewScore, firstOldScore } = filterCoalescedBuffer(entry.buffer, entry.minDelta, priorScore)
+		if (entry.list?.id && typeof db.watchlists?.updateTopicState === "function") {
+			if (filteredBuffer.length > 0 && latestNewScore !== null && latestNewScore !== undefined) {
+				db.watchlists.updateTopicState(entry.list.id, entry.topicQualified, { score: latestNewScore, at: Date.now() })
+			} else if (filteredBuffer.length === 0 && priorScore === null && firstOldScore !== null && firstOldScore !== undefined) {
+				db.watchlists.updateTopicState(entry.list.id, entry.topicQualified, { score: firstOldScore, at: Date.now() })
+			}
+		}
+		return { filteredBuffer, priorScore }
+	}
+	function fanOutWatchlistDestinations (list, filteredBuffer, topicQualified, priorScore, tasks = null) {
+		const destEmails = Array.isArray(list?.destinations?.emails) ? list.destinations.emails : []
+		for (const email of destEmails) {
+			const p = dispatchCoalescedEmail(email, filteredBuffer, list, topicQualified, priorScore)
+			if (tasks) tasks.push(p)
+		}
+		const destWebhooks = Array.isArray(list?.destinations?.webhooks) ? list.destinations.webhooks : []
+		for (const wh of destWebhooks) {
+			const p = dispatchCoalescedWebhook(wh, filteredBuffer, list, topicQualified, priorScore)
+			if (tasks) tasks.push(p)
+		}
 	}
 	async function flush () {
 		const pending = Array.from(debouncers.values())
@@ -749,19 +825,15 @@ export function createNotifier (options = {}) {
 		for (const entry of pending) {
 			if (!entry) continue
 			if (entry.timer) clearTimeout(entry.timer)
-			const filteredBuffer = filterCoalescedBuffer(entry.buffer, entry.minDelta)
+			const { filteredBuffer, priorScore } = evaluateAndRecordWatchlistBuffer(entry)
 			if (filteredBuffer.length === 0) continue
-			if (entry.type === "email") {
-				tasks.push(dispatchCoalescedEmail(entry.email, filteredBuffer, entry.list, entry.topicQualified))
-			} else if (entry.type === "webhook") {
-				tasks.push(dispatchCoalescedWebhook(entry.target, filteredBuffer, entry.list, entry.topicQualified))
-			}
+			fanOutWatchlistDestinations(entry.list, filteredBuffer, entry.topicQualified, priorScore, tasks)
 		}
 		if (tasks.length > 0) {
 			await Promise.all(tasks)
 		}
 	}
-	async function dispatchCoalescedEmail (email, eventBuffer, watchlist = null, topicQualified = "") {
+	async function dispatchCoalescedEmail (email, eventBuffer, watchlist = null, topicQualified = "", priorNotifiedScore = null) {
 		const parsed = parseTopicId(topicQualified)
 		const topicRef = parsed.owner_id ? `${parsed.owner_id}/${parsed.id}` : parsed.id
 		const ctx = {
@@ -770,7 +842,8 @@ export function createNotifier (options = {}) {
 			appUrl,
 			watchlist,
 			topicRef,
-			eventHandlers
+			eventHandlers,
+			priorNotifiedScore
 		}
 		const emailContent = formatCoalescedEmail(eventBuffer, ctx)
 		if (!emailContent.subject) return
@@ -785,7 +858,7 @@ export function createNotifier (options = {}) {
 			console.error(`[Notifier] Failed to send email alert to ${email}:`, err.message)
 		}
 	}
-	async function dispatchCoalescedWebhook (target, eventBuffer, watchlist = null, topicQualified = "") {
+	async function dispatchCoalescedWebhook (target, eventBuffer, watchlist = null, topicQualified = "", priorNotifiedScore = null) {
 		const webhookUrl = typeof target === "object" && target !== null ? target.url : target
 		if (!webhookUrl) return
 		const secret = (typeof target === "object" && target !== null ? (target.secret || target.webhook_secret) : null) || watchlist?.delivery?.secret || watchlist?.secret || null
@@ -797,7 +870,8 @@ export function createNotifier (options = {}) {
 			appUrl,
 			watchlist,
 			topicRef,
-			eventHandlers
+			eventHandlers,
+			priorNotifiedScore
 		}
 		const payload = formatCoalescedWebhook(eventBuffer, ctx)
 		const bodyStr = JSON.stringify(payload)
@@ -870,48 +944,114 @@ export function createNotifier (options = {}) {
 			const shouldNotify = handler.shouldNotify(eventData, Object.assign({}, match, { min_delta: 0 }), { minDelta: 0, minConfidence: effectiveMinConf })
 			if (!shouldNotify) continue
 			const debounceTime = list.delivery?.debounce_ms !== undefined ? list.delivery.debounce_ms : defaultDebounceMs
-			const destEmails = Array.isArray(list.destinations?.emails) ? list.destinations.emails : []
-			for (const email of destEmails) {
-				const key = `email:${list.id}:${email}:${topicQualified}`
-				let entry = debouncers.get(key)
-				if (entry) {
-					clearTimeout(entry.timer)
-					entry.buffer.push({ eventType, eventData })
-					entry.minDelta = effectiveMinDelta
-				} else {
-					entry = { type: "email", email, list, topicQualified, minDelta: effectiveMinDelta, buffer: [{ eventType, eventData }] }
-					debouncers.set(key, entry)
-				}
-				entry.timer = setTimeout(function() {
-					debouncers.delete(key)
-					const filteredBuffer = filterCoalescedBuffer(entry.buffer, entry.minDelta)
-					if (filteredBuffer.length === 0) return
-					dispatchCoalescedEmail(email, filteredBuffer, list, topicQualified)
-				}, debounceTime)
-				if (entry.timer.unref) entry.timer.unref()
+			const priorNotifiedScore = (list.topic_state && typeof list.topic_state[topicQualified]?.score === "number")
+				? list.topic_state[topicQualified].score
+				: null
+			const key = `${list.id}:${topicQualified}`
+			let entry = debouncers.get(key)
+			if (entry) {
+				clearTimeout(entry.timer)
+				entry.buffer.push({ eventType, eventData })
+				entry.minDelta = effectiveMinDelta
+			} else {
+				entry = { list, topicQualified, minDelta: effectiveMinDelta, priorNotifiedScore, buffer: [{ eventType, eventData }] }
+				debouncers.set(key, entry)
 			}
-			const destWebhooks = Array.isArray(list.destinations?.webhooks) ? list.destinations.webhooks : []
-			for (const wh of destWebhooks) {
-				const whUrl = typeof wh === "object" && wh !== null ? wh.url : wh
-				const key = `webhook:${list.id}:${whUrl}:${topicQualified}`
-				let entry = debouncers.get(key)
-				if (entry) {
-					clearTimeout(entry.timer)
-					entry.buffer.push({ eventType, eventData })
-					entry.minDelta = effectiveMinDelta
-				} else {
-					entry = { type: "webhook", target: wh, list, topicQualified, minDelta: effectiveMinDelta, buffer: [{ eventType, eventData }] }
-					debouncers.set(key, entry)
+			entry.timer = setTimeout(function() {
+				debouncers.delete(key)
+				const { filteredBuffer, priorScore } = evaluateAndRecordWatchlistBuffer(entry)
+				if (filteredBuffer.length === 0) return
+				fanOutWatchlistDestinations(entry.list, filteredBuffer, entry.topicQualified, priorScore)
+			}, debounceTime)
+			if (entry.timer.unref) entry.timer.unref()
+		}
+	}
+	async function checkStaleTopics (options = {}) {
+		const now = (options && typeof options.now === "number" && !isNaN(options.now)) ? options.now : Date.now()
+		const maxSilenceMs = (options && typeof options.maxSilenceMs === "number" && options.maxSilenceMs > 0) ? options.maxSilenceMs : WATCHLIST_MAX_SILENCE_MS
+		let activeWatchlists = []
+		try {
+			if (db && db.watchlists && typeof db.watchlists.listActive === "function") {
+				activeWatchlists = db.watchlists.listActive()
+			}
+		} catch (err) {
+			console.error("[Notifier] Failed to query active watchlists in checkStaleTopics:", err.message)
+			return []
+		}
+		const dispatchedCheckIns = []
+		const tasks = []
+		for (const list of activeWatchlists) {
+			if (list.delivery && list.delivery.cadence && list.delivery.cadence !== "realtime") continue
+			const normalizedTopics = list.normalized_topics || []
+			const targetsByQualified = new Map()
+			let wildcardMatch = null
+			for (const match of normalizedTopics) {
+				if (!match || !match.topic) continue
+				if (match.topic === "*" || match.id === "*") {
+					wildcardMatch = match
+					continue
 				}
-				entry.timer = setTimeout(function() {
-					debouncers.delete(key)
-					const filteredBuffer = filterCoalescedBuffer(entry.buffer, entry.minDelta)
-					if (filteredBuffer.length === 0) return
-					dispatchCoalescedWebhook(wh, filteredBuffer, list, topicQualified)
-				}, debounceTime)
-				if (entry.timer.unref) entry.timer.unref()
+				targetsByQualified.set(match.topic, match)
+			}
+			if (wildcardMatch && list.topic_state && typeof list.topic_state === "object") {
+				for (const qTopic of Object.keys(list.topic_state)) {
+					if (!targetsByQualified.has(qTopic)) {
+						const parsed = parseTopicId(qTopic)
+						targetsByQualified.set(qTopic, {
+							topic: qTopic,
+							id: parsed.id,
+							owner_id: parsed.owner_id,
+							triggers: wildcardMatch.triggers
+						})
+					}
+				}
+			}
+			for (const match of targetsByQualified.values()) {
+				if (debouncers.has(`${list.id}:${match.topic}`)) continue
+				const allowedEvents = match.triggers?.events || list.triggers?.events || null
+				if (Array.isArray(allowedEvents) && allowedEvents.length > 0 && !allowedEvents.includes("analyzed")) continue
+				const priorEntry = list.topic_state?.[match.topic]
+				if (!priorEntry || typeof priorEntry.score !== "number" || typeof priorEntry.at !== "number") continue
+				if ((now - priorEntry.at) < maxSilenceMs) continue
+				const topicObj = (db.topics && typeof db.topics.get === "function") ? db.topics.get(match.id, match.owner_id) : null
+				const isComp = Boolean(topicObj && isCompositeTopic(topicObj) && db.topicState)
+				const priorCompState = isComp ? db.topicState.get(match.id, match.owner_id, { raw: true }) : null
+				if (isComp) {
+					hydrateCompositeMath(db, topicObj, { now })
+				}
+				const currentState = (db.topicState && typeof db.topicState.get === "function") ? db.topicState.get(match.id, match.owner_id, { now }) : null
+				if (!currentState || typeof currentState.score !== "number") continue
+				const decayDelta = Math.round((currentState.score - priorEntry.score) * 10000) / 10000
+				const effectiveMinDelta = match.triggers?.min_delta !== undefined ? match.triggers.min_delta : (list.triggers?.min_delta || 0)
+				const threshold = effectiveMinDelta > 0 ? effectiveMinDelta : 0.05
+				if (typeof db.watchlists?.updateTopicState === "function") {
+					db.watchlists.updateTopicState(list.id, match.topic, { score: currentState.score, at: now })
+				}
+				if (Math.abs(decayDelta) >= threshold) {
+					const eventPayload = {
+						topic: match.topic,
+						topic_id: match.id,
+						owner_id: match.owner_id,
+						old_score: priorEntry.score,
+						new_score: currentState.score,
+						score_delta: decayDelta,
+						confidence: currentState.confidence,
+						state: currentState,
+						factor_attribution: currentState.factor_attribution || undefined,
+						previous_factor_attribution: priorCompState?.factor_attribution || undefined,
+						reason: "Passive time decay check-in after 7d of inactivity",
+						timestamp: now
+					}
+					dispatchedCheckIns.push({ watchlist_id: list.id, topic: match.topic, old_score: priorEntry.score, new_score: currentState.score, score_delta: decayDelta })
+					const buffer = [{ eventType: "analyzed", eventData: eventPayload }]
+					fanOutWatchlistDestinations(list, buffer, match.topic, priorEntry.score, tasks)
+				}
 			}
 		}
+		if (tasks.length > 0) {
+			await Promise.all(tasks)
+		}
+		return dispatchedCheckIns
 	}
 	function attachToEngine (engine) {
 		if (!engine || typeof engine.addEventListener !== "function") return
@@ -921,9 +1061,16 @@ export function createNotifier (options = {}) {
 		engine.addEventListener("synthesized", function(event) {
 			handleEvent("synthesized", event.detail || event)
 		})
+		engine.addEventListener("poll_cycle_completed", function(event) {
+			const detail = event.detail || event || {}
+			checkStaleTopics({ now: detail.timestamp || Date.now() }).catch(function(err) {
+				console.error("[Notifier] Error in checkStaleTopics:", err.message)
+			})
+		})
 	}
 	return {
 		handleEvent,
+		checkStaleTopics,
 		formatWatchlistWelcomeEmail: function(wl, opts) { return formatWatchlistWelcomeEmail(wl, Object.assign({ db, appName }, opts)) },
 		dispatchWatchlistWelcomeEmail: function(wl, opts) { return dispatchWatchlistWelcomeEmail(wl, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },
 		handleWatchlistCreate: function(wl, opts) { return handleWatchlistCreate(wl, Object.assign({ db, appName, sendMail: sendMailFn }, opts)) },

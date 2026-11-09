@@ -514,41 +514,68 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 		}
 		if (tables.includes("watchlists")) {
 			db.prepare("UPDATE watchlists SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
-			const allWatchlists = db.prepare("SELECT id, topics FROM watchlists WHERE topics IS NOT NULL").all()
-			const updateWlTopicsStmt = db.prepare("UPDATE watchlists SET topics = ? WHERE id = ?")
+			const allWatchlists = db.prepare("SELECT id, topics, topic_state FROM watchlists").all()
+			const updateWlStmt = db.prepare("UPDATE watchlists SET topics = ?, topic_state = ? WHERE id = ?")
 			for (const wl of allWatchlists) {
-				try {
-					const parsedTopics = JSON.parse(wl.topics)
-					if (Array.isArray(parsedTopics)) {
-						let changed = false
-						const rewrittenTopics = parsedTopics.map(function (item) {
-							if (typeof item === "string") {
-								const nextRef = rewriteTopicRef(item)
-								if (nextRef !== item) changed = true
-								return nextRef
-							}
-							if (item && typeof item === "object") {
-								const copy = { ...item }
-								if (typeof copy.topic === "string") {
-									const nextRef = rewriteTopicRef(copy.topic)
-									if (nextRef !== copy.topic) {
-										copy.topic = nextRef
-										changed = true
+				let nextTopicsStr = wl.topics || "[]"
+				let nextTopicStateStr = wl.topic_state || "{}"
+				let changed = false
+				if (wl.topics) {
+					try {
+						const parsedTopics = JSON.parse(wl.topics)
+						if (Array.isArray(parsedTopics)) {
+							let topicsChanged = false
+							const rewrittenTopics = parsedTopics.map(function (item) {
+								if (typeof item === "string") {
+									const nextRef = rewriteTopicRef(item)
+									if (nextRef !== item) topicsChanged = true
+									return nextRef
+								}
+								if (item && typeof item === "object") {
+									const copy = { ...item }
+									if (typeof copy.topic === "string") {
+										const nextRef = rewriteTopicRef(copy.topic)
+										if (nextRef !== copy.topic) {
+											copy.topic = nextRef
+											topicsChanged = true
+										}
 									}
+									if (copy.owner_id === sourceUserId) {
+										copy.owner_id = targetUserId
+										topicsChanged = true
+									}
+									return copy
 								}
-								if (copy.owner_id === sourceUserId) {
-									copy.owner_id = targetUserId
-									changed = true
-								}
-								return copy
+								return item
+							})
+							if (topicsChanged) {
+								changed = true
+								nextTopicsStr = JSON.stringify(rewrittenTopics)
 							}
-							return item
-						})
-						if (changed) {
-							updateWlTopicsStmt.run(JSON.stringify(rewrittenTopics), wl.id)
 						}
-					}
-				} catch (e) {}
+					} catch (e) {}
+				}
+				if (wl.topic_state) {
+					try {
+						const parsedState = JSON.parse(wl.topic_state)
+						if (parsedState && typeof parsedState === "object" && !Array.isArray(parsedState)) {
+							let stateChanged = false
+							const rewrittenState = {}
+							for (const [k, v] of Object.entries(parsedState)) {
+								const nk = rewriteTopicRef(k)
+								if (nk !== k) stateChanged = true
+								rewrittenState[nk] = v
+							}
+							if (stateChanged) {
+								changed = true
+								nextTopicStateStr = JSON.stringify(rewrittenState)
+							}
+						}
+					} catch (e) {}
+				}
+				if (changed) {
+					updateWlStmt.run(nextTopicsStr, nextTopicStateStr, wl.id)
+				}
 			}
 		}
 		if (tables.includes("sessions")) {

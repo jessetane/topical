@@ -131,7 +131,7 @@ PRAGMA foreign_keys = ON;
   * `metadata_json`: Provider telemetry, latency, drift metrics, and error stack traces
 * **`articles`**: Immutable document stream with monotonic `rowid` (`seq`), `source_instance`, `source_template`, and SHA-256 URL/content fingerprinting.
 * **`sources`**: Registered push/pull source definitions.
-* **`watchlists`**: 4-section monitoring configurations (`topics`, `triggers`, `destinations`, `delivery`).
+* **`watchlists`**: Monitoring configurations (`topics`, `triggers`, `destinations`, `delivery`, and per-watchlist `topic_state` mapping `{ [qualifiedTopic]: { score, at } }` for stateful notification baselines and 7-day staggered decay check-ins).
 
 ---
 
@@ -147,6 +147,8 @@ Each scored leaf topic maintains a bounded state score $S \in [-1.0, +1.0]$.
    $$S_{\text{base}} = S_{\text{prev}} \times 0.5^{(t_{\text{new}} - t_{\text{prev}}) / H}$$
 3. **Symmetric Additive Deltas (`applyScoreDelta`):** Both reinforcing same-sign deltas and opposite-sign reversals apply symmetrically by linear addition clamped to $[-1.0, +1.0]$ and rounded to 4 decimal places:
    $$S_{\text{new}} = \text{clamp}(S_{\text{base}} + \Delta, -1.0, +1.0)$$
+4. **Pure Absolute Baseline Thresholds:** `score_at_last_shift` and `score_at_last_synthesis` store the exact historical scores at the time of the last shift and last narrative synthesis. Composite rollups emit a `Rollup` shift when $|S_{\text{comp}} - S_{\text{last\_shift}}| \ge \text{shiftThreshold}$ (`0.02`), and leaf/composite narrative synthesis triggers when $|S - S_{\text{last\_synthesis}}| \ge \text{drift\_threshold}$ (`0.10`), constituent attribution shift $\ge \text{drift\_threshold}$, or `synthesized_at` exceeds `ttl_ms`.
+5. **Stateful Watchlist Baselines & 7-Day Decay Check-in:** Each watchlist tracks `topic_state[topic] = { score, at }` (seeded on watchlist creation / topic addition after rolling up composites, and updated whenever an alert dispatches). Notification `min_delta` thresholds evaluate the net score change since the watchlist's last notified score (`new_score - topic_state[topic].score`), and `checkStaleTopics` dispatches a 7-day (`WATCHLIST_MAX_SILENCE_MS`) passive time-decay check-in when an inactive topic decays by at least `min_delta` (or `0.05`).
 
 ### Deterministic Composite Rollup (Tier 1)
 

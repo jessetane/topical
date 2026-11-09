@@ -2,7 +2,7 @@ import { parseTopicId, toQualifiedTopicId, parseDependencies } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import Queue from "queue"
 
-export function buildConstituentStateMap(compTopic, stateSource, db = null) {
+export function buildConstituentStateMap(compTopic, stateSource, db = null, options = {}) {
 	const rawDeps = parseDependencies(compTopic)
 	const constituentStateMap = new Map()
 	const isMapSource = stateSource instanceof Map
@@ -16,10 +16,10 @@ export function buildConstituentStateMap(compTopic, stateSource, db = null) {
 			if (memState && memState.evaluated !== false) {
 				depState = memState
 			} else if (db && typeof db.topicState?.get === "function") {
-				depState = db.topicState.get(depParsed.id, depParsed.owner_id)
+				depState = db.topicState.get(depParsed.id, depParsed.owner_id, options)
 			}
 		} else if (stateSource && typeof stateSource.topicState?.get === "function") {
-			depState = stateSource.topicState.get(depParsed.id, depParsed.owner_id)
+			depState = stateSource.topicState.get(depParsed.id, depParsed.owner_id, options)
 		}
 		if (depState) {
 			const mappedState = {
@@ -260,11 +260,15 @@ export function calculateNetImpact(factorAttribution = {}, baselineScoresMap = n
 	return movers
 }
 
-export function hydrateCompositeMath(db, compositeTopic) {
+export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 	const parsed = parseTopicId(compositeTopic)
-	const constituentStateMap = buildConstituentStateMap(compositeTopic, db, db)
+	const existingState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+	const constituentStateMap = buildConstituentStateMap(compositeTopic, db, db, options)
 	const rollup = calculateTier1Rollup(compositeTopic, constituentStateMap)
-	const existingState = db.topicState.get(parsed.id, parsed.owner_id)
+	if (rollup.coverage_ratio === 0 && !existingState) return null
+	const scoreAtLastShift = (existingState && existingState.score_at_last_shift !== null && existingState.score_at_last_shift !== undefined)
+		? existingState.score_at_last_shift
+		: (existingState ? existingState.score : rollup.score)
 	const updatedState = {
 		topic_id: parsed.id,
 		owner_id: parsed.owner_id,
@@ -272,12 +276,12 @@ export function hydrateCompositeMath(db, compositeTopic) {
 		confidence: rollup.confidence,
 		score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
 		synthesized_at: existingState ? existingState.synthesized_at : null,
-		score_at_last_shift: existingState ? existingState.score_at_last_shift : null,
+		score_at_last_shift: scoreAtLastShift,
 		thesis: existingState ? existingState.thesis : `Composite rolled up score: ${rollup.score}`,
 		top_drivers: existingState ? existingState.top_drivers : [],
 		factor_attribution: rollup.factor_attribution,
 		last_article_id: null,
-		updated_at: Date.now()
+		updated_at: existingState?.updated_at || options.now || Date.now()
 	}
 	db.topicState.upsert(updatedState)
 	return updatedState

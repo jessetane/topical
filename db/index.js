@@ -77,6 +77,7 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	}
 	logs.setDb(bundle)
 	topicState.setDb(bundle)
+	watchlists.setDb(bundle)
 	if (dbPath !== ":memory:") {
 		bundle.runMigrations()
 	}

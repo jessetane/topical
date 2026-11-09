@@ -663,7 +663,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(signatureHeader, "X-Signature header should be present")
 		const expectedHmac = crypto.createHmac("sha256", webhookSecret).update(JSON.stringify(receivedReq.body)).digest("hex")
 		assert.equal(signatureHeader, `sha256=${expectedHmac}`)
-		server.close()
+		server.closeAllConnections()
+		await new Promise(function(resolve) { server.close(resolve) })
 		testDb.close()
 	})
 	await t.test("Watchlist rejects non-realtime cadence and notifier skips non-realtime", function () {
@@ -1118,7 +1119,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes(new Date(synthTs).toISOString()), "Synthesized email must use synthesized_at rather than old decay updated_at")
 		assert.ok(receivedWebhook)
 		assert.equal(receivedWebhook.timestamp, synthTs, "Synthesized webhook must use synthesized_at rather than old decay updated_at")
-		server.close()
+		server.closeAllConnections()
+		await new Promise(function (resolve) { server.close(resolve) })
 		testDb.close()
 	})
 	await t.test("Notifier suppresses coalesced analyzed batches when net delta cancels out below min_delta or to zero", async function () {
@@ -1185,7 +1187,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		await new Promise(function (resolve) { setTimeout(resolve, 45) })
 		assert.equal(dispatched.length, 0, "Coalesced batches with net delta below min_delta or equal to 0 must be suppressed")
-		// Case 3: Flush also enforces net-delta gate, while net delta >= min_delta dispatches
+		// Case 3: Flush also enforces net-delta gate, while cumulative net delta >= min_delta across sub-threshold batches dispatches
 		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
@@ -1199,18 +1201,18 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			topic_id: "NVDA",
 			owner_id: "",
 			old_score: 0.20,
-			new_score: 0.15,
-			score_delta: -0.05,
+			new_score: 0.13,
+			score_delta: -0.07,
 			confidence: 0.90,
-			reason: "Move 2 (net +0.03 < 0.05)"
+			reason: "Move 2 (batch +0.01, cumulative from 0.10 is +0.03 < 0.05)"
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 0, "flush() must also suppress coalesced buffer when net delta < min_delta")
+		assert.equal(dispatched.length, 0, "flush() must also suppress coalesced buffer when net delta from prior baseline < min_delta")
 		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
-			old_score: 0.15,
-			new_score: 0.25,
+			old_score: 0.13,
+			new_score: 0.23,
 			score_delta: 0.10,
 			confidence: 0.90,
 			reason: "Move 3"
@@ -1218,19 +1220,19 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
-			old_score: 0.25,
-			new_score: 0.19,
-			score_delta: -0.06,
+			old_score: 0.23,
+			new_score: 0.14,
+			score_delta: -0.09,
 			confidence: 0.90,
-			reason: "Move 4 (net +0.04 < 0.05)"
+			reason: "Move 4 (batch +0.01, cumulative from 0.10 is +0.04 < 0.05)"
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 0, "flush() must also suppress coalesced buffer when net delta +0.04 < min_delta 0.05")
+		assert.equal(dispatched.length, 0, "flush() must also suppress coalesced buffer when cumulative delta +0.04 < min_delta 0.05")
 		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
-			old_score: 0.19,
-			new_score: 0.31,
+			old_score: 0.14,
+			new_score: 0.26,
 			score_delta: 0.12,
 			confidence: 0.90,
 			reason: "Move 5"
@@ -1238,15 +1240,16 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		notifier.handleEvent("analyzed", {
 			topic_id: "NVDA",
 			owner_id: "",
-			old_score: 0.31,
-			new_score: 0.26,
+			old_score: 0.26,
+			new_score: 0.21,
 			score_delta: -0.05,
 			confidence: 0.90,
-			reason: "Move 6 (net +0.07 >= 0.05)"
+			reason: "Move 6 (batch +0.07, cumulative +0.11 >= 0.05)"
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 1, "Coalesced batch with net delta +0.07 >= 0.05 must dispatch")
+		assert.equal(dispatched.length, 1, "Coalesced batch with net delta >= 0.05 must dispatch")
 		assert.ok(dispatched[0].subject.includes("(+0.07)"))
+		assert.ok(dispatched[0].text.includes("Since Alert:  +0.11 (+0.10 → +0.21)"))
 		testDb.close()
 	})
 	await t.test("Notifier buffers sub-threshold analyzed events and coalesces them when cumulative batch delta meets min_delta", async function () {
@@ -1356,8 +1359,8 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		notifier.handleEvent("analyzed", {
 			topic_id: "ABNB",
 			owner_id: "",
-			old_score: 0.50,
-			new_score: 0.51,
+			old_score: 0.97,
+			new_score: 0.98,
 			score_delta: 0.01,
 			confidence: 0.90,
 			reason: "Tiny sub-threshold move"
@@ -1366,7 +1369,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			topic_id: "ABNB",
 			owner_id: "",
 			state: {
-				score: 0.51,
+				score: 0.98,
 				confidence: 0.90,
 				thesis: "Synthesized narrative after TTL"
 			}
@@ -1375,6 +1378,202 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(dispatched.length, 1)
 		assert.equal(dispatched[0].subject, "[Batch Coalesce Watch] ABNB - Narrative Synthesized")
 		assert.ok(!dispatched[0].text.includes("Tiny sub-threshold move"))
+		testDb.close()
+	})
+	await t.test("Watchlist topic_state seeding on create/update, cumulative cross-rollup threshold gating, and 7-day staggered decay check-in", async function () {
+		const testDb = createDb(":memory:")
+		testDb.topics.seedStandardTopics()
+		const testUser = testDb.users.findOrCreateByEmail("stateful@example.com", { capabilities: ["paid"] })
+		const now = Date.now()
+		testDb.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] } })
+		testDb.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] } })
+		testDb.topics.upsert({ id: "UNSCORED_NEW", owner_id: "", name: "Unscored New", extends: "equity", meta: { tickers: ["UNSCORED_NEW"] } })
+		testDb.topics.upsert({
+			id: "SPX",
+			owner_id: "",
+			name: "S&P 500",
+			dependencies: { "NVDA": 0.5, "AAPL": 0.5 }
+		})
+		testDb.topicState.upsert({ topic_id: "NVDA", owner_id: "", score: 0.60, confidence: 0.9, updated_at: now })
+		testDb.topicState.upsert({ topic_id: "AAPL", owner_id: "", score: 0.40, confidence: 0.9, updated_at: now })
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			debounceMs: 10,
+			sendMail: async function (opts) {
+				dispatched.push(opts)
+			}
+		})
+		// 1. db.watchlists.create synchronously seeds topic_state for scored topics (including rolling up composite SPX beforehand) and leaves UNSCORED_NEW unseeded
+		const list = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Stateful Watch",
+			topics: ["SPX", "UNSCORED_NEW"],
+			destinations: { emails: ["stateful@example.com"] },
+			triggers: { events: ["analyzed"], min_delta: 0.05 },
+			delivery: { cadence: "realtime", debounce_ms: 10 }
+		})
+		assert.equal(list.topic_state["SPX"].score, 0.50, "SPX synchronously seeded at +0.50 on db.watchlists.create")
+		assert.equal(list.topic_state["UNSCORED_NEW"], undefined, "Unevaluated topic left unseeded in watchlist.topic_state")
+		assert.equal(testDb.topicState.get("SPX", "", { raw: true }).score_at_last_shift, 0.50, "hydrateCompositeMath preserves score_at_last_shift on initial rollup")
+		await notifier.handleWatchlistCreate(list)
+		assert.equal(dispatched.length, 1, "Welcome digest email sent")
+		assert.ok(dispatched[0].text.includes("Score:        +0.50"), "Composite SPX rolled up to +0.50 in welcome digest")
+		dispatched.length = 0
+		// First shift on UNSCORED_NEW (+0.06 >= 0.05) dispatches immediately and seeds topic_state
+		notifier.handleEvent("analyzed", {
+			topic_id: "UNSCORED_NEW",
+			owner_id: "",
+			old_score: 0.0,
+			new_score: 0.06,
+			score_delta: 0.06,
+			confidence: 0.9,
+			reason: "Initial evaluation"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 1)
+		assert.equal(testDb.watchlists.get(list.id).topic_state["UNSCORED_NEW"].score, 0.06)
+		dispatched.length = 0
+		// 2. Three separate -0.02 SPX rollups accumulate against watchlist.topic_state["SPX"].score (0.50):
+		// Rollup 1: 0.50 -> 0.48 (net -0.02 < 0.05) -> suppressed
+		notifier.handleEvent("analyzed", {
+			topic_id: "SPX",
+			owner_id: "",
+			old_score: 0.50,
+			new_score: 0.48,
+			score_delta: -0.02,
+			confidence: 0.9,
+			reason: "Rollup"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 0, "Rollup 1 (-0.02 from 0.50) suppressed")
+		assert.equal(testDb.watchlists.get(list.id).topic_state["SPX"].score, 0.50, "SPX baseline remains 0.50")
+		// Rollup 2: 0.48 -> 0.46 (net -0.04 < 0.05) -> suppressed
+		notifier.handleEvent("analyzed", {
+			topic_id: "SPX",
+			owner_id: "",
+			old_score: 0.48,
+			new_score: 0.46,
+			score_delta: -0.02,
+			confidence: 0.9,
+			reason: "Rollup"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 0, "Rollup 2 (-0.04 cumulative from 0.50) suppressed")
+		assert.equal(testDb.watchlists.get(list.id).topic_state["SPX"].score, 0.50, "SPX baseline remains 0.50")
+		// Rollup 3: 0.46 -> 0.44 (net -0.06 >= 0.05) -> dispatches with both Score Shift and Since Alert!
+		notifier.handleEvent("analyzed", {
+			topic_id: "SPX",
+			owner_id: "",
+			old_score: 0.46,
+			new_score: 0.44,
+			score_delta: -0.02,
+			confidence: 0.9,
+			reason: "Rollup"
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 1, "Rollup 3 (-0.06 cumulative from 0.50) dispatches!")
+		assert.ok(dispatched[0].text.includes("Score Shift:  -0.02 (+0.46 → +0.44)"), "Renders immediate catalyst Score Shift")
+		assert.ok(dispatched[0].text.includes("Since Alert:  -0.06 (+0.50 → +0.44)"), "Renders cumulative Since Alert change")
+		assert.equal(testDb.watchlists.get(list.id).topic_state["SPX"].score, 0.44, "Updates SPX baseline to 0.44 after alert")
+		dispatched.length = 0
+		// 3. Topic addition via handleWatchlistUpdate seeds new topic NVDA and prunes removed topic UNSCORED_NEW
+		const beforeUpdate = testDb.watchlists.get(list.id)
+		const afterUpdate = testDb.watchlists.update(list.id, {
+			topics: ["SPX", "NVDA"]
+		})
+		await notifier.handleWatchlistUpdate(beforeUpdate, afterUpdate)
+		const afterUpdateHydrated = testDb.watchlists.get(list.id)
+		assert.equal(afterUpdateHydrated.topic_state["UNSCORED_NEW"], undefined, "Removed topic pruned from topic_state")
+		assert.equal(afterUpdateHydrated.topic_state["SPX"].score, 0.44, "Retained topic SPX preserves baseline 0.44")
+		assert.equal(afterUpdateHydrated.topic_state["NVDA"].score, 0.60, "Newly added topic NVDA seeded at 0.60")
+		dispatched.length = 0
+		// 4. 7-day staggered per-topic decay check-in (checkStaleTopics)
+		const eightDaysLater = now + 8 * 86400000
+		testDb.topicState.upsert({ topic_id: "UNSCORED_NEW", owner_id: "", score: 0.0, confidence: 0.9, updated_at: now })
+		testDb.watchlists.update(list.id, {
+			topics: ["SPX", "NVDA", "UNSCORED_NEW"],
+			topic_state: {
+				"SPX": { score: 0.50, at: now },
+				"NVDA": { score: 0.90, at: now },
+				"UNSCORED_NEW": { score: 0.0, at: now }
+			}
+		})
+		testDb.topicState.upsert({ topic_id: "NVDA", owner_id: "", score: 0.90, confidence: 0.9, updated_at: now })
+		const checkIns = await notifier.checkStaleTopics({ now: eightDaysLater })
+		assert.equal(checkIns.length, 2, "NVDA and composite SPX both decayed over 8d and trigger check-in; UNSCORED_NEW at 0.00 does not")
+		assert.equal(dispatched.length, 2, "Exactly 2 decay check-in emails sent")
+		const nvdaDecayMail = dispatched.find(function (d) { return d.subject.includes("NVDA") })
+		const spxDecayMail = dispatched.find(function (d) { return d.subject.includes("SPX") })
+		assert.ok(nvdaDecayMail, "NVDA decay check-in email dispatched")
+		assert.ok(nvdaDecayMail.text.includes("Passive time decay check-in after 7d of inactivity"))
+		assert.ok(spxDecayMail, "Composite SPX decay check-in email dispatched after rolling up decayed constituents")
+		assert.ok(spxDecayMail.text.includes("Constituent Drivers:"), "Composite decay check-in email includes Constituent Drivers from previous_factor_attribution")
+		assert.ok(spxDecayMail.text.includes("NVDA ("), "Composite decay check-in email shows decayed constituent driver")
+		const refreshedList = testDb.watchlists.get(list.id)
+		assert.equal(refreshedList.topic_state["NVDA"].at, eightDaysLater)
+		assert.equal(refreshedList.topic_state["SPX"].at, eightDaysLater)
+		assert.equal(refreshedList.topic_state["UNSCORED_NEW"].at, eightDaysLater, "Zero-score topic silently refreshed its timestamp to avoid re-checking every poll")
+		// 5. Migration 027 backfills topic_state for existing watchlists from topic_state table (including user-owned unqualified topics)
+		const m027 = await import("../db/migrations/027_add_watchlist_topic_state.js")
+		testDb.topics.upsert({ id: "PRIVATE_ALPHA", owner_id: testUser.id, name: "Private Alpha", is_public: 0 })
+		testDb.topicState.upsert({ topic_id: "PRIVATE_ALPHA", owner_id: testUser.id, score: 0.75, confidence: 0.9, updated_at: now })
+		testDb.sqlite.prepare("UPDATE watchlists SET topics = ?, topic_state = '{}' WHERE id = ?").run(JSON.stringify(["SPX", "NVDA", "PRIVATE_ALPHA"]), list.id)
+		await m027.up({ sqlite: testDb.sqlite })
+		const migratedList = testDb.watchlists.get(list.id)
+		assert.equal(typeof migratedList.topic_state["NVDA"].score, "number")
+		assert.equal(typeof migratedList.topic_state["SPX"].score, "number")
+		assert.equal(migratedList.topic_state[`${testUser.id}/PRIVATE_ALPHA`].score, 0.75, "Migration 027 resolves user-owned topic state when unqualified")
+		// 6. Single debouncer per (watchlist, topic) fans out across multiple emails and webhooks with consistent priorNotifiedScore
+		const whPayloads = []
+		const whServer = http.createServer(function (req, res) {
+			let body = ""
+			req.on("data", function (c) { body += c })
+			req.on("end", function () {
+				whPayloads.push(JSON.parse(body))
+				res.writeHead(200, { "content-type": "application/json" })
+				res.end(JSON.stringify({ ok: true }))
+			})
+		})
+		await new Promise(function (resolve) { whServer.listen(0, "127.0.0.1", resolve) })
+		const whUrl = `http://127.0.0.1:${whServer.address().port}/wh`
+		const multiList = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Multi Dest Watch",
+			topics: ["NVDA"],
+			destinations: {
+				emails: ["a@example.com", "b@example.com"],
+				webhooks: [{ url: whUrl }]
+			},
+			triggers: { events: ["analyzed"], min_delta: 0.05 },
+			delivery: { cadence: "realtime", debounce_ms: 10 },
+			topic_state: { "NVDA": { score: 0.50, at: now } }
+		})
+		dispatched.length = 0
+		testDb.watchlists.updateTopicState(multiList.id, "NVDA", { score: 0.50, at: now - 8 * 86400000 })
+		notifier.handleEvent("analyzed", {
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.48,
+			new_score: 0.44,
+			score_delta: -0.04,
+			confidence: 0.9,
+			reason: "Third sub-threshold step crossing -0.06 cumulative"
+		})
+		// While NVDA is pending in debouncers, checkStaleTopics must skip it
+		const skippedStale = await notifier.checkStaleTopics({ now })
+		assert.equal(skippedStale.filter(function(c) { return c.watchlist_id === multiList.id }).length, 0, "Pending debouncer entry must be skipped by checkStaleTopics")
+		await notifier.flush()
+		assert.equal(dispatched.length, 3, "All email destinations (stateful@example.com, a@example.com, b@example.com) receive the alert")
+		const multiMails = dispatched.filter(function (d) { return d.to === "a@example.com" || d.to === "b@example.com" })
+		assert.equal(multiMails.length, 2, "Both email destinations on multiList receive the alert")
+		assert.ok(multiMails[0].text.includes("Since Alert:  -0.06 (+0.50 → +0.44)"))
+		assert.ok(multiMails[1].text.includes("Since Alert:  -0.06 (+0.50 → +0.44)"))
+		assert.equal(whPayloads.length, 1, "Webhook destination also receives the alert from the same single debouncer evaluation")
+		assert.equal(whPayloads[0].previous_notified_score, 0.50)
+		assert.equal(whPayloads[0].net_score_delta, -0.06)
+		whServer.closeAllConnections()
+		await new Promise(function (resolve) { whServer.close(resolve) })
 		testDb.close()
 	})
 })

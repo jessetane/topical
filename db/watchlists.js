@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { parseTopicId, toQualifiedTopicId } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, isCompositeTopic } from "../topic.js"
+import { resolveTopicRef } from "../resolver.js"
+import { hydrateCompositeMath } from "../composite.js"
 
 export const MAX_TOPICS_PER_WATCHLIST = 100
 export const VALID_WATCHLIST_EVENTS = new Set(["analyzed", "synthesized"])
@@ -34,6 +36,7 @@ export function init (db) {
 			triggers TEXT NOT NULL DEFAULT '{}',
 			destinations TEXT NOT NULL DEFAULT '{}',
 			delivery TEXT NOT NULL DEFAULT '{}',
+			topic_state TEXT NOT NULL DEFAULT '{}',
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL,
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -89,6 +92,12 @@ export function hydrate (row) {
 	try { out.triggers = JSON.parse(row.triggers || "{}") } catch (e) { out.triggers = {} }
 	try { out.destinations = JSON.parse(row.destinations || "{}") } catch (e) { out.destinations = {} }
 	try { out.delivery = JSON.parse(row.delivery || "{}") } catch (e) { out.delivery = {} }
+	try {
+		const parsedState = JSON.parse(row.topic_state || "{}")
+		out.topic_state = (parsedState && typeof parsedState === "object" && !Array.isArray(parsedState)) ? parsedState : {}
+	} catch (e) {
+		out.topic_state = {}
+	}
 	out.is_active = out.is_active === 1
 	const validEvents = filterValidWatchlistEvents(out.triggers.events)
 	out.triggers = {
@@ -107,12 +116,39 @@ export function hydrate (row) {
 	return out
 }
 
-export function createWatchlists (db) {
+function seedTopicsState (bundle, userId, topicItems, existingState = {}, now = Date.now()) {
+	const nextState = { ...(existingState || {}) }
+	if (!bundle || !Array.isArray(topicItems) || topicItems.length === 0) return nextState
+	const ownerCtx = userId ? { id: userId } : null
+	for (const item of topicItems) {
+		const rawTopic = typeof item === "object" && item !== null ? item.topic : item
+		if (!rawTopic || typeof rawTopic !== "string" || rawTopic === "*") continue
+		const parsed = (bundle.topics ? resolveTopicRef(rawTopic, ownerCtx, bundle) : null) || parseTopicId(rawTopic)
+		const qualified = toQualifiedTopicId(parsed)
+		if (nextState[qualified] !== undefined) continue
+		if (bundle.topics && bundle.topicState) {
+			const topicObj = bundle.topics.get(parsed.id, parsed.owner_id)
+			if (topicObj && isCompositeTopic(topicObj)) {
+				hydrateCompositeMath(bundle, topicObj, { now })
+			}
+			const st = bundle.topicState.get(parsed.id, parsed.owner_id, { now })
+			if (st && typeof st.score === "number") {
+				nextState[qualified] = { score: st.score, at: now }
+			}
+		}
+	}
+	return nextState
+}
+
+export function createWatchlists (db, bundleRef = null) {
 	init(db)
+	let bundle = bundleRef
 	return {
-		create: function(data) { return create(db, data) },
+		setDb: function(b) { bundle = b },
+		create: function(data) { return create(db, data, bundle) },
 		get: function(id) { return get(db, id) },
-		update: function(id, data) { return update(db, id, data) },
+		update: function(id, data) { return update(db, id, data, bundle) },
+		updateTopicState: function(id, topicRef, entry) { return updateTopicState(db, id, topicRef, entry) },
 		delete: function(id) { return remove(db, id) },
 		listForUser: function(userId) { return listForUser(db, userId) },
 		listActive: function() { return listActive(db) },
@@ -121,7 +157,7 @@ export function createWatchlists (db) {
 	}
 }
 
-export function create (db, data) {
+export function create (db, data, bundle = null) {
 	if (!data.user_id) throw new Error("user_id is required")
 	if (!data.name || !data.name.trim()) throw new Error("Watchlist name is required")
 	const rawTopics = Array.isArray(data.topics) ? data.topics : []
@@ -163,10 +199,13 @@ export function create (db, data) {
 		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null ? Number(rawDeliv.debounce_ms) : 15000
 	}
 	const deliveryStr = JSON.stringify(delivery)
+	const initialTopicState = (data.topic_state && typeof data.topic_state === "object" && !Array.isArray(data.topic_state)) ? data.topic_state : {}
+	const topicState = seedTopicsState(bundle, data.user_id, rawTopics, initialTopicState, now)
+	const topicStateStr = JSON.stringify(topicState)
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
 	db.prepare(`
-		INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, topic_state, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`).run(
 		id,
 		data.user_id,
@@ -176,6 +215,7 @@ export function create (db, data) {
 		triggersStr,
 		destinationsStr,
 		deliveryStr,
+		topicStateStr,
 		now,
 		now
 	)
@@ -187,19 +227,20 @@ export function get (db, id) {
 	return hydrate(row)
 }
 
-export function update (db, id, data) {
+export function update (db, id, data, bundle = null) {
 	const existing = get(db, id)
 	if (!existing) return null
 	const name = data.name !== undefined ? data.name.trim() : existing.name
 	if (data.name !== undefined && !name) {
 		throw new Error("Watchlist name cannot be empty")
 	}
+	const nextTopics = data.topics !== undefined ? (Array.isArray(data.topics) ? data.topics : []) : existing.topics
 	let topicsStr = JSON.stringify(existing.topics)
 	if (data.topics !== undefined) {
-		if (Array.isArray(data.topics) && data.topics.length > MAX_TOPICS_PER_WATCHLIST) {
+		if (nextTopics.length > MAX_TOPICS_PER_WATCHLIST) {
 			throw new Error(`Watchlist exceeds maximum allowed topics (${MAX_TOPICS_PER_WATCHLIST})`)
 		}
-		topicsStr = JSON.stringify(Array.isArray(data.topics) ? data.topics : [])
+		topicsStr = JSON.stringify(nextTopics)
 	}
 	if (data.delivery && data.delivery.cadence && data.delivery.cadence !== "realtime") {
 		throw new Error(`Cadence "${data.delivery.cadence}" is not supported. Only "realtime" cadence is supported.`)
@@ -233,8 +274,39 @@ export function update (db, id, data) {
 		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null ? Number(rawDeliv.debounce_ms) : existing.delivery.debounce_ms
 	}
 	const deliveryStr = JSON.stringify(delivery)
-	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : (existing.is_active ? 1 : 0)
 	const now = Date.now()
+	let nextTopicState = { ...(existing.topic_state || {}) }
+	if (data.topic_state && typeof data.topic_state === "object" && !Array.isArray(data.topic_state)) {
+		nextTopicState = { ...nextTopicState, ...data.topic_state }
+	}
+	if (data.topics !== undefined) {
+		const ownerCtx = existing.user_id ? { id: existing.user_id } : null
+		const normalizedSet = new Set()
+		let hasWildcard = false
+		for (const item of nextTopics) {
+			const rawTopic = typeof item === "object" && item !== null ? item.topic : item
+			if (!rawTopic) continue
+			if (rawTopic === "*") {
+				hasWildcard = true
+				normalizedSet.add("*")
+				continue
+			}
+			const resolved = (bundle && bundle.topics ? resolveTopicRef(rawTopic, ownerCtx, bundle) : null) || parseTopicId(rawTopic)
+			normalizedSet.add(toQualifiedTopicId(resolved))
+			const norm = normalizeTopicItem(item, triggers)
+			if (norm) normalizedSet.add(norm.topic)
+		}
+		if (!hasWildcard) {
+			for (const k of Object.keys(nextTopicState)) {
+				if (!normalizedSet.has(k)) {
+					delete nextTopicState[k]
+				}
+			}
+		}
+		nextTopicState = seedTopicsState(bundle, existing.user_id, nextTopics, nextTopicState, now)
+	}
+	const topicStateStr = JSON.stringify(nextTopicState)
+	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : (existing.is_active ? 1 : 0)
 	db.prepare(`
 		UPDATE watchlists SET
 			name = ?,
@@ -243,6 +315,7 @@ export function update (db, id, data) {
 			triggers = ?,
 			destinations = ?,
 			delivery = ?,
+			topic_state = ?,
 			updated_at = ?
 		WHERE id = ?
 	`).run(
@@ -252,10 +325,29 @@ export function update (db, id, data) {
 		triggersStr,
 		destinationsStr,
 		deliveryStr,
+		topicStateStr,
 		now,
 		id
 	)
 	return get(db, id)
+}
+
+export function updateTopicState (db, id, topicRef, entry) {
+	if (!id || !topicRef) return null
+	const existing = get(db, id)
+	if (!existing) return null
+	const qualifiedTopic = toQualifiedTopicId(parseTopicId(topicRef))
+	const nextTopicState = { ...(existing.topic_state || {}) }
+	if (entry === null) {
+		delete nextTopicState[qualifiedTopic]
+	} else if (entry && typeof entry === "object") {
+		nextTopicState[qualifiedTopic] = {
+			score: Number(entry.score),
+			at: Number(entry.at || Date.now())
+		}
+	}
+	db.prepare("UPDATE watchlists SET topic_state = ? WHERE id = ?").run(JSON.stringify(nextTopicState), id)
+	return nextTopicState[qualifiedTopic] || null
 }
 
 export function remove (db, id) {
