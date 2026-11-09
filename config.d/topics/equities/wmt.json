@@ -1,0 +1,18 @@
+{
+	"id": "WMT",
+	"name": "Walmart Inc.",
+	"description": "Global omnichannel retail giant operating Walmart supercenters, discount stores, Sam's Club warehouse clubs, e-commerce marketplaces, grocery supply chains, and retail fulfillment logistics.",
+	"is_public": true,
+	"extends": "equity",
+	"meta": {
+		"tickers": [
+			"WMT"
+		]
+	},
+	"themes": [
+		"consumer",
+		"economic_growth",
+		"inflation",
+		"supply_chain"
+	]
+}

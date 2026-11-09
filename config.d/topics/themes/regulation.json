@@ -1,17 +1,17 @@
 {
 	"id": "regulation",
-	"name": "Antitrust, Regulatory Enforcement & Corporate Law",
-	"description": "Antitrust enforcement (DOJ, FTC, EU), SEC/financial compliance, landmark legislation, regulatory approvals or injunctions, and corporate legal rulings.",
+	"name": "Antitrust, Regulatory Enforcement, Fiscal & Tax Policy",
+	"description": "Antitrust enforcement (DOJ, FTC, EU), SEC/financial compliance, US fiscal and corporate tax policy, landmark legislation, government shutdown or debt ceiling standoffs, regulatory approvals or injunctions, and corporate legal rulings.",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for regulatory and legal stringency: +1.0 indicates stricter regulatory enforcement, antitrust lawsuits, merger blocks, hefty fines, or restrictive legislation; -1.0 indicates deregulation, merger clearances, legal dismissals, or favorable policy frameworks.",
+	"score": "Score intrinsically for regulatory, fiscal, and legal headwinds: +1.0 indicates stricter regulatory enforcement, antitrust lawsuits, merger blocks, corporate tax hikes, fiscal standoffs, or restrictive legislation; -1.0 indicates deregulation, merger clearances, tax relief, legal dismissals, or pro-business policy frameworks.",
 	"meta": {
 		"keywords": [
 			"antitrust enforcement lawsuit",
-			"FTC DOJ regulation",
-			"SEC regulatory compliance",
+			"FTC DOJ SEC regulation",
+			"corporate tax fiscal policy",
 			"merger block injunction",
-			"corporate regulation"
+			"government shutdown debt ceiling"
 		]
 	}
 }

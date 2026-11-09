@@ -765,10 +765,15 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.ok(spx)
 	assert.ok(spx.dependencies)
 	assert.equal(spx.dependencies["spx_direct"], undefined)
-	assert.equal(spx.dependencies["monetary_policy"], -0.10)
-	assert.equal(spx.dependencies["VIX"], -0.08)
+	assert.equal(spx.dependencies["monetary_policy"], -0.07)
+	assert.equal(spx.dependencies["VIX"], -0.06)
+	assert.equal(spx.dependencies["economic_growth"], 0.05)
+	assert.equal(spx.dependencies["technology"], 0.08)
+	assert.equal(spx.dependencies["healthcare"], 0.04)
 	assert.ok((spx.dependencies["NVDA"]) > 0)
 	assert.ok((spx.dependencies["AAPL"]) > 0)
+	assert.ok((spx.dependencies["WMT"]) > 0)
+	assert.ok((spx.dependencies["COST"]) > 0)
 
 	const nvda = topics.find(function(t) { return t.id === "NVDA" })
 	assert.ok(nvda)
@@ -781,7 +786,7 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.ok(mp.meta.keywords.includes("Federal Reserve FOMC"))
 
 	const expectedThemes = [
-		"monetary_policy", "inflation", "geopolitics", "energy", "technology",
+		"monetary_policy", "inflation", "economic_growth", "geopolitics", "energy", "technology",
 		"cybersecurity", "finance", "regulation", "consumer", "supply_chain",
 		"climate", "healthcare", "real_estate", "fine_art", "entertainment"
 	]
@@ -1861,15 +1866,15 @@ test("Multi-hop DAG cycle detection in validateAndQualifyDependencies and topicS
 	db.close()
 })
 
-test("Platform Theme Taxonomy (15 themes), VIX standalone separation, platform-only theme invariant, and Migration 026", async function() {
+test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-only theme invariant, and Migration 026", async function() {
 	const topics = loadTopicsFromDir()
 	const expectedThemes = [
-		"monetary_policy", "inflation", "geopolitics", "energy", "technology",
+		"monetary_policy", "inflation", "economic_growth", "geopolitics", "energy", "technology",
 		"cybersecurity", "finance", "regulation", "consumer", "supply_chain",
 		"climate", "healthcare", "real_estate", "fine_art", "entertainment"
 	]
 	const loadedThemes = topics.filter(function(t) { return t.extends === "theme" && !t.is_template })
-	assert.equal(loadedThemes.length, 15, "Must have exactly 15 built-in platform themes")
+	assert.equal(loadedThemes.length, 16, "Must have exactly 16 built-in platform themes")
 	assert.deepEqual(
 		loadedThemes.map(function(t) { return t.id }).sort(),
 		[...expectedThemes].sort()

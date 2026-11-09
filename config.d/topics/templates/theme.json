@@ -5,6 +5,7 @@
 	"is_template": true,
 	"is_public": true,
 	"sources": [
+		"finnhub_general",
 		"https://news.google.com/rss/search?q={keywords}"
 	],
 	"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics.",

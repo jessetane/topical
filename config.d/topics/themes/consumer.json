@@ -1,17 +1,17 @@
 {
 	"id": "consumer",
-	"name": "Consumer Spending, Retail, Travel & Labor Dynamics",
-	"description": "Retail spending, consumer confidence, household balance sheets, travel and hospitality demand, e-commerce trends, and labor market employment dynamics.",
+	"name": "Consumer Spending, Retail, E-Commerce & Hospitality",
+	"description": "Retail sales, consumer confidence, household balance sheets and credit delinquencies, e-commerce and brick-and-mortar retail trends, grocery and packaged goods demand, and travel and hospitality spending.",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for consumer demand and household strength: +1.0 indicates strong retail sales, rising consumer confidence, resilient travel/discretionary spending, and job growth; -1.0 indicates consumer spending pullbacks, falling confidence, rising layoffs, or discretionary demand contraction.",
+	"score": "Score intrinsically for consumer spending and retail sector strength: +1.0 indicates strong retail sales, rising consumer confidence, resilient travel/discretionary spending, and healthy household balance sheets; -1.0 indicates consumer spending pullbacks, falling confidence, rising household credit delinquencies, or retail demand contraction.",
 	"meta": {
 		"keywords": [
 			"consumer spending retail sales",
 			"consumer confidence index",
 			"travel hospitality demand",
 			"household debt delinquency",
-			"labor market layoffs"
+			"e-commerce retail foot traffic"
 		]
 	}
 }

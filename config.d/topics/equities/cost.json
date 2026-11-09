@@ -1,0 +1,18 @@
+{
+	"id": "COST",
+	"name": "Costco Wholesale Corporation",
+	"description": "Membership-only big-box warehouse club retailer operating global wholesale locations, Kirkland Signature private-label consumer goods, retail fuel stations, pharmacy/optical services, and e-commerce distribution.",
+	"is_public": true,
+	"extends": "equity",
+	"meta": {
+		"tickers": [
+			"COST"
+		]
+	},
+	"themes": [
+		"consumer",
+		"economic_growth",
+		"inflation",
+		"supply_chain"
+	]
+}

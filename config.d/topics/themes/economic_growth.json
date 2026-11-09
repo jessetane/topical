@@ -1,0 +1,17 @@
+{
+	"id": "economic_growth",
+	"name": "Macroeconomic Growth, GDP, PMI & Labor Market",
+	"description": "Macroeconomic output and employment dynamics: GDP growth prints, Nonfarm Payrolls (NFP), unemployment rate, initial and continuing jobless claims, ISM manufacturing and services PMI, industrial production, and recession or expansion indicators.",
+	"is_public": true,
+	"extends": "theme",
+	"score": "Score intrinsically for macroeconomic growth and labor market strength: +1.0 indicates strong GDP growth, payroll beats, falling unemployment or jobless claims, expanding ISM manufacturing/services PMI, and economic resilience; -1.0 indicates GDP contraction, rising unemployment or layoffs, surging jobless claims, contracting PMI, or recessionary deterioration.",
+	"meta": {
+		"keywords": [
+			"nonfarm payrolls unemployment rate",
+			"initial jobless claims",
+			"GDP economic growth",
+			"ISM manufacturing services PMI",
+			"labor market layoffs hiring"
+		]
+	}
+}
