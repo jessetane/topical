@@ -5,6 +5,29 @@ import Queue from "queue"
 
 const stocktwitsConfig = loadSourceConfig("stocktwits")
 
+const SOCIAL_NOISE_DOMAINS = [
+	"facebook.com",
+	"fb.watch",
+	"instagram.com",
+	"tiktok.com",
+	"giphy.com",
+	"tenor.com",
+	"imgur.com",
+	"discord.gg",
+	"discord.com",
+	"t.me"
+]
+
+function isSocialNoiseLink(link) {
+	if (!link || typeof link !== "object") return false
+	const rawUrl = String(link.url || link.expanded_url || link.full_url || "").toLowerCase()
+	const siteUrl = String(link.source?.website || "").toLowerCase()
+	for (const d of SOCIAL_NOISE_DOMAINS) {
+		if (rawUrl.includes(d) || siteUrl.includes(d)) return true
+	}
+	return false
+}
+
 const BOILERPLATE_TITLES = [
 	"live news blog",
 	"open outcrier",
@@ -201,6 +224,7 @@ export class StockTwitsSource extends BaseSource {
 								const author = formatStockTwitsAuthor(msg.user)
 								for (let idx = 0; idx < msg.links.length; idx++) {
 									const link = msg.links[idx]
+									if (isSocialNoiseLink(link)) continue
 									const cleanLinkTitle = isUsableLinkTitle(link.title) ? decodeHtmlEntities(link.title).replace(/\s+/g, " ").trim() : ""
 									const headline = cleanLinkTitle || deriveBodyHeadline(msg.body)
 									if (!headline) continue

@@ -241,6 +241,12 @@ test("StockTwitsSource: handles 503 and parses stream messages", async function(
 							body: "$TSLA https://example.com/empty",
 							created_at: new Date().toISOString(),
 							links: [{ url: "https://example.com/empty", title: "Just a moment..." }]
+						},
+						{
+							id: 999126,
+							body: "$TSLA okay only some 2025 videos are available check them out https://www.facebook.com/share/r/18n67XFwp5/",
+							created_at: new Date().toISOString(),
+							links: [{ url: "https://www.facebook.com/share/r/18n67XFwp5/", title: null, source: { name: "Facebook", website: "https://www.facebook.com" } }]
 						}
 					]
 				}
@@ -1429,9 +1435,9 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 		id: "art_vix_rss",
 		title: "CBOE Volatility Index spikes on market hedging",
 		content: "VIX jumps 18%",
-		source: "Google News RSS",
-		source_template: "https://news.google.com/rss/search?q=%24VIX",
-		source_instance: "https://news.google.com/rss/search?q=%24VIX",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EVIX&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EVIX&region=US&lang=en-US",
 		published_at: Date.now()
 	}
 	db.articles.insert(foreignArt)

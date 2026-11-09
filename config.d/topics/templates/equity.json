@@ -12,7 +12,7 @@
 		"finnhub_general",
 		"finnhub_company",
 		"stocktwits",
-		"https://news.google.com/rss/search?q=%24{tickers}"
+		"https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"
 	],
 	"match": "Focus on corporate developments, earnings, SEC filings, product cycles, leadership changes, regulatory actions, and market share shifts directly impacting the equity.",
 	"score": "Score expected price pressure vs consensus (earnings/guidance surprises, material contracts, regulatory actions, product cycles, and market share shifts).",

@@ -45,10 +45,10 @@ export class FinnhubSource extends BaseSource {
 			appName = null
 		}
 		this.apiKey = apiKey
-		this.bucket = new TokenBucket(30, 60000, 250)
+		this.bucket = new TokenBucket(50, 60000, 200)
 		this.lastMinId = 0
-		this.companyCooldownMs = options.companyCooldownMs ?? 180000
-		this.maxLiveTickersPerCycle = options.maxLiveTickersPerCycle ?? 5
+		this.companyCooldownMs = options.companyCooldownMs ?? 120000
+		this.maxLiveTickersPerCycle = options.maxLiveTickersPerCycle ?? 8
 		this.lastCompanyFetchAt = new Map()
 		this.lastCompanyPublishedAt = new Map()
 		this.tickerCursor = 0

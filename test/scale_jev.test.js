@@ -137,7 +137,7 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-s
 	})
 	const idx = new SubscriptionIndex()
 	const urls = idx.rebuild([t1, t2, t3, t4, t5], db)
-	assert.ok(urls.includes("https://news.google.com/rss/search?q=%24AAPL"))
+	assert.ok(urls.includes("https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL&region=US&lang=en-US"))
 	assert.ok(urls.includes("https://semianalysis.com/feed"))
 	// 1. Templated source matches ONLY its interpolated source_instance (no cross-equity byTemplate broadcast!)
 	const amznArt = {

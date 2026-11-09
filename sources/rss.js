@@ -152,8 +152,9 @@ export class RssSource extends BaseSource {
 		const words = (title || desc).split(/\s+/).filter(Boolean).length
 		if (words < this.minWords) return true
 		const combined = `${title} ${desc}`
-		if (/\b(?:grows|trims|lowers|raises|increases|decreases|boosts|sheds)\s+(?:stock\s+|its\s+|their\s+)?(?:position|stake|holdings)\s+in\b/i.test(combined)) return true
-		if (/\b(?:acquires|purchases|sells)\s+\d+[\d,]*\s+shares\s+of\b/i.test(combined)) return true
+		if (/\b(?:grows|trims|lowers|raises|increases|decreases|boosts|sheds|cuts|reduces)\s+(?:stock\s+|its\s+|their\s+)?(?:position|stake|holdings)(?:\s+in)?\b/i.test(combined)) return true
+		if (/\b(?:acquires|purchases|sells|buys)\s+\d+[\d,]*\s+shares\s+of\b/i.test(combined)) return true
+		if (/\b(?:shares|stock)\s+(?:bought|sold|acquired|purchased)\s+by\b/i.test(combined)) return true
 		if (/\b(?:options?\s+chain|quotes\s*&\s*news)\b/i.test(combined) || /\b\d{6}[CP]\d{6,8}\b/i.test(combined)) return true
 		return false
 	}

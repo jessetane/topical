@@ -73,6 +73,21 @@ test("RssSource isLowContent filters out robo-spam stubs while allowing valid he
 		description: ""
 	}
 	assert.equal(source.isLowContent(optionsChainStub), true)
+	const passiveBoughtStub = {
+		title: "11,103 NVIDIA Corporation $NVDA Shares Bought by WealthPlan Investment Management LLC - MarketBeat",
+		description: ""
+	}
+	assert.equal(source.isLowContent(passiveBoughtStub), true)
+	const cutsPositionStub = {
+		title: "NVIDIA Corporation $NVDA Stock: Ninety One North America Inc. Cuts Position - MarketBeat",
+		description: ""
+	}
+	assert.equal(source.isLowContent(cutsPositionStub), true)
+	const increasesPositionStub = {
+		title: "Costco Wholesale Corporation $COST Stock: Allspring Global Investments Holdings LLC Increases Position - MarketBeat",
+		description: ""
+	}
+	assert.equal(source.isLowContent(increasesPositionStub), true)
 	const realArticle = {
 		title: "Federal Reserve Signals Potential Interest Rate Cut in September",
 		description: "Federal Reserve officials indicated during today's monetary policy symposium that easing inflationary pressures and softening labor market conditions may warrant an initial benchmark rate reduction at the upcoming FOMC meeting."
@@ -148,7 +163,7 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 		meta: { tickers: ["NVDA"] }
 	}
 	const equityFeeds = expandTopicRssFeeds(equityTopic)
-	assert.ok(equityFeeds.some(function(f) { return f.includes("search?q=%24NVDA") }))
+	assert.ok(equityFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA") }))
 
 	// 2. Custom topic with explicit static feeds
 	const customTopic = {
@@ -171,8 +186,8 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 		meta: { tickers: ["GOOGL", "GOOG"] }
 	}
 	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
-	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=%24GOOGL") }))
-	assert.ok(multiFeeds.some(function(f) { return f.includes("search?q=%24GOOG") }))
+	assert.ok(multiFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=GOOGL") }))
+	assert.ok(multiFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=GOOG") }))
 })
 
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {

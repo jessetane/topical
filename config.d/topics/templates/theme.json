@@ -6,9 +6,9 @@
 	"is_public": true,
 	"sources": [
 		"finnhub_general",
-		"https://news.google.com/rss/search?q={keywords}"
+		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
 	],
-	"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics.",
+	"match": "Focus on thematic developments, macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, industry trends, and geopolitical dynamics impacting the United States, G7, or major global economies (China, Eurozone, Japan) or carrying systemic global market significance.",
 	"score": "Score intrinsically for the underlying thematic, industry, or macroeconomic metric or trajectory: +1.0 indicates upward pressure, expansion, tightening, rising yields/rates, accelerating inflation, or escalating volatility/risk; -1.0 indicates easing, cuts, disinflation, cooling, de-escalation, or liquidity expansion.",
 	"synthesize": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
 	"meta": {

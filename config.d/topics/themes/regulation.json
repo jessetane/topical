@@ -4,6 +4,11 @@
 	"description": "Antitrust enforcement (DOJ, FTC, EU), SEC/financial compliance, US fiscal and corporate tax policy, landmark legislation, government shutdown or debt ceiling standoffs, regulatory approvals or injunctions, and corporate legal rulings.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://www.sec.gov/news/pressreleases.rss",
+		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
+	],
 	"score": "Score intrinsically for regulatory, fiscal, and legal headwinds: +1.0 indicates stricter regulatory enforcement, antitrust lawsuits, merger blocks, corporate tax hikes, fiscal standoffs, or restrictive legislation; -1.0 indicates deregulation, merger clearances, tax relief, legal dismissals, or pro-business policy frameworks.",
 	"meta": {
 		"keywords": [
