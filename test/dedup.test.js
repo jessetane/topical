@@ -295,4 +295,82 @@ test("Semantic Deduplication - Does not false-match generic StockTwits titles or
 	db.close()
 })
 
+test("Semantic Deduplication - Detects cross-outlet same-event coverage despite asymmetric body snippets and varied verbs", async function() {
+	const db = createDb(":memory:")
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
+	const mexico1 = {
+		id: "mex_1",
+		title: "Mexico’s Inflation Accelerates With Banxico Rate Policy in Focus - Bloomberg.com",
+		content: "Mexico’s Inflation Accelerates With Banxico Rate Policy in Focus Bloomberg.com",
+		published_at: Date.now() - 10000
+	}
+	const mexico2 = {
+		id: "mex_2",
+		title: "Mexico's headline inflation accelerates more than expected in October - Reuters",
+		content: "Mexico's headline inflation accelerates more than expected in October Reuters",
+		published_at: Date.now() - 5000
+	}
+	const mexico3 = {
+		id: "mex_3",
+		title: "Mexico Inflation Rises to 3.75% in October, Third Consecutive Acceleration - IndexBox",
+		content: "Mexico Inflation Rises to 3.75% in October, Third Consecutive Acceleration IndexBox",
+		published_at: Date.now() - 1000
+	}
+	const dupMex2 = await deduplicator.checkDuplicate(db, "inflation", mexico2, null, [mexico1])
+	assert.ok(dupMex2 && dupMex2.isDuplicate, "Reuters Mexico CPI headline should match Bloomberg Mexico CPI headline")
+	const dupMex3 = await deduplicator.checkDuplicate(db, "inflation", mexico3, null, [mexico1, mexico2])
+	assert.ok(dupMex3 && dupMex3.isDuplicate, "IndexBox Mexico CPI headline should match prior Mexico CPI headlines")
+	const nvda1 = {
+		id: "nvda_probe_1",
+		title: "Nvidia stock falls as Jensen Huang faces unexpected probe",
+		content: "Nvidia shares fell in premarket trading Monday after the chipmaker confirmed its board is investigating CEO Jensen Huang.",
+		published_at: Date.now() - 10000
+	}
+	const nvda2 = {
+		id: "nvda_probe_2",
+		title: "Nvidia's out-of-hour shares fall as firm probes CEO Jensen Huang - Yahoo! Finance Canada",
+		content: "Nvidia's out-of-hour shares fall as firm probes CEO Jensen Huang Yahoo! Finance Canada",
+		published_at: Date.now() - 5000
+	}
+	const nvdaDistinct = {
+		id: "nvda_coreweave",
+		title: "CoreWeave lands major AI deal ahead of critical earnings test",
+		content: "The multi-year agreement will give Wayve access to Nvidia Blackwell GPUs for developing self-driving technology.",
+		published_at: Date.now() - 1000
+	}
+	const dupNvda2 = await deduplicator.checkDuplicate(db, "NVDA", nvda2, null, [nvda1])
+	assert.ok(dupNvda2 && dupNvda2.isDuplicate, "Title-only NVDA probe article should match teaser-equipped NVDA probe article")
+	const dupNvdaDistinct = await deduplicator.checkDuplicate(db, "NVDA", nvdaDistinct, null, [nvda1, nvda2])
+	assert.strictEqual(dupNvdaDistinct, null, "Distinct NVDA story must not be flagged as duplicate")
+	const food1 = {
+		id: "food_1",
+		title: "FDA Expands Nationwide Recall of Organic Spinach Over Listeria Contamination - Food Safety News",
+		content: "The Food and Drug Administration announced a nationwide recall of fresh organic spinach packages after testing revealed Listeria bacteria.",
+		published_at: Date.now() - 10000
+	}
+	const food2 = {
+		id: "food_2",
+		title: "Fresh Spinach Pulled From Grocery Shelves Across US After Bacteria Found - Consumer Reports",
+		content: "Supermarkets across the United States are pulling organic spinach from shelves following an FDA recall over bacterial contamination.",
+		published_at: Date.now() - 5000
+	}
+	const dupFood = await deduplicator.checkDuplicate(db, "food_safety", food2, null, [food1])
+	assert.ok(dupFood && dupFood.isDuplicate, "Paraphrased food recall coverage should be detected as duplicate")
+	const art1 = {
+		id: "art_kiefer_1",
+		title: "Gagosian Announces Monumental Anselm Kiefer Exhibition Opening in Chelsea - Artforum",
+		content: "Gagosian gallery in New York will present a major survey of new paintings by German artist Anselm Kiefer this November.",
+		published_at: Date.now() - 10000
+	}
+	const art2 = {
+		id: "art_kiefer_2",
+		title: "Anselm Kiefer Unveils Massive New Paintings at Gagosian New York - The Art Newspaper",
+		content: "The acclaimed German painter opens a sprawling solo show at Gagosian's Chelsea space.",
+		published_at: Date.now() - 5000
+	}
+	const dupArt = await deduplicator.checkDuplicate(db, "NYC_ART", art2, null, [art1])
+	assert.ok(dupArt && dupArt.isDuplicate, "Paraphrased art exhibition coverage should be detected as duplicate")
+	db.close()
+})
+
 
