@@ -23,7 +23,11 @@ export class BaseScorer {
 		const rawTopic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
 		const topic = (rawTopic && rawTopic.extends) ? resolveEffectiveTopic(rawTopic, context.db || null) : rawTopic
 		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-		const matchCriteria = topic?.match || topic?.description || `Articles directly relevant to ${topicLabel}.`
+		const topicDesc = (topic?.description || "").trim()
+		const topicMatch = (topic?.match || "").trim()
+		const matchCriteria = (topicDesc && topicMatch && !topicMatch.includes(topicDesc))
+			? `${topicDesc} ${topicMatch}`
+			: (topicMatch || topicDesc || `Articles directly relevant to ${topicLabel}.`)
 		const rawFormula = topic?.score_formula
 		const scoreFormula = (typeof rawFormula === "string" && rawFormula.trim()) ? rawFormula : null
 		const extractSchema = topic?.extract || null

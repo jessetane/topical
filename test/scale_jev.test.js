@@ -16,6 +16,7 @@ test("Database Migration 020: backfills last_routed_seq and seeds persistent fee
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA",
+		description: "Semiconductor designer of data center GPUs and AI accelerators.",
 		extends: "equity",
 		meta: { tickers: ["NVDA"] }
 	})
@@ -511,6 +512,7 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 		id: "NVDA",
 		owner_id: "",
 		name: "NVIDIA",
+		description: "Semiconductor designer of data center GPUs and AI accelerators.",
 		extends: "equity",
 		meta: { tickers: ["NVDA"] }
 	})
@@ -542,8 +544,11 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	assert.ok(capturedBody.state.includes("Source: StockTwits (via Benzinga)"), "stateText must include Source")
 	assert.ok(capturedBody.state.includes("Author: @chartmaster (14200 followers)"), "stateText must include Author when present")
 	assert.ok(capturedBody.state.includes("word800"), "stateText must include full untruncated article content")
+	const matchQ = capturedBody.questions.t_0_match
 	const scoreQ = capturedBody.questions.t_0_score
+	assert.ok(matchQ.instructions.includes("Semiconductor designer"), "Match instructions must include topic description alongside template match rules")
 	assert.ok(scoreQ, "Score question must be generated for NVDA")
+	assert.ok(scoreQ.instructions.includes("Semiconductor designer"), "Score instructions must include topic description alongside template score rules")
 	assert.ok(!scoreQ.instructions.includes("Prior State:"), "Stateless score instructions must NOT include Prior State")
 	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
 	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")

@@ -82,7 +82,11 @@ export class JevScorer extends BaseScorer {
 			const parsed = parseTopicId(item.topicRef || topic)
 			const qualifiedTopic = toQualifiedTopicId(parsed)
 			const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
-			const matchCriteria = topic.match || topic.description || `Articles directly relevant to ${topicLabel}.`
+			const topicDesc = (topic.description || "").trim()
+			const topicMatch = (topic.match || "").trim()
+			const matchCriteria = (topicDesc && topicMatch && !topicMatch.includes(topicDesc))
+				? `${topicDesc} ${topicMatch}`
+				: (topicMatch || topicDesc || `Articles directly relevant to ${topicLabel}.`)
 			const scoreRules = topic.score || null
 			const scoreFormula = topic.score_formula || null
 			const extractSchema = topic.extract || null
@@ -95,7 +99,8 @@ export class JevScorer extends BaseScorer {
 				instructions: `${topicLabel}: ${matchCriteria}`
 			}
 			if (hasRubricScoring) {
-				const baseRubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+				const rawRubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+				const baseRubric = (topicDesc && !rawRubric.includes(topicDesc)) ? `${topicDesc} ${rawRubric}` : rawRubric
 				const rubric = baseRubric.includes(JEV_CREDIBILITY_GUIDANCE) ? baseRubric : `${baseRubric} ${JEV_CREDIBILITY_GUIDANCE}`
 				allQuestions[scoreKey] = {
 					type: "score",
