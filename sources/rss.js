@@ -9,7 +9,7 @@ const secConfig = loadSourceConfig("sec")
 export function cleanHtmlText(raw) {
 	if (!raw || typeof raw !== "string") return ""
 	let text = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
-	text = text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ")
+	text = text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ")
 	text = text.replace(/https?:\/\/[^\s"'>]+/g, " ")
 	text = text.replace(/<[^>]+>/g, " ")
 	return text.replace(/\s+/g, " ").trim()
@@ -86,7 +86,7 @@ export class RssSource extends BaseSource {
 		const headerBlock = xmlText.split(/<item[\s>]/i)[0].split(/<entry[\s>]/i)[0]
 		const channelTitleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(headerBlock)
 		const channelTitle = channelTitleMatch ? cleanHtmlText(channelTitleMatch[1]) : ""
-		const itemRegex = /<item>([\s\S]*?)<\/item>/gi
+		const itemRegex = /<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi
 		let match
 		while ((match = itemRegex.exec(xmlText)) !== null) {
 			const block = match[1]
@@ -113,7 +113,7 @@ export class RssSource extends BaseSource {
 			}
 		}
 		if (items.length === 0) {
-			const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi
+			const entryRegex = /<entry(?:\s[^>]*)?>([\s\S]*?)<\/entry>/gi
 			while ((match = entryRegex.exec(xmlText)) !== null) {
 				const block = match[1]
 				const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block)
@@ -251,8 +251,9 @@ export class RssSource extends BaseSource {
 				dq.active++
 				try {
 					const isSec = /sec\.gov/i.test(feedUrl)
+					const isGovFeed = /\.gov\//i.test(feedUrl)
 					const sourceTag = isSec ? "SEC" : "RSS"
-					const headers = isSec
+					const headers = (isSec || isGovFeed)
 						? { "User-Agent": secUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
 						: { "User-Agent": userAgent }
 					try {
