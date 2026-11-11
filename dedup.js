@@ -1,9 +1,11 @@
+import { pipeline, env } from "@xenova/transformers"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseTopicId } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
+env.cacheDir = join(__dirname, "var/cache/transformers")
 
 const STOP_WORDS = new Set([
 	"a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "he", "in", "is", "it",
@@ -17,15 +19,7 @@ let sharedExtractorPromise = null
 
 export async function getSharedExtractor(model = "Xenova/all-MiniLM-L6-v2", quantized = true) {
 	if (!sharedExtractorPromise) {
-		sharedExtractorPromise = (async function() {
-			try {
-				const mod = await import("@xenova/transformers")
-				mod.env.cacheDir = join(__dirname, "var/cache/transformers")
-				return await mod.pipeline("feature-extraction", model, { quantized: quantized })
-			} catch (err) {
-				return null
-			}
-		})()
+		sharedExtractorPromise = pipeline("feature-extraction", model, { quantized: quantized })
 	}
 	return sharedExtractorPromise
 }
@@ -206,28 +200,16 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 	const titleMinW = Math.min(titleSumA, titleSumB)
 	const titleSparseOverlap = (titleMinCount >= 4 && titleMinW > 0) ? titleInterW / titleMinW : 0
 	const sparseSim = Math.max(sparseOverlap, titleSparseOverlap)
-	if (vecA.fullEmbed && vecB.fullEmbed) {
-		const fullCos = dotProduct(vecA.fullEmbed, vecB.fullEmbed)
-		const titleCos = (vecA.titleEmbed && vecB.titleEmbed && titleMinCount >= 4)
-			? dotProduct(vecA.titleEmbed, vecB.titleEmbed)
-			: 0
-		const denseSim = titleCos > 0 ? Math.max(fullCos, (titleCos * 0.80) + (fullCos * 0.20)) : fullCos
-		const raw = (denseSim * 0.65) + (sparseSim * 0.35)
-		if (raw > 0.38 && sparseSim >= 0.22 && (denseSim >= 0.68 || titleCos >= 0.68)) {
-			return Math.min(1.0, Math.pow(raw, 0.50))
-		}
-		return raw
+	const fullCos = dotProduct(vecA.fullEmbed, vecB.fullEmbed)
+	const titleCos = (vecA.titleEmbed && vecB.titleEmbed && titleMinCount >= 4)
+		? dotProduct(vecA.titleEmbed, vecB.titleEmbed)
+		: 0
+	const denseSim = titleCos > 0 ? Math.max(fullCos, (titleCos * 0.80) + (fullCos * 0.20)) : fullCos
+	const raw = (denseSim * 0.65) + (sparseSim * 0.35)
+	if (raw > 0.38 && sparseSim >= 0.22 && (denseSim >= 0.68 || titleCos >= 0.68)) {
+		return Math.min(1.0, Math.pow(raw, 0.50))
 	}
-	if (!vecA.weights || !vecB.weights) return sparseSim
-	let dot = 0
-	const [smaller, larger] = vecA.weights.size <= vecB.weights.size ? [vecA.weights, vecB.weights] : [vecB.weights, vecA.weights]
-	for (const [k, v] of smaller.entries()) {
-		const other = larger.get(k)
-		if (other !== undefined) dot += v * other
-	}
-	const cosine = dot / ((vecA.norm || 1) * (vecB.norm || 1))
-	const raw = (cosine * 0.55) + (sparseSim * 0.45)
-	return raw > 0.25 ? Math.min(1.0, Math.pow(raw, 0.50)) : raw
+	return raw
 }
 
 export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()) {
@@ -265,7 +247,6 @@ export class SemanticDeduplicator {
 
 	async getEmbedding(text) {
 		const extractor = await this.getExtractor()
-		if (!extractor) return null
 		const cleanText = text && text.trim() ? text.trim() : "empty document"
 		const output = await extractor(cleanText, { pooling: "mean", normalize: true })
 		return Array.from(output.data)

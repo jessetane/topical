@@ -285,7 +285,19 @@ test("Semantic Deduplication - Does not false-match generic StockTwits titles or
 		content: "Item 8.01 Other Events. Apple Inc. priced an underwritten public offering of senior unsecured notes due 2036.",
 		source: "SEC EDGAR"
 	}
-	const articles = [st1, st2, sec1, sec2, sec3]
+	const earn1 = {
+		id: "earn_1",
+		title: "Scholar Rock Reports Third Quarter 2026 Financial Results",
+		content: "Scholar Rock Reports Third Quarter 2026 Financial Results",
+		source: "PR Newswire"
+	}
+	const earn2 = {
+		id: "earn_2",
+		title: "Eupraxia Pharmaceuticals Reports Third Quarter 2026 Financial Results",
+		content: "Eupraxia Pharmaceuticals Reports Third Quarter 2026 Financial Results",
+		source: "PR Newswire"
+	}
+	const articles = [st1, st2, sec1, sec2, sec3, earn1, earn2]
 	const inMemory = []
 	for (const art of articles) {
 		const dup = await deduplicator.checkDuplicate(db, "AMZN", art, null, inMemory)
