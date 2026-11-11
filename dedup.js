@@ -252,21 +252,25 @@ export class SemanticDeduplicator {
 		return Array.from(output.data)
 	}
 
-	async getArticleVector(article) {
+	async getArticleVector(article, computeEmbeddings = true) {
 		if (!article) return null
 		const key = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
-		if (this.articleVectorCache.has(key)) {
-			return this.articleVectorCache.get(key)
+		const cached = this.articleVectorCache.get(key)
+		if (cached && (!computeEmbeddings || cached.fullEmbed)) {
+			return cached
 		}
 		const text = buildArticleSemanticText(article, this.maxWords)
 		if (!text) return null
+		if (!computeEmbeddings) {
+			return cached || computeFeatureVector(text, article.title || "", null, null)
+		}
 		const cleanTitle = cleanHeadlineTitle(article.title || "")
 		const titleTokens = tokenizeText(cleanTitle)
 		const fullEmbed = await this.getEmbedding(text)
 		const titleEmbed = titleTokens.length >= 4 ? await this.getEmbedding(cleanTitle) : null
 		const vec = computeFeatureVector(text, article.title || "", fullEmbed, titleEmbed)
 		this.articleVectorCache.set(key, vec)
-		if (this.articleVectorCache.size > 1000) {
+		if (this.articleVectorCache.size > 5000) {
 			const firstKey = this.articleVectorCache.keys().next().value
 			this.articleVectorCache.delete(firstKey)
 		}
@@ -303,21 +307,62 @@ export class SemanticDeduplicator {
 			return !timestamp || (timestamp >= cutoff && timestamp <= targetTime)
 		})
 		if (candidates.length === 0) return null
-		const candidateVec = await this.getArticleVector(article)
-		if (!candidateVec) return null
-		const prevVecEntries = []
+		const candidateSparseVec = await this.getArticleVector(article, false)
+		if (!candidateSparseVec) return null
+		const sparseEntries = []
 		for (const prev of candidates) {
-			const prevVec = await this.getArticleVector(prev)
-			if (prevVec) prevVecEntries.push({ article: prev, vec: prevVec })
+			const prevSparse = await this.getArticleVector(prev, false)
+			if (prevSparse) sparseEntries.push({ article: prev, sparseVec: prevSparse })
 		}
-		const allCandidateVecs = prevVecEntries.map(function(e) { return e.vec })
+		if (sparseEntries.length === 0) return null
+		const allCandidateVecs = sparseEntries.map(function(e) { return e.sparseVec })
+		const idf = computeIdfWeights(candidateSparseVec, candidateSparseVec, allCandidateVecs)
+		let sumA = 0
+		for (const t of candidateSparseVec.tokenSet) sumA += (idf.get(t) || 1)
+		let titleSumA = 0
+		for (const t of candidateSparseVec.titleSet) titleSumA += (idf.get(t) || 1)
+		const shortlisted = []
+		for (const entry of sparseEntries) {
+			const vB = entry.sparseVec
+			let interW = 0
+			let sumB = 0
+			for (const t of vB.tokenSet) {
+				const w = idf.get(t) || 1
+				sumB += w
+				if (candidateSparseVec.tokenSet.has(t)) interW += w
+			}
+			const minW = Math.min(sumA, sumB)
+			const sparseOverlap = minW > 0 ? interW / minW : 0
+			let titleSparseOverlap = 0
+			const titleMinCount = Math.min(candidateSparseVec.titleSet.size, vB.titleSet.size)
+			if (titleMinCount >= 4) {
+				let titleInterW = 0
+				let titleSumB = 0
+				for (const t of vB.titleSet) {
+					const w = idf.get(t) || 1
+					titleSumB += w
+					if (candidateSparseVec.titleSet.has(t)) titleInterW += w
+				}
+				const titleMinW = Math.min(titleSumA, titleSumB)
+				titleSparseOverlap = titleMinW > 0 ? titleInterW / titleMinW : 0
+			}
+			const sparseSim = Math.max(sparseOverlap, titleSparseOverlap)
+			if (sparseSim >= 0.22) {
+				shortlisted.push(entry.article)
+			}
+		}
+		if (shortlisted.length === 0) return null
+		const candidateVec = await this.getArticleVector(article, true)
+		if (!candidateVec) return null
 		let maxSim = 0
 		let bestMatch = null
-		for (const entry of prevVecEntries) {
-			const sim = computeSimilarity(candidateVec, entry.vec, allCandidateVecs)
+		for (const prev of shortlisted) {
+			const prevVec = await this.getArticleVector(prev, true)
+			if (!prevVec) continue
+			const sim = computeSimilarity(candidateVec, prevVec, allCandidateVecs)
 			if (sim > maxSim) {
 				maxSim = sim
-				bestMatch = entry.article
+				bestMatch = prev
 			}
 		}
 		if (maxSim >= effectiveThreshold && bestMatch) {
