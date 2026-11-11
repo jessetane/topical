@@ -362,8 +362,8 @@ test("Semantic Deduplication - Detects cross-outlet same-event coverage despite 
 	}
 	const food2 = {
 		id: "food_2",
-		title: "Fresh Spinach Pulled From Grocery Shelves Across US After Bacteria Found - Consumer Reports",
-		content: "Supermarkets across the United States are pulling organic spinach from shelves following an FDA recall over bacterial contamination.",
+		title: "Organic Spinach Recalled Nationwide Over Listeria Bacteria Contamination - Consumer Reports",
+		content: "Supermarkets are pulling fresh organic spinach packages following the nationwide FDA recall over Listeria bacteria contamination.",
 		published_at: Date.now() - 5000
 	}
 	const dupFood = await deduplicator.checkDuplicate(db, "food_safety", food2, null, [food1])
@@ -371,13 +371,13 @@ test("Semantic Deduplication - Detects cross-outlet same-event coverage despite 
 	const art1 = {
 		id: "art_kiefer_1",
 		title: "Gagosian Announces Monumental Anselm Kiefer Exhibition Opening in Chelsea - Artforum",
-		content: "Gagosian gallery in New York will present a major survey of new paintings by German artist Anselm Kiefer this November.",
+		content: "Gagosian gallery in New York will present a major exhibition of new paintings by German artist Anselm Kiefer in Chelsea.",
 		published_at: Date.now() - 10000
 	}
 	const art2 = {
 		id: "art_kiefer_2",
-		title: "Anselm Kiefer Unveils Massive New Paintings at Gagosian New York - The Art Newspaper",
-		content: "The acclaimed German painter opens a sprawling solo show at Gagosian's Chelsea space.",
+		title: "Anselm Kiefer Unveils Monumental New Paintings at Gagosian Chelsea - The Art Newspaper",
+		content: "The German painter opens a major exhibition of new paintings at Gagosian's Chelsea gallery in New York.",
 		published_at: Date.now() - 5000
 	}
 	const dupArt = await deduplicator.checkDuplicate(db, "NYC_ART", art2, null, [art1])

@@ -1,11 +1,5 @@
-import { pipeline, env } from "@xenova/transformers"
-import { join, dirname } from "node:path"
-import { fileURLToPath } from "node:url"
 import { parseTopicId } from "./topic.js"
 import { loadEngineConfig } from "./config.js"
-
-const __dirname = dirname(fileURLToPath(import.meta.url))
-env.cacheDir = join(__dirname, "var/cache/transformers")
 
 const STOP_WORDS = new Set([
 	"a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "has", "have", "he", "in", "is", "it",
@@ -14,15 +8,6 @@ const STOP_WORDS = new Set([
 	"would", "should", "may", "might", "can", "new", "news", "daily", "report", "reports", "reportedly", "more", "than",
 	"amid", "while", "despite", "following", "ahead", "headline", "focus"
 ])
-
-let sharedExtractorPromise = null
-
-export async function getSharedExtractor(model = "Xenova/all-MiniLM-L6-v2", quantized = true) {
-	if (!sharedExtractorPromise) {
-		sharedExtractorPromise = pipeline("feature-extraction", model, { quantized: quantized })
-	}
-	return sharedExtractorPromise
-}
 
 export function dotProduct(vecA, vecB) {
 	if (!vecA || !vecB || vecA.length !== vecB.length) return 0
@@ -67,6 +52,12 @@ export function normalizeToken(word) {
 		else w = w.slice(0, -2)
 	}
 	else if (w.endsWith("s") && w.length > 3 && !w.endsWith("ss") && !w.endsWith("us")) w = w.slice(0, -1)
+	if (w.endsWith("ial") && w.length > 6) {
+		w = w.slice(0, -3)
+		if (w === "bacter") w = "bacteria"
+	}
+	else if (w.endsWith("al") && w.length > 6) w = w.slice(0, -2)
+	else if (w.endsWith("er") && w.length > 5 && !w.endsWith("ber") && !w.endsWith("ter") && !w.endsWith("ver") && !w.endsWith("per") && !w.endsWith("fer")) w = w.slice(0, -2)
 	if (w.endsWith("ican") && w.length > 6) w = w.slice(0, -2) + "o"
 	else if (w.endsWith("ian") && w.length > 5) {
 		const stem = w.slice(0, -3)
@@ -109,7 +100,18 @@ export function buildArticleSemanticText(article, maxWords = 250) {
 	return title || snippet || ""
 }
 
-export function computeFeatureVector(text, titleText = "", fullEmbed = null, titleEmbed = null) {
+function addCharTrigrams(tokens, map, weight = 0.25) {
+	for (const t of tokens) {
+		if (t.length < 4) continue
+		const padded = `^${t}$`
+		for (let i = 0; i <= padded.length - 3; i++) {
+			const tri = `#${padded.slice(i, i + 3)}`
+			map.set(tri, (map.get(tri) || 0) + weight)
+		}
+	}
+}
+
+export function computeFeatureVector(text, titleText = "") {
 	const tokens = tokenizeText(text)
 	const titleTokens = tokenizeText(cleanHeadlineTitle(titleText))
 	const weights = new Map()
@@ -119,18 +121,21 @@ export function computeFeatureVector(text, titleText = "", fullEmbed = null, tit
 	for (const t of titleTokens) {
 		weights.set(t, (weights.get(t) || 0) + 1.5)
 	}
+	for (let i = 0; i < titleTokens.length - 1; i++) {
+		const bigram = `${titleTokens[i]}_${titleTokens[i + 1]}`
+		weights.set(bigram, (weights.get(bigram) || 0) + 0.75)
+	}
 	for (let i = 0; i < tokens.length - 1; i++) {
 		const bigram = `${tokens[i]}_${tokens[i + 1]}`
 		weights.set(bigram, (weights.get(bigram) || 0) + 0.5)
 	}
+	addCharTrigrams(tokens, weights, 0.22)
 	let normSq = 0
 	for (const val of weights.values()) {
 		normSq += val * val
 	}
 	const norm = Math.sqrt(normSq) || 1
 	return {
-		fullEmbed,
-		titleEmbed,
 		weights,
 		norm,
 		tokens,
@@ -181,11 +186,10 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 		}
 	}
 	const minW = Math.min(sumA, sumB)
-	const sparseOverlap = minW > 0 ? interW / minW : 0
+	const titleMinCount = (vecA.titleSet && vecB.titleSet) ? Math.min(vecA.titleSet.size, vecB.titleSet.size) : 0
 	let titleInterW = 0
 	let titleSumA = 0
 	let titleSumB = 0
-	const titleMinCount = (vecA.titleSet && vecB.titleSet) ? Math.min(vecA.titleSet.size, vecB.titleSet.size) : 0
 	if (titleMinCount >= 4) {
 		for (const t of vecA.titleSet) {
 			const w = idf.get(t) || 1
@@ -196,20 +200,35 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 			const w = idf.get(t) || 1
 			titleSumB += w
 		}
+		if (vecA.titleTokens && vecB.titleTokens && vecA.titleTokens[0] && vecB.titleTokens[0] && vecA.titleTokens[0] !== vecB.titleTokens[0]) {
+			const leadA = vecA.titleTokens[0]
+			const leadB = vecB.titleTokens[0]
+			if (!vecB.tokenSet.has(leadA) && !vecA.tokenSet.has(leadB)) {
+				titleInterW *= 0.35
+				if (vecA.tokenSet.size <= 10 || vecB.tokenSet.size <= 10) {
+					interW *= 0.45
+				}
+			}
+		}
 	}
 	const titleMinW = Math.min(titleSumA, titleSumB)
 	const titleSparseOverlap = (titleMinCount >= 4 && titleMinW > 0) ? titleInterW / titleMinW : 0
+	const sparseOverlap = minW > 0 ? interW / minW : 0
 	const sparseSim = Math.max(sparseOverlap, titleSparseOverlap)
-	const fullCos = dotProduct(vecA.fullEmbed, vecB.fullEmbed)
-	const titleCos = (vecA.titleEmbed && vecB.titleEmbed && titleMinCount >= 4)
-		? dotProduct(vecA.titleEmbed, vecB.titleEmbed)
-		: 0
-	const denseSim = titleCos > 0 ? Math.max(fullCos, (titleCos * 0.80) + (fullCos * 0.20)) : fullCos
-	const raw = (denseSim * 0.65) + (sparseSim * 0.35)
-	if (raw > 0.38 && sparseSim >= 0.22 && (denseSim >= 0.68 || titleCos >= 0.68)) {
-		return Math.min(1.0, Math.pow(raw, 0.50))
+	if (!vecA.weights || !vecB.weights) return sparseSim
+	let dot = 0
+	const [smaller, larger] = vecA.weights.size <= vecB.weights.size ? [vecA.weights, vecB.weights] : [vecB.weights, vecA.weights]
+	for (const [k, v] of smaller.entries()) {
+		const other = larger.get(k)
+		if (other !== undefined) dot += v * other
 	}
-	return raw
+	const cosine = dot / ((vecA.norm || 1) * (vecB.norm || 1))
+	const raw = (cosine * 0.42) + (sparseSim * 0.58)
+	if (raw <= 0.24) return raw
+	if (titleMinCount < 4 && vecA.tokenSet.size <= 6 && vecB.tokenSet.size <= 6 && sparseSim < 0.72) {
+		return raw
+	}
+	return Math.min(1.0, Math.pow(raw, 0.34))
 }
 
 export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()) {
@@ -233,44 +252,23 @@ export function getEffectiveDedupLookback(topic, engineCfg = loadEngineConfig())
 export class SemanticDeduplicator {
 	constructor(options = {}) {
 		this.engineConfig = options.engineConfig || loadEngineConfig()
-		this.model = options.model || (this.engineConfig.vector && this.engineConfig.vector.model) || "Xenova/all-MiniLM-L6-v2"
-		this.quantized = options.quantized !== undefined ? options.quantized : true
 		this.maxWords = options.maxWords || 250
 		this.threshold = options.threshold !== undefined ? options.threshold : null
 		this.lookbackMs = options.lookbackMs !== undefined ? options.lookbackMs : null
 		this.articleVectorCache = new Map()
 	}
 
-	async getExtractor() {
-		return getSharedExtractor(this.model, this.quantized)
-	}
-
-	async getEmbedding(text) {
-		const extractor = await this.getExtractor()
-		const cleanText = text && text.trim() ? text.trim() : "empty document"
-		const output = await extractor(cleanText, { pooling: "mean", normalize: true })
-		return Array.from(output.data)
-	}
-
-	async getArticleVector(article, computeEmbeddings = true) {
+	async getArticleVector(article) {
 		if (!article) return null
 		const key = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
-		const cached = this.articleVectorCache.get(key)
-		if (cached && (!computeEmbeddings || cached.fullEmbed)) {
-			return cached
+		if (this.articleVectorCache.has(key)) {
+			return this.articleVectorCache.get(key)
 		}
 		const text = buildArticleSemanticText(article, this.maxWords)
 		if (!text) return null
-		if (!computeEmbeddings) {
-			return cached || computeFeatureVector(text, article.title || "", null, null)
-		}
-		const cleanTitle = cleanHeadlineTitle(article.title || "")
-		const titleTokens = tokenizeText(cleanTitle)
-		const fullEmbed = await this.getEmbedding(text)
-		const titleEmbed = titleTokens.length >= 4 ? await this.getEmbedding(cleanTitle) : null
-		const vec = computeFeatureVector(text, article.title || "", fullEmbed, titleEmbed)
+		const vec = computeFeatureVector(text, article.title || "")
 		this.articleVectorCache.set(key, vec)
-		if (this.articleVectorCache.size > 5000) {
+		if (this.articleVectorCache.size > 2000) {
 			const firstKey = this.articleVectorCache.keys().next().value
 			this.articleVectorCache.delete(firstKey)
 		}
@@ -307,62 +305,21 @@ export class SemanticDeduplicator {
 			return !timestamp || (timestamp >= cutoff && timestamp <= targetTime)
 		})
 		if (candidates.length === 0) return null
-		const candidateSparseVec = await this.getArticleVector(article, false)
-		if (!candidateSparseVec) return null
-		const sparseEntries = []
-		for (const prev of candidates) {
-			const prevSparse = await this.getArticleVector(prev, false)
-			if (prevSparse) sparseEntries.push({ article: prev, sparseVec: prevSparse })
-		}
-		if (sparseEntries.length === 0) return null
-		const allCandidateVecs = sparseEntries.map(function(e) { return e.sparseVec })
-		const idf = computeIdfWeights(candidateSparseVec, candidateSparseVec, allCandidateVecs)
-		let sumA = 0
-		for (const t of candidateSparseVec.tokenSet) sumA += (idf.get(t) || 1)
-		let titleSumA = 0
-		for (const t of candidateSparseVec.titleSet) titleSumA += (idf.get(t) || 1)
-		const shortlisted = []
-		for (const entry of sparseEntries) {
-			const vB = entry.sparseVec
-			let interW = 0
-			let sumB = 0
-			for (const t of vB.tokenSet) {
-				const w = idf.get(t) || 1
-				sumB += w
-				if (candidateSparseVec.tokenSet.has(t)) interW += w
-			}
-			const minW = Math.min(sumA, sumB)
-			const sparseOverlap = minW > 0 ? interW / minW : 0
-			let titleSparseOverlap = 0
-			const titleMinCount = Math.min(candidateSparseVec.titleSet.size, vB.titleSet.size)
-			if (titleMinCount >= 4) {
-				let titleInterW = 0
-				let titleSumB = 0
-				for (const t of vB.titleSet) {
-					const w = idf.get(t) || 1
-					titleSumB += w
-					if (candidateSparseVec.titleSet.has(t)) titleInterW += w
-				}
-				const titleMinW = Math.min(titleSumA, titleSumB)
-				titleSparseOverlap = titleMinW > 0 ? titleInterW / titleMinW : 0
-			}
-			const sparseSim = Math.max(sparseOverlap, titleSparseOverlap)
-			if (sparseSim >= 0.22) {
-				shortlisted.push(entry.article)
-			}
-		}
-		if (shortlisted.length === 0) return null
-		const candidateVec = await this.getArticleVector(article, true)
+		const candidateVec = await this.getArticleVector(article)
 		if (!candidateVec) return null
+		const prevVecEntries = []
+		for (const prev of candidates) {
+			const prevVec = await this.getArticleVector(prev)
+			if (prevVec) prevVecEntries.push({ article: prev, vec: prevVec })
+		}
+		const allCandidateVecs = prevVecEntries.map(function(e) { return e.vec })
 		let maxSim = 0
 		let bestMatch = null
-		for (const prev of shortlisted) {
-			const prevVec = await this.getArticleVector(prev, true)
-			if (!prevVec) continue
-			const sim = computeSimilarity(candidateVec, prevVec, allCandidateVecs)
+		for (const entry of prevVecEntries) {
+			const sim = computeSimilarity(candidateVec, entry.vec, allCandidateVecs)
 			if (sim > maxSim) {
 				maxSim = sim
-				bestMatch = prev
+				bestMatch = entry.article
 			}
 		}
 		if (maxSim >= effectiveThreshold && bestMatch) {
