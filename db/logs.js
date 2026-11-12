@@ -221,7 +221,7 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 	const parsed = parseTopicRef(topicId, ownerId)
 	const cutoff = Date.now() - lookbackMs
 	const rows = db.prepare(`
-		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
+		SELECT l.*, a.title as article_title, a.content as article_content, a.source as article_source, a.published_at as article_published_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.created_at >= ? AND ABS(COALESCE(l.score_delta, 0)) >= 0.05

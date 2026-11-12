@@ -17,6 +17,47 @@ export const JEV_SCORE_CRITERIA = [
 	"transformative upward / positive catalyst with hard primary data per the Scoring Rubric (+1.0)"
 ]
 
+export function mapJevScoreToDelta(rawScore) {
+	if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
+	const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
+	const curved = u * Math.abs(u)
+	const delta = Math.max(-1.0, Math.min(1.0, Math.round(curved * 10000) / 10000))
+	if (Math.abs(delta) < JEV_MIN_DELTA) return 0.0
+	return delta
+}
+
+export function deriveJevConfidence(scoreAns, noul = null, scoreDelta = 0.0) {
+	const probs = scoreAns && typeof scoreAns === "object" ? scoreAns.probabilities : null
+	if (probs && typeof probs === "object") {
+		const p0 = Number(probs["0"] ?? probs[0] ?? 0) || 0
+		const p1 = Number(probs["1"] ?? probs[1] ?? 0) || 0
+		const p2 = Number(probs["2"] ?? probs[2] ?? 0) || 0
+		const p3 = Number(probs["3"] ?? probs[3] ?? 0) || 0
+		const p4 = Number(probs["4"] ?? probs[4] ?? 0) || 0
+		const total = p0 + p1 + p2 + p3 + p4
+		if (total > 0) {
+			const mass = scoreDelta < 0 ? (p0 + p1) : (scoreDelta > 0 ? (p3 + p4) : p2)
+			return Math.max(0.0, Math.min(1.0, Math.round((mass / total) * 10000) / 10000))
+		}
+	}
+	if (scoreAns && typeof scoreAns.confidence === "number" && !isNaN(scoreAns.confidence)) {
+		return Math.max(0.0, Math.min(1.0, Math.round(scoreAns.confidence * 10000) / 10000))
+	}
+	if (typeof noul === "number" && !isNaN(noul)) {
+		return Math.max(0.0, Math.min(1.0, Math.round(noul * 10000) / 10000))
+	}
+	return 0.8
+}
+
+export function buildGroundedSummary(article, topicLabel, scoreDelta) {
+	const title = (article?.title || "Article event").trim()
+	if (scoreDelta >= 0.15) return `Positive catalyst for ${topicLabel}: ${title}`
+	if (scoreDelta > 0) return `Moderate positive signal for ${topicLabel}: ${title}`
+	if (scoreDelta <= -0.15) return `Negative catalyst for ${topicLabel}: ${title}`
+	if (scoreDelta < 0) return `Moderate negative signal for ${topicLabel}: ${title}`
+	return `Evaluated for ${topicLabel}: ${title}`
+}
+
 export class JevScorer extends BaseScorer {
 	constructor(apiKey = null, model = null, options = {}) {
 		super("JevScorer")
@@ -36,24 +77,12 @@ export class JevScorer extends BaseScorer {
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
 	}
 
-	_mapJevScoreToDelta(rawScore, confidence = 1.0) {
-		if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
-		const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
-		const confFactor = (typeof confidence === "number" && !isNaN(confidence)) ? Math.max(0.0, Math.min(1.0, confidence)) : 1.0
-		const damped = u * confFactor
-		const curved = damped * Math.abs(damped)
-		const delta = Math.max(-1.0, Math.min(1.0, Math.round(curved * 10000) / 10000))
-		if (Math.abs(delta) < JEV_MIN_DELTA) return 0.0
-		return delta
+	_mapJevScoreToDelta(rawScore) {
+		return mapJevScoreToDelta(rawScore)
 	}
 
 	_buildGroundedSummary(article, topicLabel, scoreDelta) {
-		const title = (article?.title || "Article event").trim()
-		if (scoreDelta >= 0.15) return `Positive catalyst for ${topicLabel}: ${title}`
-		if (scoreDelta > 0) return `Moderate positive signal for ${topicLabel}: ${title}`
-		if (scoreDelta <= -0.15) return `Negative catalyst for ${topicLabel}: ${title}`
-		if (scoreDelta < 0) return `Moderate negative signal for ${topicLabel}: ${title}`
-		return `Evaluated for ${topicLabel}: ${title}`
+		return buildGroundedSummary(article, topicLabel, scoreDelta)
 	}
 
 	_buildStateText(article) {
@@ -218,11 +247,9 @@ export class JevScorer extends BaseScorer {
 			const scoreAns = spec.hasRubricScoring ? answers[spec.scoreKey] : undefined
 			let rawScore = null
 			if (spec.hasRubricScoring) {
-				if (scoreAns && typeof scoreAns.confidence === "number" && !isNaN(scoreAns.confidence)) {
-					confidence = Math.max(0.0, Math.min(1.0, Math.round(scoreAns.confidence * 10000) / 10000))
-				}
 				rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
-				scoreDelta = this._mapJevScoreToDelta(rawScore, confidence)
+				scoreDelta = this._mapJevScoreToDelta(rawScore)
+				confidence = deriveJevConfidence(scoreAns, noul, scoreDelta)
 			}
 			let entities = null
 			let stage2Reason = null

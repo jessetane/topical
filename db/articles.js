@@ -86,16 +86,36 @@ export function getMaxSeq (db) {
 	return row ? Number(row.max_seq) : 0
 }
 
+function upgradeStubContent (db, existingRow, article) {
+	const oldContent = (existingRow?.content || "").trim()
+	const newContent = (article?.content || "").trim()
+	if (oldContent.length >= 400 || newContent.length <= oldContent.length + 100) return
+	const newFp = computeFingerprint(existingRow.title || article.title, newContent)
+	const rawObj = (article.raw && typeof article.raw === "object") ? { ...article.raw } : null
+	const rawStr = rawObj ? JSON.stringify(rawObj) : (typeof article.raw === "string" ? article.raw : null)
+	if (rawStr) {
+		db.prepare("UPDATE articles SET content = ?, fingerprint = ?, raw = ? WHERE id = ?").run(newContent, newFp, rawStr, existingRow.id)
+	} else {
+		db.prepare("UPDATE articles SET content = ?, fingerprint = ? WHERE id = ?").run(newContent, newFp, existingRow.id)
+	}
+}
+
 export function insert (db, article) {
 	if (article.id) {
-		const existingById = db.prepare("SELECT rowid AS seq, id FROM articles WHERE id = ?").get(article.id)
-		if (existingById) return { inserted: false, reason: "duplicate_id", id: existingById.id, seq: Number(existingById.seq) }
+		const existingById = db.prepare("SELECT rowid AS seq, id, title, content FROM articles WHERE id = ?").get(article.id)
+		if (existingById) {
+			upgradeStubContent(db, existingById, article)
+			return { inserted: false, reason: "duplicate_id", id: existingById.id, seq: Number(existingById.seq) }
+		}
 	}
 	const urlHash = computeUrlHash(article.url)
 	const fingerprint = computeFingerprint(article.title, article.content)
 	if (urlHash) {
-		const existingByUrl = db.prepare("SELECT rowid AS seq, id FROM articles WHERE url_hash = ?").get(urlHash)
-		if (existingByUrl) return { inserted: false, reason: "duplicate_url", id: existingByUrl.id, seq: Number(existingByUrl.seq) }
+		const existingByUrl = db.prepare("SELECT rowid AS seq, id, title, content FROM articles WHERE url_hash = ?").get(urlHash)
+		if (existingByUrl) {
+			upgradeStubContent(db, existingByUrl, article)
+			return { inserted: false, reason: "duplicate_url", id: existingByUrl.id, seq: Number(existingByUrl.seq) }
+		}
 	}
 	if (fingerprint) {
 		const existingByFp = db.prepare("SELECT rowid AS seq, id FROM articles WHERE fingerprint = ?").get(fingerprint)
