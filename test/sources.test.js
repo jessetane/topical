@@ -4,7 +4,6 @@ import { DatabaseSync } from "node:sqlite"
 import { BaseSource } from "../sources/base.js"
 import { FinnhubSource } from "../sources/finnhub.js"
 import { RssSource } from "../sources/rss.js"
-import { StockTwitsSource } from "../sources/stocktwits.js"
 import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
 import { SemanticDeduplicator } from "../dedup.js"
@@ -164,153 +163,6 @@ test("FinnhubSource: returns empty array when API key is not configured", async 
 	assert.equal(articles.length, 0)
 })
 
-test("StockTwitsSource: handles 503 and parses stream messages", async function() {
-	const source = new StockTwitsSource()
-	const originalFetch = globalThis.fetch
-
-	globalThis.fetch = async function() {
-		return {
-			status: 503,
-			ok: false,
-			headers: { get: function() { return null } }
-		}
-	}
-
-	const leafTopics = [{ id: "TSLA", extends: "equity", meta: { tickers: ["TSLA"] } }]
-	try {
-		const errArticles = await source.fetchArticles({ leafTopics })
-		assert.ok(Array.isArray(errArticles))
-		assert.equal(errArticles.length, 0)
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-
-	globalThis.fetch = async function() {
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				return {
-					messages: [
-						{
-							id: 999123,
-							body: "Tesla expanding battery production https://example.com/tsla-battery",
-							created_at: new Date().toISOString(),
-							links: [{ url: "https://example.com/tsla-battery" }]
-						}
-					]
-				}
-			}
-		}
-	}
-
-	try {
-		const articles = await source.fetchArticles({ leafTopics })
-		assert.equal(articles.length, 1)
-		validateArticleShape(articles[0])
-		assert.equal(articles[0].id, "stocktwits_999123")
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-
-	globalThis.fetch = async function() {
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				return {
-					messages: [
-						{
-							id: 999124,
-							body: "$TSLA &quot;Autonomous robotaxi fleet&quot; expands to 5 new cities &amp; boosts margin outlook https://example.com/live $TSLA",
-							created_at: new Date().toISOString(),
-							user: { username: "ev_insider", followers: 8400 },
-							links: [
-								{
-									url: "https://example.com/live",
-									title: "Live News Blog",
-									description: "Breaking coverage &amp; live updates",
-									source: { name: "Benzinga" }
-								}
-							]
-						},
-						{
-							id: 999125,
-							body: "$TSLA https://example.com/empty",
-							created_at: new Date().toISOString(),
-							links: [{ url: "https://example.com/empty", title: "Just a moment..." }]
-						},
-						{
-							id: 999126,
-							body: "$TSLA okay only some 2025 videos are available check them out https://www.facebook.com/share/r/18n67XFwp5/",
-							created_at: new Date().toISOString(),
-							links: [{ url: "https://www.facebook.com/share/r/18n67XFwp5/", title: null, source: { name: "Facebook", website: "https://www.facebook.com" } }]
-						}
-					]
-				}
-			}
-		}
-	}
-
-	try {
-		const freshSource = new StockTwitsSource()
-		const articles = await freshSource.fetchArticles({ leafTopics })
-		assert.equal(articles.length, 1, "Message with boilerplate link.title and only cashtag/URL body must be skipped")
-		assert.equal(articles[0].id, "stocktwits_999124")
-		assert.equal(articles[0].title, "[StockTwits: TSLA] \"Autonomous robotaxi fleet\" expands to 5 new cities & boosts margin outlook")
-		assert.equal(articles[0].author, "@ev_insider (8400 followers)")
-		assert.equal(articles[0].source, "StockTwits (via Benzinga)")
-		assert.equal(articles[0].content, "\"Autonomous robotaxi fleet\" expands to 5 new cities & boosts margin outlook\nBreaking coverage & live updates")
-		assert.ok(!articles[0].content.includes("https://"))
-		assert.ok(!articles[0].content.includes("$TSLA"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("StockTwitsSource: routine polling advances lastId cursor and sends ?since= parameter", async function() {
-	const source = new StockTwitsSource()
-	const originalFetch = globalThis.fetch
-	let requestedUrl = null
-	globalThis.fetch = async function(url) {
-		requestedUrl = url
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				return {
-					messages: [
-						{
-							id: 888100,
-							body: "Tesla robotaxi update https://example.com/robotaxi",
-							created_at: new Date().toISOString(),
-							links: [{ url: "https://example.com/robotaxi" }]
-						}
-					]
-				}
-			}
-		}
-	}
-
-	const leafTopics = [{ id: "TSLA", extends: "equity", meta: { tickers: ["TSLA"] } }]
-	try {
-		// 1st routine poll cycle: no since param initially
-		const arts = await source.fetchArticles({ leafTopics, lookbackMs: 20000 })
-		assert.equal(arts.length, 1)
-		assert.equal(source.lastMessageIds.get("TSLA"), 888100)
-		assert.ok(!requestedUrl.includes("since="))
-
-		// 2nd routine poll cycle: includes ?since=888100
-		await source.fetchArticles({ leafTopics, lookbackMs: 20000 })
-		assert.ok(requestedUrl.includes("since=888100"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
 test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", async function() {
 	const source = new RssSource()
 	const originalFetch = globalThis.fetch
@@ -439,7 +291,7 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 		id: "NVDA",
 		extends: "equity",
 		meta: { tickers: ["NVDA"] },
-		sources: ["finnhub_general", "finnhub_company", "sec", "stocktwits", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["finnhub_general", "finnhub_company", "sec", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
@@ -450,11 +302,11 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 		sources: []
 	}
 
-	const stocktwitsArt = {
-		id: "stocktwits_123",
-		source: "StockTwits",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
+	const yahooTickerArt = {
+		id: "yh_nvda_123",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
 		title: "NVDA looking strong"
 	}
 	const finnhubArt = {
@@ -481,18 +333,18 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 		title: "New condo development"
 	}
 
-	assert.equal(isArticleSourceAllowedForTopic(equityTopic, stocktwitsArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(equityTopic, yahooTickerArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, finnhubArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, secArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, rssArt), false)
 
-	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, stocktwitsArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, yahooTickerArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, finnhubArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, secArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, rssArt), true)
 
 	// Topic with empty sources rejects all sources
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, stocktwitsArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, yahooTickerArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), false)
@@ -503,7 +355,7 @@ test("SubscriptionIndex.matchStage1: prevents non-subscribing topics from being 
 		id: "NVDA",
 		name: "NVIDIA",
 		extends: "equity",
-		sources: ["stocktwits", "finnhub_company"],
+		sources: ["finnhub_company", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"],
 		meta: { tickers: ["NVDA"] }
 	}
 	const customTopic = {
@@ -512,17 +364,17 @@ test("SubscriptionIndex.matchStage1: prevents non-subscribing topics from being 
 		sources: ["https://www.brownstoner.com/feed/"]
 	}
 
-	const stocktwitsArt = {
-		id: "st_article_1",
-		source: "StockTwits",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
-		title: "NVDA news on stocktwits"
+	const yahooArt = {
+		id: "yh_article_1",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
+		title: "NVDA datacenter update"
 	}
 
 	const index = new SubscriptionIndex()
 	index.rebuild([equityTopic, customTopic], null)
-	const stage1 = index.matchStage1(stocktwitsArt).map(function(t) { return t.id })
+	const stage1 = index.matchStage1(yahooArt).map(function(t) { return t.id })
 	assert.deepEqual(stage1, ["NVDA"])
 })
 
@@ -534,9 +386,6 @@ test("Harvesters skip fetching when no active leaf topics declare their source",
 			sources: ["https://newyorkyimby.com/feed/"]
 		}
 	]
-	const stSource = new StockTwitsSource()
-	const stArticles = await stSource.fetchArticles({ leafTopics: customOnlyTopics })
-	assert.equal(stArticles.length, 0)
 	const finnhubSource = new FinnhubSource("fake_key")
 	const finnhubArticles = await finnhubSource.fetchArticles({ leafTopics: customOnlyTopics })
 	assert.equal(finnhubArticles.length, 0)
@@ -1371,38 +1220,6 @@ test("FinnhubSource: tracks minId across polling cycles", async function () {
 	}
 })
 
-test("StockTwitsSource: tracks since message ID per symbol", async function () {
-	const source = new StockTwitsSource()
-	const originalFetch = globalThis.fetch
-	const queriedUrls = []
-	globalThis.fetch = async function (url) {
-		queriedUrls.push(url)
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function () { return null } },
-			json: async function () {
-				return {
-					messages: [
-						{ id: 5001, body: "Bullish on $AAPL", created_at: "2026-08-21T12:00:00Z" },
-						{ id: 5010, body: "Apple new product", created_at: "2026-08-21T12:01:00Z" }
-					]
-				}
-			}
-		}
-	}
-	try {
-		const leafTopics = [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] }, sources: ["stocktwits"] }]
-		await source.fetchArticles({ leafTopics })
-		assert.equal(source.lastMessageIds.get("AAPL"), 5010)
-		assert.ok(!queriedUrls[0].includes("since="))
-		await source.fetchArticles({ leafTopics })
-		assert.ok(queriedUrls[1].includes("since=5010"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
 test("Stage-1 theme scoping: unsubscribed themes only match their own sources while subscribed themes cross-pollinate", function () {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
@@ -1423,12 +1240,12 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 	assert.equal(idx.activeThemes.has("monetary_policy"), false, "Unsubscribed theme monetary_policy must not be in activeThemes")
 	assert.equal(idx.activeThemes.has("geopolitics"), true, "Subscribed theme geopolitics must be in activeThemes")
 	const foreignArt = {
-		id: "art_nvda_st",
-		title: "[StockTwits: NVDA] Chip export controls discussed",
+		id: "art_nvda_sec",
+		title: "[SEC: NVDA] 8-K - Current report",
 		content: "Semiconductor export restrictions update",
-		source: "StockTwits",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
+		source: "SEC EDGAR",
+		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
+		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
 		published_at: Date.now()
 	}
 	const vixOwnArt = {
@@ -1450,6 +1267,110 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 	assert.deepEqual(vixIncomplete.map(function (a) { return a.id }), ["art_vix_rss"], "Standalone topic VIX must filter out foreign-source articles in getIncompleteArticlesForTopic")
 	const geoIncomplete = db.logs.getIncompleteArticlesForTopic(geopolitics, { isSubscribedTheme: idx.activeThemes.has("geopolitics") })
 	assert.equal(geoIncomplete.length, 2, "Subscribed theme geopolitics must include cross-source articles for Stage-1 evaluation")
+	db.close()
+})
+
+test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout and RssSource enriches SEC 8-K filings", async function () {
+	const originalFetch = globalThis.fetch
+	let capturedSignal = null
+	try {
+		globalThis.fetch = async function (url, opts = {}) {
+			if (url === "https://example.com/timeout-check") {
+				capturedSignal = opts.signal
+				return { ok: true, status: 200, headers: { get: function () { return null } }, text: async function () { return "" } }
+			}
+			const nowIso = new Date().toISOString()
+			if (String(url).includes("browse-edgar")) {
+				return {
+					ok: true,
+					status: 200,
+					headers: { get: function () { return null } },
+					text: async function () {
+						return `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+	<title>SEC Filings</title>
+	<entry>
+		<title>8-K - Current report</title>
+		<link href="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000082/0001045810-26-000082-index.htm" />
+		<summary type="html">Item 5.02: Departure of Directors or Certain Officers</summary>
+		<updated>${nowIso}</updated>
+	</entry>
+</feed>`
+					}
+				}
+			}
+			if (String(url).endsWith("-index.htm")) {
+				return {
+					ok: true,
+					status: 200,
+					text: async function () {
+						return `<table class="tableFile">
+							<tr><td>1</td><td>8-K</td><td><a href="/ix?doc=/Archives/edgar/data/1045810/000104581026000082/nvda-8k.htm">nvda-8k.htm</a></td><td>8-K</td><td>12000</td></tr>
+							<tr><td>2</td><td>EX-99.1</td><td><a href="/Archives/edgar/data/1045810/000104581026000082/pressrelease.htm">pressrelease.htm</a></td><td>EX-99.1</td><td>8000</td></tr>
+						</table>`
+					}
+				}
+			}
+			if (String(url).endsWith("nvda-8k.htm")) {
+				return {
+					ok: true,
+					status: 200,
+					text: async function () {
+						return `<html><ix:header>hidden xbrl</ix:header><body><div>Cover Page Boilerplate</div><p>Item 5.02. Departure of Directors or Certain Officers. On November 11, 2026, the Board accepted the resignation of NVIDIA&#8217;s Chief Executive Officer, effective immediately, and attached a press release as Exhibit 99.1.</p></body></html>`
+					}
+				}
+			}
+			if (String(url).endsWith("pressrelease.htm")) {
+				return {
+					ok: true,
+					status: 200,
+					text: async function () {
+						return `<html><body><h1>NVIDIA Announces CEO Transition</h1><p>Colette Kress appointed interim Chief Executive Officer.</p></body></html>`
+					}
+				}
+			}
+			return { ok: false, status: 404, headers: { get: function () { return null } } }
+		}
+		const base = new BaseSource("TestBase")
+		await base.fetchWithConditionalCache("https://example.com/timeout-check")
+		assert.ok(capturedSignal instanceof AbortSignal, "fetchWithConditionalCache must pass an AbortSignal by default")
+		const rss = new RssSource()
+		const articles = await rss.fetchArticles({
+			leafTopics: [{
+				id: "NVDA",
+				extends: "equity",
+				sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"],
+				meta: { tickers: ["NVDA"] }
+			}]
+		})
+		assert.equal(articles.length, 1)
+		assert.ok(articles[0].content.includes("NVIDIA\u2019s Chief Executive Officer"), "8-K body text must be extracted and numeric entities decoded")
+		assert.ok(!articles[0].content.includes("hidden xbrl"), "ix:header XBRL metadata must be stripped")
+		assert.ok(articles[0].content.includes("Exhibit 99.1: NVIDIA Announces CEO Transition"), "Exhibit 99.1 press release must be appended when referenced")
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
+test("Migration 021 removes stocktwits source, feed health, topic references, and legacy articles", async function () {
+	const { up } = await import("../db/migrations/021_remove_stocktwits.js")
+	const db = createDb(":memory:")
+	db.sources.create({ id: "stocktwits", name: "StockTwits", mode: "push", is_public: 1 })
+	db.feeds.recordFetchResult("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json", { source_id: "StockTwits", status: 429, error: "HTTP 429" })
+	db.kv.set("stocktwits_lastId_NVDA", 12345)
+	db.topics.upsert({ id: "CUSTOM_EQ", owner_id: "", name: "Custom Eq", sources: ["stocktwits", "https://example.com/rss"] })
+	db.articles.insert({ id: "stocktwits_999", url: "https://stocktwits.com/1", title: "[StockTwits: NVDA] noise", content: "noise", source: "StockTwits", published_at: Date.now() })
+	db.articles.insert({ id: "rss_real_1", url: "https://finance.yahoo.com/1", title: "[NVDA] Real report", content: "real", source: "RSS", published_at: Date.now() })
+	db.logs.insert({ event: "analyzed", article_id: "stocktwits_999", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0 })
+	db.logs.insert({ event: "duplicate", article_id: "rss_real_1", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0, reason: "Duplicate coverage of \"[StockTwits: NVDA] noise\" (similarity: 0.91)" })
+	await up({ sqlite: db.sqlite })
+	assert.equal(db.sources.get("stocktwits", ""), null)
+	assert.equal(db.feeds.get("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json"), null)
+	assert.equal(db.kv.get("stocktwits_lastId_NVDA", null), null)
+	assert.deepEqual(db.topics.get("CUSTOM_EQ", "").sources, ["https://example.com/rss"])
+	assert.equal(db.articles.get("stocktwits_999"), null)
+	assert.equal(db.logs.list({ articleId: "stocktwits_999", isAdmin: true }).length, 0)
+	assert.equal(db.logs.list({ articleId: "rss_real_1", isAdmin: true }).length, 0, "Poisoned duplicate logs referencing StockTwits posts must also be cleared")
 	db.close()
 })
 

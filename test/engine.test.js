@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { RssSource } from "../sources/rss.js"
-import { StockTwitsSource } from "../sources/stocktwits.js"
 import { Engine } from "../index.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { BaseScorer } from "../scorers/base.js"
@@ -334,67 +333,6 @@ test("db.articles.insert gracefully handles duplicate IDs without throwing error
 	assert.equal(res2.reason, "duplicate_id")
 
 	db.close()
-})
-
-test("StockTwitsSource deduplicates multi-link and cross-symbol messages", async function() {
-	const db = createDb(":memory:")
-
-	const source = new StockTwitsSource()
-	const originalFetch = global.fetch
-	global.fetch = async function(url) {
-		return {
-			ok: true,
-			json: async function() {
-				return {
-					messages: [
-						{
-							id: 99999,
-							body: "Federal Reserve policy and tech earnings drive market rally today $SPY $QQQ",
-							created_at: new Date().toISOString(),
-							links: [
-								{ url: "https://example.com/link1", title: "Federal Reserve policy update boosts broad index sentiment" },
-								{ url: "https://example.com/link2", title: "Nasdaq tech earnings exceed quarterly consensus estimates" }
-							]
-						}
-					]
-				}
-			}
-		}
-	}
-
-	try {
-		const leafTopics = [
-			{ id: "SPY", extends: "equity", meta: { tickers: ["SPY"] } },
-			{ id: "QQQ", extends: "equity", meta: { tickers: ["QQQ"] } }
-		]
-		const articles = await source.fetchArticles({
-			leafTopics: leafTopics,
-			db: db
-		})
-
-		// For 2 topics with 2 links in the same message:
-		// First topic yields link 0 (id: stocktwits_99999_0) and link 1 (id: stocktwits_99999_1)
-		// Second topic's duplicate links are skipped by URL/ID deduplication
-		assert.equal(articles.length, 2)
-		assert.equal(articles[0].id, "stocktwits_99999_0")
-		assert.equal(articles[1].id, "stocktwits_99999_1")
-
-		// Insert both into db
-		for (const art of articles) {
-			const res = db.articles.insert(art)
-			assert.equal(res.inserted, true)
-		}
-
-		// Subsequent fetch with db populated should return 0 (skipped by isKnownArticle)
-		const secondFetch = await source.fetchArticles({
-			leafTopics: leafTopics,
-			db: db
-		})
-		assert.equal(secondFetch.length, 0)
-	} finally {
-		global.fetch = originalFetch
-		db.close()
-	}
 })
 
 test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when configured", function() {

@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "../server.js"
 import { createHttpHandler } from "../http.js"
-import { StockTwitsSource } from "../sources/stocktwits.js"
 import { createDb } from "../db/index.js"
 
 test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
@@ -955,10 +954,6 @@ test("APP_NAME environment variable and option configurability suite", async fun
 		assert.ok(rootRes.body.includes("<h1>CustomApp</h1>"))
 		assert.ok(rootRes.body.includes("<title>CustomApp</title>"))
 		db.close()
-	})
-	await t.test("Source default User-Agents derive dynamically from APP_NAME", function () {
-		const stocktwits = new StockTwitsSource()
-		assert.ok(stocktwits.userAgent.includes("CustomAppBot/1.0"))
 	})
 })
 

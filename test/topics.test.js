@@ -756,9 +756,6 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const secCfg = loadSourceConfig("sec")
 	assert.ok(secCfg.watched_forms.includes("8-K"))
 
-	const stocktwitsCfg = loadSourceConfig("stocktwits")
-	assert.ok(stocktwitsCfg.symbols.includes("NVDA"))
-
 	const topics = loadTopicsFromDir()
 	assert.ok(topics.length >= 17)
 	const spx = topics.find(function(t) { return t.id === "SPX" })
@@ -1297,47 +1294,47 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 		extends: "equity",
 		meta: { tickers: ["AAPL"] }
 	})
-	const stocktwitsArt = {
-		id: "st_aapl_1",
+	const yahooArt = {
+		id: "yh_aapl_1",
 		title: "Apple iPhone shipments climb",
-		source: "StockTwits",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/AAPL.json",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		source: "Yahoo Finance RSS",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
 		published_at: Date.now()
 	}
-	assert.equal(isArticleSourceAllowedForTopic("u1/MY_AAPL", stocktwitsArt, db), true, "String ref must resolve stored meta.tickers and extends")
-	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1" }, stocktwitsArt, db), true, "Partial object without extends must resolve stored topic")
-	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1", extends: "equity" }, stocktwitsArt, db), true, "Partial object with extends must still merge stored meta.tickers")
+	assert.equal(isArticleSourceAllowedForTopic("u1/MY_AAPL", yahooArt, db), true, "String ref must resolve stored meta.tickers and extends")
+	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1" }, yahooArt, db), true, "Partial object without extends must resolve stored topic")
+	assert.equal(isArticleSourceAllowedForTopic({ id: "MY_AAPL", owner_id: "u1", extends: "equity" }, yahooArt, db), true, "Partial object with extends must still merge stored meta.tickers")
 	assert.equal(resolveEffectiveTopic("u1/MY_AAPL", db).meta.tickers[0], "AAPL")
 
 	// 2. Source filtering via SubscriptionIndex / isArticleSourceAllowedForTopic
 	const xom = db.topics.get("XOM", "")
 	const now = Date.now()
 	db.articles.insert({
-		id: "st_xom_1",
+		id: "yh_xom_1",
 		title: "ExxonMobil Guyana production record",
 		content: "XOM upstream output reaches new peak",
-		source: "StockTwits",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/XOM.json",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+		source: "Yahoo Finance RSS",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=XOM&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
 		published_at: now - 60000
 	})
 	for (let i = 1; i <= 50; i++) {
 		db.articles.insert({
-			id: `st_nvda_${i}`,
+			id: `yh_nvda_${i}`,
 			title: `NVIDIA GPU update ${i}`,
 			content: `NVDA datacenter news ${i}`,
-			source: "StockTwits",
-			source_instance: "https://api.stocktwits.com/api/2/streams/symbol/NVDA.json",
-			source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
+			source: "Yahoo Finance RSS",
+			source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
+			source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
 			published_at: now - (50 - i) * 500
 		})
 	}
 	const xomIncomplete = db.logs.getIncompleteArticlesForTopic(xom, { maxArticles: 10 }).filter(function(a) {
 		return isArticleSourceAllowedForTopic(xom, a, db)
 	})
-	assert.equal(xomIncomplete.length, 1, "Source filtering isolates XOM articles from NVDA StockTwits posts")
-	assert.equal(xomIncomplete[0].id, "st_xom_1")
+	assert.equal(xomIncomplete.length, 1, "Source filtering isolates XOM articles from NVDA templated RSS posts")
+	assert.equal(xomIncomplete[0].id, "yh_xom_1")
 
 	// 3. Inherited template themes in DAGResolver.getActiveLeaves
 	db.topics.upsert({

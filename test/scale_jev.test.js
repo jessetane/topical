@@ -142,14 +142,14 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-s
 	assert.ok(urls.includes("https://semianalysis.com/feed"))
 	// 1. Templated source matches ONLY its interpolated source_instance (no cross-equity byTemplate broadcast!)
 	const amznArt = {
-		id: "art_amzn_st",
-		title: "[StockTwits: AMZN] Amazon expands same-day parcel delivery fleet",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/AMZN.json",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
-		sources: ["stocktwits", "stocktwits:amzn"]
+		id: "art_amzn_yh",
+		title: "Amazon expands same-day parcel delivery fleet",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AMZN&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		sources: ["feeds.finance.yahoo.com"]
 	}
 	const directAmzn = idx.matchArticle(amznArt)
-	assert.deepEqual(directAmzn.map(function(t) { return t.id }), ["AMZN"], "StockTwits AMZN post must only direct-match AMZN, not AAPL or FDX")
+	assert.deepEqual(directAmzn.map(function(t) { return t.id }), ["AMZN"], "Templated AMZN RSS post must only direct-match AMZN, not AAPL or FDX")
 	// 2. Stage 1 includes direct subscriber (AMZN) + active theme (logistics), NOT unrelated AAPL, FDX, or SEMI_NEWS
 	const stage1 = idx.matchStage1(amznArt)
 	assert.deepEqual(stage1.map(function(t) { return t.id }).sort(), ["AMZN", "logistics"].sort())
@@ -722,19 +722,19 @@ test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 
 	await engine.ingestArticles([{
 		id: "art_amzn_cargo",
 		url: "https://example.com/amzn-cargo",
-		title: "[StockTwits: AMZN] Amazon launches 20 new air cargo sorting hubs across US",
+		title: "Amazon launches 20 new air cargo sorting hubs across US",
 		content: "Amazon logistics division is insourcing 100% of third-party parcel delivery volume.",
-		source: "StockTwits",
-		source_instance: "https://api.stocktwits.com/api/2/streams/symbol/AMZN.json",
-		source_template: "https://api.stocktwits.com/api/2/streams/symbol/{tickers}.json",
-		sources: ["stocktwits", "stocktwits:amzn"],
+		source: "RSS (Yahoo! Finance: AMZN News)",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AMZN&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		sources: ["feeds.finance.yahoo.com"],
 		published_at: Date.now()
 	}])
 	const evaluatedTopics = evaluatedCalls.map(function(c) { return c.topicRef })
 	assert.ok(evaluatedTopics.includes("AMZN"), "Direct source subscriber AMZN must be evaluated in Stage 1")
 	assert.ok(evaluatedTopics.includes("logistics"), "Active theme 'logistics' must be evaluated in Stage 1")
 	assert.ok(evaluatedTopics.includes("FDX"), "Theme subscriber FDX must be evaluated in Stage 2 after 'logistics' matched")
-	assert.ok(!evaluatedTopics.includes("AAPL"), "Unrelated equity AAPL must NOT be evaluated on AMZN StockTwits feed")
+	assert.ok(!evaluatedTopics.includes("AAPL"), "Unrelated equity AAPL must NOT be evaluated on AMZN RSS feed")
 	assert.ok(!evaluatedTopics.includes("NICHE_DESIGN"), "Niche topic with no themes must NOT be evaluated on unrelated feed")
 	assert.equal(engine.db.topicState.get("FDX", "").score, -0.3)
 	engine.stop()

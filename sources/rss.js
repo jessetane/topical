@@ -6,13 +6,51 @@ import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
 
+function decodeHtmlEntities(raw) {
+	if (!raw || typeof raw !== "string") return ""
+	return raw
+		.replace(/&amp;/gi, "&")
+		.replace(/&lt;/gi, "<")
+		.replace(/&gt;/gi, ">")
+		.replace(/&quot;/gi, "\"")
+		.replace(/&#39;|&apos;/gi, "'")
+		.replace(/&nbsp;/gi, " ")
+		.replace(/&#x([0-9a-f]+);/gi, function(_, hex) {
+			const code = parseInt(hex, 16)
+			return (code > 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : " "
+		})
+		.replace(/&#(\d+);/g, function(_, dec) {
+			const code = parseInt(dec, 10)
+			return (code > 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : " "
+		})
+}
+
 export function cleanHtmlText(raw) {
 	if (!raw || typeof raw !== "string") return ""
 	let text = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
-	text = text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&nbsp;/g, " ")
+	text = decodeHtmlEntities(text)
 	text = text.replace(/https?:\/\/[^\s"'>]+/g, " ")
 	text = text.replace(/<[^>]+>/g, " ")
 	return text.replace(/\s+/g, " ").trim()
+}
+
+export function extractSecDocumentText(rawHtml, skipToItem = false, maxChars = 2000) {
+	if (!rawHtml || typeof rawHtml !== "string") return ""
+	const stripped = rawHtml
+		.replace(/<ix:header[\s\S]*?<\/ix:header>/gi, " ")
+		.replace(/<head[\s\S]*?<\/head>/gi, " ")
+		.replace(/<style[\s\S]*?<\/style>/gi, " ")
+		.replace(/<script[\s\S]*?<\/script>/gi, " ")
+		.replace(/<[^>]+>/g, " ")
+	const text = decodeHtmlEntities(stripped).replace(/\s+/g, " ").trim()
+	if (!text) return ""
+	if (skipToItem) {
+		const itemIdx = text.search(/\bItem\s+[1-9]\.\d{2}\b/i)
+		if (itemIdx >= 0 && itemIdx < 12000) {
+			return text.slice(itemIdx, itemIdx + maxChars).trim()
+		}
+	}
+	return text.slice(0, maxChars).trim()
 }
 
 export function expandTopicRssFeeds(topic, db = null) {
@@ -159,6 +197,71 @@ export class RssSource extends BaseSource {
 		return false
 	}
 
+	async fetchSecFilingSnippet(indexUrl, secUserAgent) {
+		if (!indexUrl) return ""
+		const headers = { "User-Agent": secUserAgent, "Accept": "text/html,application/xhtml+xml,text/plain" }
+		try {
+			const idxRes = await fetch(indexUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
+			if (!idxRes || !idxRes.ok) return ""
+			const idxHtml = await idxRes.text()
+			if (!idxHtml || !/<table/i.test(idxHtml)) return ""
+			let primaryDocUrl = null
+			let exhibitDocUrl = null
+			const rowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi
+			let rowMatch
+			while ((rowMatch = rowRegex.exec(idxHtml)) !== null) {
+				const rowHtml = rowMatch[1]
+				const cells = []
+				const cellRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi
+				let cellMatch
+				while ((cellMatch = cellRegex.exec(rowHtml)) !== null) {
+					cells.push(cleanHtmlText(cellMatch[1]))
+				}
+				if (cells.length < 4) continue
+				const hrefMatch = /<a[^>]+href=["']([^"']+)["']/i.exec(rowHtml)
+				if (!hrefMatch) continue
+				const cleanHref = hrefMatch[1].replace(/^\/ix\?doc=/i, "").trim()
+				if (!/\.(?:htm|html|txt)$/i.test(cleanHref)) continue
+				const docType = (cells[3] || cells[1] || "").trim().toUpperCase()
+				const sizeBytes = cells[4] ? parseInt(cells[4].replace(/[^0-9]/g, ""), 10) : 0
+				if (sizeBytes > 1500000) continue
+				let fullUrl
+				try {
+					fullUrl = new URL(cleanHref, indexUrl).toString()
+				} catch {
+					continue
+				}
+				if (!primaryDocUrl && /^(?:8-K|6-K|SC 13D)/i.test(docType)) {
+					primaryDocUrl = fullUrl
+				} else if (!exhibitDocUrl && /^EX-99\.1\b/i.test(docType) && sizeBytes <= 1000000) {
+					exhibitDocUrl = fullUrl
+				}
+			}
+			const snippets = []
+			if (primaryDocUrl) {
+				const docRes = await fetch(primaryDocUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
+				if (docRes && docRes.ok) {
+					const docHtml = await docRes.text()
+					const primaryText = extractSecDocumentText(docHtml, true, 2000)
+					if (primaryText) snippets.push(primaryText)
+				}
+			}
+			const needExhibit = exhibitDocUrl && (snippets.length === 0 || snippets[0].length < 900 || /exhibit\s+99\.1/i.test(snippets[0]))
+			if (needExhibit) {
+				const exRes = await fetch(exhibitDocUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
+				if (exRes && exRes.ok) {
+					const exHtml = await exRes.text()
+					const exText = extractSecDocumentText(exHtml, false, 1500)
+					if (exText) snippets.push(`Exhibit 99.1: ${exText}`)
+				}
+			}
+			return snippets.join("\n\n")
+		} catch (err) {
+			console.warn(`[RssSource] SEC filing body fetch skipped for [${indexUrl}]: ${err.message}`)
+			return ""
+		}
+	}
+
 	async fetchArticles(options = {}) {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
@@ -177,12 +280,12 @@ export class RssSource extends BaseSource {
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
 				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-					if (src !== "finnhub" && src !== "finnhub_general" && src !== "finnhub_company" && !src.startsWith("finnhub:") && !src.startsWith("finnhub_") && src !== "stocktwits" && !src.startsWith("stocktwits:")) {
+					if (src !== "finnhub" && src !== "finnhub_general" && src !== "finnhub_company" && !src.startsWith("finnhub:") && !src.startsWith("finnhub_")) {
 						console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
 					}
 					continue
 				}
-				if (rawUrl.includes("finnhub.io") || rawUrl.includes("stocktwits.com/api")) {
+				if (rawUrl.includes("finnhub.io")) {
 					continue
 				}
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
@@ -329,6 +432,12 @@ export class RssSource extends BaseSource {
 								raw: item
 							}
 							if (this.isDuplicate(art, db, batch)) continue
+							if (isSec && normalizedUrl && /-index\.htm(?:l)?$/i.test(normalizedUrl) && /\b(?:8-K|6-K|SC 13D)\b/i.test(item.title)) {
+								const snippet = await this.fetchSecFilingSnippet(normalizedUrl, secUserAgent)
+								if (snippet) {
+									art.content = `${art.content}\n\n${snippet}`
+								}
+							}
 							newItemCount++
 							articles.push(art)
 						}

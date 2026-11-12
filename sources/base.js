@@ -25,8 +25,9 @@ export class BoundedCache {
 }
 
 export class BaseSource {
-	constructor(name) {
+	constructor(name, options = {}) {
 		this.name = name
+		this.fetchTimeoutMs = options.fetchTimeoutMs || 15000
 		this.httpCache = new BoundedCache(1000) // url -> { etag, lastModified, lastFetchedAt }
 	}
 
@@ -52,7 +53,8 @@ export class BaseSource {
 				headers["If-Modified-Since"] = cached.lastModified
 			}
 		}
-		const res = await fetch(url, { ...options, headers })
+		const signal = options.signal || AbortSignal.timeout(this.fetchTimeoutMs || 15000)
+		const res = await fetch(url, { ...options, headers, signal })
 		if (res.status === 304) {
 			if (res.body) await res.arrayBuffer().catch(function () {})
 			return { notModified: true, status: 304, response: res }

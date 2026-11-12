@@ -3,7 +3,6 @@ import { Scorer } from "./scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
 import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
-import { StockTwitsSource } from "./sources/stocktwits.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
@@ -26,7 +25,6 @@ export class Engine extends EventTarget {
 		this.subscriptionIndex = new SubscriptionIndex()
 		this.sources = options.sources || [
 			new FinnhubSource(undefined, null, { engineConfig: this.engineConfig }),
-			new StockTwitsSource(),
 			new RssSource()
 		]
 		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 10000
