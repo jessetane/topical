@@ -5,7 +5,8 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { mapJevScoreToDelta, deriveJevConfidence, buildGroundedSummary } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
@@ -872,6 +873,268 @@ export class Engine extends EventTarget {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf })
 		}
 		return { evaluated: verifiedArticles.length }
+	}
+
+	async recompute(options = {}) {
+		return this._enqueuePipeline(function() {
+			return this._recompute(options)
+		}.bind(this))
+	}
+
+	async _recompute(options = {}) {
+		const dryRun = Boolean(options.dryRun)
+		const notify = Boolean(options.notify)
+		const targetRefs = Array.isArray(options.topics) ? options.topics.filter(Boolean).map(toQualifiedTopicId) : []
+		const synthesize = options.synthesize !== undefined ? Boolean(options.synthesize) : (targetRefs.length > 0)
+		const leafTopicsByQk = new Map()
+		if (targetRefs.length > 0) {
+			const expandedRefs = this.dagResolver.getActiveLeaves(targetRefs, this.db)
+			for (const ref of [...expandedRefs, ...targetRefs]) {
+				const parsed = parseTopicId(ref)
+				const stored = this.db.topics.get(parsed.id, parsed.owner_id)
+				if (stored && !isCompositeTopic(stored) && !stored.is_template) {
+					leafTopicsByQk.set(toQualifiedTopicId(stored), stored)
+				}
+			}
+		} else {
+			for (const t of this.db.topics.list()) {
+				if (!isCompositeTopic(t) && !t.is_template) {
+					leafTopicsByQk.set(toQualifiedTopicId(t), t)
+				}
+			}
+			const loggedTopics = this.db.sqlite.prepare("SELECT DISTINCT owner_id, topic_id FROM logs WHERE event = 'analyzed' AND article_id IS NOT NULL").all()
+			for (const row of loggedTopics) {
+				const qk = toQualifiedTopicId({ id: row.topic_id, owner_id: row.owner_id })
+				if (!leafTopicsByQk.has(qk)) {
+					const stored = this.db.topics.get(row.topic_id, row.owner_id)
+					if (stored && !isCompositeTopic(stored) && !stored.is_template) {
+						leafTopicsByQk.set(qk, stored)
+					}
+				}
+			}
+		}
+		const now = Date.now()
+		const materialCutoff = now - 14 * 86400000
+		const driftThresh = this.engineConfig?.synthesizer?.drift_threshold ?? this.engineConfig?.llm_drift_threshold ?? 0.10
+		const selectLogsStmt = this.db.sqlite.prepare(`
+			SELECT l.*, a.title AS article_title
+			FROM logs l
+			LEFT JOIN articles a ON a.id = l.article_id
+			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+			ORDER BY l.created_at ASC, l.id ASC
+		`)
+		const updateLogStmt = this.db.sqlite.prepare("UPDATE logs SET old_score = ?, new_score = ?, score_delta = ?, confidence = ?, reason = ? WHERE id = ?")
+		const modifiedLeaves = new Set()
+		const changedTopics = []
+		let logsReplayed = 0
+		let logsUpdated = 0
+		const pendingDbWrites = []
+		for (const [qk, rawTopic] of leafTopicsByQk.entries()) {
+			const parsed = parseTopicId(rawTopic)
+			const effective = resolveEffectiveTopic(rawTopic, this.db)
+			if (!effective || !isScoredTopic(effective, this.db)) continue
+			const topicLabel = effective.name ? `${qk} (${effective.name})` : qk
+			const currentState = this.db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+			const prevLiveState = this.db.topicState.get(parsed.id, parsed.owner_id, { now })
+			const prevLiveScore = prevLiveState ? Number(prevLiveState.score || 0) : 0.0
+			const rows = selectLogsStmt.all(parsed.owner_id, parsed.id)
+			if (rows.length === 0) {
+				if (currentState && (Number(currentState.score || 0) !== 0 || Number(currentState.confidence || 0) !== 0)) {
+					modifiedLeaves.add(qk)
+					changedTopics.push({ topic: qk, old_score: prevLiveScore, new_score: 0.0, logs_updated: 0 })
+					pendingDbWrites.push({
+						logUpdates: [],
+						state: {
+							topic_id: parsed.id,
+							owner_id: parsed.owner_id,
+							score: 0.0,
+							confidence: 0.0,
+							score_at_last_synthesis: null,
+							synthesized_at: null,
+							score_at_last_shift: null,
+							thesis: "",
+							top_drivers: [],
+							factor_attribution: null,
+							last_article_id: null,
+							last_routed_seq: currentState.last_routed_seq,
+							updated_at: currentState.updated_at || now
+						}
+					})
+				}
+				continue
+			}
+			let score = 0.0
+			let confidence = 0.0
+			let scoreAtLastShift = null
+			let lastArticleId = null
+			let updatedAt = null
+			let materialChanged = false
+			const replayedShifts = []
+			const logUpdates = []
+			for (const rawRow of rows) {
+				logsReplayed++
+				const row = this.db.logs.hydrate(rawRow)
+				const t = (typeof row.created_at === "number" && !isNaN(row.created_at) && row.created_at > 0) ? row.created_at : now
+				let baseScore = score
+				if (score !== 0 && updatedAt !== null && t > updatedAt) {
+					const winStart = t - DECAY_LOOKBACK_WINDOW_MS
+					const shiftKeys = new Set()
+					let lastShiftAt = null
+					for (let i = replayedShifts.length - 1; i >= 0; i--) {
+						const s = replayedShifts[i]
+						if (s.time < winStart) break
+						if (s.time <= t) {
+							shiftKeys.add(s.key)
+							if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
+						}
+					}
+					const silenceMs = lastShiftAt ? Math.max(0, t - lastShiftAt) : 0
+					const halfLifeMs = computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
+					baseScore = decayScore(score, t - updatedAt, halfLifeMs)
+				}
+				let rawDelta = typeof row.score_delta === "number" ? row.score_delta : 0.0
+				let nextConfidence = typeof row.confidence === "number" ? row.confidence : 0.8
+				let nextReason = row.reason || ""
+				const jev = row.metadata_json?.jev
+				if (effective.score_formula) {
+					rawDelta = evaluateFormula(effective.score_formula, row.entities || {})
+				} else if (jev && (typeof jev.raw_score === "number" || typeof jev.score?.score === "number" || typeof jev.score === "number")) {
+					const scoreAns = jev.score
+					const rawScore = typeof jev.raw_score === "number" ? jev.raw_score : (typeof scoreAns?.score === "number" ? scoreAns.score : scoreAns)
+					rawDelta = mapJevScoreToDelta(rawScore)
+					nextConfidence = deriveJevConfidence(scoreAns, jev.noul, rawDelta)
+					if (!row.entities) {
+						nextReason = buildGroundedSummary({ title: rawRow.article_title }, topicLabel, rawDelta)
+					}
+				}
+				const newScore = applyScoreDelta(baseScore, rawDelta)
+				const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
+				if (appliedDelta !== 0) {
+					score = newScore
+					confidence = nextConfidence
+					scoreAtLastShift = newScore
+					lastArticleId = row.article_id || lastArticleId
+					updatedAt = updatedAt !== null ? Math.max(updatedAt, t) : t
+					replayedShifts.push({ key: row.article_id || `log_${row.id}`, time: t })
+				}
+				const prevOld = row.old_score !== null && row.old_score !== undefined ? Number(row.old_score) : null
+				const prevNew = row.new_score !== null && row.new_score !== undefined ? Number(row.new_score) : null
+				const prevDelta = row.score_delta !== null && row.score_delta !== undefined ? Number(row.score_delta) : null
+				const prevConf = row.confidence !== null && row.confidence !== undefined ? Number(row.confidence) : null
+				if (prevOld !== baseScore || prevNew !== newScore || prevDelta !== appliedDelta || prevConf !== nextConfidence || (row.reason || "") !== nextReason) {
+					logUpdates.push({
+						id: row.id,
+						old_score: baseScore,
+						new_score: newScore,
+						score_delta: appliedDelta,
+						confidence: nextConfidence,
+						reason: nextReason
+					})
+					if (t >= materialCutoff) {
+						const wasMaterial = Math.abs(prevDelta || 0) >= 0.05
+						const isMaterial = Math.abs(appliedDelta) >= 0.05
+						if (wasMaterial !== isMaterial || (isMaterial && Math.abs(appliedDelta - (prevDelta || 0)) >= 0.05)) {
+							materialChanged = true
+						}
+					}
+				}
+			}
+			let nextLiveScore = score
+			if (score !== 0 && updatedAt !== null && now > updatedAt) {
+				const winStart = now - DECAY_LOOKBACK_WINDOW_MS
+				const shiftKeys = new Set()
+				let lastShiftAt = null
+				for (let i = replayedShifts.length - 1; i >= 0; i--) {
+					const s = replayedShifts[i]
+					if (s.time < winStart) break
+					shiftKeys.add(s.key)
+					if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
+				}
+				const silenceMs = lastShiftAt ? Math.max(0, now - lastShiftAt) : 0
+				const halfLifeMs = computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
+				nextLiveScore = decayScore(score, now - updatedAt, halfLifeMs)
+			}
+			const prevRawScore = currentState ? Number(currentState.score || 0) : 0.0
+			const prevStateConf = currentState ? Number(currentState.confidence || 0) : 0.0
+			const stateChanged = Math.abs(prevRawScore - score) >= 0.0001 || Math.abs(prevStateConf - confidence) >= 0.0001 || logUpdates.length > 0
+			if (!stateChanged) continue
+			logsUpdated += logUpdates.length
+			modifiedLeaves.add(qk)
+			changedTopics.push({
+				topic: qk,
+				old_score: prevLiveScore,
+				new_score: nextLiveScore,
+				logs_updated: logUpdates.length
+			})
+			const lastSynthScore = currentState?.score_at_last_synthesis
+			const invalidateSynth = materialChanged || (lastSynthScore !== null && lastSynthScore !== undefined && Math.abs(score - lastSynthScore) >= driftThresh)
+			pendingDbWrites.push({
+				logUpdates,
+				state: {
+					topic_id: parsed.id,
+					owner_id: parsed.owner_id,
+					score: score,
+					confidence: confidence,
+					score_at_last_synthesis: invalidateSynth ? null : (lastSynthScore !== undefined ? lastSynthScore : null),
+					synthesized_at: invalidateSynth ? null : (currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null),
+					score_at_last_shift: scoreAtLastShift,
+					thesis: currentState?.thesis || "",
+					top_drivers: Array.isArray(currentState?.top_drivers) ? currentState.top_drivers : [],
+					factor_attribution: currentState?.factor_attribution || null,
+					last_article_id: lastArticleId || currentState?.last_article_id || null,
+					last_routed_seq: currentState?.last_routed_seq || 0,
+					updated_at: updatedAt || currentState?.updated_at || rows[rows.length - 1].created_at || now
+				}
+			})
+		}
+		if (!dryRun && pendingDbWrites.length > 0) {
+			this.db.sqlite.exec("BEGIN")
+			try {
+				for (const item of pendingDbWrites) {
+					for (const upd of item.logUpdates) {
+						updateLogStmt.run(upd.old_score, upd.new_score, upd.score_delta, upd.confidence, upd.reason, upd.id)
+					}
+					this.db.topicState.upsert(item.state)
+				}
+				this.db.sqlite.exec("COMMIT")
+			} catch (err) {
+				this.db.sqlite.exec("ROLLBACK")
+				throw err
+			}
+		}
+		if (!dryRun && modifiedLeaves.size > 0) {
+			if (synthesize) {
+				const synthScope = targetRefs.length > 0
+					? Array.from(modifiedLeaves)
+					: Array.from(modifiedLeaves).filter(function(qk) {
+						if (this.watchedTopics.has(qk)) return true
+						const ancestors = this.dagResolver.getAncestorComposites([qk], Array.from(this.watchedTopics), this.db)
+						return ancestors.length > 0
+					}.bind(this))
+				if (synthScope.length > 0) {
+					await this.executeCascadeRollupAndSynthesis(synthScope, [], { notify })
+				}
+			}
+			const allTopics = this.db.topics.list()
+			const ancestors = this.dagResolver.getAncestorComposites(Array.from(modifiedLeaves), allTopics, this.db)
+			for (const compInfo of ancestors) {
+				const cParsed = parseTopicId(compInfo.id)
+				const compTopic = this.db.topics.get(cParsed.id, cParsed.owner_id)
+				if (compTopic) {
+					hydrateCompositeMath(this.db, compTopic, { now })
+				}
+			}
+		}
+		return {
+			ok: true,
+			dry_run: dryRun,
+			topics_checked: leafTopicsByQk.size,
+			topics_changed: changedTopics.length,
+			logs_replayed: logsReplayed,
+			logs_updated: logsUpdated,
+			synthesized: !dryRun && synthesize,
+			changes: changedTopics
+		}
 	}
 
 	async start() {

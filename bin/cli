@@ -23,6 +23,7 @@ function printHelp() {
 		"  bin/cli --topic SPY [--config] [--window 24h] [--json]",
 		"  bin/cli --backfill [DURATION] --topic ID [--json]",
 		"  bin/cli --evaluate [DURATION] [--topic ID] [--max NUM] [--notify] [--json]",
+		"  bin/cli --recompute [--topic ID] [--synthesize] [--dry-run] [--json]",
 		"  bin/cli --set-topic '<JSON>'",
 		"  bin/cli --delete-topic ID1,ID2 [--force] [--json]",
 		"  bin/cli --prune-topics [--dry-run] [--json]",
@@ -50,6 +51,8 @@ function printHelp() {
 		"  --topic ID             Inspect detailed narrative thesis and constituent factor attribution",
 		"  -b, --backfill [DUR]   Fetch historical articles for specified topic(s) into database (default: 3d)",
 		"  -e, --evaluate [DUR]   Evaluate/route unrouted articles in database (default: all unrouted articles)",
+		"  --recompute            Replay stored raw JEV/formula logs to recompute scores & rollups offline",
+		"  --synthesize           Force eager narrative synthesis on dirty topics during --recompute",
 		"  --max NUM              Max articles to process per topic in evaluation (default: 100)",
 		"  --notify [CHANNELS]    Emit notification events during --evaluate, or set watchlist channels",
 		"  --reset ID             Reset evaluations, shifts, thesis & routing logs for a topic (preserves articles)",
@@ -97,6 +100,8 @@ function parseArgs() {
 		backfillWindow: null,
 		evaluate: false,
 		evaluateWindow: null,
+		recompute: false,
+		synthesize: undefined,
 		maxArticles: 100,
 		resetTopic: null,
 		shifts: false,
@@ -176,6 +181,12 @@ function parseArgs() {
 				flags.evaluateWindow = args[i + 1]
 				i++
 			}
+		} else if (arg === "--recompute") {
+			flags.recompute = true
+		} else if (arg === "--synthesize") {
+			flags.synthesize = true
+		} else if (arg === "--no-synthesize") {
+			flags.synthesize = false
 		} else if (arg.startsWith("--max=")) {
 			flags.maxArticles = parseInt(arg.split("=")[1], 10)
 		} else if (arg === "--max" && args[i + 1]) {
@@ -910,6 +921,44 @@ if (flags.serve && !flags.noEngine) {
 		}
 	} catch (err) {
 		console.error(`[CLI Error] Evaluation failed:`, err.message)
+		process.exit(1)
+	} finally {
+		engine.stop()
+	}
+	process.exit(0)
+} else if (flags.recompute) {
+	const targetTopicRefs = []
+	if (flags.topicRef) targetTopicRefs.push(flags.topicRef)
+	if (flags.topicList) targetTopicRefs.push(...flags.topicList)
+	const shouldNotify = Boolean(flags.notifyEvents || flags.notify.length > 0)
+	const engine = new Engine({ topics: targetTopicRefs })
+	try {
+		const res = await engine.recompute({
+			topics: targetTopicRefs,
+			dryRun: flags.dryRun,
+			synthesize: flags.synthesize,
+			notify: shouldNotify
+		})
+		if (flags.json) {
+			console.log(JSON.stringify(res, null, 2))
+		} else {
+			const modeLabel = res.dry_run ? " (DRY RUN)" : ""
+			console.log(`\n=== RECOMPUTE SUMMARY${modeLabel} ===`)
+			console.log(`Topics Checked:  ${res.topics_checked}`)
+			console.log(`Topics Changed:  ${res.topics_changed}`)
+			console.log(`Logs Replayed:   ${res.logs_replayed}`)
+			console.log(`Logs Updated:    ${res.logs_updated}`)
+			for (const ch of res.changes.slice(0, 30)) {
+				const oldStr = ch.old_score > 0 ? `+${ch.old_score.toFixed(4)}` : ch.old_score.toFixed(4)
+				const newStr = ch.new_score > 0 ? `+${ch.new_score.toFixed(4)}` : ch.new_score.toFixed(4)
+				console.log(`  ${ch.topic.padEnd(20)} ${oldStr} -> ${newStr} (${ch.logs_updated} logs updated)`)
+			}
+			if (res.changes.length > 30) {
+				console.log(`  ... and ${res.changes.length - 30} more topic(s)`)
+			}
+		}
+	} catch (err) {
+		console.error("[CLI Error] Recompute failed:", err.message)
 		process.exit(1)
 	} finally {
 		engine.stop()

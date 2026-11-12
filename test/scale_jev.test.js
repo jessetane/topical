@@ -6,6 +6,7 @@ import { resolveEffectiveTopic } from "../topic.js"
 import { JevScorer } from "../scorers/jev.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
+import { Synthesizer } from "../synthesizer.js"
 import { RssSource } from "../sources/rss.js"
 import { getState } from "../api/topics.js"
 
@@ -259,7 +260,7 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 	const msftEval = multiRes.get("MSFT")
 	const unrelEval = multiRes.get("UNRELATED")
 	assert.equal(msftEval.match, true)
-	assert.equal(msftEval.score_delta, 0.5069)
+	assert.equal(msftEval.score_delta, 0.64)
 	assert.deepEqual(msftEval.entities, { partner: "Constellation Energy", capacity_mw: 2000 })
 	assert.deepEqual(msftEval.metadata_json, {
 		jev: {
@@ -370,7 +371,7 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	assert.equal(systemOneCalls, 1, "Unified Jev path must make exactly 1 HTTP request for both routing and scoring across all K candidate topics")
 	const nvdaState = engine.db.topicState.get("NVDA", "")
 	const amdState = engine.db.topicState.get("AMD", "")
-	assert.equal(nvdaState.score, 0.4058)
+	assert.equal(nvdaState.score, 0.49)
 	assert.equal(nvdaState.last_routed_seq, 1)
 	assert.equal(amdState.last_routed_seq, 1)
 	const aLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
@@ -432,7 +433,7 @@ test("JevScorer: engine-level threshold, >50 topics two-pass batch chunking, and
 	assert.ok(askedKeys.includes("t_1_score"), "Two-pass JevScorer must send score question for matched TOPIC_1")
 	assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
 	assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
-	assert.equal(resMap.get("TOPIC_1").score_delta, 0.1806)
+	assert.equal(resMap.get("TOPIC_1").score_delta, 0.25)
 	assert.equal(resMap.get("TOPIC_64").match, true)
 	const prevGemKey = process.env.GEMINI_API_KEY
 	const prevScorerKey = process.env.SCORER_API_KEY
@@ -861,5 +862,120 @@ test("Global routing dedup and Stage 2 cross-pollination gating skip redundant J
 	}])
 	assert.equal(engine.db.logs.has("wire_2_structural", "FDX", "", "analyzed"), false, "Stage 2 threshold (0.60) must reject weak indirect match (FDX noul=0.57)")
 	assert.equal(engine.db.logs.has("wire_2_structural", "UPS", "", "analyzed"), true, "Stage 2 threshold (0.60) must accept strong cross-pollination match (UPS noul=0.74)")
+	engine.stop()
+})
+
+test("Engine recompute: replays stored JEV metadata offline, rolls up composites, enriches stub articles, and feeds content snippets to leaf synthesis", async function() {
+	const synthPrompts = []
+	const synth = new Synthesizer({ provider: "mock" })
+	synth._executeInference = async function(prompt, qualifiedKey) {
+		synthPrompts.push({ qualifiedKey, prompt })
+		return {
+			thesis: `Updated narrative for ${qualifiedKey}: CEO resigned immediately.`,
+			top_drivers: ["Immediate CEO resignation", "Interim CFO appointment"]
+		}
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		engineConfig: { lazy_synthesis: false, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } },
+		synthesizer: synth
+	})
+	engine.db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA Corporation", extends: "equity", meta: { tickers: ["NVDA"] } })
+	engine.db.topics.upsert({ id: "ORPHAN_CLEAN", owner_id: "", name: "Orphan Clean", extends: "equity", meta: { tickers: ["ORPH"] } })
+	engine.db.topics.upsert({ id: "SEMI_INDEX", owner_id: "", name: "Semiconductor Index", dependencies: { NVDA: 1.0 }, synthesize: "Synthesize index" })
+	engine.addWatchedTopic("NVDA")
+	engine.addWatchedTopic("SEMI_INDEX")
+	const now = Date.now()
+	engine.db.articles.insert({
+		id: "art_8k_stub",
+		url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000099-index.htm",
+		title: "[SEC: NVDA] 8-K - Current report",
+		content: "Filed: 2026-11-12 Item 5.02 Departure of Directors or Certain Officers",
+		source: "SEC",
+		published_at: now - 1000
+	})
+	const dupUpgrade = engine.db.articles.insert({
+		id: "art_8k_stub",
+		url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000099-index.htm",
+		title: "Mutated Title Should Be Ignored",
+		content: "Filed: 2026-11-12 Item 5.02 Departure of Directors or Certain Officers. Exhibit 99.1: SANTA CLARA, Calif. -- NVIDIA today announced that Jensen Huang has resigned as President and Chief Executive Officer effective immediately, with CFO Colette Kress appointed Interim CEO by the Board of Directors.",
+		source: "SEC",
+		published_at: now - 1000
+	})
+	assert.equal(dupUpgrade.inserted, false)
+	const upgradedArt = engine.db.articles.get("art_8k_stub")
+	assert.equal(upgradedArt.title, "[SEC: NVDA] 8-K - Current report", "Stub upgrade must preserve immutable original title")
+	assert.ok(upgradedArt.content.includes("Colette Kress appointed Interim CEO"), "Stub article content must be upgraded when re-ingested with full exhibit text")
+	engine.db.articles.insert({
+		id: "art_ceo_pr",
+		url: "https://globenewswire.com/nvda-ceo-transition",
+		title: "NVIDIA Announces CEO Transition",
+		content: "SANTA CLARA, Calif. -- NVIDIA today announced that Jensen Huang has stepped down as CEO effective immediately. Colette Kress has been appointed Interim CEO.",
+		source: "GlobeNewswire",
+		published_at: now - 2000
+	})
+	// Seed pre-fix crushed log (-0.0283) and stale StockTwits-polluted topic_state
+	engine.db.logs.insert({
+		event: "analyzed",
+		article_id: "art_ceo_pr",
+		topic_id: "NVDA",
+		owner_id: "",
+		old_score: -0.70,
+		new_score: -0.7283,
+		score_delta: -0.0283,
+		confidence: 0.29,
+		reason: "Moderate negative signal for NVDA (NVIDIA Corporation): NVIDIA Announces CEO Transition",
+		metadata_json: {
+			jev: {
+				noul: 0.99,
+				raw_score: 0.84,
+				score: {
+					score: 0.84,
+					confidence: 0.29,
+					probabilities: { "0": 0.40, "1": 0.39, "2": 0.18, "3": 0.02, "4": 0.01 }
+				}
+			}
+		},
+		created_at: now - 2000
+	})
+	engine.db.topicState.upsert({
+		topic_id: "NVDA",
+		owner_id: "",
+		score: -0.7283,
+		confidence: 0.29,
+		score_at_last_synthesis: -0.72,
+		synthesized_at: now - 3000,
+		thesis: "Stale pre-resignation thesis",
+		top_drivers: ["Board deliberating"],
+		last_routed_seq: 5,
+		updated_at: now - 2000
+	})
+	engine.db.topicState.upsert({
+		topic_id: "ORPHAN_CLEAN",
+		owner_id: "",
+		score: -0.45,
+		confidence: 0.8,
+		last_routed_seq: 5,
+		updated_at: now - 2000
+	})
+	const dryRes = await engine.recompute({ dryRun: true })
+	assert.equal(dryRes.dry_run, true)
+	assert.equal(dryRes.topics_changed, 2)
+	assert.equal(engine.db.topicState.get("NVDA", "", { raw: true }).score, -0.7283, "dryRun must not mutate SQLite")
+	const liveRes = await engine.recompute({ synthesize: true })
+	assert.equal(liveRes.topics_changed, 2)
+	assert.equal(liveRes.logs_updated, 1)
+	const fixedNvda = engine.db.topicState.get("NVDA", "", { raw: true })
+	assert.equal(fixedNvda.score, -0.3364, "Recompute must replace StockTwits residue + crushed delta with exact -0.3364 trajectory")
+	assert.equal(fixedNvda.confidence, 0.79, "Recompute must update directional confidence to 0.79")
+	assert.equal(fixedNvda.last_routed_seq, 5, "Recompute must preserve last_routed_seq watermark")
+	assert.ok(fixedNvda.thesis.includes("CEO resigned immediately"), "Materiality crossing (>=0.05) must invalidate stale thesis even when score was near prior synthesis score")
+	const orphanState = engine.db.topicState.get("ORPHAN_CLEAN", "", { raw: true })
+	assert.equal(orphanState.score, 0.0, "Topic with zero remaining analyzed logs must reset stranded score to 0.0")
+	const compState = engine.db.topicState.get("SEMI_INDEX", "", { raw: true })
+	assert.ok(Math.abs(compState.score - (-0.3364)) < 0.002, "Ancestor composite must roll up recomputed leaf score")
+	const leafPromptObj = synthPrompts.find(function(p) { return p.qualifiedKey === "NVDA" })
+	assert.ok(leafPromptObj, "Leaf synthesizer must be invoked for NVDA")
+	assert.ok(leafPromptObj.prompt.includes("Summary: SANTA CLARA, Calif. -- NVIDIA today announced that Jensen Huang has stepped down"), "Leaf synthesis prompt must include article content snippet")
 	engine.stop()
 })
