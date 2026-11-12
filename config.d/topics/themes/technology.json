@@ -4,7 +4,7 @@
 	"description": "Computing platforms, artificial intelligence, semiconductors, cloud infrastructure, enterprise software, hardware ecosystems, and emerging paradigms (quantum computing, robotics, autonomous systems).",
 	"is_public": true,
 	"extends": "theme",
-	"score": "Score intrinsically for technology and compute sector momentum: +1.0 indicates technological breakthroughs, surging AI/cloud capex, accelerating adoption, or infrastructure expansion; -1.0 indicates capex pullbacks, sector-wide valuation contractions, hardware cyclical downturns, or platform obsolescence.",
+	"score": "Score intrinsically for global technology and compute sector momentum weighted by sector-wide systemic scale (hyperscaler capex shifts, major platform/foundry breakthroughs, or industry-wide demand data command weight; single-startup funding PRs, minor commercial partnerships, or localized single-vendor releases must be scored as neutral Bucket 2 / 0.0): +1.0 indicates transformative sector-wide breakthroughs, surging hyperscaler AI/cloud capex, or structural infrastructure expansion; -1.0 indicates broad capex pullbacks, sector-wide demand contractions, foundry/hardware cyclical downturns, or systemic platform disruption.",
 	"meta": {
 		"keywords": [
 			"artificial intelligence compute",

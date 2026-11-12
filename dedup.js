@@ -293,29 +293,13 @@ export class SemanticDeduplicator {
 		return vec
 	}
 
-	async checkDuplicate(db, topicRef, article, topicObj = null, inMemoryArticles = []) {
-		if (!db || !topicRef || !article) return null
-		const parsed = parseTopicId(topicRef)
-		const topic = topicObj || (typeof db.topics?.get === "function" ? db.topics.get(parsed.id, parsed.owner_id) : null)
-		const effectiveThreshold = this.threshold !== null ? this.threshold : getEffectiveDedupThreshold(topic, this.engineConfig)
-		const effectiveLookback = this.lookbackMs !== null ? this.lookbackMs : getEffectiveDedupLookback(topic, this.engineConfig)
-		const rawTargetTime = article.published_at || article.ingested_at || article.created_at
-		const parsedTargetTime = rawTargetTime ? (typeof rawTargetTime === "number" ? rawTargetTime : new Date(rawTargetTime).getTime()) : Date.now()
-		const targetTime = (!isNaN(parsedTargetTime) && parsedTargetTime > 0) ? parsedTargetTime : Date.now()
-		const cutoff = targetTime - effectiveLookback
-		const recentArticles = (typeof db.articles?.list === "function"
-			? db.articles.list({ topic: parsed.id, ownerId: parsed.owner_id, limit: 200, since: cutoff })
-			: []) || []
-		const allPrevious = [
-			...recentArticles,
-			...(Array.isArray(inMemoryArticles) ? inMemoryArticles : [])
-		]
-		if (allPrevious.length === 0) return null
+	async _findBestMatch(article, allPrevious, cutoff, targetTime) {
+		if (!allPrevious || allPrevious.length === 0) return null
 		const seenIds = new Set()
+		const targetKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
 		const candidates = allPrevious.filter(function(a) {
 			if (!a) return false
 			const artKey = a.id || (a.title + ":" + (a.content || "").slice(0, 100))
-			const targetKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
 			if (artKey === targetKey || seenIds.has(artKey)) return false
 			seenIds.add(artKey)
 			const rawTs = a.published_at || a.ingested_at || a.evaluated_at
@@ -340,13 +324,59 @@ export class SemanticDeduplicator {
 				bestMatch = entry.article
 			}
 		}
-		if (maxSim >= effectiveThreshold && bestMatch) {
+		if (maxSim > 0 && bestMatch) {
+			return { similarity: maxSim, matchedArticle: bestMatch }
+		}
+		return null
+	}
+
+	async checkDuplicate(db, topicRef, article, topicObj = null, inMemoryArticles = []) {
+		if (!db || !topicRef || !article) return null
+		const parsed = parseTopicId(topicRef)
+		const topic = topicObj || (typeof db.topics?.get === "function" ? db.topics.get(parsed.id, parsed.owner_id) : null)
+		const effectiveThreshold = this.threshold !== null ? this.threshold : getEffectiveDedupThreshold(topic, this.engineConfig)
+		const effectiveLookback = this.lookbackMs !== null ? this.lookbackMs : getEffectiveDedupLookback(topic, this.engineConfig)
+		const rawTargetTime = article.published_at || article.ingested_at || article.created_at
+		const parsedTargetTime = rawTargetTime ? (typeof rawTargetTime === "number" ? rawTargetTime : new Date(rawTargetTime).getTime()) : Date.now()
+		const targetTime = (!isNaN(parsedTargetTime) && parsedTargetTime > 0) ? parsedTargetTime : Date.now()
+		const cutoff = targetTime - effectiveLookback
+		const recentArticles = (typeof db.articles?.list === "function"
+			? db.articles.list({ topic: parsed.id, ownerId: parsed.owner_id, limit: 200, since: cutoff })
+			: []) || []
+		const allPrevious = [
+			...recentArticles,
+			...(Array.isArray(inMemoryArticles) ? inMemoryArticles : [])
+		]
+		const best = await this._findBestMatch(article, allPrevious, cutoff, targetTime)
+		if (best && best.similarity >= effectiveThreshold) {
 			return {
 				isDuplicate: true,
-				similarity: maxSim,
-				matchedArticle: bestMatch
+				similarity: best.similarity,
+				matchedArticle: best.matchedArticle
 			}
 		}
 		return null
+	}
+
+	async checkGlobalDuplicate(db, article, options = {}) {
+		if (!db || !article) return null
+		const effectiveLookback = this.lookbackMs !== null ? this.lookbackMs : getEffectiveDedupLookback(null, this.engineConfig)
+		const rawTargetTime = article.published_at || article.ingested_at || article.created_at
+		const parsedTargetTime = rawTargetTime ? (typeof rawTargetTime === "number" ? rawTargetTime : new Date(rawTargetTime).getTime()) : Date.now()
+		const targetTime = (!isNaN(parsedTargetTime) && parsedTargetTime > 0) ? parsedTargetTime : Date.now()
+		const cutoff = targetTime - effectiveLookback
+		const maxRoutedSeq = typeof options.maxRoutedSeq === "number" ? options.maxRoutedSeq : Infinity
+		const inMemoryRouted = Array.isArray(options.inMemoryRouted) ? options.inMemoryRouted : []
+		const routedIdSet = new Set(inMemoryRouted.map(function(a) { return a && a.id }).filter(Boolean))
+		const recentDb = (typeof db.articles?.list === "function"
+			? db.articles.list({ limit: 200, since: cutoff })
+			: []) || []
+		const eligibleDb = recentDb.filter(function(a) {
+			if (!a) return false
+			if (a.id && routedIdSet.has(a.id)) return true
+			return typeof a.seq === "number" && a.seq > 0 && a.seq <= maxRoutedSeq
+		})
+		const allPrevious = [...eligibleDb, ...inMemoryRouted]
+		return this._findBestMatch(article, allPrevious, cutoff, targetTime)
 	}
 }

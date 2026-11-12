@@ -3,7 +3,7 @@ import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer } from "./scorers/base.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta } from "./topic.js"
-import { SemanticDeduplicator } from "./dedup.js"
+import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
 export function createDefaultScorerProvider(engineConfig = null) {
@@ -133,12 +133,15 @@ export class Scorer {
 		}
 	}
 
-	async evaluateArticleAcrossTopics(db, article, candidateTopics = [], inMemoryByTopic = new Map()) {
+	async evaluateArticleAcrossTopics(db, article, candidateTopics = [], inMemoryByTopic = new Map(), options = {}) {
 		if (!article || !Array.isArray(candidateTopics) || candidateTopics.length === 0) return []
 		if (typeof this.provider?.evaluateArticleMultiTopic !== "function" && typeof this.provider?.evaluateAnalysis !== "function" && typeof this.provider?.evaluateAnalysisBatch !== "function") return []
 		const results = []
 		const topicsContextList = []
 		const evalEntries = []
+		const globalDup = (this.deduplicator && typeof this.deduplicator.checkGlobalDuplicate === "function" && candidateTopics.length >= 2)
+			? await this.deduplicator.checkGlobalDuplicate(db, article, { maxRoutedSeq: options.maxRoutedSeq, inMemoryRouted: options.inMemoryGlobal })
+			: null
 		for (const rawCandidate of candidateTopics) {
 			if (!rawCandidate) continue
 			const parsed = parseTopicId(rawCandidate)
@@ -196,6 +199,38 @@ export class Scorer {
 				}
 			}
 			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+			if (globalDup && globalDup.matchedArticle) {
+				const effectiveDedupThreshold = this.deduplicator.threshold !== null
+					? this.deduplicator.threshold
+					: getEffectiveDedupThreshold(effective, this.deduplicator.engineConfig)
+				if (globalDup.similarity >= effectiveDedupThreshold) {
+					const matchedArt = globalDup.matchedArticle
+					const routedInMemory = Boolean(matchedArt.id && options.routedTopicsByArticle?.get(matchedArt.id)?.has(qTopic))
+					const routedInDb = Boolean(
+						typeof matchedArt.seq === "number" &&
+						matchedArt.seq > 0 &&
+						Number(currentState?.last_routed_seq || 0) >= matchedArt.seq &&
+						typeof options.wasCandidateForArticle === "function" &&
+						options.wasCandidateForArticle(effective, qTopic, matchedArt)
+					)
+					const matchedOnTopic = Boolean(matchedArt.id && typeof db.logs?.has === "function" && db.logs.has(matchedArt.id, parsed.id, parsed.owner_id, "analyzed"))
+					if ((routedInMemory || routedInDb) && !matchedOnTopic) {
+						results.push({
+							article: article,
+							topicId: parsed.id,
+							ownerId: parsed.owner_id,
+							qualifiedId: qTopic,
+							state: currentState,
+							analyzed: null,
+							isShift: false,
+							score_delta: 0,
+							match: false,
+							duplicateUnmatched: true
+						})
+						continue
+					}
+				}
+			}
 			const entry = {
 				parsed,
 				qTopic,
@@ -209,6 +244,7 @@ export class Scorer {
 				qualifiedTopic: qTopic,
 				topic: effective,
 				currentState: currentState,
+				threshold: effective.match_threshold ?? options.threshold,
 				db: db
 			})
 		}

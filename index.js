@@ -248,11 +248,11 @@ export class Engine extends EventTarget {
 		}
 	}
 
-	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic) {
+	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic, evalOptions = {}) {
 		if (!candidates || candidates.length === 0) return []
 		let results = []
 		try {
-			results = await this.scorer.evaluateArticleAcrossTopics(this.db, art, candidates, inMemoryByTopic)
+			results = await this.scorer.evaluateArticleAcrossTopics(this.db, art, candidates, inMemoryByTopic, evalOptions)
 		} catch (err) {
 			if (candidates.length === 1) {
 				const qTopic = toQualifiedTopicId(candidates[0])
@@ -261,7 +261,7 @@ export class Engine extends EventTarget {
 				for (const topic of candidates) {
 					const qTopic = toQualifiedTopicId(topic)
 					try {
-						const singleRes = await this.scorer.evaluateArticleAcrossTopics(this.db, art, [topic], inMemoryByTopic)
+						const singleRes = await this.scorer.evaluateArticleAcrossTopics(this.db, art, [topic], inMemoryByTopic, evalOptions)
 						if (Array.isArray(singleRes)) results.push(...singleRes)
 					} catch (topicErr) {
 						this._handleEvaluationError(qTopic, art, topicErr)
@@ -298,6 +298,9 @@ export class Engine extends EventTarget {
 			return { modifiedLeaves: new Set(), shiftArticlesByLeaf: new Map(), totalEvaluated: 0, sortedArticles: [], minFailedSeqByTopic: new Map() }
 		}
 		const shouldNotify = options.notify !== undefined ? Boolean(options.notify) : true
+		const effectiveConfig = this.engineConfig || engineConfig
+		const stage2FanoutThreshold = Number(effectiveConfig.scorer?.stage2_fanout_threshold ?? 0.65)
+		const stage2MatchThreshold = Number(effectiveConfig.scorer?.stage2_threshold ?? 0.60)
 		const sortedArticles = [...articles].sort(function(a, b) {
 			const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
 			const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
@@ -306,14 +309,37 @@ export class Engine extends EventTarget {
 			const idB = String(b.id || "")
 			return idA < idB ? -1 : (idA > idB ? 1 : 0)
 		})
+		let maxInitialRoutedSeq = 0
+		for (const topic of leafTopics) {
+			const tParsed = parseTopicId(topic)
+			const tState = this.db.topicState.get(tParsed.id, tParsed.owner_id, { raw: true })
+			const seq = Number(tState?.last_routed_seq || 0)
+			if (seq > maxInitialRoutedSeq) maxInitialRoutedSeq = seq
+		}
 		const maxSeqByTopic = new Map()
 		const minFailedSeqByTopic = new Map()
 		const maxSeqBeforeFailureByTopic = new Map()
 		const modifiedLeaves = new Set()
 		const shiftArticlesByLeaf = new Map()
 		const inMemoryByTopic = new Map()
+		const inMemoryGlobal = []
+		const routedTopicsByArticle = new Map()
+		const wasCandidateForArticle = function(effectiveTopic, qTopic, prevArt) {
+			if (!prevArt) return false
+			if (Array.isArray(prevArt.target_topic_ids) && prevArt.target_topic_ids.length > 0) {
+				return prevArt.target_topic_ids.map(toQualifiedTopicId).includes(qTopic)
+			}
+			if (subIndex && subIndex.activeThemes && subIndex.activeThemes.has(qTopic)) return true
+			return isArticleSourceAllowedForTopic(effectiveTopic, prevArt, this.db)
+		}.bind(this)
 		let totalEvaluated = 0
 		for (const art of sortedArticles) {
+			const baseEvalOptions = {
+				maxRoutedSeq: maxInitialRoutedSeq,
+				inMemoryGlobal,
+				routedTopicsByArticle,
+				wasCandidateForArticle
+			}
 			let stage1Candidates = []
 			const hasTargetIds = Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0
 			const targetSet = hasTargetIds ? new Set(art.target_topic_ids.map(toQualifiedTopicId)) : null
@@ -326,11 +352,18 @@ export class Engine extends EventTarget {
 					return isArticleSourceAllowedForTopic(t, art, this.db)
 				}.bind(this))
 			}
-			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic)
+			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic, baseEvalOptions)
 			let stage2Candidates = []
 			let stage2Results = []
 			if (!hasTargetIds && subIndex && typeof subIndex.matchStage2 === "function") {
-				const matchedStage1Ids = stage1Results.filter(function(r) { return r && r.match }).map(function(r) { return r.qualifiedId })
+				const matchedStage1Ids = stage1Results.filter(function(r) {
+					if (!r || !r.match) return false
+					if (typeof r.score_delta === "number" && Math.abs(r.score_delta) > 0) return true
+					const jevNoul = r.analyzed?.metadata_json?.jev?.noul
+					if (typeof jevNoul === "number") return jevNoul >= stage2FanoutThreshold
+					if (typeof r.analyzed?.confidence === "number") return r.analyzed.confidence >= stage2FanoutThreshold
+					return true
+				}).map(function(r) { return r.qualifiedId })
 				if (options.isBackfill && art.id && subIndex.subscribersByTheme && subIndex.subscribersByTheme.size > 0) {
 					for (const themeId of subIndex.subscribersByTheme.keys()) {
 						if (!matchedStage1Ids.includes(themeId)) {
@@ -345,17 +378,24 @@ export class Engine extends EventTarget {
 					const stage1EvaluatedIds = new Set(stage1Candidates.map(toQualifiedTopicId))
 					stage2Candidates = subIndex.matchStage2(matchedStage1Ids, stage1EvaluatedIds)
 					if (stage2Candidates.length > 0) {
-						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic)
+						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic, {
+							...baseEvalOptions,
+							threshold: stage2MatchThreshold
+						})
 					}
 				}
 			}
 			const evalResults = stage2Results.length > 0 ? [...stage1Results, ...stage2Results] : stage1Results
+			const succeededIds = new Set()
+			for (const res of evalResults) {
+				if (res && res.qualifiedId) succeededIds.add(res.qualifiedId)
+			}
+			if (art.id && succeededIds.size > 0) {
+				routedTopicsByArticle.set(art.id, succeededIds)
+				inMemoryGlobal.push(art)
+			}
 			const artSeq = Number(art.seq || 0)
 			if (artSeq > 0) {
-				const succeededIds = new Set()
-				for (const res of evalResults) {
-					if (res && res.qualifiedId) succeededIds.add(res.qualifiedId)
-				}
 				const attemptedIds = new Set([
 					...stage1Candidates.map(toQualifiedTopicId),
 					...stage2Candidates.map(toQualifiedTopicId)

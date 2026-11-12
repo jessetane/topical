@@ -7,7 +7,7 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility and systemic/geographic materiality: primary official filings/releases (SEC 8-K/10-Q/10-K, Federal Reserve, BLS, Treasury, G7 central banks) and institutional financial journalism (Reuters, Bloomberg, WSJ, FT, CNBC) reporting net-new hard data command full weight; localized non-systemic small-economy prints, retrospective price-action recaps, retail social media posts (StockTwits), and pundit opinions without net-new hard data must be scored as neutral Bucket 2 (0.0)."
+export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility and systemic materiality: primary official filings/releases and institutional reporting of net-new hard data command full weight; localized non-systemic items, single-startup or minor partnership PRs on broad themes, retrospective recaps, automated ETF/fund rebalance summaries, listicles, and unverified commentary without net-new hard data must be scored as neutral Bucket 2 (0.0)."
 
 export const JEV_SCORE_CRITERIA = [
 	"transformative downward / negative catalyst with hard primary data per the Scoring Rubric (-1.0)",
@@ -29,6 +29,8 @@ export class JevScorer extends BaseScorer {
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
 		const rawThreshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
 		this.threshold = !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 0.5
+		this.fetchTimeoutMs = options.fetchTimeoutMs || cfg.scorer?.timeout_ms || 30000
+		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
 		this.fetchImpl = options.fetch || globalThis.fetch
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
@@ -120,7 +122,7 @@ export class JevScorer extends BaseScorer {
 				extractSchema,
 				matchKey,
 				scoreKey,
-				threshold: this.threshold
+				threshold: typeof item.threshold === "number" && !isNaN(item.threshold) ? item.threshold : this.threshold
 			})
 		}
 		const headers = { "Content-Type": "application/json" }
@@ -131,18 +133,13 @@ export class JevScorer extends BaseScorer {
 		const startTime = Date.now()
 		const chunkSize = this.maxTopicsPerCall || 50
 		const answers = {}
-		for (let c = 0; c < specs.length; c += chunkSize) {
-			const specChunk = specs.slice(c, c + chunkSize)
-			const chunkQuestions = {}
-			for (const spec of specChunk) {
-				chunkQuestions[spec.matchKey] = allQuestions[spec.matchKey]
-				if (allQuestions[spec.scoreKey]) {
-					chunkQuestions[spec.scoreKey] = allQuestions[spec.scoreKey]
-				}
-			}
+		const rubricSpecCount = specs.filter(function(s) { return Boolean(allQuestions[s.scoreKey]) }).length
+		const useTwoPass = rubricSpecCount >= this.twoPassMinTopics
+		const postChunkQuestions = async function(chunkQuestions) {
 			const res = await this.fetchImpl(this.endpoint, {
 				method: "POST",
 				headers: headers,
+				signal: AbortSignal.timeout(this.fetchTimeoutMs || 30000),
 				body: JSON.stringify({
 					model: this.model,
 					state: stateText,
@@ -156,6 +153,44 @@ export class JevScorer extends BaseScorer {
 			const data = await res.json()
 			const chunkAnswers = data.answers || data.results || data || {}
 			Object.assign(answers, chunkAnswers)
+		}.bind(this)
+		if (!useTwoPass) {
+			for (let c = 0; c < specs.length; c += chunkSize) {
+				const specChunk = specs.slice(c, c + chunkSize)
+				const chunkQuestions = {}
+				for (const spec of specChunk) {
+					chunkQuestions[spec.matchKey] = allQuestions[spec.matchKey]
+					if (allQuestions[spec.scoreKey]) {
+						chunkQuestions[spec.scoreKey] = allQuestions[spec.scoreKey]
+					}
+				}
+				await postChunkQuestions(chunkQuestions)
+			}
+		} else {
+			for (let c = 0; c < specs.length; c += chunkSize) {
+				const specChunk = specs.slice(c, c + chunkSize)
+				const matchChunkQuestions = {}
+				for (const spec of specChunk) {
+					matchChunkQuestions[spec.matchKey] = allQuestions[spec.matchKey]
+				}
+				await postChunkQuestions(matchChunkQuestions)
+			}
+			const matchedScoreSpecs = specs.filter(function(spec) {
+				if (!allQuestions[spec.scoreKey]) return false
+				const matchAns = answers[spec.matchKey]
+				const noul = matchAns && typeof matchAns.noul === "number"
+					? matchAns.noul
+					: (typeof matchAns === "number" ? matchAns : (matchAns?.match === true ? 1.0 : 0.0))
+				return noul >= spec.threshold
+			})
+			for (let c = 0; c < matchedScoreSpecs.length; c += chunkSize) {
+				const scoreSpecChunk = matchedScoreSpecs.slice(c, c + chunkSize)
+				const scoreChunkQuestions = {}
+				for (const spec of scoreSpecChunk) {
+					scoreChunkQuestions[spec.scoreKey] = allQuestions[spec.scoreKey]
+				}
+				await postChunkQuestions(scoreChunkQuestions)
+			}
 		}
 		const latencyMs = Date.now() - startTime
 		const resultsMap = new Map()

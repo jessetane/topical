@@ -387,13 +387,15 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	engine.stop()
 })
 
-test("JevScorer: engine-level threshold, >50 topics batch chunking, and fail-loud when Gemini key is absent on extract schema", async function() {
+test("JevScorer: engine-level threshold, >50 topics two-pass batch chunking, and fail-loud when Gemini key is absent on extract schema", async function() {
 	let fetchCalls = 0
+	const askedKeys = []
 	const mockFetch = async function(url, opts) {
 		fetchCalls++
 		const body = JSON.parse(opts.body)
 		const answers = {}
 		for (const [k, q] of Object.entries(body.questions)) {
+			askedKeys.push(k)
 			if (q.type === "noul") {
 				answers[k] = { noul: k === "t_0_match" ? 0.55 : 0.65 }
 			} else if (q.type === "score") {
@@ -425,7 +427,9 @@ test("JevScorer: engine-level threshold, >50 topics batch chunking, and fail-lou
 		{ id: "art_chunk_1", title: "Market update", content: "Broad catalyst across sectors" },
 		topicsList
 	)
-	assert.equal(fetchCalls, 2, "65 topics with maxTopicsPerCall=50 must be chunked into 2 HTTP requests")
+	assert.equal(fetchCalls, 4, "65 rubric topics with maxTopicsPerCall=50 must run 2 noul chunks + 2 matched score chunks")
+	assert.ok(!askedKeys.includes("t_0_score"), "Two-pass JevScorer must omit score question for non-matching TOPIC_0")
+	assert.ok(askedKeys.includes("t_1_score"), "Two-pass JevScorer must send score question for matched TOPIC_1")
 	assert.equal(resMap.get("TOPIC_0").match, false, "Engine threshold 0.6 must reject noul=0.55")
 	assert.equal(resMap.get("TOPIC_1").match, true, "Engine threshold 0.6 must accept noul=0.65")
 	assert.equal(resMap.get("TOPIC_1").score_delta, 0.1806)
@@ -737,5 +741,125 @@ test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 
 	assert.ok(!evaluatedTopics.includes("AAPL"), "Unrelated equity AAPL must NOT be evaluated on AMZN RSS feed")
 	assert.ok(!evaluatedTopics.includes("NICHE_DESIGN"), "Niche topic with no themes must NOT be evaluated on unrelated feed")
 	assert.equal(engine.db.topicState.get("FDX", "").score, -0.3)
+	engine.stop()
+})
+
+test("JevScorer two-pass optimization: skips Pass 2 entirely when zero topics match noul", async function() {
+	const batches = []
+	const mockFetch = async function(url, opts) {
+		assert.ok(opts.signal instanceof AbortSignal, "JevScorer must attach an AbortSignal timeout")
+		const body = JSON.parse(opts.body)
+		batches.push(Object.keys(body.questions))
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") answers[k] = { noul: 0.12 }
+			else answers[k] = { score: 3.0, confidence: 0.9 }
+		}
+		return { ok: true, json: async function() { return { answers } } }
+	}
+	const scorer = new JevScorer("test-key", "jev-latest", { fetch: mockFetch, threshold: 0.5 })
+	const topicsList = Array.from({ length: 6 }, function(_, i) {
+		return { topicRef: `THEME_${i}`, topic: { id: `THEME_${i}`, name: `Theme ${i}`, score: "Score directional shift" } }
+	})
+	const resMap = await scorer.evaluateArticleMultiTopic(
+		{ id: "art_nomatch_1", title: "Local bakery wins pastry award", content: "Neighborhood competition results." },
+		topicsList
+	)
+	assert.equal(batches.length, 1, "Zero-match batch of >=4 rubric topics must make only 1 HTTP call (Pass 1 noul only)")
+	assert.ok(batches[0].every(function(k) { return k.endsWith("_match") }), "Pass 1 must send only lightweight noul questions")
+	assert.equal(resMap.get("THEME_0").match, false)
+})
+
+test("Global routing dedup and Stage 2 cross-pollination gating skip redundant JEV calls", async function() {
+	const jevBatches = []
+	const mockFetch = async function(url, opts) {
+		const body = JSON.parse(opts.body)
+		const qKeys = Object.keys(body.questions)
+		jevBatches.push(body.questions)
+		const answers = {}
+		for (const k of qKeys) {
+			const q = body.questions[k]
+			if (q.type === "noul") {
+				if (q.instructions.startsWith("AMZN")) answers[k] = { noul: 0.91 }
+				else if (q.instructions.startsWith("logistics") && body.state.includes("marginal")) answers[k] = { noul: 0.54 }
+				else if (q.instructions.startsWith("logistics") && body.state.includes("structural")) answers[k] = { noul: 0.82 }
+				else if (q.instructions.startsWith("FDX")) answers[k] = { noul: 0.57 }
+				else if (q.instructions.startsWith("UPS")) answers[k] = { noul: 0.74 }
+				else answers[k] = { noul: 0.08 }
+			} else if (q.type === "score") {
+				if (q.instructions.startsWith("AMZN")) answers[k] = { score: 3.2, confidence: 0.9 }
+				else if (q.instructions.startsWith("logistics") && body.state.includes("marginal")) answers[k] = { score: 2.0, confidence: 0.9 }
+				else if (q.instructions.startsWith("logistics") && body.state.includes("structural")) answers[k] = { score: 1.2, confidence: 0.9 }
+				else if (q.instructions.startsWith("UPS")) answers[k] = { score: 1.4, confidence: 0.88 }
+				else answers[k] = { score: 2.0, confidence: 0.8 }
+			}
+		}
+		return { ok: true, json: async function() { return { answers } } }
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		engineConfig: { lazy_synthesis: true },
+		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+	})
+	engine.db.topics.upsert({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] } })
+	engine.db.topics.upsert({ id: "logistics", owner_id: "", name: "Global Logistics", extends: "theme", meta: { keywords: ["freight"] } })
+	engine.db.topics.upsert({ id: "energy", owner_id: "", name: "Global Energy", extends: "theme", meta: { keywords: ["oil"] } })
+	engine.db.topics.upsert({ id: "finance", owner_id: "", name: "Banking & Credit", extends: "theme", meta: { keywords: ["credit"] } })
+	engine.db.topics.upsert({ id: "FDX", owner_id: "", name: "FedEx", extends: "equity", meta: { tickers: ["FDX"] }, themes: ["logistics"] })
+	engine.db.topics.upsert({ id: "UPS", owner_id: "", name: "UPS", extends: "equity", meta: { tickers: ["UPS"] }, themes: ["logistics"] })
+	engine.db.topics.upsert({ id: "XOM", owner_id: "", name: "Exxon", extends: "equity", meta: { tickers: ["XOM"] }, themes: ["energy"] })
+	engine.db.topics.upsert({ id: "JPM", owner_id: "", name: "JPMorgan", extends: "equity", meta: { tickers: ["JPM"] }, themes: ["finance"] })
+	engine.addWatchedTopic("AMZN")
+	engine.addWatchedTopic("FDX")
+	engine.addWatchedTopic("UPS")
+	engine.addWatchedTopic("XOM")
+	engine.addWatchedTopic("JPM")
+	const now = Date.now()
+	await engine.ingestArticles([
+		{
+			id: "wire_1",
+			url: "https://example.com/wire1",
+			title: "Amazon opens regional fulfillment center in Ohio",
+			content: "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring.",
+			source: "RSS (Yahoo! Finance: AMZN News)",
+			source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AMZN&region=US&lang=en-US",
+			source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+			published_at: now - 5000
+		},
+		{
+			id: "wire_1_dup_batch",
+			url: "https://example.com/wire1-reuters",
+			title: "Amazon opens regional fulfillment center in Ohio - Reuters",
+			content: "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring.",
+			source: "RSS (Yahoo! Finance: AMZN News)",
+			source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AMZN&region=US&lang=en-US",
+			source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+			published_at: now - 4000
+		}
+	])
+	assert.equal(jevBatches.length, 2, "wire_1 runs 2 passes (noul + score), while wire_1_dup_batch must skip JEV completely and marginal logistics (noul=0.54, delta=0) must NOT fan out to Stage 2")
+	await engine.ingestArticles([{
+		id: "wire_1_dup_later",
+		url: "https://example.com/wire1-ap",
+		title: "UPDATE: Amazon opens regional fulfillment center in Ohio",
+		content: "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring.",
+		source: "RSS (Yahoo! Finance: AMZN News)",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AMZN&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		published_at: now - 3000
+	}])
+	assert.equal(jevBatches.length, 2, "Subsequent poll syndicated copy must also skip JEV across non-matching active themes via DB watermark")
+	await engine.ingestArticles([{
+		id: "wire_2_structural",
+		url: "https://example.com/wire2",
+		title: "Amazon insources 100% of US air freight network",
+		content: "Amazon terminates third-party carrier contracts nationwide in a structural parcel freight shift.",
+		source: "RSS (Yahoo! Finance: AMZN News)",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=AMZN&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		published_at: now - 1000
+	}])
+	assert.equal(engine.db.logs.has("wire_2_structural", "FDX", "", "analyzed"), false, "Stage 2 threshold (0.60) must reject weak indirect match (FDX noul=0.57)")
+	assert.equal(engine.db.logs.has("wire_2_structural", "UPS", "", "analyzed"), true, "Stage 2 threshold (0.60) must accept strong cross-pollination match (UPS noul=0.74)")
 	engine.stop()
 })
