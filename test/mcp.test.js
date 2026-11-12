@@ -4,7 +4,7 @@ import { createServer } from "../server.js"
 import { createMcpHandler } from "../mcp.js"
 import { createDb } from "../db/index.js"
 
-test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Resource Suite", async function (t) {
+test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function (t) {
 	const testDb = createDb(":memory:")
 	const mockEngine = {
 		backfillTopic: async function (topicId, opts) {
@@ -57,7 +57,15 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		appUrl: baseUrl,
 		adminKey: "secret-mcp-admin-key"
 	})
-	await t.test("POST /mcp enforces RFC 9728 401 when unauthenticated and 405 on authenticated GET /mcp", async function () {
+	async function callHttpApi (token, args, id = 100) {
+		return await handler.handleRpcMessage({
+			jsonrpc: "2.0",
+			id,
+			method: "tools/call",
+			params: { name: "http_api", arguments: args }
+		}, token)
+	}
+	await t.test("POST /mcp enforces RFC 9728 401 when unauthenticated, 405 on GET /mcp, and returns instructions on initialize", async function () {
 		const unauthGetRes = await fetch(`${baseUrl}/mcp`)
 		assert.equal(unauthGetRes.status, 401)
 		const getRes = await fetch(`${baseUrl}/mcp`, {
@@ -85,225 +93,147 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 		const initJson = await authInit.json()
 		assert.equal(initJson.result.serverInfo.name, "topical")
 		assert.ok(initJson.result.capabilities.tools)
-		assert.ok(initJson.result.capabilities.resources)
+		assert.equal(initJson.result.capabilities.resources, undefined)
+		assert.ok(initJson.result.instructions.includes("http_api"))
+		assert.ok(initJson.result.instructions.includes("/api/topics/:topic/state"))
+		assert.ok(initJson.result.instructions.includes("/api/users/:id/grant"))
 	})
-	await t.test("MCP tools/list exposes the 8 domain tool bags + api_http and resources/read serves mcp://api/spec", async function () {
+	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
 		const listRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/list"
 		}, analystToken)
-		const toolNames = listRes.result.tools.map(function (t) { return t.name })
-		for (const expected of ["topics", "watchlists", "sources", "articles", "logs", "account", "sessions", "users", "api_http"]) {
-			assert.ok(toolNames.includes(expected), `Expected tool '${expected}' in tools/list`)
-		}
-		assert.equal(toolNames.length, 9)
-		const resList = await handler.handleRpcMessage({
+		const toolNames = listRes.result.tools.map(function (tool) { return tool.name })
+		assert.deepEqual(toolNames, ["http_api"])
+		const unknownRes = await handler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 3,
-			method: "resources/list"
+			method: "tools/call",
+			params: { name: "topics", arguments: { action: "list" } }
 		}, analystToken)
-		const uris = resList.result.resources.map(function (r) { return r.uri })
-		assert.ok(uris.includes("mcp://api/spec"))
-		assert.ok(uris.includes("mcp://api/openapi.json"))
-		const resRead = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 4,
-			method: "resources/read",
-			params: { uri: "mcp://api/spec" }
-		}, analystToken)
-		const spec = JSON.parse(resRead.result.contents[0].text)
+		assert.equal(unknownRes.result.isError, true)
+		assert.match(unknownRes.result.content[0].text, /Unknown tool: topics/)
+		const specRes = await callHttpApi(analystToken, { url: "/api/openapi.json" }, 4)
+		assert.equal(specRes.result.isError, false)
+		const spec = JSON.parse(specRes.result.content[0].text)
 		assert.equal(spec.openapi, "3.0.3")
 		assert.ok(spec.paths["/api/topics"])
 		assert.ok(spec.paths["/api/topics/{topic}/state"])
 		assert.ok(spec.paths["/api/account"])
 	})
-	await t.test("MCP 'topics' tool bag: list_templates, get_template, create, get, get_state, update, backfill, delete", async function () {
-		// 1. list_templates & get_template
-		const tmplRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 10,
-			method: "tools/call",
-			params: { name: "topics", arguments: { action: "list_templates" } }
-		}, analystToken)
+	await t.test("http_api topics lifecycle: templates, create, get, state, update, backfill, delete (and relative path normalization)", async function () {
+		const tmplRes = await callHttpApi(analystToken, { url: "/api/templates" }, 10)
 		assert.equal(tmplRes.result.isError, false)
 		const templates = JSON.parse(tmplRes.result.content[0].text)
 		assert.ok(Array.isArray(templates))
-		assert.ok(templates.some(function (t) { return t.id === "equity" }))
-		const singleTmpl = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 11,
-			method: "tools/call",
-			params: { name: "topics", arguments: { action: "get_template", template: "equity" } }
-		}, analystToken)
+		assert.ok(templates.some(function (tmpl) { return tmpl.id === "equity" }))
+		const singleTmpl = await callHttpApi(analystToken, { url: "templates/equity" }, 11)
 		assert.equal(JSON.parse(singleTmpl.result.content[0].text).id, "equity")
-		// 2. Unentitled (free) user cannot create topic -> isError: true
-		const freeCreate = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 12,
-			method: "tools/call",
-			params: {
-				name: "topics",
-				arguments: {
-					action: "create",
-					id: "FREE_FAIL",
-					sources: ["https://example.com/rss"],
-					match: "Match news"
-				}
+		const freeCreate = await callHttpApi(freeToken, {
+			method: "POST",
+			url: "/api/topics",
+			body: {
+				id: "FREE_FAIL",
+				sources: ["https://example.com/rss"],
+				match: "Match news"
 			}
-		}, freeToken)
+		}, 12)
 		assert.equal(freeCreate.result.isError, true)
 		assert.match(freeCreate.result.content[0].text, /paid account/)
-		// 3. Paid analyst creates a custom topic
-		const createRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 13,
-			method: "tools/call",
-			params: {
-				name: "topics",
-				arguments: {
-					action: "create",
-					id: "AI_DATACENTERS",
-					name: "AI Datacenter Capex",
-					sources: ["https://example.com/datacenter-rss"],
-					match: "Articles on hyperscaler AI datacenter capex",
-					score: "Score capex expansion (+1) vs cancellation (-1)",
-					extract: { company: "string", mw_capacity: "number" }
-				}
+		const createRes = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/topics",
+			body: {
+				id: "AI_DATACENTERS",
+				name: "AI Datacenter Capex",
+				sources: ["https://example.com/datacenter-rss"],
+				match: "Articles on hyperscaler AI datacenter capex",
+				score: "Score capex expansion (+1) vs cancellation (-1)",
+				extract: { company: "string", mw_capacity: "number" }
 			}
-		}, analystToken)
+		}, 13)
 		assert.equal(createRes.result.isError, false)
 		const created = JSON.parse(createRes.result.content[0].text)
 		assert.equal(created.id, "AI_DATACENTERS")
 		assert.equal(created.owner_id, analystUser.id)
-		// 4. Get topic via ~/AI_DATACENTERS and bare AI_DATACENTERS
-		const getRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 14,
-			method: "tools/call",
-			params: { name: "topics", arguments: { action: "get", topic: "~/AI_DATACENTERS" } }
-		}, analystToken)
+		const getRes = await callHttpApi(analystToken, { url: "/api/topics/~/AI_DATACENTERS" }, 14)
 		assert.equal(getRes.result.isError, false)
 		assert.equal(JSON.parse(getRes.result.content[0].text).id, "AI_DATACENTERS")
-		// 5. Update topic
-		const updRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 15,
-			method: "tools/call",
-			params: {
-				name: "topics",
-				arguments: {
-					action: "update",
-					topic: "AI_DATACENTERS",
-					description: "Updated datacenter tracker"
-				}
-			}
-		}, analystToken)
+		const updRes = await callHttpApi(analystToken, {
+			method: "PATCH",
+			url: "/api/topics/AI_DATACENTERS",
+			body: { description: "Updated datacenter tracker" }
+		}, 15)
 		assert.equal(updRes.result.isError, false)
 		assert.equal(JSON.parse(updRes.result.content[0].text).description, "Updated datacenter tracker")
-		// 6. Get topic state
-		const stateRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 16,
-			method: "tools/call",
-			params: { name: "topics", arguments: { action: "get_state", topic: "AI_DATACENTERS" } }
-		}, analystToken)
+		const stateRes = await callHttpApi(analystToken, { url: "/api/topics/AI_DATACENTERS/state" }, 16)
 		assert.equal(stateRes.result.isError, false)
 		assert.equal(JSON.parse(stateRes.result.content[0].text).topic_id, "AI_DATACENTERS")
-		// 7. Backfill topic
-		const bfRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 17,
-			method: "tools/call",
-			params: { name: "topics", arguments: { action: "backfill", topic: "AI_DATACENTERS", duration: "24h" } }
-		}, analystToken)
+		const bfRes = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/topics/AI_DATACENTERS/backfill",
+			body: { duration: "24h" }
+		}, 17)
 		assert.equal(bfRes.result.isError, false)
 		const bfData = JSON.parse(bfRes.result.content[0].text)
 		assert.equal(bfData.ok, true)
 		assert.equal(bfData.window, "24h")
-		// 8. Delete topic
-		const delRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 18,
-			method: "tools/call",
-			params: { name: "topics", arguments: { action: "delete", topic: "AI_DATACENTERS" } }
-		}, analystToken)
+		const delRes = await callHttpApi(analystToken, {
+			method: "DELETE",
+			url: "/api/topics/AI_DATACENTERS"
+		}, 18)
 		assert.equal(delRes.result.isError, false)
 		assert.equal(JSON.parse(delRes.result.content[0].text).ok, true)
 	})
-	await t.test("MCP 'sources', 'articles', 'watchlists', and 'logs' tool bags", async function () {
-		// 1. Create a push source
-		const srcCreate = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 20,
-			method: "tools/call",
-			params: {
-				name: "sources",
-				arguments: {
-					action: "create",
-					id: "custom_wire",
-					name: "Custom Push Wire",
-					mode: "push"
-				}
+	await t.test("http_api sources, articles/ingest, watchlists, and logs/shifts/entities", async function () {
+		const srcCreate = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/sources",
+			body: {
+				id: "custom_wire",
+				name: "Custom Push Wire",
+				mode: "push"
 			}
-		}, analystToken)
+		}, 20)
 		assert.equal(srcCreate.result.isError, false)
 		assert.equal(JSON.parse(srcCreate.result.content[0].text).id, "custom_wire")
-		// 2. Ingest article into push source
-		const ingestRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 21,
-			method: "tools/call",
-			params: {
-				name: "articles",
-				arguments: {
-					action: "ingest",
+		const ingestRes = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/ingest",
+			body: [
+				{
 					source: "custom_wire",
 					title: "NVIDIA Announces Next-Gen Rubin Ultra Architecture",
 					content: "NVIDIA unveiled Rubin Ultra rack-scale systems.",
 					url: "https://example.com/nvda-rubin"
 				}
-			}
-		}, analystToken)
+			]
+		}, 21)
 		assert.equal(ingestRes.result.isError, false)
 		assert.equal(JSON.parse(ingestRes.result.content[0].text).count, 1)
-		// 3. List articles
-		const artList = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 22,
-			method: "tools/call",
-			params: { name: "articles", arguments: { action: "list", limit: 5 } }
-		}, analystToken)
+		const artList = await callHttpApi(analystToken, { url: "/api/articles?limit=5" }, 22)
 		assert.equal(artList.result.isError, false)
 		const arts = JSON.parse(artList.result.content[0].text)
 		assert.ok(arts.some(function (a) { return a.title.includes("Rubin Ultra") }))
-		// 4. Create, get, update, list, delete watchlist
 		testDb.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", is_public: 1, meta: { tickers: ["NVDA"] } })
-		const wlCreate = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 23,
-			method: "tools/call",
-			params: {
-				name: "watchlists",
-				arguments: {
-					action: "create",
-					name: "Semiconductor Alerts",
-					topics: ["NVDA"],
-					triggers: { min_delta: 0.1 }
-				}
+		const wlCreate = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/watchlists",
+			body: {
+				name: "Semiconductor Alerts",
+				topics: ["NVDA"],
+				triggers: { min_delta: 0.1 }
 			}
-		}, analystToken)
+		}, 23)
 		assert.equal(wlCreate.result.isError, false)
 		const wl = JSON.parse(wlCreate.result.content[0].text)
 		assert.equal(wl.name, "Semiconductor Alerts")
-		const wlDel = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 24,
-			method: "tools/call",
-			params: { name: "watchlists", arguments: { action: "delete", id: wl.id } }
-		}, analystToken)
+		const wlDel = await callHttpApi(analystToken, {
+			method: "DELETE",
+			url: `/api/watchlists/${wl.id}`
+		}, 24)
 		assert.equal(JSON.parse(wlDel.result.content[0].text).ok, true)
-		// 5. Logs, shifts, entities, errors
 		testDb.logs.insert({
 			event: "analyzed",
 			topic_id: "NVDA",
@@ -313,79 +243,39 @@ test("MCP JSON-RPC 2.0 Streamable HTTP, Domain Tool Bags, api_http & OpenAPI Res
 			entities: { product: "Rubin Ultra" },
 			created_at: Date.now()
 		})
-		const shiftsRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 25,
-			method: "tools/call",
-			params: { name: "logs", arguments: { action: "shifts", topic: "NVDA" } }
-		}, analystToken)
+		const shiftsRes = await callHttpApi(analystToken, { url: "/api/topics/NVDA/shifts" }, 25)
 		assert.equal(shiftsRes.result.isError, false)
 		assert.equal(JSON.parse(shiftsRes.result.content[0].text).length, 1)
-		const entRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 26,
-			method: "tools/call",
-			params: { name: "logs", arguments: { action: "entities", topic: "NVDA" } }
-		}, analystToken)
+		const entRes = await callHttpApi(analystToken, { url: "/api/topics/NVDA/entities" }, 26)
 		assert.equal(entRes.result.isError, false)
 		assert.equal(JSON.parse(entRes.result.content[0].text).length, 1)
 	})
-	await t.test("MCP 'account', 'sessions', 'users', and 'api_http' tools", async function () {
-		// 1. Account get & update_profile
-		const accGet = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 30,
-			method: "tools/call",
-			params: { name: "account", arguments: { action: "get" } }
-		}, analystToken)
+	await t.test("http_api account, sessions, and admin users capability endpoints", async function () {
+		const accGet = await callHttpApi(analystToken, { url: "/api/account" }, 30)
 		assert.equal(accGet.result.isError, false)
 		assert.equal(JSON.parse(accGet.result.content[0].text).email, "analyst@example.com")
-		const accUpd = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 31,
-			method: "tools/call",
-			params: {
-				name: "account",
-				arguments: { action: "update_profile", username: "lead_analyst" }
-			}
-		}, analystToken)
+		const accUpd = await callHttpApi(analystToken, {
+			method: "PATCH",
+			url: "/api/account",
+			body: { username: "lead_analyst" }
+		}, 31)
 		assert.equal(accUpd.result.isError, false)
 		assert.equal(JSON.parse(accUpd.result.content[0].text).username, "lead_analyst")
-		// 2. Sessions list
-		const sessList = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 32,
-			method: "tools/call",
-			params: { name: "sessions", arguments: { action: "list" } }
-		}, analystToken)
+		const sessList = await callHttpApi(analystToken, { url: "/api/sessions" }, 32)
 		assert.equal(sessList.result.isError, false)
 		assert.ok(JSON.parse(sessList.result.content[0].text).sessions.length >= 1)
-		// 3. Users admin capability management
-		const grantRes = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 33,
-			method: "tools/call",
-			params: {
-				name: "users",
-				arguments: { action: "grant_capability", id: freeUser.id, capability: "paid" }
-			}
-		}, adminToken)
+		const adminSessList = await callHttpApi(adminToken, { url: "/api/sessions?scope=all" }, 33)
+		assert.equal(adminSessList.result.isError, false)
+		assert.ok(JSON.parse(adminSessList.result.content[0].text).sessions.length >= 3)
+		const grantRes = await callHttpApi(adminToken, {
+			method: "POST",
+			url: `/api/users/${freeUser.id}/grant`,
+			body: { capability: "paid" }
+		}, 34)
 		assert.equal(grantRes.result.isError, false)
 		assert.ok(JSON.parse(grantRes.result.content[0].text).capabilities.includes("paid"))
-		// 4. Direct REST call via api_http tool
-		const httpCall = await handler.handleRpcMessage({
-			jsonrpc: "2.0",
-			id: 34,
-			method: "tools/call",
-			params: {
-				name: "api_http",
-				arguments: {
-					method: "GET",
-					url: "/api/topics/NVDA/state"
-				}
-			}
-		}, analystToken)
-		assert.equal(httpCall.result.isError, false)
-		assert.equal(JSON.parse(httpCall.result.content[0].text).topic_id, "NVDA")
+		const usersList = await callHttpApi(adminToken, { url: "/api/users" }, 35)
+		assert.equal(usersList.result.isError, false)
+		assert.ok(JSON.parse(usersList.result.content[0].text).length >= 3)
 	})
 })

@@ -10,7 +10,6 @@ import * as auth from "./auth.js"
 import * as oauth from "../oauth.js"
 
 const routes = []
-let cachedToolBags = null
 
 function compilePathRegex (path) {
 	const paramNames = []
@@ -42,7 +41,6 @@ export function addRoute (method, path, config) {
 		...config
 	}
 	routes.push(route)
-	cachedToolBags = null
 	return route
 }
 
@@ -120,9 +118,10 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 				})
 			}
 		}
+		const tagMatch = r.path.match(/^\/api\/([a-z]+)/)
 		const op = {
 			summary: r.description || `${r.method} ${r.path}`,
-			tags: r.domain ? [r.domain] : ["system"],
+			tags: tagMatch ? [tagMatch[1]] : ["system"],
 			parameters
 		}
 		if (!r.public) {
@@ -159,96 +158,6 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 		},
 		paths
 	}
-}
-
-const DOMAIN_DESCRIPTIONS = {
-	topics: "Manage monitored intelligence topics, composite rollups, blueprint templates, runtime theses/scores, and historical backfills.",
-	watchlists: "Manage alert watchlists, score shift triggers, lifecycle event subscriptions, and email/webhook delivery destinations.",
-	sources: "Manage news, feed, and webhook data ingestion sources.",
-	articles: "Query ingested news articles and push new articles/events into the intelligence pipeline.",
-	logs: "Query pipeline execution logs (analyzed, synthesized, error), material score shifts, extracted entities, and error quarantine.",
-	account: "Manage current user profile, MFA security settings, and linked authentication identities (email/phone) including account merging.",
-	sessions: "Inspect and revoke active browser cookies and API Bearer sessions.",
-	users: "Inspect and administer user accounts and capabilities (admin, paid)."
-}
-
-export function getMcpToolBags () {
-	if (cachedToolBags) return cachedToolBags
-	const domainMap = new Map()
-	const domainRoutesMap = new Map()
-	for (const r of routes) {
-		if (!r.domain || !r.action) continue
-		if (!domainMap.has(r.domain)) {
-			domainMap.set(r.domain, new Map())
-			domainRoutesMap.set(r.domain, [])
-		}
-		domainRoutesMap.get(r.domain).push(r)
-		const actions = domainMap.get(r.domain)
-		if (!actions.has(r.action)) {
-			actions.set(r.action, r)
-		}
-	}
-	const bags = []
-	for (const [domain, actions] of domainMap.entries()) {
-		const actionNames = Array.from(actions.keys())
-		const mergedProperties = {
-			action: {
-				type: "string",
-				enum: actionNames,
-				description: `Operation to perform on ${domain}: ${actionNames.join(", ")}`
-			}
-		}
-		const actionHelp = []
-		for (const [actionName, r] of actions.entries()) {
-			actionHelp.push(`- ${actionName}: ${r.description || `${r.method} ${r.path}`}`)
-		}
-		for (const r of domainRoutesMap.get(domain)) {
-			for (const p of r.paramNames) {
-				if (!mergedProperties[p]) {
-					mergedProperties[p] = { type: "string", description: `Path parameter '${p}'` }
-				}
-			}
-			if (r.schema && r.schema.properties) {
-				for (const [k, v] of Object.entries(r.schema.properties)) {
-					if (!mergedProperties[k]) {
-						mergedProperties[k] = v
-					}
-				}
-			}
-		}
-		bags.push({
-			name: domain,
-			description: `${DOMAIN_DESCRIPTIONS[domain] || `Operations for ${domain}`}\nActions:\n${actionHelp.join("\n")}`,
-			inputSchema: {
-				type: "object",
-				properties: mergedProperties,
-				required: ["action"]
-			},
-			actions
-		})
-	}
-	cachedToolBags = bags
-	return bags
-}
-
-export async function executeMcpToolBag (domain, args = {}, ctx = {}) {
-	const bags = getMcpToolBags()
-	const bag = bags.find(function (b) { return b.name === domain })
-	if (!bag) {
-		const err = new Error(`Unknown MCP tool domain: ${domain}`)
-		err.status = 404
-		throw err
-	}
-	const action = args.action
-	if (!action || !bag.actions.has(action)) {
-		const valid = Array.from(bag.actions.keys()).join(", ")
-		const err = new Error(`Invalid or missing action '${action || ""}' for tool '${domain}'. Valid actions: ${valid}`)
-		err.status = 400
-		throw err
-	}
-	const route = bag.actions.get(action)
-	const { action: _omit, ...params } = args
-	return await executeRoute(route, params, ctx)
 }
 
 // --- Route Declarations ---
@@ -450,10 +359,8 @@ addRoute("POST", "/oauth/revoke", {
 	}
 })
 
-// 4. Account & Identity Management (`account` tool bag)
+// 4. Account & Identity Management
 addRoute("GET", "/api/account", {
-	domain: "account",
-	action: "get",
 	public: false,
 	description: "Get the current authenticated user's account profile, security settings, and linked identities.",
 	schema: { type: "object", properties: {} },
@@ -463,8 +370,6 @@ addRoute("GET", "/api/account", {
 })
 
 addRoute("PATCH", "/api/account", {
-	domain: "account",
-	action: "update_profile",
 	public: false,
 	description: "Update the current user's username.",
 	schema: {
@@ -480,8 +385,6 @@ addRoute("PATCH", "/api/account", {
 })
 
 addRoute("PATCH", "/api/account/security", {
-	domain: "account",
-	action: "update_security",
 	public: false,
 	description: "Update account MFA security settings (required_factors).",
 	schema: {
@@ -497,8 +400,6 @@ addRoute("PATCH", "/api/account/security", {
 })
 
 addRoute("GET", "/api/account/identities", {
-	domain: "account",
-	action: "list_identities",
 	public: false,
 	description: "List all verified authentication identities (email, phone) linked to the current account.",
 	schema: { type: "object", properties: {} },
@@ -508,8 +409,6 @@ addRoute("GET", "/api/account/identities", {
 })
 
 addRoute("POST", "/api/account/identities/request", {
-	domain: "account",
-	action: "request_identity_link",
 	public: false,
 	description: "Send a verification challenge code to link a new email or phone identity to the current account.",
 	schema: {
@@ -526,8 +425,6 @@ addRoute("POST", "/api/account/identities/request", {
 })
 
 addRoute("POST", "/api/account/identities/verify", {
-	domain: "account",
-	action: "verify_identity_link",
 	public: false,
 	description: "Verify a challenge code to link an identity to the current account (or merge accounts if merge=true).",
 	schema: {
@@ -546,8 +443,6 @@ addRoute("POST", "/api/account/identities/verify", {
 })
 
 addRoute("DELETE", "/api/account/identities/:identityId", {
-	domain: "account",
-	action: "unlink_identity",
 	public: false,
 	description: "Unlink an authentication identity from the current account (enforces required_factors minimum).",
 	schema: {
@@ -562,8 +457,6 @@ addRoute("DELETE", "/api/account/identities/:identityId", {
 })
 
 addRoute("PATCH", "/api/account/identities/:identityId", {
-	domain: "account",
-	action: "update_identity",
 	public: false,
 	description: "Update identity preferences (is_contact, is_profile, config).",
 	schema: {
@@ -580,10 +473,8 @@ addRoute("PATCH", "/api/account/identities/:identityId", {
 	}
 })
 
-// 5. Sessions (`sessions` tool bag)
+// 5. Sessions
 addRoute("GET", "/api/sessions", {
-	domain: "sessions",
-	action: "list",
 	public: false,
 	description: "List active sessions and API tokens for the authenticated user (or all users with scope='all' for admins).",
 	schema: {
@@ -598,8 +489,6 @@ addRoute("GET", "/api/sessions", {
 })
 
 addRoute("DELETE", "/api/sessions/others", {
-	domain: "sessions",
-	action: "revoke_others",
 	public: false,
 	description: "Revoke all other sessions and tokens for the current user except the active session.",
 	schema: { type: "object", properties: {} },
@@ -609,8 +498,6 @@ addRoute("DELETE", "/api/sessions/others", {
 })
 
 addRoute("DELETE", "/api/sessions/:id", {
-	domain: "sessions",
-	action: "revoke",
 	public: false,
 	description: "Revoke a specific session or API token by ID.",
 	schema: {
@@ -625,8 +512,6 @@ addRoute("DELETE", "/api/sessions/:id", {
 })
 
 addRoute("DELETE", "/api/sessions", {
-	domain: "sessions",
-	action: "revoke",
 	public: false,
 	description: "Logout / revoke the current active session or specified session ID.",
 	schema: {
@@ -640,10 +525,8 @@ addRoute("DELETE", "/api/sessions", {
 	}
 })
 
-// 6. Users & Capabilities (`users` tool bag)
+// 6. Users & Capabilities
 addRoute("GET", "/api/users", {
-	domain: "users",
-	action: "list",
 	public: false,
 	description: "List all registered users and their capabilities (admin only).",
 	schema: { type: "object", properties: {} },
@@ -653,8 +536,6 @@ addRoute("GET", "/api/users", {
 })
 
 addRoute("GET", "/api/user", {
-	domain: "users",
-	action: "get",
 	public: false,
 	description: "Get user profile and capabilities (current user or specified id/email/username for admins).",
 	schema: {
@@ -669,8 +550,6 @@ addRoute("GET", "/api/user", {
 })
 
 addRoute("PATCH", "/api/user", {
-	domain: "users",
-	action: "update",
 	public: false,
 	description: "Update user profile fields (username).",
 	schema: {
@@ -687,8 +566,6 @@ addRoute("PATCH", "/api/user", {
 })
 
 addRoute("GET", "/api/users/:id", {
-	domain: "users",
-	action: "get",
 	public: false,
 	description: "Get a specific user by ID, email, or username (admin or self).",
 	handler: function (params, ctx) {
@@ -697,8 +574,6 @@ addRoute("GET", "/api/users/:id", {
 })
 
 addRoute("PATCH", "/api/users/:id", {
-	domain: "users",
-	action: "update",
 	public: false,
 	description: "Update a specific user's profile (admin or self).",
 	handler: function (params, ctx) {
@@ -707,8 +582,6 @@ addRoute("PATCH", "/api/users/:id", {
 })
 
 addRoute("POST", "/api/users/:id/grant", {
-	domain: "users",
-	action: "grant_capability",
 	public: false,
 	description: "Grant a capability ('admin', 'paid') to a user (admin only).",
 	schema: {
@@ -725,8 +598,6 @@ addRoute("POST", "/api/users/:id/grant", {
 })
 
 addRoute("POST", "/api/users/:id/revoke", {
-	domain: "users",
-	action: "revoke_capability",
 	public: false,
 	description: "Revoke a capability ('admin', 'paid') from a user (admin only).",
 	schema: {
@@ -743,8 +614,6 @@ addRoute("POST", "/api/users/:id/revoke", {
 })
 
 addRoute("PUT", "/api/users/:id/capabilities", {
-	domain: "users",
-	action: "set_capabilities",
 	public: false,
 	description: "Replace the full list of capabilities for a user (admin only).",
 	schema: {
@@ -761,8 +630,6 @@ addRoute("PUT", "/api/users/:id/capabilities", {
 })
 
 addRoute("POST", "/api/users/:id/capabilities", {
-	domain: "users",
-	action: "set_capabilities",
 	public: false,
 	description: "Set capabilities for a user (admin only).",
 	handler: function (params, ctx) {
@@ -770,12 +637,10 @@ addRoute("POST", "/api/users/:id/capabilities", {
 	}
 })
 
-// 7. Topics & Templates (`topics` tool bag)
+// 7. Topics & Templates
 // Note: sub-routes (/state, /backfill, /shifts, /entities) MUST be registered before /api/topics/:topic
 // so multi-segment `:topic` (`owner/id` or `~/id`) matches sub-routes first!
 addRoute("GET", "/api/templates", {
-	domain: "topics",
-	action: "list_templates",
 	public: true,
 	description: "List supported topic blueprint templates (e.g. equity, theme) or inspect a specific template.",
 	schema: {
@@ -794,8 +659,6 @@ addRoute("GET", "/api/templates", {
 })
 
 addRoute("GET", "/api/templates/:template", {
-	domain: "topics",
-	action: "get_template",
 	public: true,
 	description: "Get a specific topic blueprint template by ID.",
 	schema: {
@@ -811,8 +674,6 @@ addRoute("GET", "/api/templates/:template", {
 })
 
 addRoute("GET", "/api/topics", {
-	domain: "topics",
-	action: "list",
 	public: false,
 	description: "List tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.",
 	schema: {
@@ -829,8 +690,6 @@ addRoute("GET", "/api/topics", {
 })
 
 addRoute("POST", "/api/topics", {
-	domain: "topics",
-	action: "create",
 	public: false,
 	description: "Create a custom monitored topic with 3-stage pipeline config or composite dependencies.",
 	schema: {
@@ -862,8 +721,6 @@ addRoute("POST", "/api/topics", {
 })
 
 addRoute("GET", "/api/topics/:topic/state", {
-	domain: "topics",
-	action: "get_state",
 	public: false,
 	description: "Get active runtime state (score, confidence, thesis, top_drivers, factor_attribution) for a topic.",
 	schema: {
@@ -891,8 +748,6 @@ const backfillSchema = {
 }
 
 addRoute("POST", "/api/topics/:topic/backfill", {
-	domain: "topics",
-	action: "backfill",
 	public: false,
 	description: "Trigger an on-demand historical article backfill and thesis evaluation for a topic.",
 	schema: backfillSchema,
@@ -902,8 +757,6 @@ addRoute("POST", "/api/topics/:topic/backfill", {
 })
 
 addRoute("POST", "/api/backfill", {
-	domain: "topics",
-	action: "backfill",
 	public: false,
 	description: "Trigger an on-demand historical backfill for a topic.",
 	schema: backfillSchema,
@@ -913,8 +766,6 @@ addRoute("POST", "/api/backfill", {
 })
 
 addRoute("GET", "/api/topics/:topic/shifts", {
-	domain: "logs",
-	action: "shifts",
 	public: false,
 	description: "Get chronological sentiment score shifts for a specific topic.",
 	handler: function (params, ctx) {
@@ -923,8 +774,6 @@ addRoute("GET", "/api/topics/:topic/shifts", {
 })
 
 addRoute("GET", "/api/topics/:topic/entities", {
-	domain: "logs",
-	action: "entities",
 	public: false,
 	description: "Get structured entities extracted during Stage 2 analysis for a specific topic.",
 	schema: {
@@ -941,8 +790,6 @@ addRoute("GET", "/api/topics/:topic/entities", {
 })
 
 addRoute("GET", "/api/topics/:topic", {
-	domain: "topics",
-	action: "get",
 	public: false,
 	description: "Get topic definition and pipeline configuration (pass include='state' to include runtime state).",
 	schema: {
@@ -959,8 +806,6 @@ addRoute("GET", "/api/topics/:topic", {
 })
 
 addRoute("PUT", "/api/topics/:topic", {
-	domain: "topics",
-	action: "update",
 	public: false,
 	description: "Update an existing topic's configuration, pipeline stages, or dependencies.",
 	schema: {
@@ -989,8 +834,6 @@ addRoute("PUT", "/api/topics/:topic", {
 })
 
 addRoute("PATCH", "/api/topics/:topic", {
-	domain: "topics",
-	action: "update",
 	public: false,
 	description: "Update an existing topic's configuration.",
 	handler: async function (params, ctx) {
@@ -999,8 +842,6 @@ addRoute("PATCH", "/api/topics/:topic", {
 })
 
 addRoute("DELETE", "/api/topics/:topic", {
-	domain: "topics",
-	action: "delete",
 	public: false,
 	description: "Delete a custom topic and its associated state.",
 	schema: {
@@ -1016,10 +857,8 @@ addRoute("DELETE", "/api/topics/:topic", {
 	}
 })
 
-// 8. Watchlists (`watchlists` tool bag)
+// 8. Watchlists
 addRoute("GET", "/api/watchlists", {
-	domain: "watchlists",
-	action: "list",
 	public: false,
 	description: "List alert watchlists configured for the user (enriched with topic scores and theses).",
 	schema: {
@@ -1035,8 +874,6 @@ addRoute("GET", "/api/watchlists", {
 })
 
 addRoute("POST", "/api/watchlists", {
-	domain: "watchlists",
-	action: "create",
 	public: false,
 	description: "Create a new alert watchlist for monitored topics.",
 	schema: {
@@ -1059,8 +896,6 @@ addRoute("POST", "/api/watchlists", {
 })
 
 addRoute("GET", "/api/watchlists/:id", {
-	domain: "watchlists",
-	action: "get",
 	public: false,
 	description: "Get a specific watchlist configuration by ID.",
 	schema: {
@@ -1076,8 +911,6 @@ addRoute("GET", "/api/watchlists/:id", {
 })
 
 addRoute("PUT", "/api/watchlists/:id", {
-	domain: "watchlists",
-	action: "update",
 	public: false,
 	description: "Update an existing alert watchlist.",
 	schema: {
@@ -1099,8 +932,6 @@ addRoute("PUT", "/api/watchlists/:id", {
 })
 
 addRoute("PATCH", "/api/watchlists/:id", {
-	domain: "watchlists",
-	action: "update",
 	public: false,
 	description: "Update an existing alert watchlist.",
 	handler: function (params, ctx) {
@@ -1109,8 +940,6 @@ addRoute("PATCH", "/api/watchlists/:id", {
 })
 
 addRoute("DELETE", "/api/watchlists/:id", {
-	domain: "watchlists",
-	action: "delete",
 	public: false,
 	description: "Delete a watchlist by ID.",
 	schema: {
@@ -1125,10 +954,8 @@ addRoute("DELETE", "/api/watchlists/:id", {
 	}
 })
 
-// 9. Sources (`sources` tool bag)
+// 9. Sources
 addRoute("GET", "/api/sources", {
-	domain: "sources",
-	action: "list",
 	public: true,
 	description: "List configured news/data ingestion sources.",
 	schema: {
@@ -1146,8 +973,6 @@ addRoute("GET", "/api/sources", {
 })
 
 addRoute("POST", "/api/sources", {
-	domain: "sources",
-	action: "create",
 	public: false,
 	description: "Register a stateful ingestion source (e.g. push webhook or authenticated feed).",
 	schema: {
@@ -1171,8 +996,6 @@ addRoute("POST", "/api/sources", {
 })
 
 addRoute("GET", "/api/sources/:id", {
-	domain: "sources",
-	action: "get",
 	public: true,
 	description: "Get an ingestion source configuration by ID.",
 	schema: {
@@ -1189,8 +1012,6 @@ addRoute("GET", "/api/sources/:id", {
 })
 
 addRoute("PUT", "/api/sources/:id", {
-	domain: "sources",
-	action: "update",
 	public: false,
 	description: "Update an existing ingestion source configuration.",
 	schema: {
@@ -1212,8 +1033,6 @@ addRoute("PUT", "/api/sources/:id", {
 })
 
 addRoute("PATCH", "/api/sources/:id", {
-	domain: "sources",
-	action: "update",
 	public: false,
 	description: "Update an existing ingestion source configuration.",
 	handler: function (params, ctx) {
@@ -1222,8 +1041,6 @@ addRoute("PATCH", "/api/sources/:id", {
 })
 
 addRoute("DELETE", "/api/sources/:id", {
-	domain: "sources",
-	action: "delete",
 	public: false,
 	description: "Delete an ingestion source configuration by ID.",
 	schema: {
@@ -1239,10 +1056,8 @@ addRoute("DELETE", "/api/sources/:id", {
 	}
 })
 
-// 10. Articles & Ingestion (`articles` tool bag)
+// 10. Articles & Ingestion
 addRoute("GET", "/api/articles", {
-	domain: "articles",
-	action: "list",
 	public: false,
 	description: "List ingested news articles with optional topic routing filter and pagination.",
 	schema: {
@@ -1259,8 +1074,6 @@ addRoute("GET", "/api/articles", {
 })
 
 addRoute("POST", "/api/ingest", {
-	domain: "articles",
-	action: "ingest",
 	public: false,
 	description: "Ingest one or more news articles or CloudEvents/JSON Feed items for a registered push-mode source.",
 	schema: {
@@ -1280,10 +1093,8 @@ addRoute("POST", "/api/ingest", {
 	}
 })
 
-// 11. Execution Logs, Shifts, Entities & Errors (`logs` tool bag)
+// 11. Execution Logs, Shifts, Entities & Errors
 addRoute("GET", "/api/logs", {
-	domain: "logs",
-	action: "list",
 	public: false,
 	description: "Query pipeline execution logs across analyzed, synthesized, duplicate, and error events.",
 	schema: {
@@ -1307,8 +1118,6 @@ addRoute("GET", "/api/logs", {
 })
 
 addRoute("GET", "/api/shifts", {
-	domain: "logs",
-	action: "shifts",
 	public: false,
 	description: "Query recent material sentiment shifts and score change events.",
 	schema: {
@@ -1326,8 +1135,6 @@ addRoute("GET", "/api/shifts", {
 })
 
 addRoute("GET", "/api/errors", {
-	domain: "logs",
-	action: "errors",
 	public: false,
 	description: "Query quarantined pipeline execution errors.",
 	schema: {

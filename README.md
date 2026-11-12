@@ -139,7 +139,7 @@ bin/cli --templates
 
 * **Web Dashboard:** Visit `http://localhost:8080` for interactive topic intelligence, watchlists, and account management.
 * **REST API (`/api/*`):** Full CRUD for `/api/topics`, `/api/watchlists`, `/api/sources`, `/api/articles`, `/api/shifts`, and `/api/logs` (OpenAPI 3.0 spec at `/api/spec`).
-* **Model Context Protocol (`/mcp`):** Streamable HTTP MCP server exposing 9 action-multiplexed domain tool bags (`topics`, `watchlists`, `sources`, `articles`, `logs`, `account`, `sessions`, `users`, `api_http`) and the `mcp://api/spec` OpenAPI resource.
+* **Model Context Protocol (`/mcp`):** Streamable HTTP MCP server exposing a single unified `http_api` tool alongside embedded endpoint & schema instructions.
 
 ---
 

@@ -180,12 +180,12 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		assert.throws(function () {
 			api.topics.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
 		}, /Forbidden/)
-		// 6. MCP topics tool bag (action: "list")
+		// 6. MCP http_api GET /api/topics
 		const mcpAdminDefault = await mcpHandler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 1,
 			method: "tools/call",
-			params: { name: "topics", arguments: { action: "list" } }
+			params: { name: "http_api", arguments: { url: "/api/topics" } }
 		}, adminSessToken)
 		const mcpAdminDefTopics = JSON.parse(mcpAdminDefault.result.content[0].text)
 		assert.ok(!mcpAdminDefTopics.some(function (t) { return t.id === "BOB_ALPHA" }))
@@ -193,7 +193,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/call",
-			params: { name: "topics", arguments: { action: "list", all: true } }
+			params: { name: "http_api", arguments: { url: "/api/topics?all=true" } }
 		}, adminSessToken)
 		const mcpAdminAllTopics = JSON.parse(mcpAdminAll.result.content[0].text)
 		assert.ok(mcpAdminAllTopics.some(function (t) { return t.id === "BOB_ALPHA" }))
@@ -289,12 +289,12 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		assert.throws(function () {
 			api.watchlists.get({ db: testDb, actor: bobUser, id: aliceWatchlist.id })
 		}, /not found/i)
-		// 8. MCP watchlists tool bag (action: "list" & action: "get")
+		// 8. MCP http_api watchlists list & get
 		const mcpAdminAllWl = await mcpHandler.handleRpcMessage({
 			jsonrpc: "2.0",
 			id: 3,
 			method: "tools/call",
-			params: { name: "watchlists", arguments: { action: "list", all: true } }
+			params: { name: "http_api", arguments: { url: "/api/watchlists?all=true" } }
 		}, adminSessToken)
 		const mcpWlData = JSON.parse(mcpAdminAllWl.result.content[0].text)
 		assert.equal(mcpWlData.length, 3)
@@ -302,7 +302,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			jsonrpc: "2.0",
 			id: 4,
 			method: "tools/call",
-			params: { name: "watchlists", arguments: { action: "get", id: aliceWatchlist.id } }
+			params: { name: "http_api", arguments: { url: `/api/watchlists/${aliceWatchlist.id}` } }
 		}, adminSessToken)
 		const mcpAliceWl = JSON.parse(mcpAdminGetAliceWl.result.content[0].text)
 		assert.equal(mcpAliceWl.id, aliceWatchlist.id)

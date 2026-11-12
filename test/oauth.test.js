@@ -385,7 +385,7 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 				jsonrpc: "2.0",
 				id: 10,
 				method: "tools/call",
-				params: { name: "account", arguments: { action: "get" } }
+				params: { name: "http_api", arguments: { url: "/api/account" } }
 			})
 		})
 		assert.equal(mcpRes.status, 200)

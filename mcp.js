@@ -1,68 +1,89 @@
 import RpcEngine from "rpc-engine"
 import { resolveActorFromRequest } from "./api/auth.js"
-import { getMcpToolBags, executeMcpToolBag, matchRoute, executeRoute, getApiSpec } from "./api/router.js"
+import { matchRoute, executeRoute } from "./api/router.js"
 
-const API_HTTP_TOOL = {
-	name: "api_http",
-	description: "Execute a direct HTTP request against the internal API router (read `mcp://api/spec` for the full OpenAPI 3.0 endpoint catalog).",
+const HTTP_API_TOOL = {
+	name: "http_api",
+	description: "Make HTTP requests to the Topical REST API. Automatically attaches your authenticated session.",
 	inputSchema: {
 		type: "object",
 		properties: {
+			url: {
+				type: "string",
+				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA/state', '/api/watchlists', '/api/logs?topic=NVDA&limit=20')."
+			},
 			method: {
 				type: "string",
 				enum: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-				description: "HTTP method (default: GET)"
-			},
-			url: {
-				type: "string",
-				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA/state', '/api/watchlists')"
+				description: "HTTP method (defaults to GET)."
 			},
 			body: {
 				type: ["object", "array", "null"],
-				description: "Optional JSON request body for POST, PUT, PATCH, or DELETE"
+				description: "Optional JSON request body for POST, PUT, PATCH, or DELETE."
 			},
 			headers: {
 				type: "object",
-				description: "Optional HTTP headers"
+				description: "Optional HTTP headers."
 			}
 		},
 		required: ["url"]
 	}
 }
 
-export function getToolDefinitions () {
-	const bags = getMcpToolBags().map(function (b) {
-		return {
-			name: b.name,
-			description: b.description,
-			inputSchema: b.inputSchema
-		}
-	})
-	return [...bags, API_HTTP_TOOL]
-}
-
-export function getResourceDefinitions (options = {}) {
-	const appName = options.appName || process.env.APP_NAME || "Topical"
+export function buildMcpInstructions (appName = "Topical") {
 	return [
-		{
-			uri: "mcp://api/spec",
-			name: `${appName} OpenAPI Specification`,
-			description: `OpenAPI 3.0 specification for all ${appName} REST and MCP endpoints.`,
-			mimeType: "application/json"
-		},
-		{
-			uri: "mcp://api/openapi.json",
-			name: `${appName} OpenAPI JSON`,
-			description: `OpenAPI 3.0 specification JSON for ${appName}.`,
-			mimeType: "application/json"
-		}
-	]
+		`## ${appName} Overview & REST API Reference`,
+		"",
+		`${appName} ingests continuous feeds/webhooks and evaluates them against stateful **Topics** via two-stage routing (direct source subscribers + active \`themes\`), scoring (\`-1.0\` to \`+1.0\` with dynamic decay), optional structured entity extraction (\`extract\`), narrative synthesis (\`thesis\` / \`top_drivers\`), and weighted **Composite** rollups (\`dependencies\`).`,
+		"",
+		"### Topic Schema & Namespacing",
+		"- **Flat Topic Fields**: `id`, `name`, `description`, `extends` (e.g. `equity`, `theme`), `is_public`, `sources` (RSS URLs or push source IDs), `themes` (e.g. `[\"technology\", \"monetary_policy\"]`), `meta` (template variables like `{ tickers: [\"NVDA\"] }`), `dependencies` (composite weights map, e.g. `{ \"A\": 0.6, \"B\": -0.4 }`), `match`, `score`, `score_formula`, `extract` (field-to-description map), `synthesize`.",
+		"- **Scoping**: Platform topics use bare IDs (`NVDA`, `monetary_policy`). User-owned topics resolve via bare `MY_TOPIC`, `~/MY_TOPIC`, or `<username>/<id>`.",
+		"- **Watchlists**: Bind `topics` to `triggers` (`{ min_delta, min_confidence, events: [\"analyzed\", \"synthesized\"] }`), `destinations` (`{ emails: [], webhooks: [] }`), and `delivery` (`{ cadence: \"realtime\", debounce_ms: 15000 }`). Always inspect existing watchlists (`GET /api/watchlists`) before creating or updating.",
+		"",
+		"### Endpoints (use via `http_api`)",
+		"- **Topics & Templates**:",
+		"  - `GET /api/templates` | `GET /api/templates/:template` — Inspect blueprint templates.",
+		"  - `GET /api/topics` (`?is_template=`, admin: `?all=true&owner_id=`) | `POST /api/topics` — List or create topics.",
+		"  - `GET /api/topics/:topic` (`?include=state`) | `PUT|PATCH /api/topics/:topic` | `DELETE /api/topics/:topic` (`?force=true`).",
+		"  - `GET /api/topics/:topic/state` — Active score, confidence, thesis, `top_drivers`, and composite `factor_attribution`.",
+		"  - `POST /api/topics/:topic/backfill` — Body: `{ duration: \"24h\", fetch_feeds: true, max_articles: 100, notify: false }`.",
+		"  - `GET /api/topics/:topic/shifts` (`?limit=20`) | `GET /api/topics/:topic/entities` (`?limit=20`).",
+		"- **Watchlists**:",
+		"  - `GET /api/watchlists` (admin: `?all=true&user_id=`) | `POST /api/watchlists` | `GET|PUT|PATCH|DELETE /api/watchlists/:id`.",
+		"- **Sources & Articles**:",
+		"  - `GET /api/sources` (`?mode=push|pull`) | `POST /api/sources` (`{ id, name, mode: \"push\"|\"pull\", url, is_public }`) | `GET|PUT|PATCH|DELETE /api/sources/:id`.",
+		"  - `GET /api/articles` (`?topic=ID&limit=20&offset=0`) | `POST /api/ingest` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
+		"- **Logs, Shifts & Errors**:",
+		"  - `GET /api/logs` (`?topic=&event=all|analyzed|synthesized|duplicate|error&article_id=&min_delta=&since=&until=&limit=50&offset=0`, admin: `&all=true&owner_id=`).",
+		"  - `GET /api/shifts` (`?topic=&limit=20`, admin: `&all=true&owner_id=`) | `GET /api/errors` (`?topic=&limit=50`).",
+		"- **Account, Sessions & Users (Admin/IAM)**:",
+		"  - `GET|PATCH /api/account` (`{ username }`) | `PATCH /api/account/security` (`{ required_factors }`).",
+		"  - `GET /api/account/identities` | `POST /api/account/identities/request` | `POST /api/account/identities/verify` | `PATCH|DELETE /api/account/identities/:identityId`.",
+		"  - `GET /api/sessions` (admin: `?scope=all`) | `DELETE /api/sessions/:id` | `DELETE /api/sessions/others`.",
+		"  - `GET|PATCH /api/user` | `GET /api/users` (admin) | `GET|PATCH /api/users/:id` | `POST /api/users/:id/grant` (`{ capability: \"admin\"|\"paid\" }`) | `POST /api/users/:id/revoke` | `PUT /api/users/:id/capabilities` (`{ capabilities: [...] }`).",
+		"- **System & OpenAPI**: `GET /api/health` | `GET /api/openapi.json` (full OpenAPI 3.0 parameter schemas)."
+	].join("\n")
 }
 
-async function executeApiHttp (args = {}, ctx = {}) {
-	const rawUrl = args.url || "/"
+export function getToolDefinitions () {
+	return [HTTP_API_TOOL]
+}
+
+async function executeHttpApi (args = {}, ctx = {}) {
+	let rawUrl = String(args.url || "/").trim()
+	if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
+		if (!rawUrl.startsWith("/")) rawUrl = `/${rawUrl}`
+		if (rawUrl !== "/api" && !rawUrl.startsWith("/api/") && !rawUrl.startsWith("/.well-known/") && !rawUrl.startsWith("/oauth/")) {
+			rawUrl = `/api${rawUrl}`
+		}
+	}
 	const method = String(args.method || "GET").toUpperCase()
-	const parsedUrl = new URL(rawUrl.startsWith("http") ? rawUrl : `http://localhost${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`)
+	const parsedUrl = new URL(rawUrl.startsWith("http") ? rawUrl : `http://localhost${rawUrl}`)
+	if (method === "GET" && (parsedUrl.pathname === "/api/spec" || parsedUrl.pathname === "/api/openapi.json")) {
+		const { getApiSpec } = await import("./api/router.js")
+		return getApiSpec({ appName: ctx.appName, appUrl: ctx.appUrl })
+	}
 	const matched = matchRoute(method, parsedUrl.pathname)
 	if (!matched) {
 		const err = new Error(`Route not found: ${method} ${parsedUrl.pathname}`)
@@ -156,42 +177,19 @@ export function createMcpHandler (options = {}) {
 					return {
 						protocolVersion: params.protocolVersion || "2025-03-26",
 						capabilities: {
-							tools: { listChanged: false },
-							resources: { subscribe: false, listChanged: false }
+							tools: { listChanged: false }
 						},
 						serverInfo: {
 							name: appName.toLowerCase().replace(/\s+/g, "-"),
 							version: "2.0.0"
-						}
+						},
+						instructions: buildMcpInstructions(appName)
 					}
 				},
 				"tools/list": function () {
 					return {
 						tools: getToolDefinitions()
 					}
-				},
-				"resources/list": function () {
-					return {
-						resources: getResourceDefinitions({ appName })
-					}
-				},
-				"resources/read": function (params = {}) {
-					const uri = params.uri
-					if (uri === "mcp://api/spec" || uri === "mcp://api/openapi.json") {
-						const spec = getApiSpec({ appName, appUrl })
-						return {
-							contents: [
-								{
-									uri,
-									mimeType: "application/json",
-									text: JSON.stringify(spec, null, 2)
-								}
-							]
-						}
-					}
-					const err = new RpcEngine.Error(`Resource not found: ${uri}`)
-					err.code = -32602
-					throw err
 				},
 				"tools/call": async function (params = {}) {
 					const toolName = params.name
@@ -201,13 +199,14 @@ export function createMcpHandler (options = {}) {
 						err.code = -32602
 						throw err
 					}
-					try {
-						let output
-						if (toolName === "api_http") {
-							output = await executeApiHttp(toolArgs, ctx)
-						} else {
-							output = await executeMcpToolBag(toolName, toolArgs, ctx)
+					if (toolName !== "http_api") {
+						return {
+							content: [{ type: "text", text: `Unknown tool: ${toolName}` }],
+							isError: true
 						}
+					}
+					try {
+						const output = await executeHttpApi(toolArgs, ctx)
 						const structuredContent = (output && typeof output === "object" && !Array.isArray(output))
 							? output
 							: { items: output }
@@ -215,7 +214,7 @@ export function createMcpHandler (options = {}) {
 							content: [
 								{
 									type: "text",
-									text: JSON.stringify(output, null, 2)
+									text: typeof output === "string" ? output : JSON.stringify(output, null, "\t")
 								}
 							],
 							structuredContent,
@@ -223,7 +222,7 @@ export function createMcpHandler (options = {}) {
 						}
 					} catch (err) {
 						const errPayload = {
-							error: err.message || "Tool execution failed",
+							error: err.message || "Request failed",
 							status: err.status || 400,
 							...(err.code ? { code: err.code } : {}),
 							...(err.conflict ? { conflict: err.conflict } : {})
@@ -232,7 +231,7 @@ export function createMcpHandler (options = {}) {
 							content: [
 								{
 									type: "text",
-									text: JSON.stringify(errPayload)
+									text: JSON.stringify(errPayload, null, "\t")
 								}
 							],
 							structuredContent: errPayload,

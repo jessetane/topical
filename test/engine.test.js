@@ -967,7 +967,7 @@ test("Watermark clamping & Poison Pill Quarantine: persistent evaluation errors 
 		jsonrpc: "2.0",
 		id: 1,
 		method: "tools/call",
-		params: { name: "logs", arguments: { action: "list", topic: "AAPL", event: "error" } }
+		params: { name: "http_api", arguments: { url: "/api/logs?topic=AAPL&event=error" } }
 	}, "admin-secret-key")
 	assert.equal(listRes.result.isError, false)
 	assert.equal(JSON.parse(listRes.result.content[0].text).length, 1)

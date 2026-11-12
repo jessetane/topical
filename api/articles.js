@@ -80,7 +80,7 @@ async function ingest ({ db, engine, actor, article, articles, data } = {}) {
 				}
 			}
 			if (!foundSource) {
-				throw createError(`Forbidden: Source '${rawSource}' is not registered. Please register the source via create_source before pushing.`, 403)
+				throw createError(`Forbidden: Source '${rawSource}' is not registered. Please register the source via POST /api/sources before pushing.`, 403)
 			}
 			if (foundSource.mode !== "push" && !isAdmin) {
 				throw createError(`Forbidden: Cannot push to pull-mode source '${rawSource}'. Push ingestion is only supported for sources configured with mode: 'push'.`, 403)
