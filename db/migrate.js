@@ -28,6 +28,7 @@ import * as m024 from "./migrations/024_drop_source_health.js"
 import * as m025 from "./migrations/025_add_synthesized_at.js"
 import * as m026 from "./migrations/026_platform_theme_taxonomy.js"
 import * as m027 from "./migrations/027_add_watchlist_topic_state.js"
+import * as m028 from "./migrations/028_remove_stocktwits.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -59,7 +60,8 @@ const BUILTIN_MIGRATIONS = [
 	["024_drop_source_health.js", m024],
 	["025_add_synthesized_at.js", m025],
 	["026_platform_theme_taxonomy.js", m026],
-	["027_add_watchlist_topic_state.js", m027]
+	["027_add_watchlist_topic_state.js", m027],
+	["028_remove_stocktwits.js", m028]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

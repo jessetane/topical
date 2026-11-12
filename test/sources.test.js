@@ -1352,8 +1352,7 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 	}
 })
 
-test("Migration 021 removes stocktwits source, feed health, topic references, and legacy articles", async function () {
-	const { up } = await import("../db/migrations/021_remove_stocktwits.js")
+test("Migration 028 removes stocktwits source, feed health, topic references, and legacy articles via runMigrations", function () {
 	const db = createDb(":memory:")
 	db.sources.create({ id: "stocktwits", name: "StockTwits", mode: "push", is_public: 1 })
 	db.feeds.recordFetchResult("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json", { source_id: "StockTwits", status: 429, error: "HTTP 429" })
@@ -1363,7 +1362,7 @@ test("Migration 021 removes stocktwits source, feed health, topic references, an
 	db.articles.insert({ id: "rss_real_1", url: "https://finance.yahoo.com/1", title: "[NVDA] Real report", content: "real", source: "RSS", published_at: Date.now() })
 	db.logs.insert({ event: "analyzed", article_id: "stocktwits_999", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0 })
 	db.logs.insert({ event: "duplicate", article_id: "rss_real_1", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0, reason: "Duplicate coverage of \"[StockTwits: NVDA] noise\" (similarity: 0.91)" })
-	await up({ sqlite: db.sqlite })
+	db.runMigrations()
 	assert.equal(db.sources.get("stocktwits", ""), null)
 	assert.equal(db.feeds.get("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json"), null)
 	assert.equal(db.kv.get("stocktwits_lastId_NVDA", null), null)
