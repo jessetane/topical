@@ -20,13 +20,20 @@ export function dotProduct(vecA, vecB) {
 
 export function cleanHeadlineTitle(rawTitle) {
 	if (!rawTitle) return ""
-	return String(rawTitle)
+	const base = String(rawTitle)
 		.replace(/^(\[[^\]]+\]\s*)+/, "")
-		.replace(/^(stock market today|us market open|top midday stories|market update|update)\s*:\s*/i, "")
-		.replace(/\s*\((live coverage|live updates|live blog)\)\s*$/i, "")
-		.replace(/\s+by\s+[A-Za-z0-9.&'!\s|-]+$/i, "")
-		.replace(/(\s+[\-|]\s+[A-Za-z0-9.&'!\s|\u0600-\u06FF]+)+$/, "")
 		.trim()
+	const cleaned = base
+		.replace(/^(?:update|breaking|live|correction)\s*:\s*/i, "")
+		.replace(/^[A-Za-z][A-Za-z\s]{1,22}\s+\|\s+/, "")
+		.replace(/\s*\((?:live coverage|live updates|live blog)\)\s*$/i, "")
+		.replace(/\s+[\-|]\s+[A-Za-z0-9.&'!\u0600-\u06FF]+(?:\s+[A-Za-z0-9.&'!\u0600-\u06FF]+){0,4}$/, "")
+		.trim()
+	if (!cleaned) return base
+	if (tokenizeText(cleaned).length < 3 && tokenizeText(base).length >= 3) {
+		return base
+	}
+	return cleaned
 }
 
 export function normalizeToken(word) {
@@ -185,11 +192,15 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 			sumB += w
 		}
 	}
+	const minTokenCount = (vecA.tokenSet && vecB.tokenSet) ? Math.min(vecA.tokenSet.size, vecB.tokenSet.size) : 0
+	const maxTokenCount = (vecA.tokenSet && vecB.tokenSet) ? Math.max(vecA.tokenSet.size, vecB.tokenSet.size) : 0
 	const minW = Math.min(sumA, sumB)
+	const maxW = Math.max(sumA, sumB)
 	const titleMinCount = (vecA.titleSet && vecB.titleSet) ? Math.min(vecA.titleSet.size, vecB.titleSet.size) : 0
 	let titleInterW = 0
 	let titleSumA = 0
 	let titleSumB = 0
+	let disjointLead = false
 	if (titleMinCount >= 4) {
 		for (const t of vecA.titleSet) {
 			const w = idf.get(t) || 1
@@ -204,17 +215,20 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 			const leadA = vecA.titleTokens[0]
 			const leadB = vecB.titleTokens[0]
 			if (!vecB.tokenSet.has(leadA) && !vecA.tokenSet.has(leadB)) {
+				disjointLead = true
 				titleInterW *= 0.35
-				if (vecA.tokenSet.size <= 10 || vecB.tokenSet.size <= 10) {
-					interW *= 0.45
-				}
+				interW *= 0.45
 			}
 		}
 	}
 	const titleMinW = Math.min(titleSumA, titleSumB)
 	const titleSparseOverlap = (titleMinCount >= 4 && titleMinW > 0) ? titleInterW / titleMinW : 0
-	const sparseOverlap = minW > 0 ? interW / minW : 0
-	const sparseSim = Math.max(sparseOverlap, titleSparseOverlap)
+	const denomW = minTokenCount <= 3 ? maxW : minW
+	const sparseOverlap = denomW > 0 ? interW / denomW : 0
+	const zeroTitleMatch = titleMinCount >= 4 && titleSparseOverlap < 0.15 && sparseOverlap < 0.85
+	const sparseSim = zeroTitleMatch
+		? (sparseOverlap * 0.30) + (titleSparseOverlap * 0.70)
+		: Math.max(sparseOverlap, titleSparseOverlap)
 	if (!vecA.weights || !vecB.weights) return sparseSim
 	let dot = 0
 	const [smaller, larger] = vecA.weights.size <= vecB.weights.size ? [vecA.weights, vecB.weights] : [vecB.weights, vecA.weights]
@@ -223,9 +237,13 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 		if (other !== undefined) dot += v * other
 	}
 	const cosine = dot / ((vecA.norm || 1) * (vecB.norm || 1))
-	const raw = (cosine * 0.42) + (sparseSim * 0.58)
-	if (raw <= 0.24) return raw
-	if (titleMinCount < 4 && vecA.tokenSet.size <= 6 && vecB.tokenSet.size <= 6 && sparseSim < 0.72) {
+	let raw = (cosine * 0.42) + (sparseSim * 0.58)
+	if (disjointLead) raw *= 0.72
+	if (raw <= 0.24 || zeroTitleMatch) return raw
+	if (minTokenCount <= 3 && (maxTokenCount > 5 || sparseSim < 0.75)) {
+		return raw
+	}
+	if (titleMinCount < 4 && minTokenCount <= 6 && maxTokenCount <= 6 && sparseSim < 0.72) {
 		return raw
 	}
 	return Math.min(1.0, Math.pow(raw, 0.34))

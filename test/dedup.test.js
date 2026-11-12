@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
-import { SemanticDeduplicator } from "../dedup.js"
+import { SemanticDeduplicator, cleanHeadlineTitle } from "../dedup.js"
 
 test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring", async function () {
 	const db = createDb(":memory:")
@@ -382,6 +382,63 @@ test("Semantic Deduplication - Detects cross-outlet same-event coverage despite 
 	}
 	const dupArt = await deduplicator.checkDuplicate(db, "NYC_ART", art2, null, [art1])
 	assert.ok(dupArt && dupArt.isDuplicate, "Paraphrased art exhibition coverage should be detected as duplicate")
+	db.close()
+})
+
+test("Semantic Deduplication - Prevents headline truncation black holes, boilerplate body false positives, and long template collisions", async function() {
+	const db = createDb(":memory:")
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
+	assert.strictEqual(
+		cleanHeadlineTitle("14 rescued by helicopter after cargo ship sinks in China - South China Morning Post"),
+		"14 rescued by helicopter after cargo ship sinks in China"
+	)
+	assert.strictEqual(
+		cleanHeadlineTitle("Analysis | Fed chair hints at pause - The Washington Post"),
+		"Fed chair hints at pause"
+	)
+	const shortStub = {
+		id: "stub_1",
+		title: "[Feed] i predicted this:",
+		content: "i predicted this:",
+		published_at: Date.now() - 10000
+	}
+	const unrelatedLong = {
+		id: "long_1",
+		title: "Buy Nebius Bounce Even Though It Is Down 30% Over a Month? One Analyst Predicts 165% Returns",
+		content: "Cloud GPU provider Nebius Group saw shares rebound following European datacenter expansion plans.",
+		published_at: Date.now() - 5000
+	}
+	const dupStub = await deduplicator.checkDuplicate(db, "TECH", unrelatedLong, null, [shortStub])
+	assert.strictEqual(dupStub, null, "1-token stub must not swallow longer article containing that word")
+	const sharedIntro = "In its third-quarter investor letter, the institutional asset management team reviewed global market conditions, portfolio positioning across major sectors, benchmark index performance, and quarterly capital allocation commentary before highlighting select individual holdings."
+	const boiler1 = {
+		id: "boiler_1",
+		title: "Pershing Square Calls Meta Platforms Business Model One of the Finest",
+		content: `${sharedIntro} Meta Platforms delivered strong advertising impressions and monetization gains.`,
+		published_at: Date.now() - 10000
+	}
+	const boiler2 = {
+		id: "boiler_2",
+		title: "Baron Funds Sees Eli Lilly Doubling Revenue Over Five Years",
+		content: `${sharedIntro} Eli Lilly continues expanding manufacturing capacity for metabolic therapeutics.`,
+		published_at: Date.now() - 5000
+	}
+	const dupBoiler = await deduplicator.checkDuplicate(db, "TECH", boiler2, null, [boiler1])
+	assert.strictEqual(dupBoiler, null, "Zero-title-overlap articles sharing syndicated intro boilerplate must not collide")
+	const tmpl1 = {
+		id: "tmpl_1",
+		title: "Century Therapeutics Reports Third Quarter 2026 Financial Results and Provides Business Updates",
+		content: "Century Therapeutics Reports Third Quarter 2026 Financial Results and Provides Business Updates",
+		published_at: Date.now() - 10000
+	}
+	const tmpl2 = {
+		id: "tmpl_2",
+		title: "SeaStar Medical Reports Third Quarter 2026 Financial Results and Provides Business Update",
+		content: "SeaStar Medical Reports Third Quarter 2026 Financial Results and Provides Business Update",
+		published_at: Date.now() - 5000
+	}
+	const dupTmpl = await deduplicator.checkDuplicate(db, "BIOTECH", tmpl2, null, [tmpl1])
+	assert.strictEqual(dupTmpl, null, "Long template headlines with disjoint leading entities must not collide")
 	db.close()
 })
 
