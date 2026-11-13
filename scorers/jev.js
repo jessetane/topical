@@ -10,11 +10,11 @@ export const JEV_MIN_DELTA = 0.01
 export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility and systemic materiality: primary official filings/releases and institutional reporting of net-new hard data command full weight; localized non-systemic items, single-startup or minor partnership PRs on broad themes, retrospective recaps, automated ETF/fund rebalance summaries, listicles, and unverified commentary without net-new hard data must be scored as neutral Bucket 2 (0.0)."
 
 export const JEV_SCORE_CRITERIA = [
-	"transformative downward / negative catalyst with hard primary data per the Scoring Rubric (-1.0)",
-	"moderate downward / negative shift with credible reporting or data per the Scoring Rubric (-0.5)",
+	"transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)",
+	"moderate -0.5 pole shift with credible reporting or data per the Scoring Rubric (-0.5)",
 	"neutral, immaterial, already priced-in, or low-credibility commentary without hard data (0.0)",
-	"moderate upward / positive shift with credible reporting or data per the Scoring Rubric (+0.5)",
-	"transformative upward / positive catalyst with hard primary data per the Scoring Rubric (+1.0)"
+	"moderate +0.5 pole shift with credible reporting or data per the Scoring Rubric (+0.5)",
+	"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
 ]
 
 export function mapJevScoreToDelta(rawScore) {

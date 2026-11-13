@@ -558,11 +558,11 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
 	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")
 	assert.deepEqual(scoreQ.criteria, [
-		"transformative downward / negative catalyst with hard primary data per the Scoring Rubric (-1.0)",
-		"moderate downward / negative shift with credible reporting or data per the Scoring Rubric (-0.5)",
+		"transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)",
+		"moderate -0.5 pole shift with credible reporting or data per the Scoring Rubric (-0.5)",
 		"neutral, immaterial, already priced-in, or low-credibility commentary without hard data (0.0)",
-		"moderate upward / positive shift with credible reporting or data per the Scoring Rubric (+0.5)",
-		"transformative upward / positive catalyst with hard primary data per the Scoring Rubric (+1.0)"
+		"moderate +0.5 pole shift with credible reporting or data per the Scoring Rubric (+0.5)",
+		"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
 	], "JEV_SCORE_CRITERIA must use rubric-aligned directional anchor labels rather than biased catalyst labels")
 	assert.equal(evalRes.length, 1)
 	assert.equal(evalRes[0].score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
