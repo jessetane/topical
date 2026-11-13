@@ -118,9 +118,28 @@ function addCharTrigrams(tokens, map, weight = 0.25) {
 	}
 }
 
+const COMMON_PAREN_ACRONYMS = new Set(["us", "usa", "uk", "eu", "un", "ceo", "cfo", "cto", "coo", "ai", "ipo", "etf", "sec", "fed", "fda", "doj", "ftc", "gdp", "cpi", "ppi", "pce", "pmi", "nfp", "yoy", "qoq", "mom", "ap", "afp", "nyt", "wsj", "ft", "bbc", "cnn", "cnbc"])
+
+export function extractParenCodes(rawText) {
+	const codes = new Set()
+	if (!rawText) return codes
+	const matches = String(rawText).matchAll(/\((?:[A-Z]{2,6}\s*:\s*)?([A-Z][A-Z0-9.-]{0,11})\)/g)
+	for (const m of matches) {
+		const raw = m[1]
+		if (/^(?:I|II|III|IV|VI|VII|VIII|IX)$/.test(raw)) continue
+		const norm = raw.toLowerCase().replace(/[^a-z0-9]/g, "")
+		if (norm.length >= 2 && !STOP_WORDS.has(norm) && !COMMON_PAREN_ACRONYMS.has(norm)) {
+			codes.add(norm)
+		}
+	}
+	return codes
+}
+
 export function computeFeatureVector(text, titleText = "") {
 	const tokens = tokenizeText(text)
-	const titleTokens = tokenizeText(cleanHeadlineTitle(titleText))
+	const cleanTitle = cleanHeadlineTitle(titleText)
+	const titleTokens = tokenizeText(cleanTitle)
+	const parenCodes = extractParenCodes(`${cleanTitle} ${text || ""}`)
 	const weights = new Map()
 	for (const t of tokens) {
 		weights.set(t, (weights.get(t) || 0) + 1.0)
@@ -148,7 +167,8 @@ export function computeFeatureVector(text, titleText = "") {
 		tokens,
 		titleTokens,
 		tokenSet: new Set(tokens),
-		titleSet: new Set(titleTokens)
+		titleSet: new Set(titleTokens),
+		parenCodes
 	}
 }
 
@@ -250,6 +270,29 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 			}
 		}
 	}
+	let disjointCodes = false
+	if (vecA.parenCodes && vecB.parenCodes && vecA.parenCodes.size > 0 && vecB.parenCodes.size > 0) {
+		let sharedCode = false
+		for (const c of vecA.parenCodes) {
+			if (vecB.parenCodes.has(c) || (vecB.tokenSet && vecB.tokenSet.has(c))) {
+				sharedCode = true
+				break
+			}
+		}
+		if (!sharedCode) {
+			for (const c of vecB.parenCodes) {
+				if (vecA.tokenSet && vecA.tokenSet.has(c)) {
+					sharedCode = true
+					break
+				}
+			}
+		}
+		if (!sharedCode) {
+			disjointCodes = true
+			titleInterW *= 0.35
+			interW *= 0.45
+		}
+	}
 	const titleMinW = Math.min(titleSumA, titleSumB)
 	const titleSparseOverlap = (titleMinCount >= 4 && titleMinW > 0) ? titleInterW / titleMinW : 0
 	const denomW = minTokenCount <= 3 ? maxW : minW
@@ -272,7 +315,8 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 	const normB = computeIdfNorm(vecB.weights, idf)
 	const cosine = dot / (normA * normB)
 	let raw = (cosine * 0.42) + (sparseSim * 0.58)
-	if (disjointLead) raw *= 0.72
+	if (disjointLead || disjointCodes) raw *= 0.72
+	if (disjointCodes) return raw
 	if (raw <= 0.24 || zeroTitleMatch) return raw
 	if (minTokenCount <= 3 && (maxTokenCount > 5 || sparseSim < 0.75)) {
 		return raw

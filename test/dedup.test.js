@@ -463,6 +463,34 @@ test("Semantic Deduplication - Prevents headline truncation black holes, boilerp
 	}
 	const dupEtf = await deduplicator.checkDuplicate(db, "TECH", etfLly, null, [...windowArticles, etfAvgo])
 	assert.strictEqual(dupEtf, null, "IDF-weighted cosine must downweight recurring template boilerplate across distinct entities")
+	const madlibs1 = {
+		id: "madlibs_dx",
+		title: "Here's How Much $10,000 in Dynex Capital Stock 10 Years Ago Would Be Worth Today",
+		content: "Investing $10,000 in Dynex Capital (DX) ten years ago would have compounded with dividends.",
+		published_at: Date.now() - 3000
+	}
+	const madlibs2 = {
+		id: "madlibs_glw",
+		title: "Here's How Much $10,000 in Corning (GLW) Stock 10 Years Ago Would Be Worth Today",
+		content: "Investing $10,000 in Corning (GLW) ten years ago would have compounded with dividends.",
+		published_at: Date.now() - 2000
+	}
+	const dupMadlibs = await deduplicator.checkDuplicate(db, "FINANCE", madlibs2, null, [madlibs1])
+	assert.strictEqual(dupMadlibs, null, "Disjoint parenthesized codes (DX vs GLW) must prevent rare Mad-Libs template collisions")
+	const oneSideCode1 = {
+		id: "apple_code",
+		title: "Apple (AAPL) Unveils Next-Generation Custom Modem Silicon for iPhone Lineup",
+		content: "Apple (NASDAQ: AAPL) announced its new custom cellular modem chip for upcoming iPhone models.",
+		published_at: Date.now() - 1500
+	}
+	const oneSideCode2 = {
+		id: "apple_nocode",
+		title: "Apple unveils next-generation custom modem chip for upcoming iPhone lineup - Reuters",
+		content: "Apple announced a new custom cellular modem silicon chip for its upcoming iPhone models.",
+		published_at: Date.now() - 1000
+	}
+	const dupOneSide = await deduplicator.checkDuplicate(db, "AAPL", oneSideCode2, null, [oneSideCode1])
+	assert.ok(dupOneSide && dupOneSide.isDuplicate, "One-sided parenthesized code must still match unparenthesized reprint of same story")
 	db.close()
 })
 
