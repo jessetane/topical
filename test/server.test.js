@@ -20,6 +20,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		testDb.close()
 	})
 	await t.test("GET /api/health returns ok", async function () {
+		assert.equal(server.httpServer.keepAliveTimeout, 65000)
+		assert.equal(server.httpServer.headersTimeout, 66000)
 		const res = await fetch(`${baseUrl}/api/health`)
 		assert.equal(res.status, 200)
 		const data = await res.json()

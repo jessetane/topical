@@ -10,6 +10,8 @@ export function createServer (options = {}) {
 	const host = options.host || process.env.HOST || "::"
 	const port = options.port || parseInt(process.env.PORT || "8080", 10)
 	const httpServer = http.createServer()
+	httpServer.keepAliveTimeout = options.keepAliveTimeout || 65000
+	httpServer.headersTimeout = options.headersTimeout || Math.max(66000, httpServer.keepAliveTimeout + 1000)
 	const notifier = createNotifier(Object.assign({ db, appName, appUrl }, options.notifier))
 	const httpHandler = createHttpHandler({ db, appName, appUrl, engine: options.engine, notifier, adminKey: options.adminKey, authProviders: options.authProviders })
 	httpServer.on("request", httpHandler)
