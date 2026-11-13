@@ -1686,6 +1686,22 @@ test("Dynamic frequency decay, on-demand read decay, and symmetric additive scor
 	const compDecayed = db.topicState.get("COMP_DECAY_PARENT", "", { now: tRef })
 	assert.equal(compDecayed.score, 0.40)
 	assert.equal(compDecayed.factor_attribution.TEST_DYNAMIC_DECAY.score, 0.40)
+	const listedWithComp = db.topicState.list({ now: tRef })
+	const listedComp = listedWithComp.find(function(s) { return s.topic_id === "COMP_DECAY_PARENT" })
+	assert.equal(listedComp.score, 0.40)
+	assert.equal(listedComp.factor_attribution.TEST_DYNAMIC_DECAY.score, 0.40)
+	const shiftPlan = db.sqlite.prepare(`
+		EXPLAIN QUERY PLAN
+		SELECT l.owner_id, l.topic_id, COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt
+		FROM logs l INDEXED BY idx_logs_shifts_created
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.event = 'analyzed'
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at >= ?
+		GROUP BY l.owner_id, l.topic_id
+	`).all(tRef - 7 * 86400000)
+	const shiftPlanStr = shiftPlan.map(function(r) { return r.detail }).join(" | ")
+	assert.ok(shiftPlanStr.includes("SEARCH l USING COVERING INDEX idx_logs_shifts_created") || shiftPlanStr.includes("SEARCH l USING INDEX idx_logs_shifts_created"), `Expected range SEARCH on idx_logs_shifts_created in batch plan: ${shiftPlanStr}`)
 	db.close()
 })
 

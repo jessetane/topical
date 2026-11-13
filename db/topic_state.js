@@ -1,6 +1,6 @@
 import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
-import { get as getTopic } from "./topics.js"
-import { getWindowShiftStats } from "./logs.js"
+import { get as getTopic, list as listTopics } from "./topics.js"
+import { getWindowShiftStats, getAllWindowShiftStats } from "./logs.js"
 import { resolveTopicRef } from "../resolver.js"
 import { calculateTier1Rollup } from "../composite.js"
 
@@ -134,31 +134,40 @@ export function updateScoreAtLastShift (db, topicId, ownerId = DEFAULT_OWNER, sc
 	db.prepare("UPDATE topic_state SET score_at_last_shift = ? WHERE owner_id = ? AND topic_id = ?").run(score, parsed.owner_id, parsed.id)
 }
 
-export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now()) {
+export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now(), statsMap = null) {
 	if (!topic) return null
 	const validRefTime = typeof refTime === "number" && !isNaN(refTime) && refTime > 0 ? refTime : Date.now()
-	const stats = getWindowShiftStats(db, topic.id, topic.owner_id ?? DEFAULT_OWNER, validRefTime - DECAY_LOOKBACK_WINDOW_MS, validRefTime)
+	let stats = null
+	if (statsMap instanceof Map) {
+		const qk = toQualifiedTopicId({ id: topic.id, owner_id: topic.owner_id ?? DEFAULT_OWNER })
+		stats = statsMap.get(qk) || { count: 0, lastShiftAt: null }
+	} else {
+		stats = getWindowShiftStats(db, topic.id, topic.owner_id ?? DEFAULT_OWNER, validRefTime - DECAY_LOOKBACK_WINDOW_MS, validRefTime)
+	}
 	const silenceMs = stats.lastShiftAt ? Math.max(0, validRefTime - stats.lastShiftAt) : 0
 	return computeDynamicHalfLifeMs(stats.count, silenceMs)
 }
 
-function applyOnDemandDecay (db, state, options = {}, bundle = null) {
+function applyOnDemandDecay (db, state, options = {}, bundle = null, ctx = null) {
 	if (!state || options?.raw === true) return state
 	const effectiveBundle = bundle || { topics: { get: function(id, ownerId) { return getTopic(db, id, ownerId) } } }
 	const now = typeof options?.now === "number" && !isNaN(options.now) ? options.now : Date.now()
 	const updatedAt = typeof state.updated_at === "number" ? state.updated_at : new Date(state.updated_at).getTime()
 	const elapsedMs = Math.max(0, now - (updatedAt || now))
 	if (elapsedMs <= 0) return state
-	const rawTopic = getTopic(db, state.topic_id, state.owner_id)
-	const topic = rawTopic ? resolveEffectiveTopic(rawTopic, effectiveBundle) : null
-	if (!topic || !isScoredTopic(topic, effectiveBundle)) return state
+	const stateQk = toQualifiedTopicId({ id: state.topic_id, owner_id: state.owner_id })
+	const rawTopic = ctx?.topicMap ? ctx.topicMap.get(stateQk) : getTopic(db, state.topic_id, state.owner_id)
+	const topic = rawTopic ? resolveEffectiveTopic(rawTopic, ctx?.bundle || effectiveBundle) : null
+	if (!topic || !isScoredTopic(topic, ctx?.bundle || effectiveBundle)) return state
 	if (isCompositeTopic(topic)) {
 		const rawDeps = parseDependencies(topic)
 		const constituentStateMap = new Map()
 		for (const depRef of Object.keys(rawDeps)) {
-			const depParsed = resolveTopicRef(depRef, { id: state.owner_id }, effectiveBundle) || parseTopicId(depRef)
+			const depParsed = resolveTopicRef(depRef, { id: state.owner_id }, ctx?.bundle || effectiveBundle) || parseTopicId(depRef)
 			const depQk = toQualifiedTopicId(depParsed)
-			const depState = get(db, depParsed.id, depParsed.owner_id, options, effectiveBundle)
+			const depState = ctx?.resolveState
+				? ctx.resolveState(depParsed.id, depParsed.owner_id)
+				: get(db, depParsed.id, depParsed.owner_id, options, effectiveBundle)
 			if (depState) {
 				constituentStateMap.set(depQk, depState)
 				constituentStateMap.set(depRef, depState)
@@ -176,7 +185,7 @@ function applyOnDemandDecay (db, state, options = {}, bundle = null) {
 		return state
 	}
 	if (typeof state.score !== "number" || state.score === 0) return state
-	const halfLifeMs = resolveTopicHalfLifeMs(db, topic, now)
+	const halfLifeMs = resolveTopicHalfLifeMs(db, topic, now, ctx?.statsMap || null)
 	if (!halfLifeMs) return state
 	const decayedScore = decayScore(state.score, elapsedMs, halfLifeMs)
 	return {
@@ -198,8 +207,65 @@ export function get (db, topicId, ownerId = DEFAULT_OWNER, options = {}, bundle 
 
 export function list (db, options = {}, bundle = null) {
 	const rows = db.prepare("SELECT * FROM topic_state ORDER BY updated_at DESC").all()
-	return rows.map(function(row) {
-		return applyOnDemandDecay(db, hydrate(row), options, bundle)
+	if (rows.length === 0) return []
+	if (options?.raw === true) {
+		return rows.map(hydrate)
+	}
+	const now = typeof options?.now === "number" && !isNaN(options.now) ? options.now : Date.now()
+	const topicMap = new Map()
+	for (const t of listTopics(db)) {
+		topicMap.set(toQualifiedTopicId(t), t)
+	}
+	const statsMap = getAllWindowShiftStats(db, now - DECAY_LOOKBACK_WINDOW_MS, now)
+	const rawStateMap = new Map()
+	const hydratedList = []
+	for (const row of rows) {
+		const hydrated = hydrate(row)
+		const qk = toQualifiedTopicId({ id: hydrated.topic_id, owner_id: hydrated.owner_id })
+		rawStateMap.set(qk, hydrated)
+		hydratedList.push({ qk, hydrated })
+	}
+	const cachedBundle = {
+		...(bundle || {}),
+		topics: {
+			get: function(id, ownerId = DEFAULT_OWNER) {
+				const p = parseTopicRef(id, ownerId)
+				return topicMap.get(toQualifiedTopicId(p)) || null
+			},
+			getPublic: function(id) {
+				if (!id) return null
+				const trimmed = String(id).trim()
+				const pub = topicMap.get(trimmed)
+				if (pub && pub.is_public) return pub
+				for (const t of topicMap.values()) {
+					if (t.id === trimmed && t.is_public) return t
+				}
+				return null
+			}
+		}
+	}
+	const decayedMap = new Map()
+	const visiting = new Set()
+	const ctx = {
+		topicMap,
+		statsMap,
+		bundle: cachedBundle,
+		resolveState: function(id, ownerId = DEFAULT_OWNER) {
+			const p = parseTopicRef(id, ownerId)
+			const qk = toQualifiedTopicId(p)
+			if (decayedMap.has(qk)) return decayedMap.get(qk)
+			const rawSt = rawStateMap.get(qk)
+			if (!rawSt) return null
+			if (visiting.has(qk)) return rawSt
+			visiting.add(qk)
+			const decayed = applyOnDemandDecay(db, rawSt, { ...options, now }, cachedBundle, ctx)
+			visiting.delete(qk)
+			decayedMap.set(qk, decayed)
+			return decayed
+		}
+	}
+	return hydratedList.map(function(entry) {
+		return ctx.resolveState(entry.hydrated.topic_id, entry.hydrated.owner_id)
 	})
 }
 

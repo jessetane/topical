@@ -120,34 +120,55 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 	for (const st of allStates) {
 		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 	}
+	const topicLookup = new Map()
+	for (const t of allTopics) {
+		topicLookup.set(toQualifiedTopicId(t), t)
+	}
+	const cachedDb = {
+		...db,
+		topics: {
+			...db.topics,
+			get: function (id, ownerId = DEFAULT_OWNER) {
+				const parsed = parseTopicId(ownerId ? `${ownerId}/${id}` : String(id))
+				const hit = topicLookup.get(toQualifiedTopicId(parsed))
+				return hit || db.topics.get(id, ownerId)
+			},
+			getPublic: function (id) {
+				if (!id) return null
+				const trimmed = String(id).trim()
+				const shared = topicLookup.get(trimmed)
+				if (shared && shared.is_public) return shared
+				return db.topics.getPublic(id)
+			}
+		}
+	}
 	const ownerUsernameMap = buildOwnerUsernameMap(db)
-	const results = allTopics.map(function (t) {
-		const effective = resolveEffectiveTopic(t, db) || t
+	return allTopics.map(function (t) {
+		const effective = resolveEffectiveTopic(t, cachedDb) || t
 		const st = stateMap.get(toQualifiedTopicId(t))
 		let score = st ? st.score : 0.0
 		let conf = st ? st.confidence : 0.0
 		if (!st && isCompositeTopic(effective)) {
-			const constituentMap = buildConstituentStateMap(effective, stateMap, db)
+			const constituentMap = buildConstituentStateMap(effective, stateMap, cachedDb)
 			const rollup = calculateTier1Rollup(effective, constituentMap)
 			if (rollup && rollup.coverage_ratio > 0) {
 				score = rollup.score
 				conf = rollup.confidence
 			}
 		}
-		const stateObj = isScoredTopic(effective, db) ? {
+		const scored = isScoredTopic(effective, cachedDb)
+		const stateObj = scored ? {
 			...(st || {}),
 			score: score,
 			confidence: conf,
 			updated_at: st ? st.updated_at : t.updated_at
 		} : undefined
-		return {
+		const formatted = formatTopicWithOwner({
 			...t,
-			state: stateObj,
 			updated_at: st ? st.updated_at : t.updated_at
-		}
-	})
-	return results.map(function (t) {
-		return formatTopicWithOwner(t, db, ownerUsernameMap)
+		}, cachedDb, ownerUsernameMap)
+		if (stateObj) formatted.state = stateObj
+		return formatted
 	})
 }
 

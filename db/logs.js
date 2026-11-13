@@ -22,6 +22,7 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_logs_article ON logs(article_id);
 		CREATE INDEX IF NOT EXISTS idx_logs_topic_created ON logs(owner_id, topic_id, created_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_logs_shifts_created ON logs(created_at DESC, owner_id, topic_id, article_id) WHERE event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0;
 		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 	`)
@@ -65,6 +66,7 @@ export function createLogs (db, bundleRef = null) {
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
 		getWindowShiftStats: function(topicId, ownerId, sinceMs, untilMs) { return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs) },
+		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
 		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
 		has: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		getEntitiesForTopic: function(topicId, ownerId, options) { return getEntitiesForTopic(db, topicId, ownerId, options) },
@@ -241,11 +243,36 @@ export function getWindowShiftStats (db, topicId, ownerId = DEFAULT_OWNER, since
 		LEFT JOIN articles a ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at >= ?
 		  AND COALESCE(a.published_at, l.created_at) >= ? AND COALESCE(a.published_at, l.created_at) <= ?
-	`).get(parsed.owner_id, parsed.id, sinceMs, untilMs)
+	`).get(parsed.owner_id, parsed.id, sinceMs, sinceMs, untilMs)
 	const count = row && typeof row.cnt === "number" ? row.cnt : 0
 	const lastShiftAt = row && typeof row.last_shift_at === "number" ? row.last_shift_at : null
 	return { count, lastShiftAt }
+}
+
+export function getAllWindowShiftStats (db, sinceMs = 0, untilMs = Date.now()) {
+	const rows = db.prepare(`
+		SELECT l.owner_id, l.topic_id,
+		       COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt,
+		       MAX(COALESCE(a.published_at, l.created_at)) AS last_shift_at
+		FROM logs l INDEXED BY idx_logs_shifts_created
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.event = 'analyzed'
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at >= ?
+		  AND COALESCE(a.published_at, l.created_at) >= ? AND COALESCE(a.published_at, l.created_at) <= ?
+		GROUP BY l.owner_id, l.topic_id
+	`).all(sinceMs, sinceMs, untilMs)
+	const statsMap = new Map()
+	for (const row of rows) {
+		const key = row.owner_id ? `${row.owner_id}/${row.topic_id}` : row.topic_id
+		statsMap.set(key, {
+			count: typeof row.cnt === "number" ? row.cnt : 0,
+			lastShiftAt: typeof row.last_shift_at === "number" ? row.last_shift_at : null
+		})
+	}
+	return statsMap
 }
 
 export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
