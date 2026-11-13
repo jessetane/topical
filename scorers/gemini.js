@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai"
-import { BaseScorer } from "./base.js"
+import { BaseScorer, buildResponseJsonSchema } from "./base.js"
 import { loadEngineConfig } from "../config.js"
 
 const engineConfig = loadEngineConfig()
@@ -47,7 +47,8 @@ export class GeminiScorer extends BaseScorer {
 		if (!articles || articles.length === 0) return []
 		this.ensureAi()
 		const ctx = { ...context, topic: context.topic || analysisConfig }
-		const { prompt, qualifiedTopic, scoreFormula } = this.buildAnalysisPrompt(topicRef, currentThesis, articles, ctx, this.engineConfig || engineConfig)
+		const { prompt, qualifiedTopic, scoreFormula, extractSchema } = this.buildAnalysisPrompt(topicRef, currentThesis, articles, ctx, this.engineConfig || engineConfig)
+		const responseJsonSchema = buildResponseJsonSchema(extractSchema)
 		console.log(`[GeminiScorer] Calling AI model (${this.model}) for analysis on topic ${qualifiedTopic} (${articles.length} article(s))...`)
 		let attempts = 0
 		while (attempts < 2) {
@@ -58,7 +59,8 @@ export class GeminiScorer extends BaseScorer {
 					model: this.model,
 					contents: prompt,
 					config: {
-						responseMimeType: "application/json"
+						responseMimeType: "application/json",
+						responseJsonSchema: responseJsonSchema
 					}
 				})
 				const text = response.text

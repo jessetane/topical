@@ -1,7 +1,7 @@
 import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
-import { BaseScorer } from "./scorers/base.js"
+import { BaseScorer, normalizeEntities } from "./scorers/base.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, applyConfidenceUpdate } from "./topic.js"
 import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
@@ -51,6 +51,10 @@ export class Scorer {
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList) {
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
 		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
+		const normalizedEntities = analysisResult?.entities ? normalizeEntities(analysisResult.entities) : null
+		const normalizedAnalysis = analysisResult
+			? (analysisResult.entities !== undefined ? { ...analysisResult, entities: normalizedEntities } : analysisResult)
+			: analysisResult
 		const hasScoring = isScoredTopic(effectiveTopic, db)
 		let state = null
 		let baseScore = null
@@ -111,10 +115,10 @@ export class Scorer {
 				old_score: hasScoring ? baseScore : null,
 				new_score: hasScoring ? newScore : null,
 				score_delta: hasScoring ? appliedDelta : null,
-				confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : 0.8,
-				reason: analysisResult?.summary || analysisResult?.reason || "",
-				entities: analysisResult?.entities ? analysisResult.entities : null,
-				metadata_json: analysisResult?.metadata_json || null,
+				confidence: normalizedAnalysis?.confidence !== undefined ? normalizedAnalysis.confidence : 0.8,
+				reason: normalizedAnalysis?.summary || normalizedAnalysis?.reason || "",
+				entities: normalizedEntities,
+				metadata_json: normalizedAnalysis?.metadata_json || null,
 				created_at: validArticleTime
 			})
 		}
@@ -127,7 +131,7 @@ export class Scorer {
 			ownerId: parsed.owner_id,
 			qualifiedId: qTopic,
 			state: state,
-			analyzed: hasScoring ? { ...(analysisResult || {}), old_score: baseScore, new_score: newScore } : analysisResult,
+			analyzed: hasScoring ? { ...(normalizedAnalysis || {}), old_score: baseScore, new_score: newScore } : normalizedAnalysis,
 			applied: hasScoring ? isShift : undefined,
 			isShift: isShift,
 			score_delta: hasScoring ? appliedDelta : null,

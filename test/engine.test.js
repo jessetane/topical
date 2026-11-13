@@ -4,7 +4,8 @@ import { createDb } from "../db/index.js"
 import { RssSource } from "../sources/rss.js"
 import { Engine } from "../index.js"
 import { Scorer, createDefaultScorerProvider } from "../scorer.js"
-import { BaseScorer } from "../scorers/base.js"
+import { BaseScorer, normalizeEntities, buildResponseJsonSchema } from "../scorers/base.js"
+import { GeminiScorer } from "../scorers/gemini.js"
 import { MockScorer } from "../scorers/mock.js"
 import { JevScorer, JEV_MIN_DELTA } from "../scorers/jev.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
@@ -834,6 +835,81 @@ test("BaseScorer: buildAnalysisPrompt and validateAnalysisOutput", async functio
 	assert.throws(function () {
 		scorer.validateAnalysisOutput({ match: true, confidence: 0.8 })
 	}, /'reason' must be a string/)
+	const withNullStrings = {
+		match: true,
+		confidence: 1.0,
+		summary: "Revealed 21-story development at 740 East 13th Street.",
+		entities: {
+			address: "740 East 13th Street, Alphabet City, Manhattan",
+			architect: " SLCE Architects ",
+			art_procurement_window: "null",
+			common_areas: "NULL",
+			construction_firm: null,
+			interior_designer: "undefined",
+			start_date: "   "
+		}
+	}
+	assert.equal(scorer.validateAnalysisOutput(withNullStrings), true)
+	assert.deepEqual(withNullStrings.entities, {
+		address: "740 East 13th Street, Alphabet City, Manhattan",
+		architect: "SLCE Architects"
+	})
+	const allNullEntities = {
+		match: true,
+		confidence: 0.9,
+		summary: "Matched with no populated entity values.",
+		entities: { a: null, b: "null", c: "" }
+	}
+	scorer.validateAnalysisOutput(allNullEntities)
+	assert.equal(allNullEntities.entities, null)
+	assert.equal(normalizeEntities({ a: "null", b: undefined }), null)
+	const jsonSchema = buildResponseJsonSchema({
+		address: "string (Street address, neighborhood, and NYC borough)",
+		units: "number (Residential unit count)",
+		is_condo: "boolean: Whether units are condominiums",
+		notes: "General project notes"
+	})
+	const entProps = jsonSchema.properties.results.items.properties.entities.properties
+	assert.deepEqual(entProps.address, { type: ["string", "null"], description: "Street address, neighborhood, and NYC borough" })
+	assert.deepEqual(entProps.units, { type: ["number", "null"], description: "Residential unit count" })
+	assert.deepEqual(entProps.is_condo, { type: ["boolean", "null"], description: "Whether units are condominiums" })
+	assert.deepEqual(entProps.notes, { type: ["string", "null"], description: "General project notes" })
+	let capturedGeminiConfig = null
+	const gemScorer = new GeminiScorer("dummy-key", "gemini-3.1-flash-lite")
+	gemScorer.ai = {
+		models: {
+			generateContent: async function (params) {
+				capturedGeminiConfig = params.config
+				return {
+					text: JSON.stringify({
+						results: [{
+							article_index: 0,
+							match: true,
+							summary: "740 East 13th Street revealed.",
+							confidence: 1.0,
+							entities: {
+								project_name: "740 East 13th Street",
+								address: "740 East 13th Street",
+								developer: "null"
+							}
+						}]
+					}),
+					usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 }
+				}
+			}
+		}
+	}
+	const gemOut = await gemScorer.evaluateAnalysis("alex/nyc_commercial_leads", null, article, topic, { topic })
+	assert.equal(capturedGeminiConfig.responseMimeType, "application/json")
+	assert.ok(capturedGeminiConfig.responseJsonSchema, "GeminiScorer must pass responseJsonSchema")
+	assert.deepEqual(capturedGeminiConfig.responseJsonSchema.properties.results.items.properties.entities.properties.developer, {
+		type: ["string", "null"],
+		description: "Name of the developer"
+	})
+	assert.deepEqual(gemOut.entities, {
+		project_name: "740 East 13th Street",
+		address: "740 East 13th Street"
+	})
 })
 
 test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when unscored, emits analyzed event, and clamps watermarks", async function () {

@@ -4,12 +4,113 @@ import { loadEngineConfig, loadPromptTemplate } from "../config.js"
 const engineConfig = loadEngineConfig()
 
 export function normalizeEntities(rawEntities) {
-	if (!rawEntities) return []
-	if (Array.isArray(rawEntities)) return rawEntities.map(String)
-	if (typeof rawEntities === "object") {
-		return Object.values(rawEntities).filter(Boolean).map(String)
+	if (!rawEntities || typeof rawEntities !== "object") return null
+	if (Array.isArray(rawEntities)) {
+		const cleaned = []
+		for (const item of rawEntities) {
+			if (item === null || item === undefined) continue
+			if (typeof item === "string") {
+				const trimmed = item.trim()
+				if (!trimmed || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "undefined") continue
+				cleaned.push(trimmed)
+			} else if (typeof item === "object") {
+				const nested = normalizeEntities(item)
+				if (nested !== null) cleaned.push(nested)
+			} else {
+				cleaned.push(item)
+			}
+		}
+		return cleaned.length > 0 ? cleaned : null
 	}
-	return [String(rawEntities)]
+	const cleaned = {}
+	for (const [k, v] of Object.entries(rawEntities)) {
+		if (v === null || v === undefined) continue
+		if (typeof v === "string") {
+			const trimmed = v.trim()
+			if (!trimmed || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "undefined") continue
+			cleaned[k] = trimmed
+		} else if (typeof v === "object") {
+			const nested = normalizeEntities(v)
+			if (nested !== null) cleaned[k] = nested
+		} else {
+			cleaned[k] = v
+		}
+	}
+	return Object.keys(cleaned).length > 0 ? cleaned : null
+}
+
+function parseFieldSpec(spec) {
+	if (spec && typeof spec === "object" && !Array.isArray(spec)) {
+		const rawType = typeof spec.type === "string" ? spec.type.toLowerCase().trim() : "string"
+		const jsonType = (rawType === "number" || rawType === "integer" || rawType === "boolean") ? rawType : "string"
+		const desc = typeof spec.description === "string" ? spec.description.trim() : ""
+		return { type: [jsonType, "null"], ...(desc ? { description: desc } : {}) }
+	}
+	const str = typeof spec === "string" ? spec.trim() : ""
+	const m = str.match(/^(string|number|integer|boolean)\b(?:\s*\(([\s\S]*)\)|\s*[:\-–—]\s*([\s\S]*))?$/i)
+	if (m) {
+		const jsonType = m[1].toLowerCase()
+		const desc = (m[2] ?? m[3] ?? "").trim()
+		return { type: [jsonType, "null"], ...(desc ? { description: desc } : {}) }
+	}
+	return { type: ["string", "null"], ...(str ? { description: str } : {}) }
+}
+
+export function buildResponseJsonSchema(extractSchema = null) {
+	const itemProperties = {
+		article_index: { type: "integer" },
+		match: { type: "boolean" },
+		summary: { type: ["string", "null"] },
+		reason: { type: ["string", "null"] },
+		confidence: { type: ["number", "null"] }
+	}
+	const itemRequired = ["article_index", "match"]
+	if (extractSchema && typeof extractSchema === "object") {
+		const entityProperties = {}
+		const entityRequired = []
+		if (Array.isArray(extractSchema)) {
+			for (const item of extractSchema) {
+				if (typeof item === "string" && item.trim()) {
+					const name = item.trim()
+					entityProperties[name] = { type: ["string", "null"] }
+					entityRequired.push(name)
+				} else if (item && typeof item === "object" && typeof item.name === "string" && item.name.trim()) {
+					const name = item.name.trim()
+					entityProperties[name] = parseFieldSpec(item)
+					entityRequired.push(name)
+				}
+			}
+		} else {
+			const props = (extractSchema.type === "object" && extractSchema.properties && typeof extractSchema.properties === "object")
+				? extractSchema.properties
+				: extractSchema
+			for (const [key, spec] of Object.entries(props)) {
+				entityProperties[key] = parseFieldSpec(spec)
+				entityRequired.push(key)
+			}
+		}
+		if (entityRequired.length > 0) {
+			itemProperties.entities = {
+				type: ["object", "null"],
+				properties: entityProperties,
+				required: entityRequired
+			}
+		}
+	}
+	return {
+		type: "object",
+		properties: {
+			results: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: itemProperties,
+					required: itemRequired
+				}
+			}
+		},
+		required: ["results"]
+	}
 }
 
 export class BaseScorer {
@@ -35,7 +136,7 @@ export class BaseScorer {
 		let extractionInstructions = ""
 		let extractionSchemaJson = ""
 		if (extractSchema && typeof extractSchema === "object" && Object.keys(extractSchema).length > 0) {
-			extractionInstructions = "Extract the requested entity fields based on the text. If a field is not mentioned, set its value to null. Do not hallucinate.\n\n"
+			extractionInstructions = "Extract the requested entity fields based on the text. If a field is not mentioned in the text, set its value to JSON null (never the string \"null\"). Do not hallucinate.\n\n"
 			const schemaIndented = JSON.stringify(extractSchema, null, 2).split("\n").map(function(line, idx) {
 				return idx === 0 ? line : `    ${line}`
 			}).join("\n")
@@ -86,11 +187,15 @@ export class BaseScorer {
 		if (result.match === false) {
 			result.match = false
 			result.score_delta = 0.0
+			result.entities = null
 			result.reason = typeof result.reason === "string" ? result.reason : (result.match_reason || "Matching criteria not met")
 			result.summary = result.reason
 			return true
 		}
 		result.match = true
+		if (result.entities !== undefined) {
+			result.entities = normalizeEntities(result.entities)
+		}
 		if (result.confidence !== undefined && result.confidence !== null) {
 			result.confidence = Math.max(0.0, Math.min(1.0, Number(result.confidence) || 0.8))
 		} else {
@@ -102,8 +207,8 @@ export class BaseScorer {
 		if (!result.reason && result.summary) {
 			result.reason = result.summary
 		}
-		if (options.scoreFormula && result.entities) {
-			result.score_delta = evaluateFormula(options.scoreFormula, result.entities)
+		if (options.scoreFormula) {
+			result.score_delta = evaluateFormula(options.scoreFormula, result.entities || {})
 		} else if (typeof result.score_delta === "number") {
 			result.score_delta = Math.max(-1.0, Math.min(1.0, Math.round(Number(result.score_delta) * 10000) / 10000))
 		} else if (typeof result.score === "number") {
