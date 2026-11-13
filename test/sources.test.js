@@ -1373,3 +1373,24 @@ test("Migration 028 removes stocktwits source, feed health, topic references, an
 	db.close()
 })
 
+test("feeds.pruneOrphans removes stale feed rows during scheduled RssSource polls without touching other source_ids", async function () {
+	const db = createDb(":memory:")
+	db.feeds.recordFetchResult("https://orphan.example.com/rss", { source_id: "RSS", status: 429, error: "HTTP 429" })
+	db.feeds.recordFetchResult("https://active.example.com/rss", { source_id: "RSS", status: 200, newItems: 1 })
+	db.feeds.recordFetchResult("https://finnhub.io/api/v1/news?category=general", { source_id: "Finnhub", status: 200, newItems: 2 })
+	const source = new RssSource()
+	source.fetchWithConditionalCache = async function () {
+		return { notModified: true, status: 304, response: null }
+	}
+	await source.fetchArticles({
+		db,
+		leafTopics: [{ id: "ACTIVE_T", sources: ["https://active.example.com/rss"] }],
+		respectSchedule: true
+	})
+	assert.equal(db.feeds.get("https://orphan.example.com/rss"), null, "Orphan RSS feed row must be pruned")
+	assert.ok(db.feeds.get("https://active.example.com/rss"), "Active RSS feed row must be retained")
+	assert.ok(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), "Finnhub feed row must not be touched by RSS prune")
+	db.close()
+})
+
+

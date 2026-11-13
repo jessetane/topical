@@ -92,7 +92,20 @@ export class FinnhubSource extends BaseSource {
 			}
 		}
 		if (!hasGeneralSubscribedTopic && !hasCompanySubscribedTopic) {
+			if (options.respectSchedule && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
+				db.feeds.pruneOrphans([], ["Finnhub"])
+			}
 			return []
+		}
+		if (options.respectSchedule && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
+			const activeFinnhubUrls = []
+			if (hasGeneralSubscribedTopic) activeFinnhubUrls.push("https://finnhub.io/api/v1/news?category=general")
+			if (hasCompanySubscribedTopic) {
+				for (const t of targetTickers) {
+					activeFinnhubUrls.push(`https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(t.toUpperCase())}`)
+				}
+			}
+			db.feeds.pruneOrphans(activeFinnhubUrls, ["Finnhub"])
 		}
 		const isBackfill = options.isBackfill === true || Boolean(options.lookbackMs && options.lookbackMs > 3600000)
 		const lookbackMs = options.lookbackMs || options.windowMs || 0

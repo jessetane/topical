@@ -310,6 +310,9 @@ export class RssSource extends BaseSource {
 		if (db?.feeds && typeof db.feeds.syncUrls === "function" && allFeedUrls.length > 0) {
 			db.feeds.syncUrls(allFeedUrls)
 		}
+		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
+			db.feeds.pruneOrphans(allFeedUrls, ["RSS", "SEC"])
+		}
 		const feedsToFetch = []
 		const feedRowMap = new Map()
 		for (const u of allFeedUrls) {

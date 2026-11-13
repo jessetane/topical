@@ -35,6 +35,7 @@ export function createFeeds (db) {
 	return {
 		upsert: function(feed) { return upsert(db, feed) },
 		syncUrls: function(urls, sourceId) { return syncUrls(db, urls, sourceId) },
+		pruneOrphans: function(activeUrls, sourceIds) { return pruneOrphans(db, activeUrls, sourceIds) },
 		getDue: function(now, limit) { return getDue(db, now, limit) },
 		recordFetchResult: function(url, result) { return recordFetchResult(db, url, result) },
 		get: function(url) { return get(db, url) },
@@ -211,4 +212,30 @@ export function list (db, filter = {}) {
 export function clear (db, url) {
 	if (!url) return
 	db.prepare("DELETE FROM feeds WHERE url = ?").run(String(url).trim())
+}
+
+export function pruneOrphans (db, activeUrls = [], sourceIds = ["RSS", "SEC"]) {
+	if (!Array.isArray(sourceIds) || sourceIds.length === 0) return 0
+	const keepSet = new Set()
+	for (const u of (Array.isArray(activeUrls) ? activeUrls : [])) {
+		if (typeof u === "string" && u.trim()) keepSet.add(u.trim())
+	}
+	const srcPlaceholders = sourceIds.map(function() { return "?" }).join(", ")
+	const rows = db.prepare(`SELECT url FROM feeds WHERE source_id IN (${srcPlaceholders})`).all(...sourceIds)
+	const delStmt = db.prepare("DELETE FROM feeds WHERE url = ?")
+	let removed = 0
+	db.exec("BEGIN")
+	try {
+		for (const row of rows) {
+			if (!keepSet.has(row.url)) {
+				delStmt.run(row.url)
+				removed++
+			}
+		}
+		db.exec("COMMIT")
+	} catch (err) {
+		db.exec("ROLLBACK")
+		throw err
+	}
+	return removed
 }
