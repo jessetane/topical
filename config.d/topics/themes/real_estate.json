@@ -4,6 +4,11 @@
 	"description": "Commercial and residential real estate markets, urban property development, construction activity, zoning policy, housing inventory, and mortgage/REIT dynamics.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000115",
+		"https://www.housingwire.com/feed/"
+	],
 	"score": "Score intrinsically for real estate market expansion and construction activity: +1.0 indicates rising property values, strong development/construction activity, tight vacancy rates, or housing demand growth; -1.0 indicates rising commercial/office vacancies, construction freezes, falling property valuations, or distressed debt.",
 	"meta": {
 		"keywords": [

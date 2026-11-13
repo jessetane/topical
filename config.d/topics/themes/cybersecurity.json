@@ -4,6 +4,12 @@
 	"description": "Cyber warfare, enterprise data breaches, ransomware attacks, zero-day vulnerabilities, critical infrastructure hacks, and major cloud or network outages.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://www.cisa.gov/cybersecurity-advisories/all.xml",
+		"https://www.bleepingcomputer.com/feed/",
+		"https://krebsonsecurity.com/feed/"
+	],
 	"score": "Score intrinsically for global cybersecurity resilience and critical infrastructure stability weighted by systemic scale (widespread breaches, critical cloud/network outages, actively exploited zero-days, or major threat-actor takedowns command weight; routine single-vendor product PRs or minor isolated incidents must be scored as neutral Bucket 2 / 0.0): +1.0 indicates resilient security posture, major threat actor takedowns, critical vulnerability remediation, or systemic defense breakthroughs; -1.0 indicates severe cyberattacks, widespread enterprise data breaches, actively exploited zero-day vulnerabilities, ransomware disruptions, or critical infrastructure/cloud outages.",
 	"meta": {
 		"keywords": [

@@ -4,6 +4,13 @@
 	"description": "Computing platforms, artificial intelligence, semiconductors, cloud infrastructure, enterprise software, hardware ecosystems, and emerging paradigms (quantum computing, robotics, autonomous systems).",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910",
+		"https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
+		"https://techcrunch.com/category/artificial-intelligence/feed/",
+		"https://feeds.arstechnica.com/arstechnica/technology-lab"
+	],
 	"score": "Score intrinsically for global technology and compute sector momentum weighted by sector-wide systemic scale (hyperscaler capex shifts, major platform/foundry breakthroughs, or industry-wide demand data command weight; single-startup funding PRs, minor commercial partnerships, or localized single-vendor releases must be scored as neutral Bucket 2 / 0.0): +1.0 indicates transformative sector-wide breakthroughs, surging hyperscaler AI/cloud capex, or structural infrastructure expansion; -1.0 indicates broad capex pullbacks, sector-wide demand contractions, foundry/hardware cyclical downturns, or systemic platform disruption.",
 	"meta": {
 		"keywords": [

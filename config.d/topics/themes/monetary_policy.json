@@ -7,8 +7,9 @@
 	"sources": [
 		"finnhub_general",
 		"https://www.federalreserve.gov/feeds/press_all.xml",
-		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
-		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
+		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
+		"https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",
+		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"
 	],
 	"score": "Score intrinsically for major central bank monetary policy (Fed, ECB, BOJ, BOE, PBOC) and benchmark interest rate trajectory (score localized non-G7/non-systemic central bank actions as 0.0): +1.0 indicates hawkish policy, rate hikes, rising sovereign yields, or liquidity tightening; -1.0 indicates dovish policy, rate cuts, falling yields, or liquidity easing.",
 	"meta": {

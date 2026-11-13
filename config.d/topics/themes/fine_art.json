@@ -4,6 +4,10 @@
 	"description": "Museum and gallery exhibitions, contemporary and representational fine art, international art fairs, auction house sales, cultural patronage, and art criticism.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"https://www.artnews.com/feed/",
+		"https://hyperallergic.com/feed/"
+	],
 	"score": "Score intrinsically for fine art market vitality and exhibition momentum: +1.0 indicates landmark museum/gallery exhibitions, strong auction demand, institutional acquisitions, or expanding cultural patronage; -1.0 indicates art market contraction, gallery/museum closures, auction shortfalls, or funding cuts.",
 	"meta": {
 		"keywords": [

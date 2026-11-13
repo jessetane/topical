@@ -4,6 +4,12 @@
 	"description": "Global freight and logistics, maritime shipping lanes, rail and port throughput, industrial manufacturing capacity, inventory cycles, and raw material bottlenecks.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://www.supplychaindive.com/feeds/news/",
+		"https://gcaptain.com/feed/",
+		"https://feeds.bbci.co.uk/news/business/rss.xml"
+	],
 	"score": "Score intrinsically for global supply chain health and logistics capacity weighted by systemic scale (global shipping lanes, major port/rail networks, or industry-wide manufacturing throughput command weight; isolated local delays or minor single-vendor updates must be scored as neutral Bucket 2 / 0.0): +1.0 indicates smooth logistics throughput, expanding freight/manufacturing capacity, supply chain normalization, or falling freight costs; -1.0 indicates severe supply chain bottlenecks, port/rail/maritime disruptions, freight rate spikes, or critical component shortages.",
 	"meta": {
 		"keywords": [

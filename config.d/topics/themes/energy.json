@@ -4,6 +4,13 @@
 	"description": "Global energy markets, crude oil and natural gas pricing, power grid capacity, electricity generation, nuclear and renewable energy infrastructure, and OPEC+ supply policy.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://www.eia.gov/rss/press_rss.xml",
+		"https://www.eia.gov/rss/todayinenergy.xml",
+		"https://oilprice.com/rss/main",
+		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19836768"
+	],
 	"score": "Score intrinsically for global energy and power price/supply pressure: +1.0 indicates rising energy/fuel prices, OPEC+ production cuts, power grid deficits, or supply disruptions; -1.0 indicates falling energy prices, OPEC+ output increases, oversupply, or inventory builds.",
 	"meta": {
 		"keywords": [

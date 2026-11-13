@@ -4,6 +4,12 @@
 	"description": "Pharmaceuticals, biotechnology, FDA clinical trials and drug approvals, medical devices, managed care and health insurance reimbursement, and public health trends.",
 	"is_public": true,
 	"extends": "theme",
+	"sources": [
+		"finnhub_general",
+		"https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+		"https://www.statnews.com/feed/",
+		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000108"
+	],
 	"score": "Score intrinsically for global healthcare and biopharma sector momentum weighted by sector-wide systemic scale (major FDA policy shifts, blockbuster class clinical breakthroughs/failures, or industry-wide reimbursement rules command weight; single micro-cap trial updates, isolated clinic openings, or minor commercial PRs must be scored as neutral Bucket 2 / 0.0): +1.0 indicates major class-wide clinical breakthroughs, landmark FDA approvals, expanding sector-wide therapeutic demand, or favorable national reimbursement policy; -1.0 indicates major class clinical failures, broad FDA regulatory crackdowns, systemic drug pricing compression, or rising industry-wide medical loss ratios.",
 	"meta": {
 		"keywords": [
