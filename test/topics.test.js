@@ -412,7 +412,9 @@ test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async f
 	const index = new SubscriptionIndex()
 	const activeLeafTopics = [
 		{ id: "energy", owner_id: "", extends: "theme", sources: ["https://feeds.marketwatch.com/marketwatch/topstories/"] },
-		{ id: "NVDA", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], meta: { tickers: ["NVDA"] } },
+		{ id: "healthcare", owner_id: "", extends: "theme", sources: ["https://www.fda.gov/rss.xml"] },
+		{ id: "LLY", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["healthcare"], meta: { tickers: ["LLY"] } },
+		{ id: "NVDA", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["energy"], meta: { tickers: ["NVDA"] } },
 		{ id: "XOM", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["energy"], meta: { tickers: ["XOM"] } }
 	]
 	index.rebuild(activeLeafTopics, null)

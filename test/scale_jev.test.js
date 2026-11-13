@@ -112,7 +112,8 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-s
 		owner_id: "",
 		name: "Amazon",
 		extends: "equity",
-		meta: { tickers: ["AMZN"] }
+		meta: { tickers: ["AMZN"] },
+		themes: ["logistics"]
 	})
 	const t3 = db.topics.upsert({
 		id: "FDX",
@@ -129,6 +130,21 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-s
 		extends: "theme",
 		meta: { keywords: ["freight", "parcel delivery"] }
 	})
+	const t4b = db.topics.upsert({
+		id: "healthcare",
+		owner_id: "",
+		name: "Healthcare & Biopharma",
+		extends: "theme",
+		meta: { keywords: ["biotech"] }
+	})
+	const t4c = db.topics.upsert({
+		id: "LLY",
+		owner_id: "",
+		name: "Eli Lilly",
+		extends: "equity",
+		meta: { tickers: ["LLY"] },
+		themes: ["healthcare"]
+	})
 	const t5 = db.topics.upsert({
 		id: "SEMI_NEWS",
 		owner_id: "",
@@ -138,7 +154,7 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-s
 		score: "Score chip supply"
 	})
 	const idx = new SubscriptionIndex()
-	const urls = idx.rebuild([t1, t2, t3, t4, t5], db)
+	const urls = idx.rebuild([t1, t2, t3, t4, t4b, t4c, t5], db)
 	assert.ok(urls.includes("https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL&region=US&lang=en-US"))
 	assert.ok(urls.includes("https://semianalysis.com/feed"))
 	// 1. Templated source matches ONLY its interpolated source_instance (no cross-equity byTemplate broadcast!)
@@ -151,7 +167,7 @@ test("SubscriptionIndex: O(1) inverted lookup across instance, domain, and two-s
 	}
 	const directAmzn = idx.matchArticle(amznArt)
 	assert.deepEqual(directAmzn.map(function(t) { return t.id }), ["AMZN"], "Templated AMZN RSS post must only direct-match AMZN, not AAPL or FDX")
-	// 2. Stage 1 includes direct subscriber (AMZN) + active theme (logistics), NOT unrelated AAPL, FDX, or SEMI_NEWS
+	// 2. Stage 1 includes direct subscriber (AMZN) + AMZN's subscribed active theme (logistics), NOT unrelated active theme (healthcare) or AAPL/FDX/SEMI_NEWS
 	const stage1 = idx.matchStage1(amznArt)
 	assert.deepEqual(stage1.map(function(t) { return t.id }).sort(), ["AMZN", "logistics"].sort())
 	// 3. Stage 2 routes to FDX when logistics matches in Stage 1
@@ -708,9 +724,11 @@ test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 
 		engineConfig: { lazy_synthesis: true },
 		scorer: new Scorer(mockScorerProvider)
 	})
-	engine.db.topics.upsert({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] } })
+	engine.db.topics.upsert({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] }, themes: ["logistics"] })
 	engine.db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] } })
 	engine.db.topics.upsert({ id: "logistics", owner_id: "", name: "Global Logistics", extends: "theme", meta: { keywords: ["freight", "cargo"] } })
+	engine.db.topics.upsert({ id: "healthcare", owner_id: "", name: "Healthcare", extends: "theme", meta: { keywords: ["pharma"] } })
+	engine.db.topics.upsert({ id: "LLY", owner_id: "", name: "Eli Lilly", extends: "equity", meta: { tickers: ["LLY"] }, themes: ["healthcare"] })
 	engine.db.topics.upsert({ id: "FDX", owner_id: "", name: "FedEx", extends: "equity", meta: { tickers: ["FDX"] }, themes: ["logistics"] })
 	engine.db.topics.upsert({
 		id: "NICHE_DESIGN",
@@ -723,6 +741,7 @@ test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 
 	engine.addWatchedTopic("AMZN")
 	engine.addWatchedTopic("AAPL")
 	engine.addWatchedTopic("FDX")
+	engine.addWatchedTopic("LLY")
 	engine.addWatchedTopic("NICHE_DESIGN")
 	await engine.ingestArticles([{
 		id: "art_amzn_cargo",
@@ -740,6 +759,7 @@ test("Engine 2-stage routing: AMZN feed post matches logistics theme in Stage 1 
 	assert.ok(evaluatedTopics.includes("logistics"), "Active theme 'logistics' must be evaluated in Stage 1")
 	assert.ok(evaluatedTopics.includes("FDX"), "Theme subscriber FDX must be evaluated in Stage 2 after 'logistics' matched")
 	assert.ok(!evaluatedTopics.includes("AAPL"), "Unrelated equity AAPL must NOT be evaluated on AMZN RSS feed")
+	assert.ok(!evaluatedTopics.includes("healthcare"), "Active theme not subscribed to by AMZN must NOT be evaluated on AMZN RSS feed")
 	assert.ok(!evaluatedTopics.includes("NICHE_DESIGN"), "Niche topic with no themes must NOT be evaluated on unrelated feed")
 	assert.equal(engine.db.topicState.get("FDX", "").score, -0.3)
 	engine.stop()
@@ -802,7 +822,7 @@ test("Global routing dedup and Stage 2 cross-pollination gating skip redundant J
 		engineConfig: { lazy_synthesis: true },
 		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
 	})
-	engine.db.topics.upsert({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] } })
+	engine.db.topics.upsert({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] }, themes: ["logistics", "energy", "finance"] })
 	engine.db.topics.upsert({ id: "logistics", owner_id: "", name: "Global Logistics", extends: "theme", meta: { keywords: ["freight"] } })
 	engine.db.topics.upsert({ id: "energy", owner_id: "", name: "Global Energy", extends: "theme", meta: { keywords: ["oil"] } })
 	engine.db.topics.upsert({ id: "finance", owner_id: "", name: "Banking & Credit", extends: "theme", meta: { keywords: ["credit"] } })

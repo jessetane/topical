@@ -475,9 +475,15 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 			}
 		}
 	}
+	const subscriptionIndex = (typeof options === "object" && options.subscriptionIndex) ? options.subscriptionIndex : null
 	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
 	articles = articles.filter(function(art) {
-		return isSubscribedTheme || themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)
+		if (themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)) return true
+		if (subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function") {
+			const s1 = subscriptionIndex.matchStage1(art)
+			return s1.some(function(cand) { return cand.id === parsed.id && (cand.owner_id || "") === parsed.owner_id })
+		}
+		return isSubscribedTheme
 	})
 	if (ignoreWatermark) {
 		return articles.slice(0, maxArticles).reverse()

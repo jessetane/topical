@@ -735,7 +735,7 @@ export class Engine extends EventTarget {
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, isSubscribedTheme: scopedIndex.activeThemes.has(qTopic) })
+			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, isSubscribedTheme: scopedIndex.activeThemes.has(qTopic), subscriptionIndex: scopedIndex })
 			if (unanalyzed.length === 0) continue
 			const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
 			const matchedSinceOldest = this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt })
@@ -852,7 +852,7 @@ export class Engine extends EventTarget {
 		const now = Date.now()
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified) })
+			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified), subscriptionIndex: scopedIndex })
 			let maxTopicSeq = 0
 			for (const art of unanalyzed) {
 				const failKey = `${qualified}:${art.id || ""}`

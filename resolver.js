@@ -411,6 +411,7 @@ export class SubscriptionIndex {
 		this.byInstance = new Map()
 		this.byDomain = new Map()
 		this.topicsById = new Map()
+		this.themesBySubscriber = new Map()
 		this.subscribersByTheme = new Map()
 		this.activeThemes = new Set()
 		this.db = null
@@ -428,6 +429,7 @@ export class SubscriptionIndex {
 		this.byInstance.clear()
 		this.byDomain.clear()
 		this.topicsById.clear()
+		this.themesBySubscriber.clear()
 		this.subscribersByTheme.clear()
 		this.activeThemes.clear()
 		this.db = db
@@ -448,6 +450,10 @@ export class SubscriptionIndex {
 						this.subscribersByTheme.set(themeQId, new Set())
 					}
 					this.subscribersByTheme.get(themeQId).add(qId)
+					if (!this.themesBySubscriber.has(qId)) {
+						this.themesBySubscriber.set(qId, new Set())
+					}
+					this.themesBySubscriber.get(qId).add(themeQId)
 				}
 			}
 			const sources = resolveTopicSources(effective, db)
@@ -513,12 +519,31 @@ export class SubscriptionIndex {
 			return matched
 		}
 		const byId = new Map()
-		for (const t of this.matchArticle(article)) {
-			byId.set(toQualifiedTopicId(t), t)
-		}
-		for (const t of this.getActiveThemeTopics()) {
+		const directMatches = this.matchArticle(article)
+		for (const t of directMatches) {
 			const qId = toQualifiedTopicId(t)
-			if (!byId.has(qId)) byId.set(qId, t)
+			byId.set(qId, t)
+			const subThemes = this.themesBySubscriber.get(qId)
+			if (subThemes) {
+				for (const themeQId of subThemes) {
+					if (this.activeThemes.has(themeQId) && !byId.has(themeQId)) {
+						const themeTopic = this.topicsById.get(themeQId)
+						if (themeTopic) byId.set(themeQId, themeTopic)
+					}
+				}
+			}
+		}
+		if (directMatches.length === 0) {
+			const hasExplicitOrigin = Boolean(
+				(article.source_instance && String(article.source_instance).trim()) ||
+				(article.source_template && String(article.source_template).trim())
+			)
+			if (!hasExplicitOrigin) {
+				for (const t of this.getActiveThemeTopics()) {
+					const qId = toQualifiedTopicId(t)
+					if (!byId.has(qId)) byId.set(qId, t)
+				}
+			}
 		}
 		return Array.from(byId.values())
 	}
