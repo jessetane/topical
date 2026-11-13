@@ -172,6 +172,17 @@ export function applyScoreDelta(baseScore, delta) {
 	return rounded === 0 ? 0.0 : rounded
 }
 
+export function applyConfidenceUpdate(baseScore, oldConfidence, appliedDelta, newConfidence) {
+	const baseW = typeof baseScore === "number" && !isNaN(baseScore) ? Math.abs(baseScore) : 0.0
+	const deltaW = typeof appliedDelta === "number" && !isNaN(appliedDelta) ? Math.abs(appliedDelta) : 0.0
+	const nextC = typeof newConfidence === "number" && !isNaN(newConfidence) ? Math.max(0.0, Math.min(1.0, newConfidence)) : 0.0
+	const prevC = typeof oldConfidence === "number" && !isNaN(oldConfidence) && oldConfidence > 0 ? Math.max(0.0, Math.min(1.0, oldConfidence)) : nextC
+	if (deltaW === 0) return Math.round(prevC * 10000) / 10000
+	if (baseW === 0) return Math.round(nextC * 10000) / 10000
+	const blended = ((baseW * prevC) + (deltaW * nextC)) / (baseW + deltaW)
+	return Math.max(0.0, Math.min(1.0, Math.round(blended * 10000) / 10000))
+}
+
 function parseJsonValue(val, fallback) {
 	if (val && typeof val === "object") return Array.isArray(val) ? [...val] : { ...val }
 	if (typeof val === "string") {

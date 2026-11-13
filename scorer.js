@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, applyConfidenceUpdate } from "./topic.js"
 import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
@@ -83,11 +83,13 @@ export class Scorer {
 			if (isShift) {
 				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
 				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
+				const rawNewConf = analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0)
+				const blendedConf = applyConfidenceUpdate(baseScore, currentState?.confidence ?? 0.0, delta, rawNewConf)
 				state = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
 					score: newScore,
-					confidence: analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0),
+					confidence: blendedConf,
 					score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
 					synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
 					score_at_last_shift: newScore,

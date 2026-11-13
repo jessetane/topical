@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta, applyConfidenceUpdate, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS } from "../topic.js"
 import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
@@ -2026,4 +2026,46 @@ test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-o
 	assert.deepEqual(migratedWl.topics, ["monetary_policy", { topic: "energy" }, "VIX"])
 	db.close()
 })
+
+test("applyConfidenceUpdate blends topic_state confidence by score magnitude and prevents small-delta conviction drops", async function() {
+	assert.equal(applyConfidenceUpdate(0.0, 0.0, -0.80, 0.95), 0.95)
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.02, 0.35), 0.9346)
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.76, 0.85), 0.90)
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "CONF_TEST",
+		owner_id: "",
+		match: "Match news",
+		score: "Score news"
+	})
+	const responses = [
+		{ match: true, confidence: 0.95, score_delta: -0.80, summary: "Major SEC 8-K shock" },
+		{ match: true, confidence: 0.35, score_delta: 0.02, summary: "Minor borderline commentary" }
+	]
+	let idx = 0
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(_art, entries) {
+			const map = new Map()
+			const r = responses[idx++]
+			for (const e of entries) map.set(e.qualifiedTopic, r)
+			return map
+		}
+	}
+	const scorer = new Scorer(mockProvider)
+	const now = Date.now()
+	const art1 = { id: "c_art_1", title: "Major 8-K", content: "CEO resigns", published_at: now - 1000 }
+	const art2 = { id: "c_art_2", title: "Minor note", content: "Analyst note", published_at: now }
+	db.articles.insert(art1)
+	db.articles.insert(art2)
+	await scorer.evaluateArticle(db, "CONF_TEST", art1)
+	assert.equal(db.topicState.get("CONF_TEST", "", { raw: true }).confidence, 0.95)
+	await scorer.evaluateArticle(db, "CONF_TEST", art2)
+	const stateAfterMinor = db.topicState.get("CONF_TEST", "", { raw: true })
+	assert.ok(stateAfterMinor.confidence > 0.92, "Minor +0.02 delta with 0.35 confidence must not tank -0.80 topic conviction")
+	const logs = db.logs.list({ topicId: "CONF_TEST", event: "analyzed", isAdmin: true })
+	const minorLog = logs.find(function(l) { return l.article_id === "c_art_2" })
+	assert.equal(minorLog.confidence, 0.35, "Per-article log must still preserve the individual article confidence")
+	db.close()
+})
+
 

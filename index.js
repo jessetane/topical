@@ -5,7 +5,7 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, applyConfidenceUpdate, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence, buildGroundedSummary } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
@@ -1011,7 +1011,7 @@ export class Engine extends EventTarget {
 				const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
 				if (appliedDelta !== 0) {
 					score = newScore
-					confidence = nextConfidence
+					confidence = applyConfidenceUpdate(baseScore, confidence, rawDelta, nextConfidence)
 					scoreAtLastShift = newScore
 					lastArticleId = row.article_id || lastArticleId
 					updatedAt = updatedAt !== null ? Math.max(updatedAt, t) : t
