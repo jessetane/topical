@@ -208,14 +208,12 @@ button.danger {
 	margin: 0;
 }
 
-.divider {
-	border: 0;
-	border-top: 1px solid var(--border);
-	margin: 1rem 0;
-}
-
 #mfa-form {
 	margin-top: 1rem;
+}
+
+.panel h3 {
+	margin-top: 1.25rem;
 }
 
 .input-short {
@@ -230,12 +228,20 @@ button.danger {
 	flex: 1 1 10rem;
 }
 
+.badge-group {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 0.3rem 0.35rem;
+	align-items: center;
+}
+
 .badge {
 	display: inline-block;
 	padding: 0.1rem 0.4rem;
 	border: 1px solid var(--border);
 	font-size: 0.75rem;
 	color: var(--muted);
+	white-space: nowrap;
 }
 
 .score-pos {
@@ -292,12 +298,21 @@ tr:first-child {
 	border-top: 1px solid var(--border);
 }
 
+tbody tr:last-child {
+	border-bottom: none;
+	padding-bottom: 0;
+}
+
 td {
 	padding: 0.2rem 0;
 	text-align: left;
 	vertical-align: top;
 	overflow-wrap: anywhere;
 	word-break: break-word;
+}
+
+table.table-centered td {
+	vertical-align: middle;
 }
 
 td[data-label]::before {
@@ -308,12 +323,11 @@ td[data-label]::before {
 	font-weight: 600;
 }
 
-td.row {
-	display: flex;
+td.cell-actions {
 	padding-top: 0.35rem;
 }
 
-td.row::before {
+td.cell-actions::before {
 	display: none;
 }
 
@@ -367,15 +381,23 @@ pre {
 		padding: 0.5rem;
 		border-bottom: 1px solid var(--border);
 	}
+	tbody tr:last-child td {
+		border-bottom: none;
+	}
+	td.cell-nowrap {
+		white-space: nowrap;
+		overflow-wrap: normal;
+		word-break: normal;
+	}
+	td.cell-shrink {
+		width: 100%;
+		overflow-wrap: anywhere;
+		word-break: break-word;
+	}
 	td[data-label]::before {
 		content: none;
 	}
-	td.row {
-		display: table-cell;
+	td.cell-actions {
 		padding: 0.5rem;
-	}
-	td.row > button {
-		margin-right: 0.35rem;
-		margin-bottom: 0.25rem;
 	}
 }

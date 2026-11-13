@@ -457,34 +457,30 @@ class XAccount extends HTMLElement {
 			${this.error ? `<div class="error-msg">${escapeHtml(this.error)}</div>` : ""}
 			${this.message ? `<div class="ok-msg">${escapeHtml(this.message)}</div>` : ""}
 			<section class="panel">
-				<div class="section-header">
-					<h2>Account</h2>
-					<button type="button" class="secondary" id="account-logout-btn">Logout</button>
-				</div>
+				<h2>Account</h2>
 				<form id="profile-form">
 					<div class="field">
-						<label>User ID</label>
-						<input type="text" value="${escapeHtml(acc.id)}" disabled>
-					</div>
-					<div class="field">
 						<label for="acc-username">Username</label>
-						<input id="acc-username" name="username" type="text" value="${escapeHtml(acc.username)}" required>
-					</div>
-					<div class="field">
-						<label>Capabilities</label>
 						<div class="row">
-							${(acc.capabilities && acc.capabilities.length > 0)
-								? acc.capabilities.map(function (c) { return `<span class="badge">${escapeHtml(c)}</span>` }).join("")
-								: `<span class="muted">standard</span>`
-							}
+							<input id="acc-username" name="username" type="text" value="${escapeHtml(acc.username)}" required class="flex-1">
+							<button type="submit">Save Username</button>
 						</div>
 					</div>
-					<button type="submit">Save Username</button>
 				</form>
+				<div class="field">
+					<label>Capabilities</label>
+					<div class="row">
+						${(acc.capabilities && acc.capabilities.length > 0)
+							? acc.capabilities.map(function (c) { return `<span class="badge">${escapeHtml(c)}</span>` }).join("")
+							: `<span class="muted">standard</span>`
+						}
+					</div>
+				</div>
+				<button type="button" class="danger" id="account-logout-btn">Logout</button>
 			</section>
 			<section class="panel">
 				<h2>Linked Identities &amp; MFA Security</h2>
-				<table>
+				<table class="table-centered">
 					<thead>
 						<tr>
 							<th>Provider</th>
@@ -500,14 +496,18 @@ class XAccount extends HTMLElement {
 									<td data-label="Provider">${escapeHtml(ident.provider)}</td>
 									<td data-label="Identifier">${escapeHtml(ident.identifier)}</td>
 									<td data-label="Flags">
-										${ident.is_profile ? `<span class="badge">profile</span>` : ""}
-										${ident.is_contact ? `<span class="badge">contact</span>` : ""}
-										${!ident.is_profile && !ident.is_contact ? `<span class="muted">-</span>` : ""}
+										<div class="badge-group">
+											${ident.is_profile ? `<span class="badge">profile</span>` : ""}
+											${ident.is_contact ? `<span class="badge">contact</span>` : ""}
+											${!ident.is_profile && !ident.is_contact ? `<span class="muted">-</span>` : ""}
+										</div>
 									</td>
-									<td class="row">
-										<button type="button" class="secondary toggle-profile-btn" data-id="${escapeHtml(ident.id)}" data-val="${ident.is_profile ? "1" : "0"}">${ident.is_profile ? "Unset Profile" : "Set Profile"}</button>
-										<button type="button" class="secondary toggle-contact-btn" data-id="${escapeHtml(ident.id)}" data-val="${ident.is_contact ? "1" : "0"}">${ident.is_contact ? "Unset Contact" : "Set Contact"}</button>
-										<button type="button" class="danger unlink-btn" data-id="${escapeHtml(ident.id)}">Unlink</button>
+									<td class="cell-actions">
+										<div class="row">
+											${!ident.is_profile ? `<button type="button" class="secondary set-profile-btn" data-id="${escapeHtml(ident.id)}">Set Profile</button>` : ""}
+											${!ident.is_contact ? `<button type="button" class="secondary set-contact-btn" data-id="${escapeHtml(ident.id)}">Set Contact</button>` : ""}
+											<button type="button" class="danger unlink-btn" data-id="${escapeHtml(ident.id)}">Unlink</button>
+										</div>
 									</td>
 								</tr>
 							`
@@ -519,11 +519,10 @@ class XAccount extends HTMLElement {
 						<label for="req-factors">Required Authentication Factors (MFA)</label>
 						<div class="row">
 							<input id="req-factors" name="required_factors" type="number" min="1" max="${Math.max(1, identities.length)}" value="${acc.required_factors || 1}" class="input-short">
-							<button type="submit" class="secondary">Update MFA</button>
+							<button type="submit">Update MFA</button>
 						</div>
 					</div>
 				</form>
-				<hr class="divider">
 				<h3>Link New Identity</h3>
 				${!this.linkChallenge ? `
 					<form id="link-req-form" class="row">
@@ -556,7 +555,7 @@ class XAccount extends HTMLElement {
 					<h2>Active Sessions (${this.sessions.length})</h2>
 					<button type="button" class="secondary" id="revoke-others-btn">Revoke Other Sessions</button>
 				</div>
-				<table>
+				<table class="table-centered">
 					<thead>
 						<tr>
 							<th>Type</th>
@@ -569,10 +568,10 @@ class XAccount extends HTMLElement {
 						${this.sessions.map(function (s) {
 							return `
 								<tr>
-									<td data-label="Type"><span class="badge">${escapeHtml(s.type || "cookie")}</span> ${s.current ? `<span class="badge">current</span>` : ""}</td>
-									<td data-label="Client">${escapeHtml(s.name || s.client_id || s.user_agent || "-")}</td>
-									<td data-label="Created">${escapeHtml(s.created_at || "")}</td>
-									<td class="row"><button type="button" class="danger revoke-sess-btn" data-id="${escapeHtml(s.id)}">Revoke</button></td>
+									<td data-label="Type"><div class="badge-group"><span class="badge">${escapeHtml(s.type || "cookie")}</span>${s.current ? `<span class="badge">current</span>` : ""}</div></td>
+									<td data-label="Client" class="cell-shrink">${escapeHtml(s.name || s.client_id || s.user_agent || "-")}</td>
+									<td data-label="Created" class="cell-nowrap">${escapeHtml(s.created_at || "")}</td>
+									<td class="cell-actions cell-nowrap"><button type="button" class="danger revoke-sess-btn" data-id="${escapeHtml(s.id)}">Revoke</button></td>
 								</tr>
 							`
 						}).join("")}
@@ -632,14 +631,13 @@ class XAccount extends HTMLElement {
 				}
 			})
 		}
-		for (const btn of this.querySelectorAll(".toggle-profile-btn")) {
+		for (const btn of this.querySelectorAll(".set-profile-btn")) {
 			btn.addEventListener("click", async function () {
 				const id = btn.getAttribute("data-id")
-				const cur = btn.getAttribute("data-val") === "1"
 				try {
 					await apiFetch(`/api/account/identities/${encodeURIComponent(id)}`, {
 						method: "PATCH",
-						body: { is_profile: !cur }
+						body: { is_profile: true }
 					})
 					self.message = "Identity profile preference updated."
 					self.error = null
@@ -651,14 +649,13 @@ class XAccount extends HTMLElement {
 				}
 			})
 		}
-		for (const btn of this.querySelectorAll(".toggle-contact-btn")) {
+		for (const btn of this.querySelectorAll(".set-contact-btn")) {
 			btn.addEventListener("click", async function () {
 				const id = btn.getAttribute("data-id")
-				const cur = btn.getAttribute("data-val") === "1"
 				try {
 					await apiFetch(`/api/account/identities/${encodeURIComponent(id)}`, {
 						method: "PATCH",
-						body: { is_contact: !cur }
+						body: { is_contact: true }
 					})
 					self.message = "Identity contact preference updated."
 					self.error = null
