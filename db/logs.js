@@ -21,9 +21,10 @@ export function init (db) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_logs_article ON logs(article_id);
 		CREATE INDEX IF NOT EXISTS idx_logs_topic_created ON logs(owner_id, topic_id, created_at DESC, id DESC);
-		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC, id DESC);
+		CREATE INDEX IF NOT EXISTS idx_logs_event_created ON logs(event, created_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_shifts_created ON logs(created_at DESC, owner_id, topic_id, article_id) WHERE event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0;
-		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC, id DESC);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 	`)
 }

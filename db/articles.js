@@ -20,6 +20,7 @@ export function init (db) {
 			raw TEXT
 		);
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_articles_published_id ON articles(published_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
 		CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);
 		CREATE INDEX IF NOT EXISTS idx_articles_source_instance ON articles(source_instance);
@@ -194,16 +195,17 @@ export function list (db, limitOrOptions = 50, options = {}) {
 		const rawTopic = opts.topicId || opts.topic
 		const parsed = parseTopicRef(rawTopic, opts.ownerId)
 		let query = `
-			SELECT DISTINCT a.rowid AS seq, a.*
-			FROM articles a
-			JOIN logs l ON a.id = l.article_id AND l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
+			SELECT a.rowid AS seq, a.*
+			FROM logs l
+			JOIN articles a ON a.id = l.article_id
+			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		`
 		const params = [parsed.owner_id, parsed.id]
 		if (since !== null) {
-			query += ` AND COALESCE(a.published_at, a.ingested_at, 0) >= ?`
-			params.push(since)
+			query += ` AND l.created_at >= ? AND a.published_at >= ?`
+			params.push(since, since)
 		}
-		query += ` ORDER BY COALESCE(a.published_at, a.ingested_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+		query += ` ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?`
 		params.push(limit, offset)
 		const rows = db.prepare(query).all(...params)
 		return rows.map(hydrateArticleRow)
@@ -214,10 +216,10 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	`
 	const params = []
 	if (since !== null) {
-		query += ` WHERE COALESCE(a.published_at, a.ingested_at, 0) >= ?`
+		query += ` WHERE a.published_at >= ?`
 		params.push(since)
 	}
-	query += ` ORDER BY COALESCE(a.published_at, a.ingested_at, 0) DESC, a.id DESC LIMIT ? OFFSET ?`
+	query += ` ORDER BY a.published_at DESC, a.id DESC LIMIT ? OFFSET ?`
 	params.push(limit, offset)
 	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)
