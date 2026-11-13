@@ -439,6 +439,30 @@ test("Semantic Deduplication - Prevents headline truncation black holes, boilerp
 	}
 	const dupTmpl = await deduplicator.checkDuplicate(db, "BIOTECH", tmpl2, null, [tmpl1])
 	assert.strictEqual(dupTmpl, null, "Long template headlines with disjoint leading entities must not collide")
+	const windowArticles = []
+	const tickers = ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "NVDA", "TSLA", "JPM", "COST", "WMT", "UNH", "XOM"]
+	for (let i = 0; i < tickers.length; i++) {
+		windowArticles.push({
+			id: `etf_win_${i}`,
+			title: `ETFs Are Buying ${tickers[i]} Stock on Nov. 11`,
+			content: `ETFs bought $120 million of ${tickers[i]} shares in Wednesday trading on Nov. 11.`,
+			published_at: Date.now() - (20000 - i * 500)
+		})
+	}
+	const etfAvgo = {
+		id: "etf_avgo",
+		title: "ETFs Are Buying Broadcom (AVGO) on Nov. 11",
+		content: "ETFs bought $198.2 million of Broadcom (AVGO) on Wednesday, Nov. 11.",
+		published_at: Date.now() - 8000
+	}
+	const etfLly = {
+		id: "etf_lly",
+		title: "ETFs Are Buying Eli Lilly (LLY) on Nov. 11",
+		content: "ETFs bought $154.5 million of Eli Lilly (LLY) on Wednesday, Nov. 11.",
+		published_at: Date.now() - 4000
+	}
+	const dupEtf = await deduplicator.checkDuplicate(db, "TECH", etfLly, null, [...windowArticles, etfAvgo])
+	assert.strictEqual(dupEtf, null, "IDF-weighted cosine must downweight recurring template boilerplate across distinct entities")
 	db.close()
 })
 

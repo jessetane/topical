@@ -153,23 +153,52 @@ export function computeFeatureVector(text, titleText = "") {
 }
 
 export function computeIdfWeights(vecA, vecB, candidateVecs = []) {
-	const docs = [vecA, vecB, ...(Array.isArray(candidateVecs) ? candidateVecs : [])].filter(function(d) {
-		return d && d.tokenSet
+	const bgDocs = (Array.isArray(candidateVecs) ? candidateVecs : []).filter(function(d) {
+		return d && d.tokenSet && d !== vecA && d !== vecB
 	})
-	const totalDocs = docs.length || 2
+	const bgCount = bgDocs.length
 	const df = new Map()
-	for (const d of docs) {
+	for (const d of bgDocs) {
 		for (const t of d.tokenSet) {
 			df.set(t, (df.get(t) || 0) + 1)
 		}
 	}
+	const allTokens = new Set()
+	if (vecA && vecA.tokenSet) {
+		for (const t of vecA.tokenSet) allTokens.add(t)
+	}
+	if (vecB && vecB.tokenSet) {
+		for (const t of vecB.tokenSet) allTokens.add(t)
+	}
+	for (const t of df.keys()) allTokens.add(t)
 	const idf = new Map()
-	for (const [t, count] of df.entries()) {
-		let w = Math.log(1 + (totalDocs + 1) / (count + 0.5))
+	for (const t of allTokens) {
+		const count = df.get(t) || 0
+		let w = Math.log(1 + (bgCount + 2) / (count + 1))
 		if (/\d/.test(t)) w *= 1.4
 		idf.set(t, w)
 	}
 	return idf
+}
+
+function featureIdfMultiplier(key, idf) {
+	if (key.startsWith("#")) return 0.5
+	if (key.includes("_") && !/^\d/.test(key)) {
+		const sep = key.indexOf("_")
+		const p1 = key.slice(0, sep)
+		const p2 = key.slice(sep + 1)
+		return ((idf.get(p1) || 1) + (idf.get(p2) || 1)) / 2
+	}
+	return idf.get(key) || 1
+}
+
+function computeIdfNorm(weights, idf) {
+	let normSq = 0
+	for (const [k, tf] of weights.entries()) {
+		const val = tf * featureIdfMultiplier(k, idf)
+		normSq += val * val
+	}
+	return Math.sqrt(normSq) || 1
 }
 
 export function computeSimilarity(vecA, vecB, candidateVecs = []) {
@@ -234,9 +263,14 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 	const [smaller, larger] = vecA.weights.size <= vecB.weights.size ? [vecA.weights, vecB.weights] : [vecB.weights, vecA.weights]
 	for (const [k, v] of smaller.entries()) {
 		const other = larger.get(k)
-		if (other !== undefined) dot += v * other
+		if (other !== undefined) {
+			const mult = featureIdfMultiplier(k, idf)
+			dot += (v * mult) * (other * mult)
+		}
 	}
-	const cosine = dot / ((vecA.norm || 1) * (vecB.norm || 1))
+	const normA = computeIdfNorm(vecA.weights, idf)
+	const normB = computeIdfNorm(vecB.weights, idf)
+	const cosine = dot / (normA * normB)
 	let raw = (cosine * 0.42) + (sparseSim * 0.58)
 	if (disjointLead) raw *= 0.72
 	if (raw <= 0.24 || zeroTitleMatch) return raw
