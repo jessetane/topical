@@ -170,25 +170,27 @@ export function listIdentities (db, userId) {
 export function updateIdentity (db, userId, identityId, { is_contact, is_profile, config }) {
 	const existing = db.prepare("SELECT * FROM user_identities WHERE id = ? AND user_id = ?").get(identityId, userId)
 	if (!existing) return null
+	if (is_contact === false) {
+		const err = new Error("Contact cannot be unset directly; set another identity as contact instead")
+		err.status = 400
+		throw err
+	}
+	if (is_profile === false) {
+		const err = new Error("Profile cannot be unset directly; set another identity as profile instead")
+		err.status = 400
+		throw err
+	}
 	db.exec("BEGIN")
 	try {
-		if (is_contact !== undefined) {
-			if (is_contact) {
-				db.prepare("UPDATE user_identities SET is_contact = 0 WHERE user_id = ? AND provider = ?").run(userId, existing.provider)
-				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ? AND user_id = ?").run(identityId, userId)
-			} else {
-				db.prepare("UPDATE user_identities SET is_contact = 0 WHERE id = ? AND user_id = ?").run(identityId, userId)
-			}
+		if (is_contact) {
+			db.prepare("UPDATE user_identities SET is_contact = 0 WHERE user_id = ?").run(userId)
+			db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ? AND user_id = ?").run(identityId, userId)
 		}
-		if (is_profile !== undefined) {
-			if (is_profile) {
-				db.prepare("UPDATE user_identities SET is_profile = 0 WHERE user_id = ? AND provider = ?").run(userId, existing.provider)
-				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ? AND user_id = ?").run(identityId, userId)
-				if (existing.provider === "email") {
-					db.prepare("UPDATE users SET email = ? WHERE id = ?").run(existing.identifier, userId)
-				}
-			} else {
-				db.prepare("UPDATE user_identities SET is_profile = 0 WHERE id = ? AND user_id = ?").run(identityId, userId)
+		if (is_profile) {
+			db.prepare("UPDATE user_identities SET is_profile = 0 WHERE user_id = ?").run(userId)
+			db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ? AND user_id = ?").run(identityId, userId)
+			if (existing.provider === "email") {
+				db.prepare("UPDATE users SET email = ? WHERE id = ?").run(existing.identifier, userId)
 			}
 		}
 		if (config !== undefined) {
@@ -286,13 +288,15 @@ export function ensureUserAndIdentity (db, provider, identifier, userIdToLink = 
 			}
 			return get(db, userIdToLink)
 		}
-		const hasProviderIdentity = db.prepare("SELECT 1 FROM user_identities WHERE user_id = ? AND provider = ?").get(userIdToLink, provider)
-		const flag = hasProviderIdentity ? 0 : 1
+		const hasContact = db.prepare("SELECT 1 FROM user_identities WHERE user_id = ? AND is_contact = 1").get(userIdToLink)
+		const hasProfile = db.prepare("SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1").get(userIdToLink)
+		const contactFlag = hasContact ? 0 : 1
+		const profileFlag = hasProfile ? 0 : 1
 		db.prepare(`
 			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile, verified_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`).run(crypto.randomUUID(), userIdToLink, provider, normalized, flag, flag, now, now)
-		if (provider === "email" && flag === 1) {
+		`).run(crypto.randomUUID(), userIdToLink, provider, normalized, contactFlag, profileFlag, now, now)
+		if (provider === "email") {
 			db.prepare("UPDATE users SET email = COALESCE(email, ?) WHERE id = ?").run(normalized, userIdToLink)
 		}
 		return get(db, userIdToLink)
@@ -331,17 +335,21 @@ export function unlinkIdentity (db, userId, identityId) {
 	}
 	const info = db.prepare("DELETE FROM user_identities WHERE id = ? AND user_id = ?").run(identityId, userId)
 	if (info.changes > 0) {
-		const remainingSameProvider = db.prepare("SELECT id, identifier, is_contact, is_profile FROM user_identities WHERE user_id = ? AND provider = ? ORDER BY created_at ASC").all(userId, target.provider)
-		if (remainingSameProvider.length > 0) {
-			if (target.is_contact && !remainingSameProvider.some(function (i) { return i.is_contact })) {
-				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ?").run(remainingSameProvider[0].id)
+		const remaining = db.prepare("SELECT id, provider, identifier, is_contact, is_profile FROM user_identities WHERE user_id = ? ORDER BY created_at ASC").all(userId)
+		const remainingSameProvider = remaining.filter(function (i) { return i.provider === target.provider })
+		if (remaining.length > 0) {
+			if (!remaining.some(function (i) { return i.is_contact })) {
+				const fallbackContact = remainingSameProvider[0] || remaining[0]
+				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ?").run(fallbackContact.id)
 			}
-			if (target.is_profile && !remainingSameProvider.some(function (i) { return i.is_profile })) {
-				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ?").run(remainingSameProvider[0].id)
+			if (!remaining.some(function (i) { return i.is_profile })) {
+				const fallbackProfile = remainingSameProvider[0] || remaining[0]
+				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ?").run(fallbackProfile.id)
 			}
 		}
 		if (target.provider === "email") {
-			const nextEmail = remainingSameProvider.length > 0 ? remainingSameProvider[0].identifier : null
+			const profileEmail = remainingSameProvider.find(function (i) { return i.is_profile })
+			const nextEmail = profileEmail ? profileEmail.identifier : (remainingSameProvider.length > 0 ? remainingSameProvider[0].identifier : null)
 			db.prepare("UPDATE users SET email = ? WHERE id = ?").run(nextEmail, userId)
 		}
 		return true
@@ -379,6 +387,7 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 		const mergedFactors = Math.max(Number(targetUser.required_factors || 1), Number(sourceUser.required_factors || 1))
 		db.prepare("UPDATE users SET capabilities = ?, required_factors = ? WHERE id = ?")
 			.run(JSON.stringify(mergedCaps), mergedFactors, targetUserId)
+		const targetIdentIds = new Set(db.prepare("SELECT id FROM user_identities WHERE user_id = ?").all(targetUserId).map(function (r) { return r.id }))
 		db.prepare(`
 			DELETE FROM user_identities
 			WHERE user_id = ? AND (provider, identifier) IN (
@@ -387,24 +396,20 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 		`).run(sourceUserId, targetUserId)
 		db.prepare("UPDATE user_identities SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
 		const allIdentities = db.prepare("SELECT * FROM user_identities WHERE user_id = ? ORDER BY created_at ASC").all(targetUserId)
-		const byProvider = new Map()
-		for (const ident of allIdentities) {
-			if (!byProvider.has(ident.provider)) byProvider.set(ident.provider, [])
-			byProvider.get(ident.provider).push(ident)
-		}
-		for (const [provider, list] of byProvider.entries()) {
-			let contactPicked = list.find(function (i) { return i.is_contact }) || list[0]
-			let profilePicked = list.find(function (i) { return i.is_profile }) || list[0]
-			db.prepare("UPDATE user_identities SET is_contact = 0, is_profile = 0 WHERE user_id = ? AND provider = ?").run(targetUserId, provider)
-			if (contactPicked) {
-				db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ?").run(contactPicked.id)
-			}
-			if (profilePicked) {
-				db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ?").run(profilePicked.id)
-				if (provider === "email") {
-					db.prepare("UPDATE users SET email = ? WHERE id = ?").run(profilePicked.identifier, targetUserId)
-				}
-			}
+		if (allIdentities.length > 0) {
+			const contactPicked = allIdentities.find(function (i) { return targetIdentIds.has(i.id) && i.is_contact })
+				|| allIdentities.find(function (i) { return i.is_contact })
+				|| allIdentities[0]
+			const profilePicked = allIdentities.find(function (i) { return targetIdentIds.has(i.id) && i.is_profile })
+				|| allIdentities.find(function (i) { return i.is_profile })
+				|| allIdentities[0]
+			db.prepare("UPDATE user_identities SET is_contact = 0, is_profile = 0 WHERE user_id = ?").run(targetUserId)
+			db.prepare("UPDATE user_identities SET is_contact = 1 WHERE id = ?").run(contactPicked.id)
+			db.prepare("UPDATE user_identities SET is_profile = 1 WHERE id = ?").run(profilePicked.id)
+			const emailPicked = profilePicked.provider === "email"
+				? profilePicked
+				: allIdentities.find(function (i) { return i.provider === "email" })
+			db.prepare("UPDATE users SET email = ? WHERE id = ?").run(emailPicked ? emailPicked.identifier : null, targetUserId)
 		}
 		const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function (t) { return t.name })
 		function rewriteTopicRef (ref) {

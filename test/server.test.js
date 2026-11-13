@@ -765,6 +765,15 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const verLinkData = await verLink.json()
 		assert.equal(verLinkData.status, "linked")
 		assert.equal(verLinkData.identities.length, 2)
+		const unsetAttempt = await fetch(`${baseUrl}/api/account/identities/${verLinkData.identities[0].id}`, {
+			method: "PATCH",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${tokenA}`
+			},
+			body: JSON.stringify({ is_profile: false })
+		})
+		assert.equal(unsetAttempt.status, 400)
 		// 3. Enable 2-factor MFA on User A
 		const secRes = await fetch(`${baseUrl}/api/account/security`, {
 			method: "PATCH",

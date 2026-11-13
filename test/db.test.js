@@ -224,19 +224,39 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	const alice = testDb.users.ensureUserAndIdentity("email", "alice@example.com")
 	const bob = testDb.users.ensureUserAndIdentity("email", "bob@example.com")
 	testDb.users.grantCapability(bob.id, "paid")
-	// Link a second email to Alice and test MFA required_factors
+	// Link a second email and a phone to Alice and test profile/contact invariants
 	testDb.users.ensureUserAndIdentity("email", "alice.work@example.com", alice.id)
+	testDb.users.ensureUserAndIdentity("phone", "+15550001111", alice.id)
 	const aliceIdentities = testDb.users.listIdentities(alice.id)
-	assert.equal(aliceIdentities.length, 2)
+	assert.equal(aliceIdentities.length, 3)
+	assert.equal(aliceIdentities.filter(function (i) { return i.is_profile }).length, 1)
+	assert.equal(aliceIdentities.filter(function (i) { return i.is_contact }).length, 1)
+	assert.throws(function () {
+		testDb.users.updateIdentity(alice.id, aliceIdentities[0].id, { is_profile: false })
+	}, /Profile cannot be unset directly/)
+	assert.throws(function () {
+		testDb.users.updateIdentity(alice.id, aliceIdentities[0].id, { is_contact: false })
+	}, /Contact cannot be unset directly/)
+	testDb.users.updateIdentity(alice.id, aliceIdentities[2].id, { is_profile: true, is_contact: true })
+	const switched = testDb.users.listIdentities(alice.id)
+	assert.equal(switched.filter(function (i) { return i.is_profile }).length, 1)
+	assert.equal(switched.filter(function (i) { return i.is_contact }).length, 1)
+	assert.equal(switched[2].is_profile, true)
+	assert.equal(switched[2].is_contact, true)
+	assert.equal(testDb.users.unlinkIdentity(alice.id, aliceIdentities[2].id), true)
+	const afterPhoneUnlink = testDb.users.listIdentities(alice.id)
+	assert.equal(afterPhoneUnlink.length, 2)
+	assert.equal(afterPhoneUnlink.filter(function (i) { return i.is_profile }).length, 1)
+	assert.equal(afterPhoneUnlink.filter(function (i) { return i.is_contact }).length, 1)
 	const updatedAlice = testDb.users.updateSecuritySettings(alice.id, { required_factors: 2 })
 	assert.equal(updatedAlice.required_factors, 2)
 	// Cannot unlink when identities.length <= required_factors
 	assert.throws(function () {
-		testDb.users.unlinkIdentity(alice.id, aliceIdentities[1].id)
+		testDb.users.unlinkIdentity(alice.id, afterPhoneUnlink[1].id)
 	}, /requires at least 2/)
 	// Lower required_factors back to 1, then unlink succeeds
 	testDb.users.updateSecuritySettings(alice.id, { required_factors: 1 })
-	assert.equal(testDb.users.unlinkIdentity(alice.id, aliceIdentities[1].id), true)
+	assert.equal(testDb.users.unlinkIdentity(alice.id, afterPhoneUnlink[1].id), true)
 	assert.equal(testDb.users.listIdentities(alice.id).length, 1)
 	// Seed domain objects for Bob (topics, topic_state, logs, sources, watchlists, sessions)
 	testDb.topics.upsert({ id: "BOB_PRIVATE", owner_id: bob.id, name: "Bob Topic", is_public: 0 })
