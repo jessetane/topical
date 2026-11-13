@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta, applyConfidenceUpdate, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta, applyConfidenceUpdate, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
 import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
@@ -2049,10 +2049,14 @@ test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-o
 	db.close()
 })
 
-test("applyConfidenceUpdate blends topic_state confidence by score magnitude and prevents small-delta conviction drops", async function() {
+test("applyConfidenceUpdate reinforces same-sign authority, erodes on contradiction, and decays stale conviction", async function() {
 	assert.equal(applyConfidenceUpdate(0.0, 0.0, -0.80, 0.95), 0.95)
-	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.02, 0.35), 0.9346)
-	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.76, 0.85), 0.90)
+	assert.equal(applyConfidenceUpdate(-0.92, 0.81, -0.02, 0.22), 0.81, "Same-sign low-conviction commentary must not dilute existing high conviction")
+	assert.equal(applyConfidenceUpdate(-0.50, 0.45, -0.30, 0.85), 0.85, "Confirming higher-authority same-sign catalyst lifts conviction")
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.02, 0.35), 0.9413, "Minor opposing signal only slightly erodes conviction")
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.50, 0.85), 0.4188, "Substantial opposing shift erodes conviction proportionally")
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.76, 0.85), 0.0, "Exact cancellation to 0.0 score resets directional conviction to 0.0")
+	assert.equal(applyConfidenceUpdate(-0.20, 0.90, 0.60, 0.80), 0.5333, "Zero-crossing reversal scales new conviction by post-crossing residual")
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "CONF_TEST",
@@ -2061,7 +2065,8 @@ test("applyConfidenceUpdate blends topic_state confidence by score magnitude and
 		score: "Score news"
 	})
 	const responses = [
-		{ match: true, confidence: 0.95, score_delta: -0.80, summary: "Major SEC 8-K shock" },
+		{ match: true, confidence: 0.81, score_delta: -0.80, summary: "Major SEC 8-K shock" },
+		{ match: true, confidence: 0.22, score_delta: -0.02, summary: "Pundit recap commentary" },
 		{ match: true, confidence: 0.35, score_delta: 0.02, summary: "Minor borderline commentary" }
 	]
 	let idx = 0
@@ -2075,17 +2080,23 @@ test("applyConfidenceUpdate blends topic_state confidence by score magnitude and
 	}
 	const scorer = new Scorer(mockProvider)
 	const now = Date.now()
-	const art1 = { id: "c_art_1", title: "Major 8-K", content: "CEO resigns", published_at: now - 1000 }
-	const art2 = { id: "c_art_2", title: "Minor note", content: "Analyst note", published_at: now }
+	const art1 = { id: "c_art_1", title: "Major 8-K", content: "CEO resigns", published_at: now - 2000 }
+	const art2 = { id: "c_art_2", title: "Pundit recap", content: "Recap commentary", published_at: now - 1000 }
+	const art3 = { id: "c_art_3", title: "Minor note", content: "Analyst note", published_at: now }
 	db.articles.insert(art1)
 	db.articles.insert(art2)
+	db.articles.insert(art3)
 	await scorer.evaluateArticle(db, "CONF_TEST", art1)
-	assert.equal(db.topicState.get("CONF_TEST", "", { raw: true }).confidence, 0.95)
+	assert.equal(db.topicState.get("CONF_TEST", "", { raw: true }).confidence, 0.81)
 	await scorer.evaluateArticle(db, "CONF_TEST", art2)
+	assert.equal(db.topicState.get("CONF_TEST", "", { raw: true }).confidence, 0.81, "Same-sign pundit recap must not dilute 0.81 conviction")
+	await scorer.evaluateArticle(db, "CONF_TEST", art3)
 	const stateAfterMinor = db.topicState.get("CONF_TEST", "", { raw: true })
-	assert.ok(stateAfterMinor.confidence > 0.92, "Minor +0.02 delta with 0.35 confidence must not tank -0.80 topic conviction")
+	assert.ok(stateAfterMinor.confidence > 0.79, "Minor +0.02 opposing delta with 0.35 confidence must not tank -0.82 topic conviction")
+	const decayedAfter14d = db.topicState.get("CONF_TEST", "", { now: now + MAX_HALF_LIFE_MS })
+	assert.equal(decayedAfter14d.confidence, Math.round(stateAfterMinor.confidence * 0.5 * 10000) / 10000, "Stale topic confidence must decay over MAX_HALF_LIFE_MS")
 	const logs = db.logs.list({ topicId: "CONF_TEST", event: "analyzed", isAdmin: true })
-	const minorLog = logs.find(function(l) { return l.article_id === "c_art_2" })
+	const minorLog = logs.find(function(l) { return l.article_id === "c_art_3" })
 	assert.equal(minorLog.confidence, 0.35, "Per-article log must still preserve the individual article confidence")
 	db.close()
 })

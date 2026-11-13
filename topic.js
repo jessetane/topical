@@ -162,6 +162,13 @@ export function decayScore(score, elapsedMs, halfLifeMs) {
 	return decayed === 0 ? 0.0 : decayed
 }
 
+export function decayLeafState(score, confidence, elapsedMs, halfLifeMs) {
+	const decayedScore = decayScore(score, elapsedMs, halfLifeMs)
+	const validConf = typeof confidence === "number" && !isNaN(confidence) ? Math.max(0.0, Math.min(1.0, confidence)) : 0.0
+	const decayedConf = decayedScore === 0 ? 0.0 : decayScore(validConf, elapsedMs, MAX_HALF_LIFE_MS)
+	return { score: decayedScore, confidence: decayedConf }
+}
+
 export function applyScoreDelta(baseScore, delta) {
 	const base = typeof baseScore === "number" && !isNaN(baseScore) ? baseScore : 0.0
 	const d = typeof delta === "number" && !isNaN(delta) ? delta : 0.0
@@ -172,15 +179,23 @@ export function applyScoreDelta(baseScore, delta) {
 	return rounded === 0 ? 0.0 : rounded
 }
 
-export function applyConfidenceUpdate(baseScore, oldConfidence, appliedDelta, newConfidence) {
+export function applyConfidenceUpdate(baseScore, oldConfidence, rawDelta, newConfidence) {
 	const baseW = typeof baseScore === "number" && !isNaN(baseScore) ? Math.abs(baseScore) : 0.0
-	const deltaW = typeof appliedDelta === "number" && !isNaN(appliedDelta) ? Math.abs(appliedDelta) : 0.0
+	const deltaW = typeof rawDelta === "number" && !isNaN(rawDelta) ? Math.abs(rawDelta) : 0.0
 	const nextC = typeof newConfidence === "number" && !isNaN(newConfidence) ? Math.max(0.0, Math.min(1.0, newConfidence)) : 0.0
-	const prevC = typeof oldConfidence === "number" && !isNaN(oldConfidence) && oldConfidence > 0 ? Math.max(0.0, Math.min(1.0, oldConfidence)) : nextC
+	const prevC = typeof oldConfidence === "number" && !isNaN(oldConfidence) && oldConfidence > 0 ? Math.max(0.0, Math.min(1.0, oldConfidence)) : 0.0
 	if (deltaW === 0) return Math.round(prevC * 10000) / 10000
 	if (baseW === 0) return Math.round(nextC * 10000) / 10000
-	const blended = ((baseW * prevC) + (deltaW * nextC)) / (baseW + deltaW)
-	return Math.max(0.0, Math.min(1.0, Math.round(blended * 10000) / 10000))
+	if ((baseScore > 0 && rawDelta > 0) || (baseScore < 0 && rawDelta < 0)) {
+		return Math.round(Math.max(prevC, nextC) * 10000) / 10000
+	}
+	const newRaw = baseScore + rawDelta
+	if (Math.round(newRaw * 10000) === 0) return 0.0
+	if ((baseScore > 0 && newRaw < 0) || (baseScore < 0 && newRaw > 0)) {
+		return Math.round(Math.min(1.0, (Math.abs(newRaw) / deltaW)) * nextC * 10000) / 10000
+	}
+	const erosion = Math.min(1.0, (deltaW / baseW) * nextC)
+	return Math.round((prevC * (1 - erosion)) * 10000) / 10000
 }
 
 function parseJsonValue(val, fallback) {

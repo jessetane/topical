@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, normalizeEntities } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, applyConfidenceUpdate } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayLeafState, applyScoreDelta, applyConfidenceUpdate } from "./topic.js"
 import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
@@ -55,6 +55,7 @@ export class Scorer {
 		const normalizedAnalysis = analysisResult
 			? (analysisResult.entities !== undefined ? { ...analysisResult, entities: normalizedEntities } : analysisResult)
 			: analysisResult
+		const articleConfidence = typeof normalizedAnalysis?.confidence === "number" && !isNaN(normalizedAnalysis.confidence) ? normalizedAnalysis.confidence : 0.8
 		const hasScoring = isScoredTopic(effectiveTopic, db)
 		let state = null
 		let baseScore = null
@@ -66,17 +67,21 @@ export class Scorer {
 			const isLeaf = !isCompositeTopic(effectiveTopic)
 			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
 			const oldScore = currentState ? currentState.score : 0.0
+			const oldConf = currentState && typeof currentState.confidence === "number" ? currentState.confidence : 0.0
 			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
 			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
 			const effectiveUpdatedAt = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
 			baseScore = oldScore
+			let baseConfidence = oldConf
 			if (isLeaf && oldScore !== 0) {
 				const elapsedMs = Math.max(0, validArticleTime - validLastUpdated)
 				if (elapsedMs > 0) {
 					const halfLifeMs = typeof db.topicState.resolveHalfLifeMs === "function"
 						? db.topicState.resolveHalfLifeMs(effectiveTopic, validArticleTime)
 						: computeDynamicHalfLifeMs(0)
-					baseScore = decayScore(oldScore, elapsedMs, halfLifeMs)
+					const decayed = decayLeafState(oldScore, oldConf, elapsedMs, halfLifeMs)
+					baseScore = decayed.score
+					baseConfidence = decayed.confidence
 				}
 			}
 			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
@@ -87,8 +92,7 @@ export class Scorer {
 			if (isShift) {
 				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
 				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
-				const rawNewConf = analysisResult?.confidence !== undefined ? analysisResult.confidence : (currentState ? currentState.confidence : 0.0)
-				const blendedConf = applyConfidenceUpdate(baseScore, currentState?.confidence ?? 0.0, delta, rawNewConf)
+				const blendedConf = applyConfidenceUpdate(baseScore, baseConfidence, delta, articleConfidence)
 				state = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
@@ -115,7 +119,7 @@ export class Scorer {
 				old_score: hasScoring ? baseScore : null,
 				new_score: hasScoring ? newScore : null,
 				score_delta: hasScoring ? appliedDelta : null,
-				confidence: normalizedAnalysis?.confidence !== undefined ? normalizedAnalysis.confidence : 0.8,
+				confidence: articleConfidence,
 				reason: normalizedAnalysis?.summary || normalizedAnalysis?.reason || "",
 				entities: normalizedEntities,
 				metadata_json: normalizedAnalysis?.metadata_json || null,

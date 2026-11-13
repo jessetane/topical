@@ -1,4 +1,4 @@
-import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayScore, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, computeDynamicHalfLifeMs, decayLeafState, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "../topic.js"
 import { get as getTopic, list as listTopics } from "./topics.js"
 import { getWindowShiftStats, getAllWindowShiftStats } from "./logs.js"
 import { resolveTopicRef } from "../resolver.js"
@@ -249,10 +249,11 @@ function applyOnDemandDecay (db, state, options = {}, bundle = null, ctx = null)
 	if (typeof state.score !== "number" || state.score === 0) return state
 	const halfLifeMs = resolveTopicHalfLifeMs(db, topic, now, ctx?.statsMap || null)
 	if (!halfLifeMs) return state
-	const decayedScore = decayScore(state.score, elapsedMs, halfLifeMs)
+	const decayed = decayLeafState(state.score, state.confidence, elapsedMs, halfLifeMs)
 	return {
 		...state,
-		score: decayedScore
+		score: decayed.score,
+		confidence: decayed.confidence
 	}
 }
 

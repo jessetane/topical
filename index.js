@@ -5,7 +5,7 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyScoreDelta, applyConfidenceUpdate, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, decayLeafState, applyScoreDelta, applyConfidenceUpdate, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence, buildGroundedSummary } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
@@ -976,6 +976,7 @@ export class Engine extends EventTarget {
 				const row = this.db.logs.hydrate(rawRow)
 				const t = (typeof row.created_at === "number" && !isNaN(row.created_at) && row.created_at > 0) ? row.created_at : now
 				let baseScore = score
+				let baseConfidence = confidence
 				if (score !== 0 && updatedAt !== null && t > updatedAt) {
 					const winStart = t - DECAY_LOOKBACK_WINDOW_MS
 					const shiftKeys = new Set()
@@ -990,7 +991,9 @@ export class Engine extends EventTarget {
 					}
 					const silenceMs = lastShiftAt ? Math.max(0, t - lastShiftAt) : 0
 					const halfLifeMs = computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
-					baseScore = decayScore(score, t - updatedAt, halfLifeMs)
+					const decayed = decayLeafState(score, confidence, t - updatedAt, halfLifeMs)
+					baseScore = decayed.score
+					baseConfidence = decayed.confidence
 				}
 				let rawDelta = typeof row.score_delta === "number" ? row.score_delta : 0.0
 				let nextConfidence = typeof row.confidence === "number" ? row.confidence : 0.8
@@ -1011,7 +1014,7 @@ export class Engine extends EventTarget {
 				const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
 				if (appliedDelta !== 0) {
 					score = newScore
-					confidence = applyConfidenceUpdate(baseScore, confidence, rawDelta, nextConfidence)
+					confidence = applyConfidenceUpdate(baseScore, baseConfidence, rawDelta, nextConfidence)
 					scoreAtLastShift = newScore
 					lastArticleId = row.article_id || lastArticleId
 					updatedAt = updatedAt !== null ? Math.max(updatedAt, t) : t
