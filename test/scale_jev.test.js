@@ -568,6 +568,7 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	const matchQ = capturedBody.questions.t_0_match
 	const scoreQ = capturedBody.questions.t_0_score
 	assert.ok(matchQ.instructions.includes("Semiconductor designer"), "Match instructions must include topic description alongside template match rules")
+	assert.ok(matchQ.instructions.includes("Match primary news, investigative reports, official disclosures"), "Match instructions must enforce JEV_MATCH_GUIDANCE primary catalyst filter")
 	assert.ok(scoreQ, "Score question must be generated for NVDA")
 	assert.ok(scoreQ.instructions.includes("Semiconductor designer"), "Score instructions must include topic description alongside template score rules")
 	assert.ok(!scoreQ.instructions.includes("Prior State:"), "Stateless score instructions must NOT include Prior State")

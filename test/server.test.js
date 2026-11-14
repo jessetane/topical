@@ -399,7 +399,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(equityTemplateData.id, "equity")
 		assert.deepEqual(equityTemplateData.meta, { tickers: ["{ticker}"] })
 		assert.ok(equityTemplateData.match.includes("Focus on corporate developments"))
-		assert.ok(equityTemplateData.score.includes("Score expected price pressure"))
+		assert.ok(equityTemplateData.score.includes("Score expected fundamental valuation impact"))
 		const themeTemplateRes = await fetch(`${baseUrl}/api/templates/theme`)
 		assert.equal(themeTemplateRes.status, 200)
 		const themeTemplateData = await themeTemplateRes.json()

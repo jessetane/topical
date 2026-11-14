@@ -7,7 +7,9 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility and systemic materiality: primary official filings/releases and institutional reporting of net-new hard data command full weight; localized non-systemic items, single-startup or minor partnership PRs on broad themes, retrospective recaps, automated ETF/fund rebalance summaries, listicles, and unverified commentary without net-new hard data must be scored as neutral Bucket 2 (0.0)."
+export const JEV_MATCH_GUIDANCE = "Match primary news, investigative reports, official disclosures, or institutional analyst rating/target actions introducing a net-new event, regulatory/class action, data print, or competitive shift (including breaking catalyst headlines that also note the stock move); reject follow-on investor/valuation commentary ('What Does X Mean', 'Is X Undervalued', 'Case For Investing', 'Investment Narrative'), stock-picking opinion, periodic digests ('This Week In', 'In Brief') or listicles, and ex-post share-price or premarket tape recaps reacting to prior or rival news."
+
+export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, systemic materiality, and primary reporting: official filings/releases, investigative scoops, institutional analyst/research actions, and primary reporting of net-new hard data command full weight; follow-on valuation or investment-thesis commentary, stock-picking opinion, share-price or premarket tape recaps of prior catalysts, periodic digests/listicles, and localized non-systemic items must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
 
 export const JEV_SCORE_CRITERIA = [
 	"transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)",
@@ -115,9 +117,10 @@ export class JevScorer extends BaseScorer {
 			const topicLabel = topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 			const topicDesc = (topic.description || "").trim()
 			const topicMatch = (topic.match || "").trim()
-			const matchCriteria = (topicDesc && topicMatch && !topicMatch.includes(topicDesc))
+			const baseMatchCriteria = (topicDesc && topicMatch && !topicMatch.includes(topicDesc))
 				? `${topicDesc} ${topicMatch}`
 				: (topicMatch || topicDesc || `Articles directly relevant to ${topicLabel}.`)
+			const matchCriteria = baseMatchCriteria.includes(JEV_MATCH_GUIDANCE) ? baseMatchCriteria : `${baseMatchCriteria} ${JEV_MATCH_GUIDANCE}`
 			const scoreRules = topic.score || null
 			const scoreFormula = topic.score_formula || null
 			const extractSchema = topic.extract || null

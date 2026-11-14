@@ -10,7 +10,7 @@
 		"https://feeds.content.dowjones.io/public/rss/mw_topstories"
 	],
 	"match": "Focus on Cboe Volatility Index (VIX) movements, S&P 500 options implied volatility, institutional hedging demand, options skew, and broad equity market fear or complacency regimes.",
-	"score": "Score intrinsically for equity market volatility and fear (VIX): +1.0 indicates volatility spikes, sharp market selloffs, surging hedging demand, or rising tail-risk fear; -1.0 indicates volatility compression, falling VIX, calm or complacent market conditions, and risk-on stability. Scale score_delta by source and author credibility: institutional financial journalism (Reuters, Bloomberg, WSJ, CNBC, FT) and Cboe options data command full deltas, whereas retail commentary and recaps without net-new hard data must be scored as 0.0.",
+	"score": "Score intrinsically for equity market volatility and fear (VIX): +1.0 indicates volatility spikes, sharp market selloffs, surging hedging demand, or rising tail-risk fear; -1.0 indicates volatility compression, falling VIX, calm or complacent market conditions, and risk-on stability.",
 	"synthesize": "Synthesize equity market volatility trajectory, options hedging demand, and tail-risk sentiment.",
 	"meta": {
 		"tickers": [
