@@ -709,6 +709,32 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const logsData = await logsRes.json()
 		assert.ok(Array.isArray(logsData))
 		assert.ok(logsData.some(function(l) { return l.article_id === "art_test_log_1" }))
+		const shiftTs = Date.now()
+		testDb.logs.insert({
+			event: "analyzed",
+			article_id: null,
+			topic_id: "SPY",
+			owner_id: "",
+			old_score: 0.45,
+			new_score: 0.70,
+			score_delta: 0.25,
+			reason: "Second SPY shift",
+			created_at: shiftTs + 10
+		})
+		const shiftsFilteredRes = await fetch(`${baseUrl}/api/shifts?topic=SPY&min_delta=0.20&since=${shiftTs}&until=${shiftTs + 20}&limit=1&offset=0`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(shiftsFilteredRes.status, 200)
+		const shiftsFiltered = await shiftsFilteredRes.json()
+		assert.equal(shiftsFiltered.length, 1)
+		assert.equal(shiftsFiltered[0].score_delta, 0.25)
+		const topicShiftsPagedRes = await fetch(`${baseUrl}/api/topics/SPY/shifts?limit=1&offset=1`, {
+			headers: { "authorization": `Bearer ${adminToken}` }
+		})
+		assert.equal(topicShiftsPagedRes.status, 200)
+		const topicShiftsPaged = await topicShiftsPagedRes.json()
+		assert.equal(topicShiftsPaged.length, 1)
+		assert.equal(topicShiftsPaged[0].score_delta, 0.10)
 		// 3. Query errors via GET /api/errors
 		const errorsRes = await fetch(`${baseUrl}/api/errors?topic=SPY`, {
 			headers: { "authorization": `Bearer ${adminToken}` }

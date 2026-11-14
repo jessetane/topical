@@ -74,7 +74,7 @@ function getEntities ({ db, actor, topic, limit = 20 } = {}) {
 	return db.logs ? db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit: parsedLimit }) : []
 }
 
-function getShifts ({ db, actor, topic, limit = 20, all, owner_id } = {}) {
+function getShifts ({ db, actor, topic, min_delta, since, until, limit = 20, offset = 0, all, owner_id } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Provide Authorization: Bearer <token> or X-API-Key.", 401)
 	}
@@ -87,7 +87,14 @@ function getShifts ({ db, actor, topic, limit = 20, all, owner_id } = {}) {
 	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
 		throw createError("Forbidden: Listing shifts for other users is restricted to admin users.", 403)
 	}
-	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
+	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || "20", 10)))
+	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
+	const queryOpts = {
+		offset: parsedOffset,
+		minDelta: min_delta !== undefined ? min_delta : null,
+		since: since !== undefined && since !== null && since !== "" ? since : null,
+		until: until !== undefined && until !== null && until !== "" ? until : null
+	}
 	if (topic) {
 		const parsed = resolveTopicRef(topic, actor, db)
 		if (!parsed || !parsed.id) {
@@ -98,14 +105,14 @@ function getShifts ({ db, actor, topic, limit = 20, all, owner_id } = {}) {
 		if (!isAllowed) {
 			throw createError(`Forbidden. Access to private topic denied: ${topic}`, 403)
 		}
-		return db.logs ? db.logs.getShifts(parsed.id, parsed.owner_id, parsedLimit) : []
+		return db.logs ? db.logs.getShifts(parsed.id, parsed.owner_id, parsedLimit, queryOpts) : []
 	}
 	if (isAdmin && isAll) {
-		return db.logs ? db.logs.getShifts(null, null, parsedLimit, { isAdmin: true }) : []
+		return db.logs ? db.logs.getShifts(null, null, parsedLimit, { ...queryOpts, isAdmin: true }) : []
 	}
 	if (isAdmin && targetOwner) {
-		return db.logs ? db.logs.getShifts(null, targetOwner, parsedLimit) : []
+		return db.logs ? db.logs.getShifts(null, targetOwner, parsedLimit, queryOpts) : []
 	}
-	return db.logs ? db.logs.getShifts(null, null, parsedLimit, { userId: actor.id, isAdmin: false }) : []
+	return db.logs ? db.logs.getShifts(null, null, parsedLimit, { ...queryOpts, userId: actor.id, isAdmin: false }) : []
 }
 

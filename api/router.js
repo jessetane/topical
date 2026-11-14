@@ -768,6 +768,18 @@ addRoute("POST", "/api/backfill", {
 addRoute("GET", "/api/topics/:topic/shifts", {
 	public: false,
 	description: "Get chronological sentiment score shifts for a specific topic.",
+	schema: {
+		type: "object",
+		properties: {
+			topic: { type: "string", description: "Topic identifier" },
+			min_delta: { type: "number" },
+			since: { type: "number" },
+			until: { type: "number" },
+			limit: { type: "number" },
+			offset: { type: "number" }
+		},
+		required: ["topic"]
+	},
 	handler: function (params, ctx) {
 		return logs.getShifts({ db: ctx.db, actor: ctx.actor, ...params, topic: params.topic })
 	}
@@ -1124,7 +1136,11 @@ addRoute("GET", "/api/shifts", {
 		type: "object",
 		properties: {
 			topic: { type: "string", description: "Optional topic ID filter" },
+			min_delta: { type: "number" },
+			since: { type: "number" },
+			until: { type: "number" },
 			limit: { type: "number" },
+			offset: { type: "number" },
 			all: { type: "boolean" },
 			owner_id: { type: "string" }
 		}
