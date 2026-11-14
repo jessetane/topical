@@ -443,7 +443,8 @@ export class Engine extends EventTarget {
 					this.failedEvaluations.delete(failKey)
 				}
 				if (res.alreadyEvaluated || res.duplicate || res.match === false) continue
-				if (res.analyzed && shouldNotify) {
+				const suppressNotify = Boolean(options.suppressNotifyPairs && options.suppressNotifyPairs.has(failKey))
+				if (res.analyzed && shouldNotify && !suppressNotify) {
 					const oldScoreVal = res.analyzed.old_score !== undefined ? res.analyzed.old_score : (res.state ? res.state.score - (res.score_delta || 0) : null)
 					const newScoreVal = res.analyzed.new_score !== undefined ? res.analyzed.new_score : (res.state ? res.state.score : null)
 					this.broadcastEvent("analyzed", {
@@ -736,13 +737,18 @@ export class Engine extends EventTarget {
 		scopedIndex.rebuild(leafTopics, this.db)
 		const maxSeqAtBackfill = this.db.articles.getMaxSeq()
 		const candidateById = new Map()
+		const suppressNotifyPairs = new Set()
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
 			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, isSubscribedTheme: scopedIndex.activeThemes.has(qTopic), subscriptionIndex: scopedIndex })
 			if (unanalyzed.length === 0) continue
+			const hasScoring = isScoredTopic(topic, this.db)
 			const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
-			const matchedSinceOldest = this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt })
+			const matchedSinceOldest = hasScoring ? this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt }) : []
+			for (const prevArt of matchedSinceOldest) {
+				if (prevArt && prevArt.id) suppressNotifyPairs.add(`${qTopic}:${prevArt.id}`)
+			}
 			const combinedById = new Map()
 			for (const art of [...unanalyzed, ...matchedSinceOldest]) {
 				if (art && art.id && !combinedById.has(art.id)) {
@@ -758,10 +764,12 @@ export class Engine extends EventTarget {
 				return idA < idB ? -1 : (idA > idB ? 1 : 0)
 			})
 			if (topicArticles.length === 0) continue
-			const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
-			const baselineState = this.db.logs.getStateAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-			this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-			this.db.topicState.upsert(baselineState)
+			if (hasScoring) {
+				const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
+				const baselineState = this.db.logs.getStateAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+				this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+				this.db.topicState.upsert(baselineState)
+			}
 			this.clearExecutionErrors(qTopic)
 			for (const art of topicArticles) {
 				if (art && art.id && !candidateById.has(art.id)) {
@@ -772,7 +780,7 @@ export class Engine extends EventTarget {
 		const allBackfillArticles = Array.from(candidateById.values())
 		let totalRouted = allBackfillArticles.length
 		let totalScored = allBackfillArticles.length
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify })
+		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify, suppressNotifyPairs })
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)

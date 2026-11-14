@@ -969,6 +969,149 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 	db.close()
 })
 
+test("backfillTopic with notify: true notifies only newly matched missed articles and never re-evaluates unscored prior matches", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const user = db.users.findOrCreateByEmail("art@example.com")
+	db.users.grantCapability(user.id, "paid")
+	db.topics.upsert({
+		id: "ART_SHOWS",
+		owner_id: user.id,
+		name: "Art Shows",
+		sources: ["https://hyperallergic.com/feed/"],
+		match: "Match gallery shows.",
+		extract: { venue: "string" }
+	})
+	db.topics.upsert({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons",
+		extends: "equity",
+		meta: { tickers: ["ACI"] }
+	})
+	const qArt = `${user.id}/ART_SHOWS`
+	const evaluatedPairs = []
+	const emittedArticleIds = []
+	const engine = new Engine({ db, topics: [qArt, "ACI"] })
+	engine.addEventListener("analyzed", function(e) {
+		emittedArticleIds.push(`${e.detail.topic}:${e.detail.article?.id}`)
+	})
+	engine.scorer = {
+		provider: { name: "MockScorer" },
+		evaluateArticleAcrossTopics: async function(d, article, candidateTopics) {
+			const out = []
+			for (const t of candidateTopics) {
+				const qId = t.owner_id ? `${t.owner_id}/${t.id}` : t.id
+				evaluatedPairs.push(`${qId}:${article.id}`)
+				const scored = Boolean(t.score || t.extends === "equity")
+				const prev = d.topicState.get(t.id, t.owner_id || "", { raw: true })
+				const oldScore = scored ? (prev ? prev.score : 0) : null
+				const newScore = scored ? Number((oldScore + 0.2).toFixed(2)) : null
+				d.logs.insert({
+					event: "analyzed",
+					article_id: article.id,
+					topic_id: t.id,
+					owner_id: t.owner_id || "",
+					old_score: oldScore,
+					new_score: newScore,
+					score_delta: scored ? 0.2 : null,
+					confidence: 0.9,
+					reason: `Matched ${article.id}`,
+					entities: scored ? null : { venue: "Chelsea" },
+					created_at: Date.now()
+				})
+				let stateObj = null
+				if (scored) {
+					stateObj = { topic_id: t.id, owner_id: t.owner_id || "", score: newScore, confidence: 0.9, updated_at: article.published_at }
+					d.topicState.upsert(stateObj)
+				}
+				out.push({
+					topicId: t.id,
+					ownerId: t.owner_id || "",
+					qualifiedId: qId,
+					state: stateObj,
+					analyzed: { old_score: oldScore, new_score: newScore, score_delta: scored ? 0.2 : null, confidence: 0.9, reason: `Matched ${article.id}`, entities: scored ? null : { venue: "Chelsea" } },
+					isShift: scored,
+					score_delta: scored ? 0.2 : null,
+					match: true
+				})
+			}
+			return out
+		}
+	}
+	const now = Date.now()
+	db.articles.insert({
+		id: "art_missed_older",
+		title: "This Week in Chelsea Galleries",
+		content: "Five painting shows open Thursday.",
+		source: "RSS (Hyperallergic)",
+		source_template: "https://hyperallergic.com/feed/",
+		source_instance: "https://hyperallergic.com/feed/",
+		published_at: now - 7200000
+	})
+	db.articles.insert({
+		id: "art_already_matched",
+		title: "Tribeca Solo Show Opens",
+		content: "Solo exhibition in Tribeca.",
+		source: "RSS (Hyperallergic)",
+		source_template: "https://hyperallergic.com/feed/",
+		source_instance: "https://hyperallergic.com/feed/",
+		published_at: now - 3600000
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_already_matched",
+		topic_id: "ART_SHOWS",
+		owner_id: user.id,
+		confidence: 0.95,
+		reason: "Already matched earlier",
+		entities: { venue: "Tribeca" },
+		created_at: now - 3500000
+	})
+	db.topicState.setLastRoutedSeq("ART_SHOWS", user.id, 999)
+	await engine.backfillTopic(qArt, { fetchFeeds: false, duration: "1d", notify: true })
+	assert.deepEqual(evaluatedPairs, [`${qArt}:art_missed_older`], "Unscored topic backfill must only evaluate missed unanalyzed articles without deleting/re-evaluating prior matches")
+	assert.deepEqual(emittedArticleIds, [`${qArt}:art_missed_older`], "Unscored topic backfill with notify: true must only emit notifications for newly matched articles")
+	evaluatedPairs.length = 0
+	emittedArticleIds.length = 0
+	db.articles.insert({
+		id: "aci_missed_older",
+		title: "ACI Earlier Filing",
+		content: "Earlier filing.",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 7200000
+	})
+	db.articles.insert({
+		id: "aci_already_matched",
+		title: "ACI Later Earnings",
+		content: "Later earnings.",
+		source: "finnhub_company",
+		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
+		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		published_at: now - 3600000
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "aci_already_matched",
+		topic_id: "ACI",
+		owner_id: "",
+		old_score: 0,
+		new_score: 0.2,
+		score_delta: 0.2,
+		confidence: 0.9,
+		reason: "Already matched ACI",
+		created_at: now - 3500000
+	})
+	db.topicState.upsert({ topic_id: "ACI", owner_id: "", score: 0.2, confidence: 0.9, last_routed_seq: 999, updated_at: now - 3600000 })
+	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "1d", notify: true })
+	assert.deepEqual(evaluatedPairs, ["ACI:aci_missed_older", "ACI:aci_already_matched"], "Scored topic backfill must still replay newer matched articles chronologically for score math")
+	assert.deepEqual(emittedArticleIds, ["ACI:aci_missed_older"], "Scored topic backfill with notify: true must suppress duplicate analyzed notifications for previously matched articles")
+	engine.stop()
+	db.close()
+})
+
 test("notifier.flush() immediately dispatches pending debounced watchlist notifications without waiting for debounce_ms", async function() {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
