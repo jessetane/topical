@@ -448,7 +448,11 @@ export class Engine extends EventTarget {
 					const oldScoreVal = res.analyzed.old_score !== undefined ? res.analyzed.old_score : (res.state ? res.state.score - (res.score_delta || 0) : null)
 					const newScoreVal = res.analyzed.new_score !== undefined ? res.analyzed.new_score : (res.state ? res.state.score : null)
 					this.broadcastEvent("analyzed", {
+						id: res.id || null,
+						log_id: res.id || null,
 						topic: res.qualifiedId,
+						topic_id: res.topicId,
+						owner_id: res.ownerId,
 						result: res.analyzed,
 						state: res.state,
 						score_delta: res.score_delta,
@@ -457,7 +461,8 @@ export class Engine extends EventTarget {
 						reason: res.analyzed.reason,
 						entities: res.analyzed.entities,
 						confidence: res.analyzed.confidence,
-						article: art
+						article: art,
+						created_at: res.created_at || Date.now()
 					})
 				}
 				const isShift = res.isShift !== undefined ? res.isShift : (res.score_delta !== undefined && res.score_delta !== null ? res.score_delta !== 0 : Boolean(res.state))
@@ -626,6 +631,8 @@ export class Engine extends EventTarget {
 				if (!shouldNotify) return
 				const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
 				this.broadcastEvent("analyzed", {
+					id: shift.id || null,
+					log_id: shift.id || null,
 					topic: shiftQk,
 					topic_id: shift.topic_id,
 					owner_id: shift.owner_id,
@@ -642,7 +649,8 @@ export class Engine extends EventTarget {
 					article: article || undefined,
 					trigger_article_ids: shift.trigger_article_ids || (article?.id ? [article.id] : undefined),
 					factor_attribution: shift.factor_attribution,
-					previous_factor_attribution: shift.previous_factor_attribution
+					previous_factor_attribution: shift.previous_factor_attribution,
+					created_at: shift.created_at || Date.now()
 				})
 			}.bind(this),
 			onSynthesized: function(compTopic, compState) {

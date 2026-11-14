@@ -196,6 +196,7 @@ export function createHttpHandler (options = {}) {
 			}
 			try {
 				const result = await executeRoute(matched.route, mergedParams, ctx)
+				if (res.headersSent || res.writableEnded) return
 				const status = res.statusCode && res.statusCode !== 200 ? res.statusCode : 200
 				sendJson(status, result)
 			} catch (err) {

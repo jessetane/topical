@@ -249,6 +249,12 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		const entRes = await callHttpApi(analystToken, { url: "/api/topics/NVDA/entities" }, 26)
 		assert.equal(entRes.result.isError, false)
 		assert.equal(JSON.parse(entRes.result.content[0].text).length, 1)
+		const eventsSnapRes = await callHttpApi(analystToken, { url: "/api/events?topics=SPX,NVDA&after_id=0" }, 27)
+		assert.equal(eventsSnapRes.result.isError, false)
+		const eventsSnap = JSON.parse(eventsSnapRes.result.content[0].text)
+		assert.ok(Array.isArray(eventsSnap.topics))
+		assert.equal(eventsSnap.topics.length, 2)
+		assert.ok(Array.isArray(eventsSnap.shifts))
 	})
 	await t.test("http_api account, sessions, and admin users capability endpoints", async function () {
 		const accGet = await callHttpApi(analystToken, { url: "/api/account" }, 30)

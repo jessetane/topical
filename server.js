@@ -8,7 +8,7 @@ export function createServer (options = {}) {
 	const appName = options.appName || process.env.APP_NAME || ""
 	const appUrl = options.appUrl || process.env.APP_URL || "http://localhost:8080"
 	const host = options.host || process.env.HOST || "::"
-	const port = options.port || parseInt(process.env.PORT || "8080", 10)
+	const port = options.port !== undefined && options.port !== null ? options.port : parseInt(process.env.PORT || "8080", 10)
 	const httpServer = http.createServer()
 	httpServer.keepAliveTimeout = options.keepAliveTimeout || 65000
 	httpServer.headersTimeout = options.headersTimeout || Math.max(66000, httpServer.keepAliveTimeout + 1000)
@@ -19,7 +19,7 @@ export function createServer (options = {}) {
 		notifier.attachToEngine(options.engine)
 	}
 	function listen (overridePort = null, overrideHost = null) {
-		const p = overridePort || port
+		const p = overridePort !== null && overridePort !== undefined ? overridePort : port
 		const h = overrideHost || host
 		return new Promise(function(resolve, reject) {
 			httpServer.once("error", reject)

@@ -7,6 +7,7 @@ import * as users from "./users.js"
 import * as account from "./account.js"
 import * as sessions from "./sessions.js"
 import * as auth from "./auth.js"
+import * as events from "./events.js"
 import * as oauth from "../oauth.js"
 
 const routes = []
@@ -793,6 +794,7 @@ addRoute("GET", "/api/topics/:topic/shifts", {
 		type: "object",
 		properties: {
 			topic: { type: "string", description: "Topic identifier" },
+			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
 			min_delta: { type: "number" },
 			since: { type: "number" },
 			until: { type: "number" },
@@ -1156,11 +1158,13 @@ addRoute("GET", "/api/logs", {
 
 addRoute("GET", "/api/shifts", {
 	public: false,
-	description: "Query recent material sentiment shifts and score change events.",
+	description: "Query recent material sentiment shifts and score change events. Supports multi-topic filtering (`topics=SPX,VIX,...`) and gapless cursor catch-up (`after_id=<log_id>`).",
 	schema: {
 		type: "object",
 		properties: {
-			topic: { type: "string", description: "Optional topic ID filter" },
+			topic: { type: "string", description: "Optional single topic ID filter" },
+			topics: { type: "string", description: "Optional comma-separated list of topic references (e.g. 'SPX,VIX,NVDA,monetary_policy')" },
+			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
 			min_delta: { type: "number" },
 			since: { type: "number" },
 			until: { type: "number" },
@@ -1172,6 +1176,24 @@ addRoute("GET", "/api/shifts", {
 	},
 	handler: function (params, ctx) {
 		return logs.getShifts({ db: ctx.db, actor: ctx.actor, ...params })
+	}
+})
+
+addRoute("GET", "/api/events", {
+	public: false,
+	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream for live topic shifts, initial state snapshots, gapless `after_id` / `Last-Event-ID` catch-up replay, and optional periodic decayed numeric `state` heartbeats.",
+	schema: {
+		type: "object",
+		properties: {
+			topics: { type: "string", description: "Comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy') or '*' for all accessible scored topics" },
+			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts on connect (also accepts `Last-Event-ID` HTTP header)" },
+			heartbeat: { type: "number", description: "Optional interval in seconds (1-300) to emit periodic decayed numeric `event: state` snapshots" },
+			min_delta: { type: "number", description: "Optional minimum absolute score delta filter for `shift` events" },
+			include_prose: { type: "boolean", description: "Include prose `thesis`, `top_drivers`, and `reason` fields (default false for compact numeric payloads)" }
+		}
+	},
+	handler: function (params, ctx) {
+		return events.streamEvents({ ...ctx, ...params })
 	}
 })
 

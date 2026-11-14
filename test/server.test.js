@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { createServer } from "../server.js"
 import { createHttpHandler } from "../http.js"
 import { createDb } from "../db/index.js"
+import { Engine } from "../index.js"
 
 test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 	const testDb = createDb(":memory:")
@@ -1024,6 +1025,245 @@ test("APP_NAME environment variable and option configurability suite", async fun
 		assert.ok(rootRes.body.includes("<h1>CustomApp</h1>"))
 		assert.ok(rootRes.body.includes("<title>CustomApp</title>"))
 		db.close()
+	})
+})
+
+test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shifts?after_id=...)", async function (t) {
+	const db = createDb(":memory:")
+	const mockProvider = {
+		async evaluateArticleMultiTopic (article, topicsList) {
+			const out = new Map()
+			for (const entry of topicsList) {
+				const qId = entry.qualifiedTopic || entry.topicRef
+				out.set(qId, {
+					match: true,
+					score_delta: 0.70,
+					confidence: 0.9,
+					reason: `Catalyst for ${qId}: ${article.title}`,
+					summary: `Catalyst for ${qId}: ${article.title}`,
+					entities: []
+				})
+			}
+			return out
+		}
+	}
+	db.topics.upsert({
+		id: "SEMI_COMP",
+		owner_id: "",
+		name: "Semiconductor Composite",
+		is_public: 1,
+		dependencies: { NVDA: 0.6, AMD: 0.4 },
+		synthesize: "Synthesize semiconductor composite."
+	})
+	const engine = new Engine({ db, topics: ["NVDA", "SEMI_COMP"], synthesizer: null })
+	engine.scorer.provider = mockProvider
+	const server = createServer({
+		db,
+		engine,
+		appName: "Stream Test",
+		host: "127.0.0.1",
+		port: 0
+	})
+	const listenInfo = await server.listen(0, "127.0.0.1")
+	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
+	t.after(async function () {
+		await server.close()
+		engine.stop()
+	})
+	const trader = db.users.create({ email: "quant@example.com", capabilities: ["paid"] })
+	const other = db.users.create({ email: "private@example.com", capabilities: ["paid"] })
+	db.topics.upsert({ id: "SECRET_ALPHA", owner_id: other.id, name: "Secret Alpha", score: "+1 good -1 bad", is_public: 0 })
+	const daemonSess = db.sessions.create(trader.id, { type: "bearer", name: "market-muxer", client_id: "api", ttlDays: null })
+	const daemonToken = daemonSess.token
+	function parseSseChunks (rawText) {
+		const frames = []
+		const blocks = rawText.split("\n\n")
+		for (const block of blocks) {
+			const trimmed = block.trim()
+			if (!trimmed || trimmed.startsWith(":")) continue
+			let id = null
+			let event = "message"
+			let dataStr = ""
+			for (const line of trimmed.split("\n")) {
+				if (line.startsWith("id:")) id = Number(line.slice(3).trim())
+				else if (line.startsWith("event:")) event = line.slice(6).trim()
+				else if (line.startsWith("data:")) dataStr += line.slice(5).trim()
+			}
+			frames.push({ id, event, data: dataStr ? JSON.parse(dataStr) : null })
+		}
+		return frames
+	}
+	await t.test("enforces 401 when unauthenticated and 403 on unauthorized private topics", async function () {
+		const unauth = await fetch(`${baseUrl}/api/events?topics=SPX,NVDA`)
+		assert.equal(unauth.status, 401)
+		const forbidden = await fetch(`${baseUrl}/api/events?topics=SPX,${other.id}/SECRET_ALPHA`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(forbidden.status, 403)
+	})
+	let firstShiftId = 0
+	let secondShiftId = 0
+	await t.test("supports multi-topic GET /api/shifts?topics=...&after_id=... in chronological ASC order", async function () {
+		const now = Date.now()
+		db.articles.insert({ id: "art_sse_1", title: "NVDA beats datacenter guidance", source: "rss:https://nvidianews.nvidia.com/releases.xml", published_at: now - 5000 })
+		db.articles.insert({ id: "art_sse_2", title: "Fed signals rate hold", source: "rss:https://www.federalreserve.gov/feeds/press_monetary.xml", published_at: now - 3000 })
+		firstShiftId = Number(db.logs.insert({
+			event: "analyzed",
+			article_id: "art_sse_1",
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.0,
+			new_score: 0.22,
+			score_delta: 0.22,
+			confidence: 0.88,
+			reason: "NVDA datacenter beat",
+			created_at: now - 5000
+		}))
+		secondShiftId = Number(db.logs.insert({
+			event: "analyzed",
+			article_id: null,
+			topic_id: "SEMI_COMP",
+			owner_id: "",
+			old_score: 0.0,
+			new_score: 0.132,
+			score_delta: 0.132,
+			confidence: 0.85,
+			reason: "Rollup",
+			metadata_json: {
+				gross_score: 0.132,
+				conflict: 0.0,
+				dispersion: 0.10,
+				attribution_shift: 0.132,
+				trigger_article_ids: ["art_sse_1"],
+				factor_attribution: {
+					NVDA: { norm_weight: 0.6, score: 0.22, contribution: 0.132, evaluated: true, thesis: "Long prose should be stripped in compact SSE" }
+				}
+			},
+			created_at: now - 4900
+		}))
+		db.topicState.upsert({
+			topic_id: "NVDA",
+			owner_id: "",
+			score: 0.22,
+			confidence: 0.88,
+			score_at_last_shift: 0.22,
+			thesis: "Large prose thesis that compact mode omits",
+			top_drivers: ["Driver 1"],
+			last_article_id: "art_sse_1",
+			updated_at: now - 5000
+		})
+		db.topicState.upsert({
+			topic_id: "SEMI_COMP",
+			owner_id: "",
+			score: 0.132,
+			confidence: 0.85,
+			gross_score: 0.132,
+			conflict: 0.0,
+			dispersion: 0.10,
+			score_at_last_shift: 0.132,
+			thesis: "Composite prose thesis",
+			factor_attribution: { NVDA: { norm_weight: 0.6, score: 0.22, contribution: 0.132, evaluated: true } },
+			updated_at: now - 4900
+		})
+		const catchupRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=0`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(catchupRes.status, 200)
+		const catchup = await catchupRes.json()
+		assert.equal(catchup.length, 2)
+		assert.equal(catchup[0].id, firstShiftId)
+		assert.equal(catchup[1].id, secondShiftId)
+		const cursorRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=${firstShiftId}`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		const cursorShifts = await cursorRes.json()
+		assert.equal(cursorShifts.length, 1)
+		assert.equal(cursorShifts[0].id, secondShiftId)
+	})
+	await t.test("streams initial compact snapshot, Last-Event-ID replay, live Engine shifts, and periodic state heartbeat", async function () {
+		const ac = new AbortController()
+		const res = await fetch(`${baseUrl}/api/events?topics=SEMI_COMP,NVDA&heartbeat=1`, {
+			headers: {
+				"authorization": `Bearer ${daemonToken}`,
+				"Last-Event-ID": String(firstShiftId)
+			},
+			signal: ac.signal
+		})
+		assert.equal(res.status, 200)
+		assert.match(res.headers.get("content-type") || "", /text\/event-stream/)
+		const reader = res.body.getReader()
+		const decoder = new TextDecoder()
+		let buffer = ""
+		async function waitForFrames (predicate, timeoutMs = 4000) {
+			const deadline = Date.now() + timeoutMs
+			while (Date.now() < deadline) {
+				const parsed = parseSseChunks(buffer)
+				if (predicate(parsed)) return parsed
+				const remaining = Math.max(20, deadline - Date.now())
+				let timer
+				const raceRes = await Promise.race([
+					reader.read(),
+					new Promise(function (resolve) {
+						timer = setTimeout(function () { resolve({ timeout: true }) }, remaining)
+					})
+				])
+				clearTimeout(timer)
+				if (raceRes.timeout || raceRes.done) break
+				buffer += decoder.decode(raceRes.value, { stream: true })
+			}
+			return parseSseChunks(buffer)
+		}
+		let frames = await waitForFrames(function (list) {
+			return list.some(function (f) { return f.event === "snapshot" }) && list.some(function (f) { return f.event === "shift" && f.id === secondShiftId })
+		})
+		const snap = frames.find(function (f) { return f.event === "snapshot" })
+		assert.ok(snap, "Must emit initial snapshot event")
+		assert.equal(snap.data.topics.length, 2)
+		const compSnap = snap.data.topics.find(function (x) { return x.topic === "SEMI_COMP" })
+		assert.ok(typeof compSnap.score === "number")
+		assert.ok(typeof compSnap.gross_score === "number")
+		assert.ok(typeof compSnap.conflict === "number")
+		assert.ok(typeof compSnap.dispersion === "number")
+		assert.equal(compSnap.thesis, undefined, "Compact snapshot must omit prose thesis by default")
+		const replayedRollup = frames.find(function (f) { return f.event === "shift" && f.id === secondShiftId })
+		assert.ok(replayedRollup, "Must replay missed shift after Last-Event-ID")
+		assert.equal(replayedRollup.data.topic, "SEMI_COMP")
+		assert.equal(replayedRollup.data.gross_score, 0.132)
+		assert.equal(replayedRollup.data.factor_attribution.NVDA.thesis, undefined, "Compact rollup shift must strip constituent prose")
+		// Trigger a live article routing pass through Engine and verify immediate SSE push + log.id cursor
+		const liveArt = {
+			id: "art_sse_live_3",
+			title: "NVDA announces next-gen Rubin Ultra rack shipments",
+			content: "Official release confirming volume rack shipments.",
+			url: "https://nvidianews.nvidia.com/rubin-ultra",
+			source: "finnhub_company",
+			source_template: "finnhub_company",
+			source_instance: "https://finnhub.io/api/v1/company-news?symbol=NVDA",
+			sources: ["https://finnhub.io/api/v1/company-news?symbol=NVDA"],
+			published_at: Date.now()
+		}
+		db.articles.insert(liveArt)
+		engine.subscriptionIndex.rebuild(await engine.getActiveLeafTopics(), db)
+		await engine.routeArticles([db.articles.get("art_sse_live_3")])
+		frames = await waitForFrames(function (list) {
+			const liveShifts = list.filter(function (f) { return f.event === "shift" && f.id > secondShiftId })
+			const heartbeats = list.filter(function (f) { return f.event === "state" })
+			return liveShifts.length >= 2 && heartbeats.length >= 1
+		})
+		const liveNvda = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "NVDA" })
+		const liveComp = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "SEMI_COMP" })
+		assert.ok(liveNvda && liveNvda.id > secondShiftId, "Live leaf shift must stream immediately with monotonic log ID")
+		assert.equal(liveNvda.data.article_id, "art_sse_live_3")
+		assert.equal(liveNvda.data.reason, undefined, "Compact live shift omits prose reason unless include_prose=true")
+		assert.ok(liveComp && liveComp.id > liveNvda.id, "Live composite Rollup shift must stream immediately after leaf shift")
+		assert.ok(typeof liveComp.data.gross_score === "number")
+		const hb = frames.find(function (f) { return f.event === "state" })
+		assert.ok(hb, "Periodic decayed state heartbeat must fire")
+		assert.equal(hb.data.topics.length, 2)
+		ac.abort()
+		try {
+			await reader.cancel()
+		} catch {}
 	})
 })
 

@@ -318,13 +318,23 @@ export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, optio
 }
 
 export function getShifts (db, topicId = null, ownerId = null, limit = 20, options = {}) {
-	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || 20, 10)))
+	const hasAfterId = options?.afterId !== undefined && options?.afterId !== null && options?.afterId !== ""
+	const maxLimit = hasAfterId ? 500 : 200
+	const parsedLimit = Math.min(maxLimit, Math.max(1, parseInt(limit || 20, 10)))
 	const offset = Math.max(0, parseInt(options?.offset || 0, 10))
 	const targetOwnerId = (ownerId !== null && ownerId !== undefined) ? ownerId : ((options && options.ownerId !== undefined) ? options.ownerId : null)
 	const conditions = ["l.score_delta IS NOT NULL", "(l.score_delta != 0 OR (l.event = 'analyzed' AND l.article_id IS NULL))"]
 	const params = []
 	let joinTopics = false
-	if (topicId) {
+	if (Array.isArray(options?.topics) && options.topics.length > 0) {
+		const orClauses = []
+		for (const item of options.topics) {
+			const parsed = parseTopicRef(item.id || item, item.owner_id !== undefined ? item.owner_id : targetOwnerId)
+			orClauses.push("(l.owner_id = ? AND l.topic_id = ?)")
+			params.push(parsed.owner_id, parsed.id)
+		}
+		conditions.push(`(${orClauses.join(" OR ")})`)
+	} else if (topicId) {
 		const parsed = parseTopicRef(topicId, targetOwnerId)
 		conditions.push("l.owner_id = ? AND l.topic_id = ?")
 		params.push(parsed.owner_id, parsed.id)
@@ -336,6 +346,14 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 		joinTopics = true
 		conditions.push("(l.owner_id = '' OR l.owner_id = ? OR t.is_public = 1)")
 		params.push(userId)
+	}
+	if (hasAfterId) {
+		conditions.push("l.id > ?")
+		params.push(Number(options.afterId))
+	}
+	if (options?.untilId !== undefined && options?.untilId !== null && options?.untilId !== "") {
+		conditions.push("l.id <= ?")
+		params.push(Number(options.untilId))
 	}
 	if (options?.minDelta !== undefined && options?.minDelta !== null) {
 		const absMin = Math.abs(Number(options.minDelta))
@@ -351,13 +369,14 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 		params.push(Number(options.until))
 	}
 	params.push(parsedLimit, offset)
+	const orderClause = hasAfterId ? "ORDER BY l.id ASC" : "ORDER BY l.created_at DESC, l.id DESC"
 	const rows = db.prepare(`
 		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
 		FROM logs l
 		${joinTopics ? "LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id" : ""}
 		LEFT JOIN articles a ON l.article_id = a.id
 		WHERE ${conditions.join(" AND ")}
-		ORDER BY l.created_at DESC, l.id DESC
+		${orderClause}
 		LIMIT ? OFFSET ?
 	`).all(...params)
 	return rows.map(hydrate)

@@ -120,12 +120,15 @@ export class Scorer {
 				db.topicState.upsert(state)
 			}
 		}
+		let logId = null
+		let committedAt = null
 		if (article.id) {
+			committedAt = commitNow
 			let logMetadata = normalizedAnalysis?.metadata_json ? { ...normalizedAnalysis.metadata_json } : null
 			if (hasScoring && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) {
 				logMetadata = { ...(logMetadata || {}), burst_factor: burstFactor, effective_delta: effectiveDelta }
 			}
-			db.logs.insert({
+			logId = Number(db.logs.insert({
 				event: "analyzed",
 				article_id: article.id,
 				topic_id: parsed.id,
@@ -138,12 +141,15 @@ export class Scorer {
 				entities: normalizedEntities,
 				metadata_json: logMetadata,
 				created_at: commitNow
-			})
+			}))
 		}
 		if (Array.isArray(inMemoryList)) {
 			inMemoryList.push(article)
 		}
 		return {
+			id: logId,
+			log_id: logId,
+			created_at: committedAt,
 			article: article,
 			topicId: parsed.id,
 			ownerId: parsed.owner_id,

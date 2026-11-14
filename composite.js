@@ -424,7 +424,7 @@ export async function rollupAndSynthesizeComposites({
 			if (triggerArticleIds.length > 0) {
 				shiftMeta.trigger_article_ids = triggerArticleIds
 			}
-			db.logs.insert({
+			const rollupLogId = Number(db.logs.insert({
 				event: "analyzed",
 				article_id: null,
 				topic_id: parsed.id,
@@ -436,9 +436,11 @@ export async function rollupAndSynthesizeComposites({
 				reason: "Rollup",
 				metadata_json: shiftMeta,
 				created_at: now
-			})
+			}))
 			scoreAtLastShift = rollup.score
 			const shift = {
+				id: rollupLogId,
+				log_id: rollupLogId,
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
 				old_score: lastShiftScore,
