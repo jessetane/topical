@@ -11,7 +11,7 @@
 		"https://feeds.bbci.co.uk/news/world/rss.xml",
 		"https://www.theguardian.com/world/rss"
 	],
-	"score": "Score intrinsically for global geopolitical stability and trade openness weighted by systemic global footprint (major powers, G7, China, Middle East/maritime chokepoints, sovereign sanctions, or broad tariff regimes command weight; localized domestic politics without cross-border trade or security spillover must be scored as neutral Bucket 2 / 0.0): +1.0 indicates geopolitical de-escalation, ceasefires, diplomatic breakthroughs, trade agreements, or tariff/sanction relief; -1.0 indicates escalating military conflict, new trade wars or tariffs, sovereign sanctions, strategic export controls, or supply embargoes.",
+	"score": "Score intrinsically for cross-border geopolitical stability and trade openness weighted by systemic global footprint (major powers, G7, China, Middle East/maritime chokepoints, sovereign sanctions, or broad tariff regimes command weight; localized domestic politics without cross-border trade or security spillover must be scored as neutral Bucket 2 / 0.0): +1.0 requires cross-border de-escalation, ceasefires, diplomatic breakthroughs between adversaries, trade liberalization, or tariff/sanction relief; -1.0 indicates escalating military conflict, or new/extended tariffs, sovereign sanctions, blacklists, export controls, or supply embargoes (including domestic legislative, bipartisan, allied, or multilateral consensus/agreement to impose or extend restrictions).",
 	"meta": {
 		"keywords": [
 			"trade tariffs",
