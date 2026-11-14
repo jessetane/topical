@@ -1202,5 +1202,82 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	assert.match(geo.score, /trade liberalization/, "geopolitics rubric must explicitly require cross-border de-escalation or trade liberalization for +1.0")
 	assert.match(reg.score, /consensus to enact stricter rules, bans, caps, or tax hikes/, "regulation rubric must explicitly anchor bipartisan/allied consensus on stricter rules or tax hikes to -1.0")
 	assert.match(reg.score, /bipartisan resolution of government shutdown\/debt-ceiling standoffs/, "regulation rubric must explicitly scope bipartisan +1.0 to fiscal standoff resolution or regulatory/tax relief")
+	const { up: up031 } = await import("../db/migrations/031_invert_legacy_theme_polarity_logs.js")
+	const preFlipTs = Date.parse("2026-11-12T10:00:00Z")
+	const postFlipTs = Date.parse("2026-11-13T16:00:00Z")
+	db.articles.insert({ id: "leg_jev_1", title: "UN extends sanctions", published_at: preFlipTs })
+	db.articles.insert({ id: "leg_pre_1", title: "Hormuz traffic slows", published_at: preFlipTs - 86400000 })
+	db.articles.insert({ id: "post_jev_1", title: "US extends shipping waiver", published_at: postFlipTs })
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "leg_jev_1",
+		topic_id: "geopolitics",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.3306,
+		score_delta: 0.3306,
+		confidence: 0.85,
+		reason: "Positive catalyst for geopolitics: UN extends sanctions",
+		created_at: preFlipTs,
+		metadata_json: {
+			jev: {
+				noul: 0.82,
+				raw_score: 3.15,
+				score: {
+					type: "score",
+					score: 3.15,
+					legend: { "0": "transformative downward / negative catalyst (-1.0)" },
+					probabilities: { "0": 0.02, "1": 0.03, "2": 0.10, "3": 0.65, "4": 0.20 }
+				}
+			}
+		}
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "leg_pre_1",
+		topic_id: "supply_chain",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.20,
+		score_delta: 0.20,
+		confidence: 0.8,
+		reason: "Positive catalyst for supply_chain: Hormuz traffic slows",
+		created_at: preFlipTs - 86400000
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "post_jev_1",
+		topic_id: "geopolitics",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.2025,
+		score_delta: 0.2025,
+		confidence: 0.85,
+		reason: "Positive catalyst for geopolitics: US extends shipping waiver",
+		created_at: postFlipTs,
+		metadata_json: {
+			jev: {
+				noul: 0.80,
+				raw_score: 2.90,
+				score: {
+					type: "score",
+					score: 2.90,
+					legend: { "0": "transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)" },
+					probabilities: { "0": 0.0, "1": 0.05, "2": 0.10, "3": 0.80, "4": 0.05 }
+				}
+			}
+		}
+	})
+	up031({ sqlite: db.sqlite })
+	up031({ sqlite: db.sqlite })
+	const geoShifted = db.logs.list({ topicId: "geopolitics", event: "analyzed", isAdmin: true })
+	const legJevRow = geoShifted.find(function(l) { return l.article_id === "leg_jev_1" })
+	const postJevRow = geoShifted.find(function(l) { return l.article_id === "post_jev_1" })
+	const legPreRow = db.logs.list({ topicId: "supply_chain", event: "analyzed", isAdmin: true }).find(function(l) { return l.article_id === "leg_pre_1" })
+	assert.equal(legJevRow.metadata_json.jev.raw_score, 0.85, "Migration 031 must invert legacy raw_score (4 - 3.15 = 0.85) and be idempotent")
+	assert.equal(legJevRow.metadata_json.jev.score.probabilities["0"], 0.20, "Migration 031 must mirror 5-bucket probabilities 0..4 <-> 4..0")
+	assert.ok(legJevRow.score_delta < -0.30, "Migration 031 must invert legacy positive sanction delta to negative")
+	assert.equal(legPreRow.score_delta, -0.20, "Migration 031 must invert pre-JEV legacy theme delta")
+	assert.equal(postJevRow.score_delta, 0.2025, "Migration 031 must leave post-6e52cf3 pole-shift logs untouched")
 	db.close()
 })
