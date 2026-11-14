@@ -1324,3 +1324,37 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	assert.equal(postJevRow.score_delta, 0.2025, "Migration 031 must leave post-6e52cf3 pole-shift logs untouched")
 	db.close()
 })
+
+test("Migration 032 materializes gross_score, conflict, and dispersion on historical composite Rollup logs", async function() {
+	const db = createDb(":memory:")
+	const { up: up032 } = await import("../db/migrations/032_backfill_rollup_regime_metrics.js")
+	const logId = Number(db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.10,
+		score_delta: 0.10,
+		confidence: 0.85,
+		reason: "Composite rollup shift (+0.1000) via NVDA",
+		created_at: Date.now(),
+		metadata_json: {
+			attribution_shift: 0.20,
+			trigger_article_ids: ["art_1"],
+			factor_attribution: {
+				NVDA: { norm_weight: 0.5, score: 0.6, contribution: 0.3, evaluated: true },
+				VIX: { norm_weight: -0.5, score: 0.4, contribution: -0.2, evaluated: true }
+			}
+		}
+	}))
+	up032({ sqlite: db.sqlite })
+	up032({ sqlite: db.sqlite })
+	const shifts = db.logs.getShifts("SPX", "", 10)
+	const rollupRow = shifts.find(function(s) { return s.id === logId })
+	assert.ok(rollupRow, "Composite rollup row must exist")
+	assert.equal(rollupRow.metadata_json.gross_score, 0.5, "Migration 032 must materialize gross_score (|0.3| + |-0.2| = 0.5)")
+	assert.equal(rollupRow.metadata_json.conflict, 0.4, "Migration 032 must materialize conflict (0.5 - |0.1| = 0.4)")
+	assert.ok(rollupRow.metadata_json.dispersion > 0.45, "Migration 032 must materialize cross-sectional dispersion")
+	db.close()
+})
