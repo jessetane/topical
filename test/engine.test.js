@@ -301,7 +301,7 @@ test("Scorer enforces monotonic topic_state.updated_at when out-of-order older a
 	assert.equal(state1.updated_at, tNewer)
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
 	const state2 = db.topicState.get("NVDA", "", { raw: true })
-	assert.equal(state2.score, 0.5155, "Out-of-order older article applies burst-damped delta without decaying or rewinding updated_at")
+	assert.equal(state2.score, 0.6044, "Out-of-order 24h-older article applies delta without decaying, rewinding updated_at, or false burst dampening")
 	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
 	const state3 = db.topicState.get("NVDA", "", { raw: true })

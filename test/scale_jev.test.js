@@ -1056,7 +1056,7 @@ test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawi
 	engine.db.topics.seedStandardTopics()
 	const now = Date.now()
 	const articles = [
-		{ id: "cpi_1", title: "BLS: CPI rises 0.4% in October; Core +0.3%", content: "Official BLS release", published_at: now - 40 * 60000 },
+		{ id: "cpi_1", title: "BLS: CPI rises 0.4% in October; Core +0.3%", content: "Official BLS release", published_at: now - 6 * 60000 },
 		{ id: "cpi_2", title: "Inflation slows from summer peak as gas drops", content: "Secondary spin", published_at: now - 5 * 60000 },
 		{ id: "cpi_3", title: "Consumer prices hotter than forecast in October", content: "Wire recap", published_at: now - 4 * 60000 },
 		{ id: "cpi_4", title: "Cooling shelter offset by sticky services in CPI", content: "Commentary", published_at: now - 3 * 60000 }
@@ -1082,6 +1082,26 @@ test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawi
 	const recomputedSpinLog = engine.db.logs.list({ topicId: "inflation", event: "analyzed", isAdmin: true }).find(function(l) { return l.article_id === "cpi_2" })
 	assert.equal(recomputedSpinLog.score_delta, spinLog.score_delta, "recompute() must reproduce identical damped score_delta")
 	assert.equal(recomputedSpinLog.metadata_json.burst_factor, spinLog.metadata_json.burst_factor)
+	// Verify multi-day historical backfill evaluated in one tight batch does not falsely burst-damp multi-day catalysts
+	const bfArts = [
+		{ id: "bf_day1", title: "Fed signals restrictive stance", content: "Day 1 catalyst", published_at: now - 4 * 86400000 },
+		{ id: "bf_day3", title: "ECB holds rates higher for longer", content: "Day 3 catalyst", published_at: now - 2 * 86400000 },
+		{ id: "bf_day3_spin", title: "Bond traders react to ECB rate hold", content: "Day 3 spin 5m later", published_at: now - 2 * 86400000 + 5 * 60000 }
+	]
+	deltasByArt.bf_day1 = { raw_score: 3.4 }
+	deltasByArt.bf_day3 = { raw_score: 3.4 }
+	deltasByArt.bf_day3_spin = { raw_score: 1.3 }
+	for (const art of bfArts) {
+		engine.db.articles.insert(art)
+		await engine.scorer.evaluateArticle(engine.db, "monetary_policy", art)
+	}
+	const mpLogs = engine.db.logs.list({ topicId: "monetary_policy", event: "analyzed", isAdmin: true })
+	const day1Log = mpLogs.find(function(l) { return l.article_id === "bf_day1" })
+	const day3Log = mpLogs.find(function(l) { return l.article_id === "bf_day3" })
+	const day3SpinLog = mpLogs.find(function(l) { return l.article_id === "bf_day3_spin" })
+	assert.equal(day1Log.metadata_json.burst_factor, undefined)
+	assert.equal(day3Log.metadata_json.burst_factor, undefined, "Backfilled catalyst 48h after prior catalyst must apply at full 1.0x weight even when evaluated in the same batch")
+	assert.ok(day3SpinLog.metadata_json.burst_factor < 0.5, "Same-hour spin within a historical backfill batch must still be burst-damped")
 	engine.stop()
 })
 

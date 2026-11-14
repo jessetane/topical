@@ -1,4 +1,4 @@
-import { parseTopicId, parseTopicRef, resolveEffectiveTopic, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, parseTopicRef, resolveEffectiveTopic, BURST_LOOKBACK_MS, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
 import { isArticleSourceAllowedForTopic, resolveTopicRef } from "../resolver.js"
 
@@ -65,7 +65,7 @@ export function createLogs (db, bundleRef = null) {
 		getIncompleteArticlesForTopic: function(topic, options) { return getIncompleteArticlesForTopic(db, topic, options, bundle) },
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
-		getRecentBurstShifts: function(topicId, ownerId, sinceMs, untilMs) { return getRecentBurstShifts(db, topicId, ownerId, sinceMs, untilMs) },
+		getRecentBurstShifts: function(topicId, ownerId, eventTimeMs, lookbackMs) { return getRecentBurstShifts(db, topicId, ownerId, eventTimeMs, lookbackMs) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
 		getWindowShiftStats: function(topicId, ownerId, sinceMs, untilMs) { return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs) },
 		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
@@ -225,16 +225,21 @@ export function getRecentForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit =
 	return rows.map(hydrate)
 }
 
-export function getRecentBurstShifts (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
+export function getRecentBurstShifts (db, topicId, ownerId = DEFAULT_OWNER, eventTimeMs = Date.now(), lookbackMs = BURST_LOOKBACK_MS) {
 	const parsed = parseTopicRef(topicId, ownerId)
+	const refMs = typeof eventTimeMs === "number" && !isNaN(eventTimeMs) ? eventTimeMs : Date.now()
+	const winMs = typeof lookbackMs === "number" && !isNaN(lookbackMs) && lookbackMs > 0 ? lookbackMs : BURST_LOOKBACK_MS
+	const minCreatedAt = refMs - winMs
 	return db.prepare(`
-		SELECT created_at, score_delta
-		FROM logs INDEXED BY idx_logs_topic_event
-		WHERE owner_id = ? AND topic_id = ? AND event = 'analyzed'
-		  AND article_id IS NOT NULL AND score_delta IS NOT NULL AND score_delta != 0
-		  AND created_at >= ? AND created_at <= ?
-		ORDER BY created_at ASC, id ASC
-	`).all(parsed.owner_id, parsed.id, sinceMs, untilMs)
+		SELECT MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS time, l.created_at, l.score_delta
+		FROM logs l INDEXED BY idx_logs_topic_event
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
+		  AND l.article_id IS NOT NULL AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at >= ?
+		  AND ABS(MIN(COALESCE(a.published_at, l.created_at), l.created_at) - ?) <= ?
+		ORDER BY l.created_at ASC, l.id ASC
+	`).all(parsed.owner_id, parsed.id, minCreatedAt, refMs, winMs)
 }
 
 export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 86400000, limit = 15) {

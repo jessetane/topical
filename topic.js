@@ -174,24 +174,23 @@ export const BURST_HALF_LIFE_MS = 15 * 60000
 export const BURST_LOOKBACK_MS = 4 * BURST_HALF_LIFE_MS
 export const BURST_SHIFT_SCALE = 0.25
 
-export function computeBurstDampedDelta(rawDelta, commitAtMs, recentShifts = []) {
+export function computeBurstDampedDelta(rawDelta, eventTimeMs, recentShifts = []) {
 	const d = typeof rawDelta === "number" && !isNaN(rawDelta) ? rawDelta : 0.0
 	if (d === 0 || !Array.isArray(recentShifts) || recentShifts.length === 0) {
 		return { effectiveDelta: d, burstLoad: 0.0, factor: 1.0 }
 	}
-	const nowMs = typeof commitAtMs === "number" && !isNaN(commitAtMs) ? commitAtMs : Date.now()
-	const cutoff = nowMs - BURST_LOOKBACK_MS
+	const refMs = typeof eventTimeMs === "number" && !isNaN(eventTimeMs) ? eventTimeMs : Date.now()
 	let load = 0.0
 	for (let i = recentShifts.length - 1; i >= 0; i--) {
 		const s = recentShifts[i]
 		if (!s) continue
-		const st = typeof s.created_at === "number" ? s.created_at : s.time
+		const st = typeof s.time === "number" ? s.time : s.created_at
 		if (typeof st !== "number" || isNaN(st)) continue
-		if (st < cutoff) break
-		if (st > nowMs) continue
+		const dist = Math.abs(refMs - st)
+		if (dist > BURST_LOOKBACK_MS) continue
 		const mag = Math.abs(typeof s.score_delta === "number" ? s.score_delta : (typeof s.effective_delta === "number" ? s.effective_delta : 0))
 		if (mag <= 0) continue
-		load += (mag / BURST_SHIFT_SCALE) * Math.pow(0.5, (nowMs - st) / BURST_HALF_LIFE_MS)
+		load += (mag / BURST_SHIFT_SCALE) * Math.pow(0.5, dist / BURST_HALF_LIFE_MS)
 	}
 	if (load <= 0) {
 		return { effectiveDelta: d, burstLoad: 0.0, factor: 1.0 }

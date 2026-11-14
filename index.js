@@ -1013,7 +1013,7 @@ export class Engine extends EventTarget {
 						nextReason = buildGroundedSummary({ title: rawRow.article_title }, topicLabel, rawDelta)
 					}
 				}
-				const dampRes = rawDelta !== 0 ? computeBurstDampedDelta(rawDelta, rawCommitAt, burstShifts) : { effectiveDelta: 0.0, factor: 1.0 }
+				const dampRes = rawDelta !== 0 ? computeBurstDampedDelta(rawDelta, t, burstShifts) : { effectiveDelta: 0.0, factor: 1.0 }
 				const effectiveDelta = dampRes.effectiveDelta
 				const burstFactor = dampRes.factor
 				const newScore = applyScoreDelta(baseScore, effectiveDelta)
@@ -1025,7 +1025,7 @@ export class Engine extends EventTarget {
 					lastArticleId = row.article_id || lastArticleId
 					updatedAt = updatedAt !== null ? Math.max(updatedAt, t) : t
 					replayedShifts.push({ key: row.article_id || `log_${row.id}`, time: t, commitAt: rawCommitAt })
-					burstShifts.push({ created_at: rawCommitAt, score_delta: appliedDelta })
+					burstShifts.push({ time: t, created_at: rawCommitAt, score_delta: appliedDelta })
 				}
 				let nextMetaObj = row.metadata_json ? { ...row.metadata_json } : null
 				if (effectiveDelta !== 0 && burstFactor < 1.0) {

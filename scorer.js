@@ -90,8 +90,8 @@ export class Scorer {
 			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
 			effectiveDelta = delta
 			if (isLeaf && delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function") {
-				const recentBurst = db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, commitNow - BURST_LOOKBACK_MS, commitNow)
-				const dampRes = computeBurstDampedDelta(delta, commitNow, recentBurst)
+				const recentBurst = db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
+				const dampRes = computeBurstDampedDelta(delta, validArticleTime, recentBurst)
 				effectiveDelta = dampRes.effectiveDelta
 				burstFactor = dampRes.factor
 			}

@@ -1558,12 +1558,13 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		published_at: t2
 	}
 	const res2 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art2)
-	assert.equal(res2.state.score, 0.1938)
+	assert.equal(res2.state.score, 0.2172)
+	const t3 = t2 + 86400000
 	const art3 = {
 		id: "art_3_rail",
 		title: "Asymptotic Rail Compression Article",
 		content: "Compress smoothly toward +1.0 without hard rail pinning",
-		published_at: t2
+		published_at: t3
 	}
 	db.topicState.upsert({
 		topic_id: "TEST_DECAY_LEAF",
@@ -1571,17 +1572,17 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		score: 0.95,
 		confidence: 0.9,
 		thesis: "Near saturation",
-		updated_at: t2
+		updated_at: t3
 	})
 	const res3 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art3)
-	assert.equal(res3.state.score, 0.9557)
-	assert.equal(res3.score_delta, 0.0057)
+	assert.equal(res3.state.score, 0.9589)
+	assert.equal(res3.score_delta, 0.0089)
 	const logs3 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", "", 10)
 	const railLog = logs3.find(function(l) { return l.article_id === "art_3_rail" })
 	assert.ok(railLog)
 	assert.equal(railLog.old_score, 0.95)
-	assert.equal(railLog.new_score, 0.9557)
-	assert.equal(railLog.score_delta, 0.0057, "logs.score_delta must record compressed appliedDelta so old_score + score_delta === new_score")
+	assert.equal(railLog.new_score, 0.9589)
+	assert.equal(railLog.score_delta, 0.0089, "logs.score_delta must record compressed appliedDelta so old_score + score_delta === new_score")
 	db.close()
 })
 
