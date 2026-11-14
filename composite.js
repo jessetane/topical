@@ -78,7 +78,9 @@ export function deriveRegimeMetricsFromAttribution(factorAttribution, netScore =
 		}
 		const normWeight = Number(attr.norm_weight) || 0.0
 		const score = Number(attr.score) || 0.0
-		const contrib = attr.contribution !== undefined ? (Number(attr.contribution) || 0.0) : (normWeight * score)
+		const contrib = (attr.norm_weight !== undefined && attr.score !== undefined)
+			? (normWeight * score)
+			: (Number(attr.contribution) || 0.0)
 		sumContrib += contrib
 		grossScore += Math.abs(contrib)
 	}

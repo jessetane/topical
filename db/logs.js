@@ -321,7 +321,7 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || 20, 10)))
 	const offset = Math.max(0, parseInt(options?.offset || 0, 10))
 	const targetOwnerId = (ownerId !== null && ownerId !== undefined) ? ownerId : ((options && options.ownerId !== undefined) ? options.ownerId : null)
-	const conditions = ["l.score_delta IS NOT NULL", "l.score_delta != 0"]
+	const conditions = ["l.score_delta IS NOT NULL", "(l.score_delta != 0 OR (l.event = 'analyzed' AND l.article_id IS NULL))"]
 	const params = []
 	let joinTopics = false
 	if (topicId) {
@@ -338,8 +338,9 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 		params.push(userId)
 	}
 	if (options?.minDelta !== undefined && options?.minDelta !== null) {
-		conditions.push("ABS(l.score_delta) >= ?")
-		params.push(Math.abs(Number(options.minDelta)))
+		const absMin = Math.abs(Number(options.minDelta))
+		conditions.push("(ABS(l.score_delta) >= ? OR (l.event = 'analyzed' AND l.article_id IS NULL AND COALESCE(CAST(json_extract(l.metadata_json, '$.attribution_shift') AS REAL), 0) >= ?))")
+		params.push(absMin, absMin * 2)
 	}
 	if (options?.since !== undefined && options?.since !== null) {
 		conditions.push("l.created_at >= ?")

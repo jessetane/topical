@@ -176,11 +176,14 @@ export const defaultEventHandlers = {
 			const oldScore = event.old_score !== undefined ? event.old_score : (res.old_score !== undefined ? res.old_score : null)
 			const newScore = event.new_score !== undefined ? event.new_score : (res.new_score !== undefined ? res.new_score : (event.state ? event.state.score : null))
 			const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
+			const attrShift = typeof event.attribution_shift === "number" ? event.attribution_shift : (typeof res.attribution_shift === "number" ? res.attribution_shift : 0)
 			const isScoredEvent = oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
-			if (isScoredEvent && (delta === 0 || delta === null || delta === undefined)) return false
+			if (isScoredEvent && (delta === 0 || delta === null || delta === undefined) && attrShift <= 0) return false
 			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : defaults?.minDelta
 			if (minDelta !== null && minDelta !== undefined && minDelta > 0) {
-				if (delta !== undefined && delta !== null && Math.abs(delta) < minDelta) return false
+				const crossedNet = delta !== undefined && delta !== null && Math.abs(delta) >= minDelta
+				const crossedRotation = attrShift >= minDelta * 2
+				if (!crossedNet && !crossedRotation) return false
 			}
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
 			if (minConfidence !== null && minConfidence !== undefined) {
@@ -295,6 +298,18 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 					payload.net_score_delta = Math.round((Number(newScoreVal) - Number(ctx.priorNotifiedScore)) * 10000) / 10000
 				}
 			}
+			const grossVal = event.gross_score ?? event.state?.gross_score
+			if (grossVal !== undefined) {
+				payload.gross_score = grossVal
+				payload.conflict = event.conflict ?? event.state?.conflict ?? 0
+				payload.dispersion = event.dispersion ?? event.state?.dispersion ?? 0
+			}
+			if (event.attribution_shift !== undefined) {
+				payload.attribution_shift = event.attribution_shift
+			}
+			if (event.factor_attribution || event.state?.factor_attribution) {
+				payload.factor_attribution = event.factor_attribution || event.state.factor_attribution
+			}
 			if (event.article) {
 				payload.article = {
 					id: event.article.id,
@@ -371,6 +386,7 @@ ${th.thesis || "No synthesis narrative available."}${topDriversSection}${constit
 				confidence: th.confidence !== undefined ? th.confidence : null,
 				thesis: th.thesis || "",
 				top_drivers: th.top_drivers || [],
+				...(th.gross_score !== undefined ? { gross_score: th.gross_score, conflict: th.conflict ?? 0, dispersion: th.dispersion ?? 0 } : {}),
 				factor_attribution: th.factor_attribution || null,
 				timestamp: th.synthesized_at || th.updated_at || Date.now()
 			}
@@ -754,6 +770,7 @@ export function createNotifier (options = {}) {
 			return { filteredBuffer: eventBuffer, latestNewScore: lastSynthScore, firstOldScore: null }
 		}
 		let totalDelta = 0
+		let maxAttrShift = 0
 		let hasScoredEvent = false
 		let firstOldScore = null
 		let latestNewScore = null
@@ -762,6 +779,8 @@ export function createNotifier (options = {}) {
 			if (isScoredAnalyzedEvent(ev)) {
 				const res = ev.result || ev
 				const delta = ev.score_delta !== undefined ? ev.score_delta : res.score_delta
+				const attrSh = typeof ev.attribution_shift === "number" ? ev.attribution_shift : (typeof res.attribution_shift === "number" ? res.attribution_shift : 0)
+				if (attrSh > maxAttrShift) maxAttrShift = attrSh
 				const oldSc = ev.old_score !== undefined ? ev.old_score : (res.old_score !== undefined ? res.old_score : null)
 				const newSc = ev.new_score !== undefined ? ev.new_score : (res.new_score !== undefined ? res.new_score : (ev.state ? ev.state.score : null))
 				if (!hasScoredEvent && oldSc !== null && oldSc !== undefined) {
@@ -780,7 +799,8 @@ export function createNotifier (options = {}) {
 			const effectiveDelta = (baselineScore !== null && baselineScore !== undefined && latestNewScore !== null && latestNewScore !== undefined)
 				? Math.round((latestNewScore - baselineScore) * 10000) / 10000
 				: roundedNetDelta
-			const belowMinDelta = effectiveDelta === 0 || (effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 && Math.abs(effectiveDelta) < effectiveMinDelta)
+			const rotationThresh = effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 ? effectiveMinDelta * 2 : 0.04
+			const belowMinDelta = (effectiveDelta === 0 || (effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 && Math.abs(effectiveDelta) < effectiveMinDelta)) && maxAttrShift < rotationThresh
 			if (belowMinDelta) {
 				const remaining = eventBuffer.filter(function(e) { return e.eventType !== "analyzed" || !isScoredAnalyzedEvent(e.eventData) })
 				return { filteredBuffer: remaining, latestNewScore: null, firstOldScore: firstOldScore }

@@ -4,6 +4,8 @@ import { createDb } from "../db/index.js"
 import { calculateTier1Rollup, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
+import { defaultEventHandlers } from "../notify.js"
+import { getState as getTopicStateApi } from "../api/topics.js"
 
 test("Engine: batch cascade rollup computes pure weighted rollup, emits a single shift log per composite per batch, and propagates across ranks", async function(t) {
 	const db = createDb(":memory:")
@@ -811,7 +813,7 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 				const map = new Map()
 				for (const e of entries) {
 					if (e.qualifiedTopic === "BULL_LEAF") map.set("BULL_LEAF", { match: true, score_delta: 0.50, confidence: 0.9, reason: "Mega-cap beat" })
-					if (e.qualifiedTopic === "BEAR_LEAF") map.set("BEAR_LEAF", { match: true, score_delta: -0.49, confidence: 0.9, reason: "CEO shock" })
+					if (e.qualifiedTopic === "BEAR_LEAF") map.set("BEAR_LEAF", { match: true, score_delta: -0.50, confidence: 0.9, reason: "CEO shock" })
 				}
 				return map
 			}
@@ -838,6 +840,30 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	assert.equal(tugLogs[0].metadata_json.conflict, compStateRaw.conflict)
 	assert.equal(tugLogs[0].metadata_json.dispersion, compStateRaw.dispersion)
 	assert.ok(tugLogs[0].metadata_json.attribution_shift > 0.45)
+	const tugShifts = db.logs.getShifts("TUG_COMP", "", 20, { minDelta: 0.05 })
+	assert.equal(tugShifts.length, 1, "Exact 0.0000 net-delta composite offset rotation must be returned by getShifts (/api/shifts)")
+	assert.equal(tugShifts[0].score_delta, 0)
+	const compBroadcast = shiftEvents.find(function(e) { return e.topic === "TUG_COMP" })
+	assert.ok(compBroadcast, "Engine must broadcast analyzed Rollup event for exact-offsetting composite rotation")
+	assert.equal(compBroadcast.gross_score, compStateRaw.gross_score)
+	assert.equal(compBroadcast.conflict, compStateRaw.conflict)
+	assert.equal(compBroadcast.dispersion, compStateRaw.dispersion)
+	assert.ok(compBroadcast.attribution_shift > 0.45)
+	assert.equal(defaultEventHandlers.analyzed.shouldNotify(compBroadcast, { min_delta: 0.05 }, {}), true, "Watchlist notifications must pass composite offset rotations exceeding 2 * min_delta even when net score_delta is 0.0000")
+	const whPayload = defaultEventHandlers.analyzed.formatWebhook(compBroadcast, { topicRef: "TUG_COMP" })
+	assert.equal(whPayload.gross_score, compStateRaw.gross_score)
+	assert.equal(whPayload.conflict, compStateRaw.conflict)
+	assert.equal(whPayload.dispersion, compStateRaw.dispersion)
+	assert.equal(whPayload.attribution_shift, compBroadcast.attribution_shift)
+	db.topics.upsert({ id: "COLD_COMP", owner_id: "", name: "Cold Composite", dependencies: { "BULL_LEAF": 0.5, "BEAR_LEAF": 0.5 } })
+	db.topics.upsert({ id: "COLD_ONLY_LEAF", owner_id: "", name: "Cold Leaf", extends: "theme" })
+	db.topics.upsert({ id: "ZERO_COV_COMP", owner_id: "", name: "Zero Cov Composite", dependencies: { "COLD_ONLY_LEAF": 1.0 } })
+	const zeroCovState = await getTopicStateApi({ db, engine, actor: { isAdmin: true }, topic: "ZERO_COV_COMP" })
+	assert.ok(zeroCovState, "GET /api/topics/:topic/state under lazy_synthesis must return cold runtime state rather than null")
+	assert.equal(zeroCovState.score, 0.0)
+	assert.equal(zeroCovState.gross_score, 0.0)
+	assert.equal(zeroCovState.conflict, 0.0)
+	assert.equal(zeroCovState.dispersion, 0.0)
 	const artNoop = { id: "art_tug_2", title: "Tiny Sub-threshold Tick", published_at: now + 2000, target_topic_ids: ["BULL_LEAF"] }
 	engine.scorer.provider.evaluateArticleMultiTopic = async function() {
 		return new Map([["BULL_LEAF", { match: true, score_delta: 0.01, confidence: 0.9, reason: "Minor note" }]])

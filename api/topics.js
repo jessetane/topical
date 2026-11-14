@@ -77,11 +77,13 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 			}
 		}
 	}
+	const coldCompositeRegime = isCompositeTopic(effective) ? { gross_score: 0.0, conflict: 0.0, dispersion: 0.0 } : {}
 	return {
 		topic_id: parsed.id,
 		owner_id: parsed.owner_id,
 		score: 0.0,
 		confidence: 0.0,
+		...coldCompositeRegime,
 		score_at_last_synthesis: null,
 		score_at_last_shift: null,
 		thesis: "Awaiting sufficient signal data to synthesize thesis.",
@@ -163,6 +165,8 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 					conflict: rollup.conflict,
 					dispersion: rollup.dispersion
 				}
+			} else {
+				fallbackRegime = { gross_score: 0.0, conflict: 0.0, dispersion: 0.0 }
 			}
 		}
 		const scored = isScoredTopic(effective, cachedDb)
@@ -246,7 +250,8 @@ async function getState ({ db, engine, actor, topic } = {}) {
 		}
 	}
 	if (engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
-		return await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
+		const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
+		if (synthState) return synthState
 	}
 	if (!state) {
 		return resolveTopicRuntimeState(foundTopic || { id: parsed.id, owner_id: parsed.owner_id }, db)
