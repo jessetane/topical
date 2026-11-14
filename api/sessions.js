@@ -33,15 +33,64 @@ export function list ({ db, actor, scope, all, owner_id, user_id, owner, user } 
 		rawSessions = db.sessions.list(authActor.userId)
 	}
 	const mapped = rawSessions.map(function (s) {
+		const isCurrent = Boolean((authActor.sessionId && s.id === authActor.sessionId) || (authActor.token && (s.token === authActor.token || s.id === authActor.token)))
+		const { token, ...safe } = s
 		return {
-			...s,
-			current: Boolean((authActor.sessionId && s.id === authActor.sessionId) || (authActor.token && (s.token === authActor.token || s.id === authActor.token)))
+			...safe,
+			current: isCurrent
 		}
 	})
 	return {
 		user: authActor.userId ? db.users.get(authActor.userId) : { id: "admin", username: "admin", capabilities: ["admin", "paid"] },
 		sessions: mapped
 	}
+}
+
+export function create ({ db, actor, res, name, ttl_days, owner_id, user_id, owner, user, userAgent, ip } = {}) {
+	const authActor = requireAuthActor(actor)
+	const isAdmin = Boolean(authActor.isAdmin || (Array.isArray(authActor.capabilities) && authActor.capabilities.includes("admin")))
+	const rawTargetOwner = owner_id || user_id || owner || user
+	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
+	if (targetOwner && targetOwner !== authActor.userId && !isAdmin) {
+		const err = new Error("Forbidden: Creating API tokens for other users is restricted to admin users.")
+		err.status = 403
+		throw err
+	}
+	const effectiveUserId = targetOwner || authActor.userId
+	if (!effectiveUserId) {
+		const err = new Error("Target user account is required to create a bearer API token.")
+		err.status = 400
+		throw err
+	}
+	const targetUser = db.users.get(effectiveUserId)
+	if (!targetUser) {
+		const err = new Error(`User not found: ${effectiveUserId}`)
+		err.status = 404
+		throw err
+	}
+	const cleanName = typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : "API Token"
+	let ttlDays = null
+	if (ttl_days !== undefined && ttl_days !== null && ttl_days !== "") {
+		const parsedTtl = Number(ttl_days)
+		if (!Number.isFinite(parsedTtl) || parsedTtl < 0 || parsedTtl > 3650) {
+			const err = new Error("ttl_days must be a number between 0 and 3650")
+			err.status = 400
+			throw err
+		}
+		ttlDays = parsedTtl > 0 ? parsedTtl : null
+	}
+	const created = db.sessions.create(targetUser.id, {
+		type: "bearer",
+		name: cleanName,
+		client_id: "api",
+		user_agent: userAgent || null,
+		ip: ip || null,
+		ttlDays
+	})
+	if (res) {
+		res.statusCode = 201
+	}
+	return created
 }
 
 export function revoke ({ db, actor, res, id, session_id } = {}) {
@@ -70,13 +119,14 @@ export function revoke ({ db, actor, res, id, session_id } = {}) {
 	return { ok: true, deleted: targetId }
 }
 
-export function revokeOthers ({ db, actor } = {}) {
+export function revokeOthers ({ db, actor, include_tokens } = {}) {
 	const authActor = requireAuthActor(actor)
 	if (!authActor.userId) {
 		return { ok: true, revoked_count: 0 }
 	}
 	const currentId = authActor.sessionId || authActor.token || null
-	const info = db.sessions.deleteOthers(authActor.userId, currentId)
+	const includeTokens = Boolean(include_tokens === true || include_tokens === "true")
+	const info = db.sessions.deleteOthers(authActor.userId, currentId, { includeTokens })
 	return {
 		ok: true,
 		revoked_count: info ? info.changes : 0

@@ -34,6 +34,7 @@ function printHelp() {
 		"  bin/cli --update-watchlist ID [--name \"Name\"] [--topics T1,T2] [--notify email:a@b.com] [--min-delta 0.05]",
 		"  bin/cli --delete-watchlist ID",
 		"  bin/cli --users [--json]",
+		"  bin/cli --create-token --user \"user@domain.com\" [--name \"market-muxer\"] [--json]",
 		"  bin/cli --grant CAPABILITY --user \"user@domain.com\" [--json]",
 		"  bin/cli --revoke CAPABILITY --user \"user@domain.com\" [--json]",
 		"  bin/cli --templates [--json]",
@@ -64,6 +65,7 @@ function printHelp() {
 		"  -f, --force            Force deletion even if topic is referenced in an active watchlist",
 		"  --dry-run              Preview changes without modifying database",
 		"  --users                List all users and their capabilities",
+		"  --create-token         Mint a non-expiring headless Bearer API token for --user",
 		"  --grant CAP            Grant a capability (e.g. admin, paid) to a user specified with --user",
 		"  --revoke CAP           Revoke a capability from a user specified with --user",
 		"  --templates            Show built-in base topic templates & blueprints",
@@ -120,6 +122,7 @@ function parseArgs() {
 		name: null,
 		minDelta: null,
 		debounce: null,
+		createToken: false,
 		grantCapability: null,
 		revokeCapability: null,
 		help: args.length === 0
@@ -296,6 +299,8 @@ function parseArgs() {
 			i++
 		} else if (arg === "--users") {
 			flags.users = true
+		} else if (arg === "--create-token") {
+			flags.createToken = true
 		} else if (arg.startsWith("--grant=")) {
 			flags.grantCapability = arg.split("=")[1].trim()
 		} else if (arg === "--grant" && args[i + 1]) {
@@ -645,6 +650,34 @@ if (flags.users) {
 			console.log(`${u.id.padEnd(38)} ${emailCol} ${caps.padEnd(21)} ${u.created.slice(0, 19)}`)
 		}
 		console.log("")
+	}
+	db.close()
+	process.exit(0)
+}
+
+if (flags.createToken) {
+	if (!flags.ownerUser) {
+		console.error("[CLI Error] --user <email_or_username_or_id> is required for --create-token")
+		process.exit(1)
+	}
+	const db = createDb()
+	const user = db.users.get(flags.ownerUser) || db.users.getByEmail(flags.ownerUser) || db.users.getByUsername(flags.ownerUser)
+	if (!user) {
+		console.error(`[CLI Error] User not found: ${flags.ownerUser}`)
+		db.close()
+		process.exit(1)
+	}
+	const created = db.sessions.create(user.id, {
+		type: "bearer",
+		name: flags.name || "CLI Token",
+		client_id: "api",
+		ttlDays: null
+	})
+	if (flags.json) {
+		console.log(JSON.stringify(created, null, 2))
+	} else {
+		console.log(`[CLI] Created non-expiring Bearer token "${created.name}" (${created.id}) for ${user.email || user.username} (${user.id}):`)
+		console.log(created.token)
 	}
 	db.close()
 	process.exit(0)

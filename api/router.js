@@ -473,10 +473,10 @@ addRoute("PATCH", "/api/account/identities/:identityId", {
 	}
 })
 
-// 5. Sessions
+// 5. Sessions & Headless API Tokens
 addRoute("GET", "/api/sessions", {
 	public: false,
-	description: "List active sessions and API tokens for the authenticated user (or all users with scope='all' for admins).",
+	description: "List active sessions and API tokens for the authenticated user (or all users with scope='all' for admins). Raw secret tokens are never returned in list responses.",
 	schema: {
 		type: "object",
 		properties: {
@@ -488,12 +488,33 @@ addRoute("GET", "/api/sessions", {
 	}
 })
 
+addRoute("POST", "/api/sessions", {
+	public: false,
+	description: "Create a named headless Bearer API token for unattended services and daemons. Returns the secret `token` (`top_...`) once on creation (`201`); revoke anytime via `DELETE /api/sessions/:id`.",
+	schema: {
+		type: "object",
+		properties: {
+			name: { type: "string", description: "Human-readable token label (e.g. 'market-muxer')" },
+			ttl_days: { type: "number", description: "Optional lifetime in days (0 or omitted = non-expiring)" },
+			user: { type: "string", description: "Optional target username, email, or user ID (admin only)" }
+		}
+	},
+	handler: function (params, ctx) {
+		return sessions.create({ ...ctx, ...params })
+	}
+})
+
 addRoute("DELETE", "/api/sessions/others", {
 	public: false,
-	description: "Revoke all other sessions and tokens for the current user except the active session.",
-	schema: { type: "object", properties: {} },
+	description: "Revoke all other browser/OAuth sessions for the current user except the active session (preserves named headless API tokens unless include_tokens=true).",
+	schema: {
+		type: "object",
+		properties: {
+			include_tokens: { type: "boolean", description: "Also revoke named headless API tokens (default false)" }
+		}
+	},
 	handler: function (params, ctx) {
-		return sessions.revokeOthers(ctx)
+		return sessions.revokeOthers({ ...ctx, ...params })
 	}
 })
 

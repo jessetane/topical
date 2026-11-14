@@ -112,7 +112,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(authData.user.email, "analyst@example.com")
 		assert.equal(authData.user.display_name, undefined)
 	})
-	await t.test("GET /api/sessions and DELETE /api/sessions/:id and DELETE /api/sessions", async function () {
+	await t.test("GET /api/sessions, POST /api/sessions headless Bearer tokens, and DELETE /api/sessions", async function () {
 		const res = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -120,23 +120,56 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const data = await res.json()
 		assert.equal(data.user.email, "analyst@example.com")
 		assert.equal(data.sessions.length, 1)
-		// Create a second session for the same user to test session deletion by ID
+		assert.equal(data.sessions[0].token, undefined)
+		const mintRes = await fetch(`${baseUrl}/api/sessions`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"authorization": `Bearer ${authToken}`
+			},
+			body: JSON.stringify({ name: "market-muxer" })
+		})
+		assert.equal(mintRes.status, 201)
+		const minted = await mintRes.json()
+		assert.match(minted.id, /^tok_/)
+		assert.match(minted.token, /^top_/)
+		assert.notEqual(minted.id, minted.token)
+		assert.equal(minted.name, "market-muxer")
+		assert.equal(minted.expires_at, null)
+		const daemonCheck = await fetch(`${baseUrl}/api/auth`, {
+			headers: { "authorization": `Bearer ${minted.token}` }
+		})
+		assert.equal(daemonCheck.status, 200)
+		const daemonData = await daemonCheck.json()
+		assert.equal(daemonData.authenticated, true)
+		assert.equal(daemonData.user.email, "analyst@example.com")
 		const userObj = testDb.users.getByEmail("analyst@example.com")
-		const secondSession = testDb.sessions.create(userObj.id, { type: "bearer" })
+		const extraCookie = testDb.sessions.create(userObj.id, { type: "cookie" })
+		const revokeOthersRes = await fetch(`${baseUrl}/api/sessions/others`, {
+			method: "DELETE",
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(revokeOthersRes.status, 200)
+		const revokeOthersData = await revokeOthersRes.json()
+		assert.equal(revokeOthersData.revoked_count, 1)
+		assert.equal(testDb.sessions.get(extraCookie.token), null)
+		assert.ok(testDb.sessions.get(minted.token))
 		const afterAddRes = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		const afterAddData = await afterAddRes.json()
 		assert.equal(afterAddData.sessions.length, 2)
-		// Delete second session by ID
-		const delIdRes = await fetch(`${baseUrl}/api/sessions/${secondSession.id}`, {
+		for (const sess of afterAddData.sessions) {
+			assert.equal(sess.token, undefined)
+		}
+		const delIdRes = await fetch(`${baseUrl}/api/sessions/${minted.id}`, {
 			method: "DELETE",
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(delIdRes.status, 200)
 		const delIdData = await delIdRes.json()
 		assert.equal(delIdData.ok, true)
-		assert.equal(delIdData.deleted, secondSession.id)
+		assert.equal(delIdData.deleted, minted.id)
 		const afterDelRes = await fetch(`${baseUrl}/api/sessions`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})

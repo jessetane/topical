@@ -263,7 +263,23 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(JSON.parse(accUpd.result.content[0].text).username, "lead_analyst")
 		const sessList = await callHttpApi(analystToken, { url: "/api/sessions" }, 32)
 		assert.equal(sessList.result.isError, false)
-		assert.ok(JSON.parse(sessList.result.content[0].text).sessions.length >= 1)
+		const parsedSessList = JSON.parse(sessList.result.content[0].text)
+		assert.ok(parsedSessList.sessions.length >= 1)
+		assert.equal(parsedSessList.sessions[0].token, undefined)
+		const mintedViaMcp = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/sessions",
+			body: { name: "mcp-headless-daemon" }
+		}, 321)
+		assert.equal(mintedViaMcp.result.isError, false)
+		const mintedObj = JSON.parse(mintedViaMcp.result.content[0].text)
+		assert.match(mintedObj.token, /^top_/)
+		assert.equal(mintedObj.expires_at, null)
+		const revokeViaMcp = await callHttpApi(analystToken, {
+			method: "DELETE",
+			url: `/api/sessions/${mintedObj.id}`
+		}, 322)
+		assert.equal(revokeViaMcp.result.isError, false)
 		const adminSessList = await callHttpApi(adminToken, { url: "/api/sessions?scope=all" }, 33)
 		assert.equal(adminSessList.result.isError, false)
 		assert.ok(JSON.parse(adminSessList.result.content[0].text).sessions.length >= 3)

@@ -96,18 +96,23 @@ export function get (db, sessionId) {
 }
 
 export function create (db, userId, { type = "cookie", name = null, client_id = null, user_agent = null, ip = null, ttlDays = 30 } = {}) {
-	const id = crypto.randomBytes(24).toString("hex")
+	const id = type === "bearer"
+		? "tok_" + crypto.randomBytes(12).toString("hex")
+		: crypto.randomBytes(24).toString("hex")
+	const token = type === "bearer"
+		? "top_" + crypto.randomBytes(24).toString("hex")
+		: id
 	const now = new Date()
 	const nowIso = now.toISOString()
-	const expiresAt = ttlDays ? new Date(now.getTime() + ttlDays * 86400 * 1000).toISOString() : null
+	const expiresAt = ttlDays ? new Date(now.getTime() + Number(ttlDays) * 86400 * 1000).toISOString() : null
 	db.prepare(`
 		INSERT INTO sessions (id, user_id, token, type, name, client_id, user_agent, ua, ip, created, verified, last_active_at, expires_at, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`).run(id, userId, id, type, name, client_id, user_agent, user_agent, ip, nowIso, nowIso, nowIso, expiresAt, nowIso)
+	`).run(id, userId, token, type, name, client_id, user_agent, user_agent, ip, nowIso, nowIso, nowIso, expiresAt, nowIso)
 	return {
 		id,
 		user_id: userId,
-		token: id,
+		token,
 		type,
 		name,
 		client_id,
@@ -192,12 +197,15 @@ export function remove (db, sessionId, userId = null) {
 	return db.prepare("DELETE FROM sessions WHERE id = ? OR token = ? OR json_extract(meta, '$.refresh_token') = ?").run(sessionId, sessionId, sessionId)
 }
 
-export function deleteOthers (db, userId, currentSessionId) {
+export function deleteOthers (db, userId, currentSessionId, { includeTokens = false } = {}) {
 	if (!userId) return { changes: 0 }
+	const typeClause = includeTokens
+		? "type IN ('cookie', 'bearer')"
+		: "(type = 'cookie' OR (type = 'bearer' AND client_id IS NOT NULL AND client_id != 'api'))"
 	if (currentSessionId) {
-		return db.prepare("DELETE FROM sessions WHERE user_id = ? AND id != ? AND (token IS NULL OR token != ?) AND type IN ('cookie', 'bearer')").run(userId, currentSessionId, currentSessionId)
+		return db.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ? AND (token IS NULL OR token != ?) AND ${typeClause}`).run(userId, currentSessionId, currentSessionId)
 	}
-	return db.prepare("DELETE FROM sessions WHERE user_id = ? AND type IN ('cookie', 'bearer')").run(userId)
+	return db.prepare(`DELETE FROM sessions WHERE user_id = ? AND ${typeClause}`).run(userId)
 }
 
 export function deleteAllForUser (db, userId) {
@@ -435,7 +443,7 @@ export function createSessions (db) {
 		touch: function (id) { return touch(db, id) },
 		list: function (userId, opts) { return list(db, userId, opts) },
 		delete: function (sessionId, userId) { return remove(db, sessionId, userId) },
-		deleteOthers: function (userId, currentSessionId) { return deleteOthers(db, userId, currentSessionId) },
+		deleteOthers: function (userId, currentSessionId, opts) { return deleteOthers(db, userId, currentSessionId, opts) },
 		deleteAllForUser: function (userId) { return deleteAllForUser(db, userId) },
 		createChallenge: function (data) { return createChallenge(db, data) },
 		getRaw: function (id) { return getRaw(db, id) },

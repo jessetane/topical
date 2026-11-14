@@ -416,6 +416,7 @@ class XAccount extends HTMLElement {
 	connectedCallback () {
 		this.account = null
 		this.sessions = []
+		this.createdToken = null
 		this.linkChallenge = null
 		this.conflictState = null
 		this.mfaMergeState = null
@@ -552,9 +553,19 @@ class XAccount extends HTMLElement {
 			</section>
 			<section class="panel">
 				<div class="section-header">
-					<h2>Active Sessions (${this.sessions.length})</h2>
+					<h2>Sessions &amp; API Tokens (${this.sessions.length})</h2>
 					<button type="button" class="secondary" id="revoke-others-btn">Revoke Other Sessions</button>
 				</div>
+				<form id="create-token-form" class="row field">
+					<input name="name" type="text" placeholder="API token label (e.g. market-muxer)" class="flex-1">
+					<button type="submit">Create API Token</button>
+				</form>
+				${this.createdToken ? `
+					<div class="ok-msg">
+						<div><strong>New Bearer Token (${escapeHtml(this.createdToken.name || "API Token")}) — copy now, shown only once:</strong></div>
+						<pre>${escapeHtml(this.createdToken.token)}</pre>
+					</div>
+				` : ""}
 				<table class="table-centered">
 					<thead>
 						<tr>
@@ -766,6 +777,25 @@ class XAccount extends HTMLElement {
 				self.mfaFactorSelected = false
 				self.error = null
 				self.render()
+			})
+		}
+		const createTokenForm = this.querySelector("#create-token-form")
+		if (createTokenForm) {
+			createTokenForm.addEventListener("submit", async function (e) {
+				e.preventDefault()
+				try {
+					const created = await apiFetch("/api/sessions", {
+						method: "POST",
+						body: { name: createTokenForm.name.value.trim() || "API Token" }
+					})
+					self.createdToken = created
+					self.message = null
+					self.error = null
+					await self.loadData()
+				} catch (err) {
+					self.error = err.message
+					self.render()
+				}
 			})
 		}
 		const revokeOthersBtn = this.querySelector("#revoke-others-btn")
