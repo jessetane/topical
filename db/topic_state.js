@@ -2,7 +2,7 @@ import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, com
 import { get as getTopic, list as listTopics } from "./topics.js"
 import { getWindowShiftStats, getAllWindowShiftStats } from "./logs.js"
 import { resolveTopicRef } from "../resolver.js"
-import { calculateTier1Rollup } from "../composite.js"
+import { calculateTier1Rollup, deriveRegimeMetricsFromAttribution } from "../composite.js"
 
 export function init (db) {
 	db.exec(`
@@ -31,6 +31,14 @@ export function hydrate (row) {
 	try { out.top_drivers = JSON.parse(row.top_drivers || "[]") } catch (e) { out.top_drivers = [] }
 	try { out.factor_attribution = row.factor_attribution ? JSON.parse(row.factor_attribution) : null } catch (e) { out.factor_attribution = null }
 	out.last_routed_seq = Number(row.last_routed_seq || 0)
+	if (out.factor_attribution && typeof out.factor_attribution === "object") {
+		const regime = deriveRegimeMetricsFromAttribution(out.factor_attribution, out.score)
+		if (regime) {
+			out.gross_score = regime.gross_score
+			out.conflict = regime.conflict
+			out.dispersion = regime.dispersion
+		}
+	}
 	return out
 }
 
@@ -241,6 +249,9 @@ function applyOnDemandDecay (db, state, options = {}, bundle = null, ctx = null)
 				...state,
 				score: rollup.score,
 				confidence: rollup.confidence,
+				gross_score: rollup.gross_score,
+				conflict: rollup.conflict,
+				dispersion: rollup.dispersion,
 				factor_attribution: rollup.factor_attribution
 			}
 		}

@@ -52,6 +52,59 @@ export function computeCompositeBaselineScores(db, compTopic, cutoffMs) {
 	return baselineScoresMap
 }
 
+export function computeAttributionShift(nextAttr, baseAttr) {
+	if (!nextAttr || !baseAttr || typeof nextAttr !== "object" || typeof baseAttr !== "object") return 0.0
+	let shift = 0.0
+	const keys = new Set([...Object.keys(nextAttr), ...Object.keys(baseAttr)])
+	for (const k of keys) {
+		const nextContrib = Number(nextAttr[k]?.contribution || 0)
+		const baseContrib = Number(baseAttr[k]?.contribution || 0)
+		shift += Math.abs(nextContrib - baseContrib)
+	}
+	return Math.round(shift * 10000) / 10000
+}
+
+export function deriveRegimeMetricsFromAttribution(factorAttribution, netScore = null) {
+	if (!factorAttribution || typeof factorAttribution !== "object") return null
+	const entries = Object.values(factorAttribution)
+	if (entries.length === 0) return { gross_score: 0.0, conflict: 0.0, dispersion: 0.0 }
+	let hasStructuredEntry = false
+	let sumContrib = 0.0
+	let grossScore = 0.0
+	for (const attr of entries) {
+		if (!attr || typeof attr !== "object") continue
+		if (attr.norm_weight !== undefined || attr.contribution !== undefined || attr.evaluated !== undefined) {
+			hasStructuredEntry = true
+		}
+		const normWeight = Number(attr.norm_weight) || 0.0
+		const score = Number(attr.score) || 0.0
+		const contrib = attr.contribution !== undefined ? (Number(attr.contribution) || 0.0) : (normWeight * score)
+		sumContrib += contrib
+		grossScore += Math.abs(contrib)
+	}
+	if (!hasStructuredEntry) return null
+	const effectiveNet = typeof netScore === "number" && !isNaN(netScore) ? Math.max(-1.0, Math.min(1.0, netScore)) : Math.max(-1.0, Math.min(1.0, sumContrib))
+	const clampedGross = Math.max(0.0, Math.min(1.0, grossScore))
+	const conflict = Math.max(0.0, Math.min(1.0, clampedGross - Math.abs(effectiveNet)))
+	let variance = 0.0
+	for (const attr of entries) {
+		if (!attr || typeof attr !== "object" || attr.evaluated === false) continue
+		const normWeight = Number(attr.norm_weight) || 0.0
+		const absW = Math.abs(normWeight)
+		if (absW === 0) continue
+		const score = Number(attr.score) || 0.0
+		const alignedScore = (normWeight >= 0 ? 1 : -1) * score
+		const diff = alignedScore - effectiveNet
+		variance += absW * diff * diff
+	}
+	const dispersion = Math.max(0.0, Math.min(1.0, Math.sqrt(variance)))
+	return {
+		gross_score: Number(clampedGross.toFixed(4)),
+		conflict: Number(conflict.toFixed(4)),
+		dispersion: Number(dispersion.toFixed(4))
+	}
+}
+
 export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	if (!state) return true
 	const scoreToCheck = options.score !== undefined ? options.score : state.score
@@ -62,17 +115,9 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
 	const synthAt = state.synthesized_at !== undefined && state.synthesized_at !== null ? state.synthesized_at : (isFirst ? 0 : (state.updated_at || 0))
 	const isStale = (Date.now() - synthAt) > ttlMs
-	let attributionShift = 0
 	const nextAttr = options.factorAttribution || null
 	const baseAttr = options.baselineAttribution || state.factor_attribution || null
-	if (nextAttr && baseAttr && typeof nextAttr === "object" && typeof baseAttr === "object") {
-		const keys = new Set([...Object.keys(nextAttr), ...Object.keys(baseAttr)])
-		for (const k of keys) {
-			const nextContrib = Number(nextAttr[k]?.contribution || 0)
-			const baseContrib = Number(baseAttr[k]?.contribution || 0)
-			attributionShift += Math.abs(nextContrib - baseContrib)
-		}
-	}
+	const attributionShift = computeAttributionShift(nextAttr, baseAttr)
 	return isFirst || drift >= driftThresh || attributionShift >= driftThresh || isStale
 }
 
@@ -114,11 +159,17 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 	const synthResult = await synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
 	if (synthResult && !synthResult.failed) {
 		const synthNow = Date.now()
+		const regime = deriveRegimeMetricsFromAttribution(compState.factor_attribution, compState.score)
 		compState.thesis = synthResult.thesis
 		compState.top_drivers = synthResult.top_drivers
 		compState.score_at_last_synthesis = compState.score
 		compState.synthesized_at = synthNow
 		compState.updated_at = compState.updated_at || synthNow
+		if (regime) {
+			compState.gross_score = regime.gross_score
+			compState.conflict = regime.conflict
+			compState.dispersion = regime.dispersion
+		}
 		db.topicState.upsert(compState)
 		db.logs.insert({
 			event: "synthesized",
@@ -132,6 +183,7 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 			metadata_json: {
 				thesis: synthResult.thesis,
 				top_drivers: synthResult.top_drivers,
+				...(regime || {}),
 				factor_attribution: compState.factor_attribution
 			},
 			created_at: synthNow
@@ -169,12 +221,16 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map()) {
 		return {
 			score: 0.0,
 			confidence: 0.0,
+			gross_score: 0.0,
+			conflict: 0.0,
+			dispersion: 0.0,
 			coverage_ratio: 0.0,
 			factor_attribution: {}
 		}
 	}
 	let evaluatedAbsWeight = 0.0
 	let compositeScore = 0.0
+	let grossScore = 0.0
 	let rawConfidence = 0.0
 	const attribution = {}
 	for (const [depRef, rawWeight] of depEntries) {
@@ -193,6 +249,7 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map()) {
 		}
 		const contribution = normWeight * constituentScore
 		compositeScore += contribution
+		grossScore += Math.abs(contribution)
 		rawConfidence += Math.abs(normWeight) * constituentConfidence
 		attribution[qualified] = {
 			raw_weight: weightNum,
@@ -206,10 +263,25 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map()) {
 	}
 	const coverageRatio = totalAbsWeight > 0 ? evaluatedAbsWeight / totalAbsWeight : 0.0
 	const finalScore = Math.max(-1.0, Math.min(1.0, compositeScore))
+	const clampedGross = Math.max(0.0, Math.min(1.0, grossScore))
+	const conflict = Math.max(0.0, Math.min(1.0, clampedGross - Math.abs(finalScore)))
+	let variance = 0.0
+	for (const attr of Object.values(attribution)) {
+		if (!attr.evaluated) continue
+		const absW = Math.abs(attr.norm_weight)
+		if (absW === 0) continue
+		const alignedScore = (attr.norm_weight >= 0 ? 1 : -1) * attr.score
+		const diff = alignedScore - finalScore
+		variance += absW * diff * diff
+	}
+	const dispersion = Math.max(0.0, Math.min(1.0, Math.sqrt(variance)))
 	const finalConfidence = Math.max(0.0, Math.min(1.0, rawConfidence * coverageRatio))
 	return {
 		score: Number(finalScore.toFixed(4)),
 		confidence: Number(finalConfidence.toFixed(4)),
+		gross_score: Number(clampedGross.toFixed(4)),
+		conflict: Number(conflict.toFixed(4)),
+		dispersion: Number(dispersion.toFixed(4)),
 		coverage_ratio: Number(coverageRatio.toFixed(4)),
 		factor_attribution: attribution
 	}
@@ -274,6 +346,9 @@ export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 		owner_id: parsed.owner_id,
 		score: rollup.score,
 		confidence: rollup.confidence,
+		gross_score: rollup.gross_score,
+		conflict: rollup.conflict,
+		dispersion: rollup.dispersion,
 		score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
 		synthesized_at: existingState ? existingState.synthesized_at : null,
 		score_at_last_shift: scoreAtLastShift,
@@ -320,19 +395,29 @@ export async function rollupAndSynthesizeComposites({
 			? previousState.score_at_last_synthesis
 			: null
 		const effectivePriorAttribution = previousState?.factor_attribution || null
+		const lastRollupLog = typeof db.logs?.getLatestRollup === "function" ? db.logs.getLatestRollup(parsed.id, parsed.owner_id) : null
+		const lastShiftAttribution = lastRollupLog?.metadata_json?.factor_attribution || effectivePriorAttribution
 		const compArticlesRaw = (articlesByComposite instanceof Map && articlesByComposite.has(compQualified))
 			? articlesByComposite.get(compQualified)
 			: fallbackArticles
 		const validCompArticles = (compArticlesRaw || []).filter(function(a) { return a && a.id })
 		const cumulativeDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
+		const attributionShift = computeAttributionShift(rollup.factor_attribution, lastShiftAttribution)
+		const rotationThreshold = shiftThreshold > 0 ? Math.round(shiftThreshold * 2 * 10000) / 10000 : 0.0
+		const crossedNetShift = Math.abs(cumulativeDelta) >= shiftThreshold
+		const crossedRotationShift = shiftThreshold > 0 && attributionShift >= rotationThreshold
 		let scoreAtLastShift = lastShiftScore
 		const now = Date.now()
 		const triggerArticleIds = validCompArticles.map(function(a) { return a.id })
 		const triggerArticle = validCompArticles.length > 0 ? validCompArticles[validCompArticles.length - 1] : null
-		if (Math.abs(cumulativeDelta) >= shiftThreshold) {
+		if (crossedNetShift || crossedRotationShift) {
 			const shiftMeta = {
+				gross_score: rollup.gross_score,
+				conflict: rollup.conflict,
+				dispersion: rollup.dispersion,
+				attribution_shift: attributionShift,
 				factor_attribution: rollup.factor_attribution,
-				previous_factor_attribution: effectivePriorAttribution
+				previous_factor_attribution: lastShiftAttribution
 			}
 			if (triggerArticleIds.length > 0) {
 				shiftMeta.trigger_article_ids = triggerArticleIds
@@ -358,10 +443,14 @@ export async function rollupAndSynthesizeComposites({
 				new_score: rollup.score,
 				score_delta: cumulativeDelta,
 				confidence: rollup.confidence,
+				gross_score: rollup.gross_score,
+				conflict: rollup.conflict,
+				dispersion: rollup.dispersion,
+				attribution_shift: attributionShift,
 				reason: "Rollup",
 				trigger_article_ids: triggerArticleIds.length > 0 ? triggerArticleIds : undefined,
 				factor_attribution: rollup.factor_attribution,
-				previous_factor_attribution: effectivePriorAttribution,
+				previous_factor_attribution: lastShiftAttribution,
 				created_at: now
 			}
 			allShifts.push(shift)
@@ -380,6 +469,9 @@ export async function rollupAndSynthesizeComposites({
 			owner_id: parsed.owner_id,
 			score: rollup.score,
 			confidence: rollup.confidence,
+			gross_score: rollup.gross_score,
+			conflict: rollup.conflict,
+			dispersion: rollup.dispersion,
 			score_at_last_synthesis: lastSynthScore,
 			synthesized_at: previousState ? previousState.synthesized_at : null,
 			score_at_last_shift: scoreAtLastShift,

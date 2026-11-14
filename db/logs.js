@@ -77,6 +77,7 @@ export function createLogs (db, bundleRef = null) {
 		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
 		getStateAt: function(topicId, ownerId, cutoffMs) { return getStateAt(db, topicId, ownerId, cutoffMs) },
 		getLatestSynthesized: function(topicId, ownerId) { return getLatestSynthesized(db, topicId, ownerId) },
+		getLatestRollup: function(topicId, ownerId) { return getLatestRollup(db, topicId, ownerId) },
 		updateMetadata: function(logId, metadata) { return updateMetadata(db, logId, metadata) },
 		deleteForTopic: function(topicId, ownerId) { return deleteForTopic(db, topicId, ownerId) },
 		deleteSince: function(topicId, ownerId, sinceMs) { return deleteSince(db, topicId, ownerId, sinceMs) },
@@ -408,6 +409,17 @@ export function getLatestSynthesized (db, topicId, ownerId = DEFAULT_OWNER) {
 	const row = db.prepare(`
 		SELECT * FROM logs
 		WHERE owner_id = ? AND topic_id = ? AND event = 'synthesized'
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id)
+	return hydrate(row)
+}
+
+export function getLatestRollup (db, topicId, ownerId = DEFAULT_OWNER) {
+	const parsed = parseTopicRef(topicId, ownerId)
+	const row = db.prepare(`
+		SELECT * FROM logs
+		WHERE owner_id = ? AND topic_id = ? AND event = 'analyzed' AND article_id IS NULL
 		ORDER BY created_at DESC, id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id)

@@ -727,4 +727,125 @@ test("Engine: on-demand decay leaves score_at_last_shift and score_at_last_synth
 	assert.equal(synthComp.score_at_last_synthesis, synthComp.score)
 })
 
+test("Composite regime metrics (gross_score, conflict, dispersion) and offset tug-of-war Rollup visibility", async function(t) {
+	const quietComp = {
+		id: "QUIET_SPX",
+		owner_id: "",
+		dependencies: {
+			"monetary_policy": -0.25,
+			"inflation": -0.25,
+			"technology": 0.25,
+			"NVDA": 0.25
+		}
+	}
+	const quietRollup = calculateTier1Rollup(quietComp, new Map([
+		["monetary_policy", { score: 0.0, confidence: 0.8 }],
+		["inflation", { score: 0.0, confidence: 0.8 }],
+		["technology", { score: 0.0, confidence: 0.8 }],
+		["NVDA", { score: 0.0, confidence: 0.8 }]
+	]))
+	assert.equal(quietRollup.score, 0.0)
+	assert.equal(quietRollup.gross_score, 0.0)
+	assert.equal(quietRollup.conflict, 0.0)
+	assert.equal(quietRollup.dispersion, 0.0)
+	const contestedRollup = calculateTier1Rollup(quietComp, new Map([
+		["monetary_policy", { score: 0.80, confidence: 0.9 }],
+		["inflation", { score: 0.80, confidence: 0.9 }],
+		["technology", { score: 0.80, confidence: 0.9 }],
+		["NVDA", { score: 0.80, confidence: 0.9 }]
+	]))
+	assert.equal(contestedRollup.score, 0.0, "Equal opposing macro vs tech contributions cancel net score to 0.0")
+	assert.equal(contestedRollup.gross_score, 0.80, "gross_score captures full active factor energy (0.80)")
+	assert.equal(contestedRollup.conflict, 0.80, "conflict = gross_score - |score| exposes 0.80 internal tug-of-war")
+	assert.equal(contestedRollup.dispersion, 0.80, "dispersion captures cross-sectional divergence of index-aligned scores (-0.8 vs +0.8)")
+	const unanimousBullRollup = calculateTier1Rollup(quietComp, new Map([
+		["monetary_policy", { score: -0.80, confidence: 0.9 }],
+		["inflation", { score: -0.80, confidence: 0.9 }],
+		["technology", { score: 0.80, confidence: 0.9 }],
+		["NVDA", { score: 0.80, confidence: 0.9 }]
+	]))
+	assert.equal(unanimousBullRollup.score, 0.80)
+	assert.equal(unanimousBullRollup.gross_score, 0.80)
+	assert.equal(unanimousBullRollup.conflict, 0.0, "Aligned bullish factors have zero internal conflict")
+	assert.equal(unanimousBullRollup.dispersion, 0.0, "Aligned identical magnitudes have zero cross-sectional dispersion")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	let engine = null
+	t.after(function() {
+		if (engine) engine.stop()
+		else db.close()
+	})
+	db.topics.upsert({ id: "BULL_LEAF", owner_id: "", name: "Bull Leaf", extends: "equity", meta: { tickers: ["BULL_LEAF"] } })
+	db.topics.upsert({ id: "BEAR_LEAF", owner_id: "", name: "Bear Leaf", extends: "equity", meta: { tickers: ["BEAR_LEAF"] } })
+	db.topics.upsert({
+		id: "TUG_COMP",
+		owner_id: "",
+		name: "Tug Composite",
+		dependencies: { "BULL_LEAF": 0.5, "BEAR_LEAF": 0.5 }
+	})
+	const now = Date.now()
+	db.topicState.upsert({ topic_id: "BULL_LEAF", owner_id: "", score: 0.0, confidence: 0.9, updated_at: now })
+	db.topicState.upsert({ topic_id: "BEAR_LEAF", owner_id: "", score: 0.0, confidence: 0.9, updated_at: now })
+	db.topicState.upsert({
+		topic_id: "TUG_COMP",
+		owner_id: "",
+		score: 0.0,
+		confidence: 0.9,
+		score_at_last_shift: 0.0,
+		score_at_last_synthesis: 0.0,
+		synthesized_at: now,
+		thesis: "Calm baseline",
+		factor_attribution: {
+			"BULL_LEAF": { norm_weight: 0.5, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true },
+			"BEAR_LEAF": { norm_weight: 0.5, score: 0.0, confidence: 0.9, contribution: 0.0, evaluated: true }
+		},
+		updated_at: now
+	})
+	let shiftEvents = []
+	engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: true, composite_shift_threshold: 0.02 },
+		scorer: new Scorer({
+			name: "TugScorer",
+			evaluateArticleMultiTopic: async function(article, entries) {
+				const map = new Map()
+				for (const e of entries) {
+					if (e.qualifiedTopic === "BULL_LEAF") map.set("BULL_LEAF", { match: true, score_delta: 0.50, confidence: 0.9, reason: "Mega-cap beat" })
+					if (e.qualifiedTopic === "BEAR_LEAF") map.set("BEAR_LEAF", { match: true, score_delta: -0.49, confidence: 0.9, reason: "CEO shock" })
+				}
+				return map
+			}
+		}, null)
+	})
+	engine.addEventListener("analyzed", function(ev) { shiftEvents.push(ev.detail || ev) })
+	engine.addWatchedTopic("BULL_LEAF")
+	engine.addWatchedTopic("BEAR_LEAF")
+	engine.addWatchedTopic("TUG_COMP")
+	const art = { id: "art_tug_1", title: "Market Tug-of-War", published_at: now + 1000, target_topic_ids: ["BULL_LEAF", "BEAR_LEAF"] }
+	db.articles.insert(art)
+	await engine.routeArticles([art])
+	const compStateRaw = db.topicState.get("TUG_COMP", "", { raw: true })
+	assert.ok(Math.abs(compStateRaw.score) < 0.01, `Net score stays near 0.00 (${compStateRaw.score})`)
+	assert.ok(compStateRaw.gross_score > 0.45, `gross_score reflects active violent tug-of-war (${compStateRaw.gross_score})`)
+	assert.ok(compStateRaw.conflict > 0.44, `conflict exposes internal tug-of-war (${compStateRaw.conflict})`)
+	assert.ok(compStateRaw.dispersion > 0.45, `dispersion exposes cross-sectional split (${compStateRaw.dispersion})`)
+	const leafState = db.topicState.get("BULL_LEAF", "", { raw: true })
+	assert.equal(leafState.gross_score, undefined, "Leaf topics must not carry composite regime fields")
+	const tugLogs = db.logs.list({ topicId: "TUG_COMP", ownerId: "", event: "analyzed" })
+	assert.equal(tugLogs.length, 1, "Offset constituent tug-of-war exceeding rotation threshold must record a Rollup analyzed log even when |net_delta| < 0.02")
+	assert.equal(tugLogs[0].reason, "Rollup")
+	assert.equal(tugLogs[0].metadata_json.gross_score, compStateRaw.gross_score)
+	assert.equal(tugLogs[0].metadata_json.conflict, compStateRaw.conflict)
+	assert.equal(tugLogs[0].metadata_json.dispersion, compStateRaw.dispersion)
+	assert.ok(tugLogs[0].metadata_json.attribution_shift > 0.45)
+	const artNoop = { id: "art_tug_2", title: "Tiny Sub-threshold Tick", published_at: now + 2000, target_topic_ids: ["BULL_LEAF"] }
+	engine.scorer.provider.evaluateArticleMultiTopic = async function() {
+		return new Map([["BULL_LEAF", { match: true, score_delta: 0.01, confidence: 0.9, reason: "Minor note" }]])
+	}
+	db.articles.insert(artNoop)
+	await engine.routeArticles([artNoop])
+	const tugLogsAfterNoop = db.logs.list({ topicId: "TUG_COMP", ownerId: "", event: "analyzed" })
+	assert.equal(tugLogsAfterNoop.length, 1, "Previous Rollup attribution baseline prevents re-emitting Rollup on subsequent tiny ticks")
+})
+
 

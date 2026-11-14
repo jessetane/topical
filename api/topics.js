@@ -64,6 +64,9 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 				owner_id: parsed.owner_id,
 				score: rollup.score,
 				confidence: rollup.confidence,
+				gross_score: rollup.gross_score,
+				conflict: rollup.conflict,
+				dispersion: rollup.dispersion,
 				score_at_last_synthesis: null,
 				score_at_last_shift: null,
 				thesis: "",
@@ -148,17 +151,24 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 		const st = stateMap.get(toQualifiedTopicId(t))
 		let score = st ? st.score : 0.0
 		let conf = st ? st.confidence : 0.0
+		let fallbackRegime = null
 		if (!st && isCompositeTopic(effective)) {
 			const constituentMap = buildConstituentStateMap(effective, stateMap, cachedDb)
 			const rollup = calculateTier1Rollup(effective, constituentMap)
 			if (rollup && rollup.coverage_ratio > 0) {
 				score = rollup.score
 				conf = rollup.confidence
+				fallbackRegime = {
+					gross_score: rollup.gross_score,
+					conflict: rollup.conflict,
+					dispersion: rollup.dispersion
+				}
 			}
 		}
 		const scored = isScoredTopic(effective, cachedDb)
 		const stateObj = scored ? {
 			...(st || {}),
+			...(fallbackRegime || {}),
 			score: score,
 			confidence: conf,
 			updated_at: st ? st.updated_at : t.updated_at

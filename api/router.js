@@ -722,7 +722,7 @@ addRoute("POST", "/api/topics", {
 
 addRoute("GET", "/api/topics/:topic/state", {
 	public: false,
-	description: "Get active runtime state (score, confidence, thesis, top_drivers, factor_attribution) for a topic.",
+	description: "Get active runtime state (score, confidence, gross_score, conflict, dispersion, thesis, top_drivers, factor_attribution) for a topic.",
 	schema: {
 		type: "object",
 		properties: {
