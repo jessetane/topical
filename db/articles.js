@@ -122,8 +122,10 @@ export function insert (db, article) {
 		const existingByFp = db.prepare("SELECT rowid AS seq, id FROM articles WHERE fingerprint = ?").get(fingerprint)
 		if (existingByFp) return { inserted: false, reason: "duplicate_fingerprint", id: existingByFp.id, seq: Number(existingByFp.seq) }
 	}
-	const id = article.id || createHash("sha256").update(fingerprint + ":" + (article.published_at || Date.now())).digest("hex").slice(0, 16)
 	const now = Date.now()
+	const rawPub = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : now
+	const publishedAt = (!isNaN(rawPub) && rawPub > 0) ? Math.min(rawPub, now) : now
+	const id = article.id || createHash("sha256").update(fingerprint + ":" + publishedAt).digest("hex").slice(0, 16)
 	const rawSources = Array.isArray(article.sources) ? article.sources : (article.sources ? [article.sources] : (article.source ? [article.source] : []))
 	const sourcesStr = JSON.stringify(rawSources)
 	const rawObj = (article.raw && typeof article.raw === "object") ? { ...article.raw } : {}
@@ -148,7 +150,7 @@ export function insert (db, article) {
 		sourcesStr,
 		sourceInstance,
 		sourceTemplate,
-		article.published_at || now,
+		publishedAt,
 		now,
 		rawStr
 	)

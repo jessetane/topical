@@ -585,7 +585,7 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 	db.close()
 })
 
-test("Scorer records article published_at in logs.created_at and backfillUnevaluatedArticles expands subscribed theme topics", async function() {
+test("Scorer stamps wall-clock commit created_at while preserving article_published_at and backfillUnevaluatedArticles expands subscribed theme topics", async function() {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	db.topics.upsert({
@@ -629,14 +629,20 @@ test("Scorer records article published_at in logs.created_at and backfillUnevalu
 			return out
 		}
 	}
+	const evalStart = Date.now()
 	const res = await engine.backfillUnevaluatedArticles(["NVDA"], { lookbackMs: 3 * 86400000 })
+	const evalEnd = Date.now()
 	assert.equal(res.evaluated, 1)
 	const nvdaLogs = db.logs.list({ topicId: "NVDA", ownerId: "", event: "analyzed" })
 	assert.equal(nvdaLogs.length, 1)
-	assert.equal(nvdaLogs[0].created_at, pastTime, "logs.created_at should match article.published_at")
+	assert.ok(nvdaLogs[0].created_at >= evalStart && nvdaLogs[0].created_at <= evalEnd, "logs.created_at must reflect server commit wall-clock time")
+	assert.equal(nvdaLogs[0].article_published_at, pastTime, "article_published_at must preserve story publication timestamp")
+	assert.ok(nvdaLogs[0].article_ingested_at >= pastTime && nvdaLogs[0].article_ingested_at <= nvdaLogs[0].created_at, "article_ingested_at must be exposed and precede commit time")
+	assert.equal(db.topicState.get("NVDA", "", { raw: true }).updated_at, pastTime, "topic_state.updated_at must still anchor decay to story publication time")
 	const fedLogs = db.logs.list({ topicId: "monetary_policy", ownerId: "", event: "analyzed" })
 	assert.equal(fedLogs.length, 1)
-	assert.equal(fedLogs[0].created_at, pastTime)
+	assert.ok(fedLogs[0].created_at >= evalStart && fedLogs[0].created_at <= evalEnd)
+	assert.equal(fedLogs[0].article_published_at, pastTime)
 	engine.stop()
 })
 

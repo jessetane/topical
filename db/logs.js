@@ -177,7 +177,7 @@ export function list (db, options = {}) {
 	const offset = Math.max(0, parseInt(options.offset || 0, 10))
 	params.push(limit, offset)
 	const query = `
-		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
+		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
 		FROM logs l
 		LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id
 		LEFT JOIN articles a ON l.article_id = a.id
@@ -194,6 +194,8 @@ export function list (db, options = {}) {
 			article_id: hydrated.article_id || null,
 			article_title: hydrated.article_title || null,
 			article_source: hydrated.article_source || null,
+			article_published_at: hydrated.article_published_at !== undefined && hydrated.article_published_at !== null ? hydrated.article_published_at : null,
+			article_ingested_at: hydrated.article_ingested_at !== undefined && hydrated.article_ingested_at !== null ? hydrated.article_ingested_at : null,
 			topic_id: hydrated.topic_id,
 			owner_id: hydrated.owner_id,
 			old_score: hydrated.old_score,
@@ -297,48 +299,47 @@ export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, optio
 }
 
 export function getShifts (db, topicId = null, ownerId = null, limit = 20, options = {}) {
-	let rows
+	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || 20, 10)))
+	const offset = Math.max(0, parseInt(options?.offset || 0, 10))
 	const targetOwnerId = (ownerId !== null && ownerId !== undefined) ? ownerId : ((options && options.ownerId !== undefined) ? options.ownerId : null)
+	const conditions = ["l.score_delta IS NOT NULL", "l.score_delta != 0"]
+	const params = []
+	let joinTopics = false
 	if (topicId) {
 		const parsed = parseTopicRef(topicId, targetOwnerId)
-		rows = db.prepare(`
-			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
-			FROM logs l
-			LEFT JOIN articles a ON l.article_id = a.id
-			WHERE l.owner_id = ? AND l.topic_id = ? AND l.score_delta IS NOT NULL AND l.score_delta != 0
-			ORDER BY l.created_at DESC
-			LIMIT ?
-		`).all(parsed.owner_id, parsed.id, limit)
+		conditions.push("l.owner_id = ? AND l.topic_id = ?")
+		params.push(parsed.owner_id, parsed.id)
 	} else if (targetOwnerId !== null) {
-		rows = db.prepare(`
-			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
-			FROM logs l
-			LEFT JOIN articles a ON l.article_id = a.id
-			WHERE l.owner_id = ? AND l.score_delta IS NOT NULL AND l.score_delta != 0
-			ORDER BY l.created_at DESC
-			LIMIT ?
-		`).all(targetOwnerId, limit)
-	} else if (options && options.isAdmin) {
-		rows = db.prepare(`
-			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
-			FROM logs l
-			LEFT JOIN articles a ON l.article_id = a.id
-			WHERE l.score_delta IS NOT NULL AND l.score_delta != 0
-			ORDER BY l.created_at DESC
-			LIMIT ?
-		`).all(limit)
-	} else {
+		conditions.push("l.owner_id = ?")
+		params.push(targetOwnerId)
+	} else if (!options || !options.isAdmin) {
 		const userId = (options && options.userId) || ""
-		rows = db.prepare(`
-			SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at
-			FROM logs l
-			LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id
-			LEFT JOIN articles a ON l.article_id = a.id
-			WHERE l.score_delta IS NOT NULL AND l.score_delta != 0 AND (l.owner_id = '' OR l.owner_id = ? OR t.is_public = 1)
-			ORDER BY l.created_at DESC
-			LIMIT ?
-		`).all(userId, limit)
+		joinTopics = true
+		conditions.push("(l.owner_id = '' OR l.owner_id = ? OR t.is_public = 1)")
+		params.push(userId)
 	}
+	if (options?.minDelta !== undefined && options?.minDelta !== null) {
+		conditions.push("ABS(l.score_delta) >= ?")
+		params.push(Math.abs(Number(options.minDelta)))
+	}
+	if (options?.since !== undefined && options?.since !== null) {
+		conditions.push("l.created_at >= ?")
+		params.push(Number(options.since))
+	}
+	if (options?.until !== undefined && options?.until !== null) {
+		conditions.push("l.created_at <= ?")
+		params.push(Number(options.until))
+	}
+	params.push(parsedLimit, offset)
+	const rows = db.prepare(`
+		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
+		FROM logs l
+		${joinTopics ? "LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id" : ""}
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE ${conditions.join(" AND ")}
+		ORDER BY l.created_at DESC, l.id DESC
+		LIMIT ? OFFSET ?
+	`).all(...params)
 	return rows.map(hydrate)
 }
 
@@ -391,9 +392,12 @@ export function getScoreHistory (db, topicId, ownerId = DEFAULT_OWNER, sinceTime
 export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare(`
-		SELECT new_score FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0
-		ORDER BY created_at DESC
+		SELECT l.new_score
+		FROM logs l
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND COALESCE(a.published_at, l.created_at) < ?
+		ORDER BY COALESCE(a.published_at, l.created_at) DESC, l.id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	return row ? row.new_score : null
@@ -421,21 +425,27 @@ export function updateMetadata (db, logId, metadata) {
 export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const scoreRow = db.prepare(`
-		SELECT new_score, confidence, article_id, created_at FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0
-		ORDER BY created_at DESC
+		SELECT l.new_score, l.confidence, l.article_id, COALESCE(a.published_at, l.created_at) AS effective_at
+		FROM logs l
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND COALESCE(a.published_at, l.created_at) < ?
+		ORDER BY COALESCE(a.published_at, l.created_at) DESC, l.id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	const artRow = db.prepare(`
-		SELECT article_id FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND article_id IS NOT NULL AND event = 'analyzed'
-		ORDER BY created_at DESC
+		SELECT l.article_id
+		FROM logs l
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.article_id IS NOT NULL AND l.event = 'analyzed'
+		  AND COALESCE(a.published_at, l.created_at) < ?
+		ORDER BY COALESCE(a.published_at, l.created_at) DESC, l.id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	const synthRow = db.prepare(`
 		SELECT new_score, confidence, metadata_json, created_at FROM logs
 		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND event = 'synthesized'
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	let synthMeta = null
@@ -456,7 +466,7 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 	const thesis = synthMeta?.thesis || ""
 	const topDrivers = Array.isArray(synthMeta?.top_drivers) ? synthMeta.top_drivers : []
 	const factorAttribution = synthMeta?.factor_attribution || null
-	const updatedAt = scoreRow?.created_at || synthRow?.created_at || cutoffMs
+	const updatedAt = scoreRow?.effective_at || synthRow?.created_at || cutoffMs
 	return {
 		topic_id: parsed.id,
 		owner_id: parsed.owner_id,
@@ -496,7 +506,13 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 	let articles = raw.map(hydrateArticleRow)
 	const themeMatchedArticleIds = new Set()
 	if (parsedThemes.length > 0 && articles.length > 0) {
-		const themeStmt = db.prepare("SELECT article_id FROM logs WHERE owner_id = ? AND topic_id = ? AND event = 'analyzed' AND created_at >= ? AND article_id IS NOT NULL")
+		const themeStmt = db.prepare(`
+			SELECT l.article_id
+			FROM logs l
+			LEFT JOIN articles a ON a.id = l.article_id
+			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+			  AND COALESCE(a.published_at, l.created_at) >= ?
+		`)
 		for (const pt of parsedThemes) {
 			const rows = themeStmt.all(pt.owner_id, pt.id, lookbackCutoff)
 			for (const r of rows) {
@@ -541,7 +557,11 @@ export function deleteForTopic (db, topicId, ownerId = DEFAULT_OWNER) {
 
 export function deleteSince (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0) {
 	const parsed = parseTopicRef(topicId, ownerId)
-	return db.prepare("DELETE FROM logs WHERE owner_id = ? AND topic_id = ? AND created_at >= ?").run(parsed.owner_id, parsed.id, sinceMs)
+	return db.prepare(`
+		DELETE FROM logs
+		WHERE owner_id = ? AND topic_id = ?
+		  AND COALESCE((SELECT a.published_at FROM articles a WHERE a.id = logs.article_id), logs.created_at) >= ?
+	`).run(parsed.owner_id, parsed.id, sinceMs)
 }
 
 export function deleteForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = null) {

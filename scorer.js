@@ -49,8 +49,9 @@ export class Scorer {
 	}
 
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList) {
-		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
-		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
+		const commitNow = Date.now()
+		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : commitNow
+		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? Math.min(articleTime, commitNow) : commitNow
 		const normalizedEntities = analysisResult?.entities ? normalizeEntities(analysisResult.entities) : null
 		const normalizedAnalysis = analysisResult
 			? (analysisResult.entities !== undefined ? { ...analysisResult, entities: normalizedEntities } : analysisResult)
@@ -123,7 +124,7 @@ export class Scorer {
 				reason: normalizedAnalysis?.summary || normalizedAnalysis?.reason || "",
 				entities: normalizedEntities,
 				metadata_json: normalizedAnalysis?.metadata_json || null,
-				created_at: validArticleTime
+				created_at: commitNow
 			})
 		}
 		if (Array.isArray(inMemoryList)) {
@@ -181,8 +182,6 @@ export class Scorer {
 					const oldScore = hasScoring ? (currentState ? currentState.score : 0.0) : null
 					const matchTitle = (dupCheck.matchedArticle && dupCheck.matchedArticle.title) ? dupCheck.matchedArticle.title : "prior article"
 					const reason = `Duplicate coverage of "${matchTitle}" (similarity: ${dupCheck.similarity.toFixed(2)})`
-					const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : Date.now()
-					const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? articleTime : Date.now()
 					if (article.id) {
 						db.logs.insert({
 							event: "duplicate",
@@ -194,7 +193,7 @@ export class Scorer {
 							score_delta: hasScoring ? 0 : null,
 							confidence: 1.0,
 							reason: reason,
-							created_at: validArticleTime
+							created_at: Date.now()
 						})
 					}
 					results.push({

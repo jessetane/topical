@@ -648,5 +648,99 @@ test("db/topic_state synthesized_at upsert semantics, logs.getLatestSynthesized,
 	testDb.close()
 })
 
+test("timestamp causality: clamping future published_at, migration 029, and getShifts since/until/offset/minDelta", async function () {
+	const testDb = createDb(":memory:")
+	testDb.topics.upsert({ id: "CAUSAL_T", owner_id: "", is_public: true, match: "Match", score: "Score" })
+	const beforeInsert = Date.now()
+	const futurePub = beforeInsert + 86400000
+	testDb.articles.insert({
+		id: "art_future_rss",
+		title: "Future NOAA Stamp",
+		content: "Forecast",
+		source: "noaa",
+		published_at: futurePub
+	})
+	const afterInsert = Date.now()
+	const clampedArt = testDb.articles.get("art_future_rss")
+	assert.ok(clampedArt.published_at >= beforeInsert && clampedArt.published_at <= afterInsert, "Future published_at must be clamped to ingested_at on insert")
+	assert.equal(clampedArt.published_at, clampedArt.ingested_at)
+	const tPub = beforeInsert - 600000
+	const tIngest = beforeInsert - 120000
+	testDb.sqlite.prepare("INSERT INTO articles (id, title, content, source, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+		"art_delayed_rss",
+		"Delayed RSS Scrape",
+		"Body",
+		"rss",
+		tPub,
+		tIngest
+	)
+	testDb.sqlite.prepare("INSERT INTO articles (id, title, content, source, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+		"art_legacy_future",
+		"Legacy Future RSS",
+		"Body",
+		"rss",
+		beforeInsert + 3600000,
+		tIngest
+	)
+	testDb.logs.insert({
+		event: "analyzed",
+		article_id: "art_delayed_rss",
+		topic_id: "CAUSAL_T",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.25,
+		score_delta: 0.25,
+		confidence: 0.8,
+		reason: "Legacy pre-migration log stamped with published_at",
+		created_at: tPub
+	})
+	const { up: up029 } = await import("../db/migrations/029_fix_log_causality_timestamps.js")
+	up029({ sqlite: testDb.sqlite })
+	const fixedLegacyArt = testDb.articles.get("art_legacy_future")
+	assert.equal(fixedLegacyArt.published_at, tIngest, "Migration 029 must clamp historical future published_at to ingested_at")
+	const fixedLogs = testDb.logs.list({ topicId: "CAUSAL_T", event: "analyzed", isAdmin: true })
+	assert.equal(fixedLogs.length, 1)
+	assert.equal(fixedLogs[0].created_at, tIngest, "Migration 029 must lift lookahead created_at up to article ingested_at")
+	assert.equal(fixedLogs[0].article_published_at, tPub)
+	assert.equal(fixedLogs[0].article_ingested_at, tIngest)
+	assert.equal(testDb.logs.list({ topicId: "CAUSAL_T", until: tPub + 60000, isAdmin: true }).length, 0, "Point-in-time query before ingested_at must not leak delayed scrape")
+	assert.equal(testDb.logs.list({ topicId: "CAUSAL_T", until: tIngest, isAdmin: true }).length, 1)
+	testDb.logs.insert({
+		event: "analyzed",
+		article_id: "art_future_rss",
+		topic_id: "CAUSAL_T",
+		owner_id: "",
+		old_score: 0.25,
+		new_score: 0.30,
+		score_delta: 0.05,
+		confidence: 0.7,
+		reason: "Small follow-up shift",
+		created_at: tIngest + 30000
+	})
+	testDb.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "CAUSAL_T",
+		owner_id: "",
+		old_score: 0.30,
+		new_score: 0.65,
+		score_delta: 0.35,
+		confidence: 0.9,
+		reason: "Large shift",
+		created_at: tIngest + 60000
+	})
+	const windowedShifts = testDb.logs.getShifts("CAUSAL_T", "", 10, { since: tIngest + 1000, until: tIngest + 60000 })
+	assert.equal(windowedShifts.length, 2)
+	assert.equal(windowedShifts[0].score_delta, 0.35)
+	assert.equal(windowedShifts[1].score_delta, 0.05)
+	assert.equal(windowedShifts[1].article_ingested_at, clampedArt.ingested_at)
+	const pagedShifts = testDb.logs.getShifts("CAUSAL_T", "", 1, { offset: 1 })
+	assert.equal(pagedShifts.length, 1)
+	assert.equal(pagedShifts[0].score_delta, 0.05)
+	const minDeltaShifts = testDb.logs.getShifts("CAUSAL_T", "", 10, { minDelta: 0.20 })
+	assert.equal(minDeltaShifts.length, 2)
+	testDb.close()
+})
+
 
 

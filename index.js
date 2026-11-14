@@ -917,11 +917,11 @@ export class Engine extends EventTarget {
 		const materialCutoff = now - 14 * 86400000
 		const driftThresh = this.engineConfig?.synthesizer?.drift_threshold ?? this.engineConfig?.llm_drift_threshold ?? 0.10
 		const selectLogsStmt = this.db.sqlite.prepare(`
-			SELECT l.*, a.title AS article_title
+			SELECT l.*, a.title AS article_title, a.published_at AS article_published_at
 			FROM logs l
 			LEFT JOIN articles a ON a.id = l.article_id
 			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.article_id IS NOT NULL
-			ORDER BY l.created_at ASC, l.id ASC
+			ORDER BY COALESCE(a.published_at, l.created_at) ASC, l.id ASC
 		`)
 		const updateLogStmt = this.db.sqlite.prepare("UPDATE logs SET old_score = ?, new_score = ?, score_delta = ?, confidence = ?, reason = ? WHERE id = ?")
 		const modifiedLeaves = new Set()
@@ -974,7 +974,9 @@ export class Engine extends EventTarget {
 			for (const rawRow of rows) {
 				logsReplayed++
 				const row = this.db.logs.hydrate(rawRow)
-				const t = (typeof row.created_at === "number" && !isNaN(row.created_at) && row.created_at > 0) ? row.created_at : now
+				const rawCommitAt = (typeof row.created_at === "number" && !isNaN(row.created_at) && row.created_at > 0) ? row.created_at : now
+				const rawPubAt = (typeof rawRow.article_published_at === "number" && !isNaN(rawRow.article_published_at) && rawRow.article_published_at > 0) ? rawRow.article_published_at : rawCommitAt
+				const t = Math.min(rawPubAt, rawCommitAt)
 				let baseScore = score
 				let baseConfidence = confidence
 				if (score !== 0 && updatedAt !== null && t > updatedAt) {

@@ -257,17 +257,20 @@ test("db.logs.getStateAt and db.logs.getScoreAt ignore zero-delta analyzed logs 
 		}
 	}
 	const scorer = new Scorer(mockProvider, null)
+	db.articles.insert({ id: "art_shift", title: "Apple Beat", content: "Beat", source: "sec", published_at: tShift })
+	db.articles.insert({ id: "art_zero_after", title: "Apple Noise 1", content: "Noise", source: "sec", published_at: tZeroAfter })
+	db.articles.insert({ id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", source: "sec", published_at: tZeroBefore })
 	await scorer.evaluateArticle(db, "AAPL", { id: "art_shift", title: "Apple Beat", content: "Beat", published_at: tShift })
 	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_after", title: "Apple Noise 1", content: "Noise", published_at: tZeroAfter })
 	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", published_at: tZeroBefore })
 	const liveState = db.topicState.get("AAPL", "", { raw: true })
-	const reconstructed = db.logs.getStateAt("AAPL", "", Date.now())
+	const reconstructed = db.logs.getStateAt("AAPL", "", Date.now() + 1)
 	assert.equal(reconstructed.score, liveState.score)
 	assert.equal(reconstructed.confidence, 0.9, "getStateAt must not overwrite confidence with zero-delta log confidence (0.55)")
 	assert.equal(reconstructed.last_article_id, "art_shift", "getStateAt must preserve last shift article_id over zero-delta logs")
 	assert.equal(reconstructed.updated_at, tShift, "getStateAt must preserve last shift timestamp over zero-delta logs")
 	assert.equal(db.logs.getScoreAt("AAPL", "", tShift - 1000), null, "Out-of-order zero-delta log before tShift must not leak post-tShift score into earlier cutoffs")
-	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now()), 0.5)
+	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now() + 1), 0.5)
 	db.close()
 })
 
