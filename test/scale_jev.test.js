@@ -2,8 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb, runMigrations } from "../db/index.js"
 import { SubscriptionIndex } from "../resolver.js"
-import { resolveEffectiveTopic } from "../topic.js"
-import { JevScorer } from "../scorers/jev.js"
+import { resolveEffectiveTopic, computeBurstDampedDelta, BURST_HALF_LIFE_MS } from "../topic.js"
+import { JevScorer, mapJevScoreToDelta } from "../scorers/jev.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer } from "../synthesizer.js"
@@ -998,5 +998,89 @@ test("Engine recompute: replays stored JEV metadata offline, rolls up composites
 	const leafPromptObj = synthPrompts.find(function(p) { return p.qualifiedKey === "NVDA" })
 	assert.ok(leafPromptObj, "Leaf synthesizer must be invoked for NVDA")
 	assert.ok(leafPromptObj.prompt.includes("Summary: SANTA CLARA, Calif. -- NVIDIA today announced that Jensen Huang has stepped down"), "Leaf synthesis prompt must include article content snippet")
+	engine.stop()
+})
+
+test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawing and matches recompute() exactly", async function() {
+	const t0 = 1794576600000
+	const first = computeBurstDampedDelta(0.40, t0, [])
+	assert.equal(first.factor, 1.0)
+	assert.equal(first.effectiveDelta, 0.40)
+	const secondSpin = computeBurstDampedDelta(-0.20, t0 + 120000, [
+		{ created_at: t0, effective_delta: first.effectiveDelta }
+	])
+	assert.ok(secondSpin.factor < 0.45 && secondSpin.factor > 0.35, `Expected burst factor ~0.40 two minutes after +0.40 print, got ${secondSpin.factor}`)
+	assert.ok(Math.abs(secondSpin.effectiveDelta) < 0.085, `Expected opposing -0.20 spin to be damped below 0.085, got ${secondSpin.effectiveDelta}`)
+	const recovered = computeBurstDampedDelta(-0.35, t0 + 3 * BURST_HALF_LIFE_MS, [
+		{ created_at: t0, effective_delta: first.effectiveDelta }
+	])
+	assert.ok(recovered.factor > 0.82, `Expected >0.82 sensitivity recovery after 3 half-lives (45m), got ${recovered.factor}`)
+	const deltasByArt = {
+		cpi_1: { raw_score: 3.18 },
+		cpi_2: { raw_score: 1.41 },
+		cpi_3: { raw_score: 3.30 },
+		cpi_4: { raw_score: 1.20 }
+	}
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(article, entries) {
+			const spec = deltasByArt[article.id]
+			const delta = mapJevScoreToDelta(spec.raw_score)
+			const map = new Map()
+			for (const entry of entries) {
+				map.set(entry.qualifiedTopic, {
+					match: true,
+					score_delta: delta,
+					confidence: 0.85,
+					reason: article.title,
+					metadata_json: {
+						jev: {
+							noul: 0.92,
+							raw_score: spec.raw_score,
+							score: {
+								score: spec.raw_score,
+								confidence: 0.85,
+								probabilities: { "0": 0.05, "1": 0.15, "2": 0.10, "3": 0.40, "4": 0.30 }
+							}
+						}
+					}
+				})
+			}
+			return map
+		}
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		scorer: new Scorer(mockProvider, null),
+		engineConfig: { lazy_synthesis: true }
+	})
+	engine.db.topics.seedStandardTopics()
+	const now = Date.now()
+	const articles = [
+		{ id: "cpi_1", title: "BLS: CPI rises 0.4% in October; Core +0.3%", content: "Official BLS release", published_at: now - 40 * 60000 },
+		{ id: "cpi_2", title: "Inflation slows from summer peak as gas drops", content: "Secondary spin", published_at: now - 5 * 60000 },
+		{ id: "cpi_3", title: "Consumer prices hotter than forecast in October", content: "Wire recap", published_at: now - 4 * 60000 },
+		{ id: "cpi_4", title: "Cooling shelter offset by sticky services in CPI", content: "Commentary", published_at: now - 3 * 60000 }
+	]
+	for (const art of articles) {
+		engine.db.articles.insert(art)
+		await engine.scorer.evaluateArticle(engine.db, "inflation", art)
+	}
+	const liveState = engine.db.topicState.get("inflation", "", { raw: true })
+	const liveLogs = engine.db.logs.list({ topicId: "inflation", event: "analyzed", isAdmin: true })
+	assert.equal(liveLogs.length, 4)
+	const firstLog = liveLogs.find(function(l) { return l.article_id === "cpi_1" })
+	const spinLog = liveLogs.find(function(l) { return l.article_id === "cpi_2" })
+	assert.equal(firstLog.metadata_json.burst_factor, undefined, "First breaking print in quiet window must apply at 1.0x without burst dampening")
+	assert.ok(spinLog.metadata_json.burst_factor < 0.45, "Immediate opposing spin must record burst_factor < 0.45")
+	assert.ok(Math.abs(spinLog.score_delta) < 0.04, `Opposing -0.087 spin must be damped below 0.04, got ${spinLog.score_delta}`)
+	// Corrupt stored scores and verify engine.recompute() reconstructs the exact same burst-damped trajectory
+	engine.db.sqlite.prepare("UPDATE logs SET score_delta = 0.99, new_score = 0.99 WHERE topic_id = 'inflation'").run()
+	engine.db.topicState.upsert({ topic_id: "inflation", owner_id: "", score: 0.99, confidence: 0.5, updated_at: now })
+	await engine.recompute({ topics: ["inflation"], synthesize: false })
+	const recomputedState = engine.db.topicState.get("inflation", "", { raw: true })
+	assert.equal(recomputedState.score, liveState.score, "recompute() must match live burst-damped score to 4 decimal places")
+	const recomputedSpinLog = engine.db.logs.list({ topicId: "inflation", event: "analyzed", isAdmin: true }).find(function(l) { return l.article_id === "cpi_2" })
+	assert.equal(recomputedSpinLog.score_delta, spinLog.score_delta, "recompute() must reproduce identical damped score_delta")
+	assert.equal(recomputedSpinLog.metadata_json.burst_factor, spinLog.metadata_json.burst_factor)
 	engine.stop()
 })

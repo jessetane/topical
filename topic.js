@@ -170,6 +170,40 @@ export function decayLeafState(score, confidence, elapsedMs, halfLifeMs) {
 }
 
 export const MAX_SCORE_MAG = 0.9999
+export const BURST_HALF_LIFE_MS = 15 * 60000
+export const BURST_LOOKBACK_MS = 4 * BURST_HALF_LIFE_MS
+export const BURST_SHIFT_SCALE = 0.25
+
+export function computeBurstDampedDelta(rawDelta, commitAtMs, recentShifts = []) {
+	const d = typeof rawDelta === "number" && !isNaN(rawDelta) ? rawDelta : 0.0
+	if (d === 0 || !Array.isArray(recentShifts) || recentShifts.length === 0) {
+		return { effectiveDelta: d, burstLoad: 0.0, factor: 1.0 }
+	}
+	const nowMs = typeof commitAtMs === "number" && !isNaN(commitAtMs) ? commitAtMs : Date.now()
+	const cutoff = nowMs - BURST_LOOKBACK_MS
+	let load = 0.0
+	for (let i = recentShifts.length - 1; i >= 0; i--) {
+		const s = recentShifts[i]
+		if (!s) continue
+		const st = typeof s.created_at === "number" ? s.created_at : s.time
+		if (typeof st !== "number" || isNaN(st)) continue
+		if (st < cutoff) break
+		if (st > nowMs) continue
+		const mag = Math.abs(typeof s.score_delta === "number" ? s.score_delta : (typeof s.effective_delta === "number" ? s.effective_delta : 0))
+		if (mag <= 0) continue
+		load += (mag / BURST_SHIFT_SCALE) * Math.pow(0.5, (nowMs - st) / BURST_HALF_LIFE_MS)
+	}
+	if (load <= 0) {
+		return { effectiveDelta: d, burstLoad: 0.0, factor: 1.0 }
+	}
+	const factor = 1 / (1 + load)
+	const effectiveDelta = Math.round(d * factor * 10000) / 10000
+	return {
+		effectiveDelta: effectiveDelta === 0 ? 0.0 : effectiveDelta,
+		burstLoad: Math.round(load * 10000) / 10000,
+		factor: Math.round(factor * 10000) / 10000
+	}
+}
 
 export function scoreToLatent(score) {
 	if (typeof score !== "number" || isNaN(score) || score === 0) return 0.0

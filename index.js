@@ -5,7 +5,7 @@ import { DAGResolver } from "./dag.js"
 import { FinnhubSource } from "./sources/finnhub.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, decayLeafState, applyScoreDelta, applyConfidenceUpdate, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, decayLeafState, applyScoreDelta, applyConfidenceUpdate, computeBurstDampedDelta, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence, buildGroundedSummary } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
@@ -921,9 +921,9 @@ export class Engine extends EventTarget {
 			FROM logs l
 			LEFT JOIN articles a ON a.id = l.article_id
 			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.article_id IS NOT NULL
-			ORDER BY COALESCE(a.published_at, l.created_at) ASC, l.id ASC
+			ORDER BY l.created_at ASC, l.id ASC
 		`)
-		const updateLogStmt = this.db.sqlite.prepare("UPDATE logs SET old_score = ?, new_score = ?, score_delta = ?, confidence = ?, reason = ? WHERE id = ?")
+		const updateLogStmt = this.db.sqlite.prepare("UPDATE logs SET old_score = ?, new_score = ?, score_delta = ?, confidence = ?, reason = ?, metadata_json = ? WHERE id = ?")
 		const modifiedLeaves = new Set()
 		const changedTopics = []
 		let logsReplayed = 0
@@ -970,6 +970,7 @@ export class Engine extends EventTarget {
 			let updatedAt = null
 			let materialChanged = false
 			const replayedShifts = []
+			const burstShifts = []
 			const logUpdates = []
 			for (const rawRow of rows) {
 				logsReplayed++
@@ -985,8 +986,8 @@ export class Engine extends EventTarget {
 					let lastShiftAt = null
 					for (let i = replayedShifts.length - 1; i >= 0; i--) {
 						const s = replayedShifts[i]
-						if (s.time < winStart) break
-						if (s.time <= t) {
+						if (s.commitAt < winStart) break
+						if (s.time >= winStart && s.time <= t) {
 							shiftKeys.add(s.key)
 							if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
 						}
@@ -1012,28 +1013,43 @@ export class Engine extends EventTarget {
 						nextReason = buildGroundedSummary({ title: rawRow.article_title }, topicLabel, rawDelta)
 					}
 				}
-				const newScore = applyScoreDelta(baseScore, rawDelta)
+				const dampRes = rawDelta !== 0 ? computeBurstDampedDelta(rawDelta, rawCommitAt, burstShifts) : { effectiveDelta: 0.0, factor: 1.0 }
+				const effectiveDelta = dampRes.effectiveDelta
+				const burstFactor = dampRes.factor
+				const newScore = applyScoreDelta(baseScore, effectiveDelta)
 				const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
 				if (appliedDelta !== 0) {
 					score = newScore
-					confidence = applyConfidenceUpdate(baseScore, baseConfidence, rawDelta, nextConfidence)
+					confidence = applyConfidenceUpdate(baseScore, baseConfidence, effectiveDelta, nextConfidence)
 					scoreAtLastShift = newScore
 					lastArticleId = row.article_id || lastArticleId
 					updatedAt = updatedAt !== null ? Math.max(updatedAt, t) : t
-					replayedShifts.push({ key: row.article_id || `log_${row.id}`, time: t })
+					replayedShifts.push({ key: row.article_id || `log_${row.id}`, time: t, commitAt: rawCommitAt })
+					burstShifts.push({ created_at: rawCommitAt, score_delta: appliedDelta })
 				}
+				let nextMetaObj = row.metadata_json ? { ...row.metadata_json } : null
+				if (effectiveDelta !== 0 && burstFactor < 1.0) {
+					nextMetaObj = { ...(nextMetaObj || {}), burst_factor: burstFactor, effective_delta: effectiveDelta }
+				} else if (nextMetaObj && (nextMetaObj.burst_factor !== undefined || nextMetaObj.effective_delta !== undefined)) {
+					delete nextMetaObj.burst_factor
+					delete nextMetaObj.effective_delta
+					if (Object.keys(nextMetaObj).length === 0) nextMetaObj = null
+				}
+				const nextMetaStr = nextMetaObj ? JSON.stringify(nextMetaObj) : null
+				const prevMetaStr = rawRow.metadata_json !== undefined ? rawRow.metadata_json : null
 				const prevOld = row.old_score !== null && row.old_score !== undefined ? Number(row.old_score) : null
 				const prevNew = row.new_score !== null && row.new_score !== undefined ? Number(row.new_score) : null
 				const prevDelta = row.score_delta !== null && row.score_delta !== undefined ? Number(row.score_delta) : null
 				const prevConf = row.confidence !== null && row.confidence !== undefined ? Number(row.confidence) : null
-				if (prevOld !== baseScore || prevNew !== newScore || prevDelta !== appliedDelta || prevConf !== nextConfidence || (row.reason || "") !== nextReason) {
+				if (prevOld !== baseScore || prevNew !== newScore || prevDelta !== appliedDelta || prevConf !== nextConfidence || (row.reason || "") !== nextReason || prevMetaStr !== nextMetaStr) {
 					logUpdates.push({
 						id: row.id,
 						old_score: baseScore,
 						new_score: newScore,
 						score_delta: appliedDelta,
 						confidence: nextConfidence,
-						reason: nextReason
+						reason: nextReason,
+						metadata_json: nextMetaStr
 					})
 					if (t >= materialCutoff) {
 						const wasMaterial = Math.abs(prevDelta || 0) >= 0.05
@@ -1051,9 +1067,11 @@ export class Engine extends EventTarget {
 				let lastShiftAt = null
 				for (let i = replayedShifts.length - 1; i >= 0; i--) {
 					const s = replayedShifts[i]
-					if (s.time < winStart) break
-					shiftKeys.add(s.key)
-					if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
+					if (s.commitAt < winStart) break
+					if (s.time >= winStart) {
+						shiftKeys.add(s.key)
+						if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
+					}
 				}
 				const silenceMs = lastShiftAt ? Math.max(0, now - lastShiftAt) : 0
 				const halfLifeMs = computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
@@ -1097,7 +1115,7 @@ export class Engine extends EventTarget {
 			try {
 				for (const item of pendingDbWrites) {
 					for (const upd of item.logUpdates) {
-						updateLogStmt.run(upd.old_score, upd.new_score, upd.score_delta, upd.confidence, upd.reason, upd.id)
+						updateLogStmt.run(upd.old_score, upd.new_score, upd.score_delta, upd.confidence, upd.reason, upd.metadata_json, upd.id)
 					}
 					this.db.topicState.upsert(item.state)
 				}

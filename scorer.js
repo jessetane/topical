@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, normalizeEntities } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayLeafState, applyScoreDelta, applyConfidenceUpdate } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayLeafState, applyScoreDelta, applyConfidenceUpdate, computeBurstDampedDelta, BURST_LOOKBACK_MS } from "./topic.js"
 import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
@@ -62,6 +62,8 @@ export class Scorer {
 		let baseScore = null
 		let newScore = null
 		let delta = null
+		let effectiveDelta = null
+		let burstFactor = 1.0
 		let appliedDelta = null
 		let isShift = false
 		if (hasScoring) {
@@ -86,14 +88,21 @@ export class Scorer {
 				}
 			}
 			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			newScore = applyScoreDelta(baseScore, delta)
+			effectiveDelta = delta
+			if (isLeaf && delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function") {
+				const recentBurst = db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, commitNow - BURST_LOOKBACK_MS, commitNow)
+				const dampRes = computeBurstDampedDelta(delta, commitNow, recentBurst)
+				effectiveDelta = dampRes.effectiveDelta
+				burstFactor = dampRes.factor
+			}
+			newScore = applyScoreDelta(baseScore, effectiveDelta)
 			appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
 			isShift = appliedDelta !== 0
 			state = currentState
 			if (isShift) {
 				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
 				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
-				const blendedConf = applyConfidenceUpdate(baseScore, baseConfidence, delta, articleConfidence)
+				const blendedConf = applyConfidenceUpdate(baseScore, baseConfidence, effectiveDelta, articleConfidence)
 				state = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
@@ -112,6 +121,10 @@ export class Scorer {
 			}
 		}
 		if (article.id) {
+			let logMetadata = normalizedAnalysis?.metadata_json ? { ...normalizedAnalysis.metadata_json } : null
+			if (hasScoring && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) {
+				logMetadata = { ...(logMetadata || {}), burst_factor: burstFactor, effective_delta: effectiveDelta }
+			}
 			db.logs.insert({
 				event: "analyzed",
 				article_id: article.id,
@@ -123,7 +136,7 @@ export class Scorer {
 				confidence: articleConfidence,
 				reason: normalizedAnalysis?.summary || normalizedAnalysis?.reason || "",
 				entities: normalizedEntities,
-				metadata_json: normalizedAnalysis?.metadata_json || null,
+				metadata_json: logMetadata,
 				created_at: commitNow
 			})
 		}

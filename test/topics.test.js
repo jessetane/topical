@@ -643,8 +643,8 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	assert.equal(stateMid.score, 0.05)
 	assert.equal(stateMid.score_at_last_synthesis, 0.0)
 
-	// 2. Second article processed via scorer (+0.06 additional delta -> score = applyScoreDelta(0.05, 0.06) = 0.1096)
-	mockDelta = 0.06
+	// 2. Second article processed via scorer (+0.08 additional delta -> burst-damped +0.0667 -> score = 0.1162)
+	mockDelta = 0.08
 	await engine.scorer.evaluateArticle(engine.db, "ABNB", {
 		id: "art_domain_2",
 		title: "Airbnb Reclaims Domain Name - Part 2",
@@ -653,15 +653,15 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		published_at: now - 1000
 	})
 
-	// Drift is now |0.1096 - 0.0| = 0.1096 >= 0.10 threshold -> triggers synthesis
+	// Drift is now |0.1162 - 0.0| = 0.1162 >= 0.10 threshold -> triggers synthesis
 	await engine.executeCascadeRollupAndSynthesis(["ABNB"])
 
 	assert.equal(synthCount, 1, "Synthesis should trigger once cumulative drift crosses >= 0.10")
 	assert.ok(synthContext.logs.length >= 1)
 
 	const stateAfter = engine.db.topicState.get("ABNB", "")
-	assert.equal(stateAfter.score, 0.1096)
-	assert.equal(stateAfter.score_at_last_synthesis, 0.1096)
+	assert.equal(stateAfter.score, 0.1162)
+	assert.equal(stateAfter.score_at_last_synthesis, 0.1162)
 	assert.equal(stateAfter.thesis, "Airbnb strengthens brand equity and scales operational efficiency.")
 	assert.deepEqual(stateAfter.top_drivers, ["Domain reclamation and brand security", "International booking growth"])
 
@@ -1015,14 +1015,14 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	const shifts2 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts2.length, 1, "Crossing cumulative 0.02 threshold must emit shift event")
 	assert.equal(shifts2[0].old_score, 0.0)
-	assert.equal(shifts2[0].new_score, 0.025)
-	assert.equal(shifts2[0].score_delta, 0.025)
+	assert.equal(shifts2[0].new_score, 0.0244)
+	assert.equal(shifts2[0].score_delta, 0.0244)
 
 	const state2 = engine.db.topicState.get("TECH_INDEX", "")
-	assert.equal(state2.score, 0.025)
-	assert.equal(state2.score_at_last_shift, 0.025)
+	assert.equal(state2.score, 0.0244)
+	assert.equal(state2.score_at_last_shift, 0.0244)
 
-	// Step 3: Constituent moves +0.01 (0.025 + 0.01 = 0.035, delta from 0.025 baseline < 0.02 threshold) -> No shift
+	// Step 3: Constituent moves +0.01 burst-damped (+0.0091 -> 0.0335, delta from 0.0244 baseline < 0.02 threshold) -> No shift
 	await engine.scorer.evaluateArticle(engine.db, "NVDA", {
 		id: "art_3",
 		title: "NVDA Small Gain 3",
@@ -1034,10 +1034,10 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	const shifts3 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts3.length, 1)
 	const state3 = engine.db.topicState.get("TECH_INDEX", "")
-	assert.equal(state3.score, 0.035)
-	assert.equal(state3.score_at_last_shift, 0.025)
+	assert.equal(state3.score, 0.0335)
+	assert.equal(state3.score_at_last_shift, 0.0244)
 
-	// Step 4: Constituent moves +0.015 (0.035 + 0.015 = 0.05 -> delta from 0.025 baseline = +0.025 >= 0.02 threshold) -> Emits shift
+	// Step 4: Constituent moves +0.015 burst-damped (+0.0132 -> 0.0467 -> delta from 0.0244 baseline = +0.0223 >= 0.02 threshold) -> Emits shift
 	await engine.scorer.evaluateArticle(engine.db, "NVDA", {
 		id: "art_4",
 		title: "NVDA Small Gain 4",
@@ -1049,9 +1049,9 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 	const shifts4 = engine.db.logs.getShifts("TECH_INDEX", "")
 	assert.equal(shifts4.length, 2)
 	// shifts4 is DESC: shifts4[0] is newest, shifts4[1] is oldest
-	assert.equal(shifts4[0].old_score, 0.025)
-	assert.equal(shifts4[0].new_score, 0.05)
-	assert.equal(shifts4[0].score_delta, 0.025)
+	assert.equal(shifts4[0].old_score, 0.0244)
+	assert.equal(shifts4[0].new_score, 0.0467)
+	assert.equal(shifts4[0].score_delta, 0.0223)
 
 	// Perfect continuity check: previous close === next open
 	assert.equal(shifts4[1].new_score, shifts4[0].old_score)
@@ -1558,7 +1558,7 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		published_at: t2
 	}
 	const res2 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art2)
-	assert.equal(res2.state.score, 0.2172)
+	assert.equal(res2.state.score, 0.1938)
 	const art3 = {
 		id: "art_3_rail",
 		title: "Asymptotic Rail Compression Article",
@@ -1574,14 +1574,14 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		updated_at: t2
 	})
 	const res3 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art3)
-	assert.equal(res3.state.score, 0.9589)
-	assert.equal(res3.score_delta, 0.0089)
+	assert.equal(res3.state.score, 0.9557)
+	assert.equal(res3.score_delta, 0.0057)
 	const logs3 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", "", 10)
 	const railLog = logs3.find(function(l) { return l.article_id === "art_3_rail" })
 	assert.ok(railLog)
 	assert.equal(railLog.old_score, 0.95)
-	assert.equal(railLog.new_score, 0.9589)
-	assert.equal(railLog.score_delta, 0.0089, "logs.score_delta must record compressed appliedDelta so old_score + score_delta === new_score")
+	assert.equal(railLog.new_score, 0.9557)
+	assert.equal(railLog.score_delta, 0.0057, "logs.score_delta must record compressed appliedDelta so old_score + score_delta === new_score")
 	db.close()
 })
 
@@ -1852,7 +1852,7 @@ test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluati
 	assert.equal(results[1].match, false)
 	assert.equal(results[1].state.score, 0.0997)
 	assert.equal(results[2].match, true)
-	assert.equal(results[2].state.score, 0.1974)
+	assert.equal(results[2].state.score, 0.1699)
 	const logs = db.logs.getRecentForTopic("NVDA", "", 10)
 	assert.equal(logs.length, 2)
 	db.close()

@@ -65,6 +65,7 @@ export function createLogs (db, bundleRef = null) {
 		getIncompleteArticlesForTopic: function(topic, options) { return getIncompleteArticlesForTopic(db, topic, options, bundle) },
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
+		getRecentBurstShifts: function(topicId, ownerId, sinceMs, untilMs) { return getRecentBurstShifts(db, topicId, ownerId, sinceMs, untilMs) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
 		getWindowShiftStats: function(topicId, ownerId, sinceMs, untilMs) { return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs) },
 		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
@@ -222,6 +223,18 @@ export function getRecentForTopic (db, topicId, ownerId = DEFAULT_OWNER, limit =
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, limit)
 	return rows.map(hydrate)
+}
+
+export function getRecentBurstShifts (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
+	const parsed = parseTopicRef(topicId, ownerId)
+	return db.prepare(`
+		SELECT created_at, score_delta
+		FROM logs INDEXED BY idx_logs_topic_event
+		WHERE owner_id = ? AND topic_id = ? AND event = 'analyzed'
+		  AND article_id IS NOT NULL AND score_delta IS NOT NULL AND score_delta != 0
+		  AND created_at >= ? AND created_at <= ?
+		ORDER BY created_at ASC, id ASC
+	`).all(parsed.owner_id, parsed.id, sinceMs, untilMs)
 }
 
 export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 86400000, limit = 15) {

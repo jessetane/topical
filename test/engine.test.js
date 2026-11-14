@@ -161,7 +161,7 @@ test("Scorer passes metadata context and applies symmetric additive score_delta"
 	}
 	const result = await scorer.evaluateArticle(db, "AAPL", newArticle)
 	assert.ok(result.state)
-	assert.equal(result.state.score, 0.4696)
+	assert.equal(result.state.score, 0.3803)
 	assert.ok(capturedContext)
 	assert.equal(capturedContext.metadata.name, "Apple Inc.")
 	assert.equal(capturedContext.recentLogs, undefined)
@@ -301,12 +301,12 @@ test("Scorer enforces monotonic topic_state.updated_at when out-of-order older a
 	assert.equal(state1.updated_at, tNewer)
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
 	const state2 = db.topicState.get("NVDA", "", { raw: true })
-	assert.equal(state2.score, 0.6044, "Out-of-order older article applies delta without decaying or rewinding updated_at")
+	assert.equal(state2.score, 0.5155, "Out-of-order older article applies burst-damped delta without decaying or rewinding updated_at")
 	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
 	const state3 = db.topicState.get("NVDA", "", { raw: true })
 	assert.equal(state3.updated_at, tNewest)
-	assert.ok(state3.score > 0.71, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
+	assert.ok(state3.score > 0.55, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
 	db.close()
 })
 
