@@ -190,6 +190,7 @@ button.danger {
 
 .row {
 	display: flex;
+	flex-direction: row;
 	flex-wrap: wrap;
 	gap: 0.5rem;
 	align-items: center;
@@ -210,6 +211,10 @@ button.danger {
 
 #mfa-form {
 	margin-top: 1rem;
+}
+
+#create-token-form {
+	margin-bottom: 0.75rem;
 }
 
 .panel h3 {
@@ -270,6 +275,11 @@ button.danger {
 	border: 1px solid var(--positive);
 	padding: 0.5rem 0.75rem;
 	margin-bottom: 0.75rem;
+}
+
+.ok-msg pre {
+	margin: 0.4rem 0 0 0;
+	color: var(--fg);
 }
 
 table,

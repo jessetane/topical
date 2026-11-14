@@ -556,7 +556,7 @@ class XAccount extends HTMLElement {
 					<h2>Sessions &amp; API Tokens (${this.sessions.length})</h2>
 					<button type="button" class="secondary" id="revoke-others-btn">Revoke Other Sessions</button>
 				</div>
-				<form id="create-token-form" class="row field">
+				<form id="create-token-form" class="row">
 					<input name="name" type="text" placeholder="API token label (e.g. market-muxer)" class="flex-1">
 					<button type="submit">Create API Token</button>
 				</form>
@@ -801,17 +801,41 @@ class XAccount extends HTMLElement {
 		const revokeOthersBtn = this.querySelector("#revoke-others-btn")
 		if (revokeOthersBtn) {
 			revokeOthersBtn.addEventListener("click", async function () {
-				await apiFetch("/api/sessions/others", { method: "DELETE" })
-				self.message = "Other sessions revoked."
-				await self.loadData()
+				if (!window.confirm("Revoke all other sessions? Headless API tokens will be preserved.")) return
+				try {
+					await apiFetch("/api/sessions/others", { method: "DELETE" })
+					self.message = "Other sessions revoked."
+					self.error = null
+					await self.loadData()
+				} catch (err) {
+					self.error = err.message
+					self.render()
+				}
 			})
 		}
 		for (const btn of this.querySelectorAll(".revoke-sess-btn")) {
 			btn.addEventListener("click", async function () {
 				const id = btn.getAttribute("data-id")
-				await apiFetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })
-				await refreshAuth()
-				await self.loadData()
+				const sess = self.sessions.find(function (s) { return s.id === id })
+				const label = sess ? (sess.name || sess.client_id || sess.user_agent || sess.id) : id
+				const promptMsg = sess && sess.current
+					? "Revoke your current session and sign out?"
+					: sess && sess.type === "bearer"
+						? `Revoke bearer token "${label}"? Any client using it will lose access immediately.`
+						: `Revoke session "${label}"?`
+				if (!window.confirm(promptMsg)) return
+				try {
+					await apiFetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })
+					if (self.createdToken && self.createdToken.id === id) {
+						self.createdToken = null
+					}
+					self.error = null
+					await refreshAuth()
+					await self.loadData()
+				} catch (err) {
+					self.error = err.message
+					self.render()
+				}
 			})
 		}
 	}
