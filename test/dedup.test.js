@@ -44,7 +44,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const res1 = await scorer.evaluateArticle(db, "MSFT", art1)
 	assert.strictEqual(llmCallCount, 1, "LLM should be called for first novel article")
 	assert.strictEqual(res1.duplicate, undefined)
-	assert.strictEqual(res1.state.score, 0.50)
+	assert.strictEqual(res1.state.score, 0.4621)
 	const art2 = {
 		id: "art_2",
 		title: "Microsoft and Salesforce Reportedly Evaluating Potential Darwinbox Acquisition",
@@ -56,7 +56,7 @@ test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring
 	const res2 = await scorer.evaluateArticle(db, "MSFT", art2)
 	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
 	assert.strictEqual(res2.duplicate, true)
-	assert.strictEqual(res2.state.score, 0.50)
+	assert.strictEqual(res2.state.score, 0.4621)
 	const evalLogs = db.logs.list({ articleId: "art_2", event: "duplicate" })
 	assert.strictEqual(evalLogs.length, 1)
 	assert.strictEqual(evalLogs[0].score_delta, 0)

@@ -169,30 +169,40 @@ export function decayLeafState(score, confidence, elapsedMs, halfLifeMs) {
 	return { score: decayedScore, confidence: decayedConf }
 }
 
+export const MAX_SCORE_MAG = 0.9999
+
+export function scoreToLatent(score) {
+	if (typeof score !== "number" || isNaN(score) || score === 0) return 0.0
+	const clamped = Math.max(-MAX_SCORE_MAG, Math.min(MAX_SCORE_MAG, score))
+	return Math.atanh(clamped)
+}
+
 export function applyScoreDelta(baseScore, delta) {
 	const base = typeof baseScore === "number" && !isNaN(baseScore) ? baseScore : 0.0
 	const d = typeof delta === "number" && !isNaN(delta) ? delta : 0.0
 	if (d === 0) return base
-	const rawNew = base + d
-	const clamped = Math.max(-1.0, Math.min(1.0, rawNew))
+	const zNew = scoreToLatent(base) + d
+	const clamped = Math.max(-MAX_SCORE_MAG, Math.min(MAX_SCORE_MAG, Math.tanh(zNew)))
 	const rounded = Math.round(clamped * 10000) / 10000
 	return rounded === 0 ? 0.0 : rounded
 }
 
 export function applyConfidenceUpdate(baseScore, oldConfidence, rawDelta, newConfidence) {
-	const baseW = typeof baseScore === "number" && !isNaN(baseScore) ? Math.abs(baseScore) : 0.0
-	const deltaW = typeof rawDelta === "number" && !isNaN(rawDelta) ? Math.abs(rawDelta) : 0.0
+	const baseZ = scoreToLatent(baseScore)
+	const baseW = Math.abs(baseZ)
+	const d = typeof rawDelta === "number" && !isNaN(rawDelta) ? rawDelta : 0.0
+	const deltaW = Math.abs(d)
 	const nextC = typeof newConfidence === "number" && !isNaN(newConfidence) ? Math.max(0.0, Math.min(1.0, newConfidence)) : 0.0
 	const prevC = typeof oldConfidence === "number" && !isNaN(oldConfidence) && oldConfidence > 0 ? Math.max(0.0, Math.min(1.0, oldConfidence)) : 0.0
 	if (deltaW === 0) return Math.round(prevC * 10000) / 10000
 	if (baseW === 0) return Math.round(nextC * 10000) / 10000
-	if ((baseScore > 0 && rawDelta > 0) || (baseScore < 0 && rawDelta < 0)) {
+	if ((baseZ > 0 && d > 0) || (baseZ < 0 && d < 0)) {
 		return Math.round(Math.max(prevC, nextC) * 10000) / 10000
 	}
-	const newRaw = baseScore + rawDelta
-	if (Math.round(newRaw * 10000) === 0) return 0.0
-	if ((baseScore > 0 && newRaw < 0) || (baseScore < 0 && newRaw > 0)) {
-		return Math.round(Math.min(1.0, (Math.abs(newRaw) / deltaW)) * nextC * 10000) / 10000
+	const newZ = baseZ + d
+	if (applyScoreDelta(baseScore, d) === 0) return 0.0
+	if ((baseZ > 0 && newZ < 0) || (baseZ < 0 && newZ > 0)) {
+		return Math.round(Math.min(1.0, (Math.abs(newZ) / deltaW)) * nextC * 10000) / 10000
 	}
 	const erosion = Math.min(1.0, (deltaW / baseW) * nextC)
 	return Math.round((prevC * (1 - erosion)) * 10000) / 10000

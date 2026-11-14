@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, decayScore, applyScoreDelta, applyConfidenceUpdate, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, MAX_SCORE_MAG, scoreToLatent, decayScore, applyScoreDelta, applyConfidenceUpdate, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
 import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
@@ -643,7 +643,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 	assert.equal(stateMid.score, 0.05)
 	assert.equal(stateMid.score_at_last_synthesis, 0.0)
 
-	// 2. Second article processed via scorer (+0.06 additional delta -> score = 0.05 + 0.06 = 0.11)
+	// 2. Second article processed via scorer (+0.06 additional delta -> score = applyScoreDelta(0.05, 0.06) = 0.1096)
 	mockDelta = 0.06
 	await engine.scorer.evaluateArticle(engine.db, "ABNB", {
 		id: "art_domain_2",
@@ -653,15 +653,15 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 		published_at: now - 1000
 	})
 
-	// Drift is now |0.11 - 0.0| = 0.11 >= 0.10 threshold -> triggers synthesis
+	// Drift is now |0.1096 - 0.0| = 0.1096 >= 0.10 threshold -> triggers synthesis
 	await engine.executeCascadeRollupAndSynthesis(["ABNB"])
 
 	assert.equal(synthCount, 1, "Synthesis should trigger once cumulative drift crosses >= 0.10")
 	assert.ok(synthContext.logs.length >= 1)
 
 	const stateAfter = engine.db.topicState.get("ABNB", "")
-	assert.equal(stateAfter.score, 0.11)
-	assert.equal(stateAfter.score_at_last_synthesis, 0.11)
+	assert.equal(stateAfter.score, 0.1096)
+	assert.equal(stateAfter.score_at_last_synthesis, 0.1096)
 	assert.equal(stateAfter.thesis, "Airbnb strengthens brand equity and scales operational efficiency.")
 	assert.deepEqual(stateAfter.top_drivers, ["Domain reclamation and brand security", "International booking growth"])
 
@@ -1541,15 +1541,15 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		published_at: t1
 	}
 	const res1 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art1)
-	assert.equal(res1.state.score, 0.50)
-	assert.equal(res1.score_delta, 0.10)
+	assert.equal(res1.state.score, 0.4805)
+	assert.equal(res1.score_delta, 0.0805)
 	assert.equal(res1.analyzed.old_score, 0.40)
-	assert.equal(res1.analyzed.new_score, 0.50)
+	assert.equal(res1.analyzed.new_score, 0.4805)
 	const logs1 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", "", 10)
 	assert.equal(logs1.length, 1)
 	assert.equal(logs1[0].old_score, 0.40)
-	assert.equal(logs1[0].new_score, 0.50)
-	assert.equal(logs1[0].score_delta, 0.10)
+	assert.equal(logs1[0].new_score, 0.4805)
+	assert.equal(logs1[0].score_delta, 0.0805)
 	const t2 = t1 + (28 * 86400000)
 	const art2 = {
 		id: "art_2",
@@ -1558,11 +1558,11 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		published_at: t2
 	}
 	const res2 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art2)
-	assert.equal(res2.state.score, 0.225)
+	assert.equal(res2.state.score, 0.2172)
 	const art3 = {
-		id: "art_3_clamp",
-		title: "Saturation Clamp Article",
-		content: "Push score to +1.0 clamp",
+		id: "art_3_rail",
+		title: "Asymptotic Rail Compression Article",
+		content: "Compress smoothly toward +1.0 without hard rail pinning",
 		published_at: t2
 	}
 	db.topicState.upsert({
@@ -1574,24 +1574,32 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 		updated_at: t2
 	})
 	const res3 = await scorer.evaluateArticle(db, "TEST_DECAY_LEAF", art3)
-	assert.equal(res3.state.score, 1.0)
-	assert.equal(res3.score_delta, 0.05)
+	assert.equal(res3.state.score, 0.9589)
+	assert.equal(res3.score_delta, 0.0089)
 	const logs3 = db.logs.getRecentForTopic("TEST_DECAY_LEAF", "", 10)
-	const clampLog = logs3.find(function(l) { return l.article_id === "art_3_clamp" })
-	assert.ok(clampLog)
-	assert.equal(clampLog.old_score, 0.95)
-	assert.equal(clampLog.new_score, 1.0)
-	assert.equal(clampLog.score_delta, 0.05, "logs.score_delta must record clamped appliedDelta so old_score + score_delta === new_score")
+	const railLog = logs3.find(function(l) { return l.article_id === "art_3_rail" })
+	assert.ok(railLog)
+	assert.equal(railLog.old_score, 0.95)
+	assert.equal(railLog.new_score, 0.9589)
+	assert.equal(railLog.score_delta, 0.0089, "logs.score_delta must record compressed appliedDelta so old_score + score_delta === new_score")
 	db.close()
 })
 
-test("Dynamic frequency decay, on-demand read decay, and symmetric additive score deltas", async function() {
-	assert.equal(applyScoreDelta(0, 0.40), 0.40)
-	assert.equal(applyScoreDelta(0.50, 0.20), 0.70)
-	assert.equal(applyScoreDelta(0.90, 0.50), 1.0)
-	assert.equal(applyScoreDelta(-0.90, -0.50), -1.0)
-	assert.equal(applyScoreDelta(0.80, -0.30), 0.50)
-	assert.equal(applyScoreDelta(0.30, -0.50), -0.20)
+test("Dynamic frequency decay, on-demand read decay, and symmetric asymptotic tanh/atanh score deltas", async function() {
+	assert.equal(MAX_SCORE_MAG, 0.9999)
+	assert.equal(scoreToLatent(0), 0.0)
+	assert.ok(Number.isFinite(scoreToLatent(1.0)), "scoreToLatent must clamp legacy ±1.0 states to finite latent bounds")
+	assert.ok(Number.isFinite(scoreToLatent(-1.0)), "scoreToLatent must clamp legacy ±1.0 states to finite latent bounds")
+	assert.equal(applyScoreDelta(0, 0.40), 0.3799)
+	assert.equal(applyScoreDelta(0.50, 0.20), 0.6347)
+	assert.equal(applyScoreDelta(0.90, 0.50), 0.962)
+	assert.equal(applyScoreDelta(-0.90, -0.50), -0.962)
+	assert.equal(applyScoreDelta(-0.95, -0.50), -0.9813, "Incremental bearish shock at -0.95 retains smooth headroom instead of crushing to -1.0")
+	assert.equal(applyScoreDelta(0.95, 0.50), 0.9813)
+	assert.equal(applyScoreDelta(applyScoreDelta(0.95, 0.50), -0.50), 0.95, "Latent tanh/atanh accumulation preserves exact +d / -d reversibility near the rail")
+	assert.equal(applyScoreDelta(applyScoreDelta(-0.85, -0.40), 0.40), -0.85)
+	assert.equal(applyScoreDelta(0.80, -0.30), 0.6633)
+	assert.equal(applyScoreDelta(0.30, -0.50), -0.1882)
 	assert.equal(decayScore(0.80, 7 * 86400000, 7 * 86400000), 0.40)
 	const db = createDb(":memory:")
 	db.topics.upsert({
@@ -1739,7 +1747,7 @@ test("Negative scores decay toward 0 (neutral) and apply symmetric additive delt
 		published_at: t1
 	}
 	const res1 = await scorer.evaluateArticle(db, "TEST_BEARISH_DECAY", art1)
-	assert.equal(res1.state.score, -0.50)
+	assert.equal(res1.state.score, -0.4805)
 	db.close()
 })
 
@@ -1840,11 +1848,11 @@ test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluati
 	}
 	assert.equal(multiTopicCalls, 3)
 	assert.equal(results[0].match, true)
-	assert.equal(results[0].state.score, 0.1)
+	assert.equal(results[0].state.score, 0.0997)
 	assert.equal(results[1].match, false)
-	assert.equal(results[1].state.score, 0.1)
+	assert.equal(results[1].state.score, 0.0997)
 	assert.equal(results[2].match, true)
-	assert.equal(results[2].state.score, 0.2)
+	assert.equal(results[2].state.score, 0.1974)
 	const logs = db.logs.getRecentForTopic("NVDA", "", 10)
 	assert.equal(logs.length, 2)
 	db.close()
@@ -2053,10 +2061,11 @@ test("applyConfidenceUpdate reinforces same-sign authority, erodes on contradict
 	assert.equal(applyConfidenceUpdate(0.0, 0.0, -0.80, 0.95), 0.95)
 	assert.equal(applyConfidenceUpdate(-0.92, 0.81, -0.02, 0.22), 0.81, "Same-sign low-conviction commentary must not dilute existing high conviction")
 	assert.equal(applyConfidenceUpdate(-0.50, 0.45, -0.30, 0.85), 0.85, "Confirming higher-authority same-sign catalyst lifts conviction")
-	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.02, 0.35), 0.9413, "Minor opposing signal only slightly erodes conviction")
-	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.50, 0.85), 0.4188, "Substantial opposing shift erodes conviction proportionally")
-	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.76, 0.85), 0.0, "Exact cancellation to 0.0 score resets directional conviction to 0.0")
-	assert.equal(applyConfidenceUpdate(-0.20, 0.90, 0.60, 0.80), 0.5333, "Zero-crossing reversal scales new conviction by post-crossing residual")
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.02, 0.35), 0.9433, "Minor opposing signal only slightly erodes conviction")
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, 0.50, 0.85), 0.5447, "Substantial opposing shift erodes conviction proportionally in latent space")
+	assert.equal(applyConfidenceUpdate(-0.76, 0.95, scoreToLatent(0.76), 0.85), 0.0, "Exact latent cancellation to 0.0 score resets directional conviction to 0.0")
+	assert.equal(applyConfidenceUpdate(-0.95, 0.90, 1.00, 0.80), Math.round((0.90 * (1 - (1.00 / Math.abs(scoreToLatent(-0.95))) * 0.80)) * 10000) / 10000, "Opposing +1.00 delta at -0.95 (z=-1.83 -> -0.83) erodes conviction without falsely triggering zero-crossing")
+	assert.equal(applyConfidenceUpdate(-0.20, 0.90, 0.60, 0.80), 0.5297, "Zero-crossing reversal scales new conviction by post-crossing latent residual")
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "CONF_TEST",

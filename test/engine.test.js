@@ -161,7 +161,7 @@ test("Scorer passes metadata context and applies symmetric additive score_delta"
 	}
 	const result = await scorer.evaluateArticle(db, "AAPL", newArticle)
 	assert.ok(result.state)
-	assert.equal(result.state.score, 0.5)
+	assert.equal(result.state.score, 0.4696)
 	assert.ok(capturedContext)
 	assert.equal(capturedContext.metadata.name, "Apple Inc.")
 	assert.equal(capturedContext.recentLogs, undefined)
@@ -270,7 +270,7 @@ test("db.logs.getStateAt and db.logs.getScoreAt ignore zero-delta analyzed logs 
 	assert.equal(reconstructed.last_article_id, "art_shift", "getStateAt must preserve last shift article_id over zero-delta logs")
 	assert.equal(reconstructed.updated_at, tShift, "getStateAt must preserve last shift timestamp over zero-delta logs")
 	assert.equal(db.logs.getScoreAt("AAPL", "", tShift - 1000), null, "Out-of-order zero-delta log before tShift must not leak post-tShift score into earlier cutoffs")
-	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now() + 1), 0.5)
+	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now() + 1), 0.4621)
 	db.close()
 })
 
@@ -297,16 +297,16 @@ test("Scorer enforces monotonic topic_state.updated_at when out-of-order older a
 	const scorer = new Scorer(mockProvider, null)
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newer", title: "Newer", content: "C1", published_at: tNewer })
 	const state1 = db.topicState.get("NVDA", "", { raw: true })
-	assert.equal(state1.score, 0.5)
+	assert.equal(state1.score, 0.4621)
 	assert.equal(state1.updated_at, tNewer)
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
 	const state2 = db.topicState.get("NVDA", "", { raw: true })
-	assert.equal(state2.score, 0.7, "Out-of-order older article applies delta without decaying or rewinding updated_at")
+	assert.equal(state2.score, 0.6044, "Out-of-order older article applies delta without decaying or rewinding updated_at")
 	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
 	const state3 = db.topicState.get("NVDA", "", { raw: true })
 	assert.equal(state3.updated_at, tNewest)
-	assert.ok(state3.score > 0.85, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
+	assert.ok(state3.score > 0.71, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
 	db.close()
 })
 
@@ -529,7 +529,7 @@ test("db.logs supports insertBatch in a transaction", async function() {
 	db.close()
 })
 
-test("Scorer sets isShift false when topic score is already clamped at boundary and delta does not move score", async function() {
+test("Scorer sets isShift false when topic score is already at asymptotic rail boundary and delta does not move rounded score", async function() {
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "CVX",
@@ -540,14 +540,13 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 	db.topicState.upsert({
 		topic_id: "CVX",
 		owner_id: "",
-		score: -1.0,
+		score: -0.9999,
 		confidence: 0.9,
 		thesis: "Maximum bearish outlook.",
 		top_drivers: ["Refining margin collapse"],
 		last_article_id: "art_prev",
 		updated_at: Date.now()
 	})
-
 	const mockProvider = {
 		evaluateAnalysis: async function() {
 			return {
@@ -558,7 +557,6 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 			}
 		}
 	}
-
 	const scorer = new Scorer(mockProvider, null)
 	const art = {
 		id: "art_cvx_neg",
@@ -567,15 +565,10 @@ test("Scorer sets isShift false when topic score is already clamped at boundary 
 		source: "Bloomberg",
 		published_at: Date.now()
 	}
-
 	const res = await scorer.evaluateArticle(db, "CVX", art)
-
-	// State score remains -1.0
-	assert.equal(res.state.score, -1.0)
-	// isShift must be false since effectiveDelta is 0 (score did not shift)
+	assert.equal(res.state.score, -0.9999)
 	assert.strictEqual(res.isShift, false)
 	assert.strictEqual(res.score_delta, 0)
-
 	db.close()
 })
 
