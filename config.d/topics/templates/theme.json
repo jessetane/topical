@@ -8,8 +8,8 @@
 		"finnhub_general",
 		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
 	],
-	"match": "Focus on macroeconomic data releases, central bank policy announcements, interest rate trajectories, inflation prints, trade policy, legislation, industry supply/capex disclosures, and geopolitical dynamics impacting the United States, G7, or major global economies (China, Eurozone, Japan) or carrying systemic global market significance. Reject localized small-economy prints and secondary stock, index, or FX market-reaction wraps.",
-	"score": "Score intrinsically for the underlying global thematic, industry, or macroeconomic metric or trajectory, weighted by global systemic footprint (US, G7, Eurozone, China, Japan, or global commodities command full weight; localized non-systemic emerging-market prints must be scored as neutral Bucket 2 / 0.0): +1.0 indicates strong expansion, favorable momentum, or rising metric pressure; -1.0 indicates sharp contraction, severe disruption, or falling metric pressure.",
+	"match": "Focus on primary thematic, sector, policy, and macroeconomic developments, official data releases, institutional actions, regulatory/legislative changes, and structural supply/demand shifts directly advancing the theme. Reject secondary stock-pick listicles, valuation opinion pieces, and ex-post stock, index, or FX market-reaction wraps ('Stocks/Markets Fall/Climb on...').",
+	"score": "Score intrinsically for the underlying thematic, sector, or macroeconomic trajectory per the topic's rubric and scale: +1.0 indicates strong expansion, favorable momentum, or rising metric pressure; -1.0 indicates sharp contraction, severe disruption, or falling metric pressure.",
 	"synthesize": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
 	"meta": {
 		"keywords": [

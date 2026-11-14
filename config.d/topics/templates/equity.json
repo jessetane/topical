@@ -13,7 +13,7 @@
 		"finnhub_company",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"
 	],
-	"match": "Focus on corporate developments, earnings, SEC filings, M&A, material contracts, product/clinical releases, board/leadership actions, company or product-class regulatory/legal actions, institutional analyst rating/target actions, and competitive market-share shifts directly impacting the equity.",
+	"match": "Focus on corporate developments, earnings, SEC filings, M&A, material contracts, product/clinical releases, board/leadership actions, company or product-class regulatory/legal actions, institutional analyst rating/target actions, and competitive market-share shifts directly impacting the equity (including breaking catalyst headlines that also note the stock move). Reject follow-on investor/valuation commentary ('What Does X Mean', 'Is X Undervalued', 'Case For Investing', 'Investment Narrative'), stock-picking opinion or listicles, and ex-post share-price or premarket tape recaps reacting to prior or rival news.",
 	"score": "Score expected fundamental valuation impact vs consensus (earnings/guidance surprises, material contracts, M&A, regulatory/legal actions, product/clinical milestones, institutional analyst rating/target actions, and competitive market-share shifts): +1.0 indicates strong upward/bullish fundamental surprise; -1.0 indicates strong downward/bearish fundamental shock.",
 	"synthesize": "Synthesize fundamental narrative trajectory, key earnings drivers, and valuation sentiment."
 }

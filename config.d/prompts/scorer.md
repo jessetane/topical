@@ -6,7 +6,7 @@ Matching Criteria:
 {{match_criteria}}
 
 Task:
-Evaluate each incoming article statelessly on its own merits against the topic matching criteria. Match only primary reporting, official disclosures, or institutional analyst actions introducing net-new events or data; reject follow-on investor/valuation commentary, stock-picking opinion, periodic digests/listicles, and ex-post share-price or market-reaction recaps of prior events.
+Evaluate each incoming article statelessly on its own merits against the topic matching criteria.
 Respond ONLY with strict JSON containing a "results" array of objects with 0-based article_index matching [ARTICLE N] headers:
 {
   "results": [

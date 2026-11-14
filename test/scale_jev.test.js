@@ -547,7 +547,15 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 		updated_at: Date.now() - 3600000
 	})
 	const longParagraph = Array.from({ length: 800 }, function(_, i) { return `word${i + 1}` }).join(" ")
-	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", {
+		fetch: mockFetch,
+		geminiScorer: {
+			apiKey: "",
+			evaluateAnalysis: async function() {
+				return { match: true, confidence: 0.91, entities: { gallery_name: "Chelsea Space" }, summary: "Gallery listing matched" }
+			}
+		}
+	}))
 	const evalRes = await scorer.evaluateArticleAcrossTopics(
 		db,
 		{
@@ -568,19 +576,20 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	const matchQ = capturedBody.questions.t_0_match
 	const scoreQ = capturedBody.questions.t_0_score
 	assert.ok(matchQ.instructions.includes("Semiconductor designer"), "Match instructions must include topic description alongside template match rules")
-	assert.ok(matchQ.instructions.includes("Match primary news, investigative reports, official disclosures"), "Match instructions must enforce JEV_MATCH_GUIDANCE primary catalyst filter")
+	assert.ok(matchQ.instructions.includes("Match primary reporting, official announcements/disclosures"), "Match instructions must enforce JEV_MATCH_GUIDANCE primary catalyst filter")
+	assert.ok(matchQ.instructions.includes("premarket tape recaps"), "Equity template match instructions must enforce equity-specific market recap filter")
 	assert.ok(scoreQ, "Score question must be generated for NVDA")
 	assert.ok(scoreQ.instructions.includes("Semiconductor designer"), "Score instructions must include topic description alongside template score rules")
 	assert.ok(!scoreQ.instructions.includes("Prior State:"), "Stateless score instructions must NOT include Prior State")
 	assert.ok(!scoreQ.instructions.includes("Recent Catalysts:"), "Stateless score instructions must NOT include Recent Catalysts")
-	assert.ok(scoreQ.instructions.includes("source credibility") || scoreQ.instructions.includes("author"), "Score instructions must emphasize source and author credibility")
+	assert.ok(scoreQ.instructions.includes("source and author credibility"), "Score instructions must emphasize source and author credibility")
 	assert.deepEqual(scoreQ.criteria, [
 		"transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)",
 		"moderate -0.5 pole shift with credible reporting or data per the Scoring Rubric (-0.5)",
-		"neutral, immaterial, already priced-in, or low-credibility commentary without hard data (0.0)",
+		"neutral, immaterial, retrospective recap, or low-credibility commentary without net-new hard data (0.0)",
 		"moderate +0.5 pole shift with credible reporting or data per the Scoring Rubric (+0.5)",
 		"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
-	], "JEV_SCORE_CRITERIA must use rubric-aligned directional anchor labels rather than biased catalyst labels")
+	], "JEV_SCORE_CRITERIA must use domain-agnostic rubric-aligned directional anchor labels")
 	assert.equal(evalRes.length, 1)
 	assert.equal(evalRes[0].score_delta, 0.0, "Score 2.0 maps to 0.0 delta")
 	assert.equal(evalRes[0].applied, false, "Score 2.0 zero-delta does not mutate topic_state")
@@ -631,6 +640,40 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 		}]
 	)
 	assert.ok(capturedBody.questions.t_0_score.instructions.includes("Scale score_delta by source and author credibility"), "Domain use of the word 'credibility' must not suppress JEV_CREDIBILITY_GUIDANCE")
+	await scorer.evaluateArticleAcrossTopics(
+		db,
+		{
+			id: "art_stateless_fine_art",
+			url: "https://example.com/fine-art",
+			title: "Met Museum acquires landmark contemporary painting collection",
+			content: "The Metropolitan Museum of Art announced a major contemporary acquisition.",
+			source: "ARTnews",
+			published_at: Date.now()
+		},
+		["fine_art"]
+	)
+	assert.ok(!capturedBody.questions.t_0_match.instructions.includes("central bank"), "Non-macro theme extending theme blueprint must not inherit central-bank macro wording")
+	assert.ok(!capturedBody.questions.t_0_match.instructions.includes("G7"), "Non-macro theme extending theme blueprint must not inherit G7 macro wording")
+	await scorer.evaluateArticleAcrossTopics(
+		db,
+		{
+			id: "art_stateless_unscored_extract",
+			url: "https://example.com/gallery-week",
+			title: "This Week in Chelsea Galleries: 5 Figurative Painting Shows Opening Thursday",
+			content: "Five solo exhibitions of figurative oil paintings open this Thursday across Chelsea.",
+			source: "Hyperallergic",
+			published_at: Date.now()
+		},
+		[{
+			id: "NYC_GALLERY_SHOWS",
+			owner_id: "usr_1",
+			name: "NYC Gallery Shows",
+			match: "Match announcements, reviews, and weekly event listings for NYC gallery openings.",
+			extract: { gallery_name: "string" }
+		}]
+	)
+	assert.ok(!capturedBody.questions.t_0_match.instructions.includes("generic listicles or periodic digests"), "Unscored extraction/routing topics must honor their own match criteria without global scored listicle/digest rejection")
+	assert.equal(capturedBody.questions.t_0_score, undefined, "Unscored extraction topic must not generate a score question")
 	db.close()
 })
 

@@ -7,14 +7,14 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_MATCH_GUIDANCE = "Match primary news, investigative reports, official disclosures, or institutional analyst rating/target actions introducing a net-new event, regulatory/class action, data print, or competitive shift (including breaking catalyst headlines that also note the stock move); reject follow-on investor/valuation commentary ('What Does X Mean', 'Is X Undervalued', 'Case For Investing', 'Investment Narrative'), stock-picking opinion, periodic digests ('This Week In', 'In Brief') or listicles, and ex-post share-price or premarket tape recaps reacting to prior or rival news."
+export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, or authoritative institutional assessments introducing net-new events or data; reject follow-on opinion/commentary ('What Does X Mean', 'Case For'), generic listicles or periodic digests ('This Week In', 'In Brief'), and ex-post recaps rehashing prior events."
 
-export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, systemic materiality, and primary reporting: official filings/releases, investigative scoops, institutional analyst/research actions, and primary reporting of net-new hard data command full weight; follow-on valuation or investment-thesis commentary, stock-picking opinion, share-price or premarket tape recaps of prior catalysts, periodic digests/listicles, and localized non-systemic items must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
+export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, materiality, and primary reporting: official disclosures/releases, investigative scoops, authoritative institutional assessments, and primary reporting of net-new hard data command full weight; follow-on opinion/commentary, retrospective recaps of prior events, periodic digests/listicles, and immaterial items outside the rubric's scope must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
 
 export const JEV_SCORE_CRITERIA = [
 	"transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)",
 	"moderate -0.5 pole shift with credible reporting or data per the Scoring Rubric (-0.5)",
-	"neutral, immaterial, already priced-in, or low-credibility commentary without hard data (0.0)",
+	"neutral, immaterial, retrospective recap, or low-credibility commentary without net-new hard data (0.0)",
 	"moderate +0.5 pole shift with credible reporting or data per the Scoring Rubric (+0.5)",
 	"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
 ]
@@ -120,11 +120,13 @@ export class JevScorer extends BaseScorer {
 			const baseMatchCriteria = (topicDesc && topicMatch && !topicMatch.includes(topicDesc))
 				? `${topicDesc} ${topicMatch}`
 				: (topicMatch || topicDesc || `Articles directly relevant to ${topicLabel}.`)
-			const matchCriteria = baseMatchCriteria.includes(JEV_MATCH_GUIDANCE) ? baseMatchCriteria : `${baseMatchCriteria} ${JEV_MATCH_GUIDANCE}`
+			const hasScoring = isScoredTopic(topic, item.db || null) || Boolean(topic.score || topic.score_formula)
+			const matchCriteria = (hasScoring && !baseMatchCriteria.includes(JEV_MATCH_GUIDANCE))
+				? `${baseMatchCriteria} ${JEV_MATCH_GUIDANCE}`
+				: baseMatchCriteria
 			const scoreRules = topic.score || null
 			const scoreFormula = topic.score_formula || null
 			const extractSchema = topic.extract || null
-			const hasScoring = isScoredTopic(topic, item.db || null) || Boolean(scoreRules || scoreFormula)
 			const hasRubricScoring = hasScoring && !scoreFormula
 			const matchKey = `t_${i}_match`
 			const scoreKey = `t_${i}_score`
