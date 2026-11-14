@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
-import { resolveTopicSources, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
+import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
@@ -273,10 +273,12 @@ export class RssSource extends BaseSource {
 		const batch = this.createBatchContext()
 		const articles = []
 		const uniqueFeeds = new Set()
+		const feedSyncSpecs = new Map()
 		const feedToOriginTemplates = new Map()
 		for (const topic of topicsToSearch) {
-			const sources = resolveTopicSources(topic, db)
-			for (const src of sources) {
+			const entries = resolveTopicSourceEntries(topic, db)
+			for (const entry of entries) {
+				const src = entry?.url
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
 				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
@@ -295,6 +297,15 @@ export class RssSource extends BaseSource {
 				for (const u of expanded) {
 					if (!u) continue
 					uniqueFeeds.add(u)
+					const prevSpec = feedSyncSpecs.get(u)
+					if (!prevSpec) {
+						feedSyncSpecs.set(u, { url: u, primary: Boolean(entry.primary), maxIntervalMs: entry.maxIntervalMs || null })
+					} else {
+						if (entry.primary) prevSpec.primary = true
+						if (entry.maxIntervalMs && (!prevSpec.maxIntervalMs || entry.maxIntervalMs < prevSpec.maxIntervalMs)) {
+							prevSpec.maxIntervalMs = entry.maxIntervalMs
+						}
+					}
 					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
 					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
 					if (src) feedToOriginTemplates.get(u).add(src.toLowerCase())
@@ -308,7 +319,7 @@ export class RssSource extends BaseSource {
 		const respectSchedule = Boolean(options.respectSchedule)
 		const allFeedUrls = Array.from(uniqueFeeds)
 		if (db?.feeds && typeof db.feeds.syncUrls === "function" && allFeedUrls.length > 0) {
-			db.feeds.syncUrls(allFeedUrls)
+			db.feeds.syncUrls(Array.from(feedSyncSpecs.values()))
 		}
 		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
 			db.feeds.pruneOrphans(allFeedUrls, ["RSS", "SEC"])
@@ -365,7 +376,7 @@ export class RssSource extends BaseSource {
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
 						if (notModified) {
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { source_id: sourceTag, status: 304, newItems: 0 })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: sourceTag, status: 304, newItems: 0 })
 							return
 						}
 						if (!res || !res.ok) {
@@ -375,7 +386,7 @@ export class RssSource extends BaseSource {
 							const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
 							console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]: ${fullErrMsg}`)
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { source_id: sourceTag, status: httpStatus, error: recordErrMsg })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: sourceTag, status: httpStatus, error: recordErrMsg })
 							return
 						}
 						const rawText = await res.text()
@@ -447,6 +458,7 @@ export class RssSource extends BaseSource {
 						if (db?.feeds) {
 							const cachedEntry = this.httpCache.get(feedUrl)
 							db.feeds.recordFetchResult(feedUrl, {
+								now,
 								source_id: sourceTag,
 								status: 200,
 								newItems: newItemCount,
@@ -456,7 +468,7 @@ export class RssSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[RssSource] Exception fetching ${sourceTag} feed [${feedUrl}]:`, err.stack || err.message)
-						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { source_id: sourceTag, status: 0, error: err.message })
+						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: sourceTag, status: 0, error: err.message })
 					}
 				} finally {
 					dq.active--

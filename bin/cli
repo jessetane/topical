@@ -1046,7 +1046,14 @@ if (flags.serve && !flags.noEngine) {
 					console.log(`Meta:                  ${JSON.stringify(effectiveTopic.meta)}`)
 				}
 				if (effectiveTopic.sources && effectiveTopic.sources.length > 0) {
-					console.log(`Sources:               ${effectiveTopic.sources.join(", ")}`)
+					const fmtSources = effectiveTopic.sources.map(function (s) {
+						if (s && typeof s === "object") {
+							const ref = s.url || s.id || s.source || ""
+							return s.primary ? `${ref} [primary]` : ref
+						}
+						return String(s)
+					})
+					console.log(`Sources:               ${fmtSources.join(", ")}`)
 				}
 				if (effectiveTopic.themes && effectiveTopic.themes.length > 0) {
 					console.log(`Themes:                ${effectiveTopic.themes.join(", ")}`)

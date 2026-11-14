@@ -6,7 +6,7 @@
 	"extends": "theme",
 	"sources": [
 		"finnhub_general",
-		"https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+		{ "url": "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml", "primary": true },
 		"https://www.statnews.com/feed/",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000108"
 	],

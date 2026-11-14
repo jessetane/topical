@@ -30,6 +30,7 @@ import * as m026 from "./migrations/026_platform_theme_taxonomy.js"
 import * as m027 from "./migrations/027_add_watchlist_topic_state.js"
 import * as m028 from "./migrations/028_remove_stocktwits.js"
 import * as m029 from "./migrations/029_fix_log_causality_timestamps.js"
+import * as m030 from "./migrations/030_primary_source_polling.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -63,7 +64,8 @@ const BUILTIN_MIGRATIONS = [
 	["026_platform_theme_taxonomy.js", m026],
 	["027_add_watchlist_topic_state.js", m027],
 	["028_remove_stocktwits.js", m028],
-	["029_fix_log_causality_timestamps.js", m029]
+	["029_fix_log_causality_timestamps.js", m029],
+	["030_primary_source_polling.js", m030]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

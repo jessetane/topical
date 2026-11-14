@@ -2,6 +2,24 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { CONFIG_DIR } from "../config.js"
 
+function mergeSourceParameters (rawParams, extra = {}) {
+	let obj = {}
+	if (rawParams && typeof rawParams === "object") {
+		obj = { ...rawParams }
+	} else if (typeof rawParams === "string") {
+		try { obj = JSON.parse(rawParams) || {} } catch { obj = {} }
+	}
+	if (extra.primary !== undefined) {
+		if (extra.primary === null) delete obj.primary
+		else obj.primary = Boolean(extra.primary)
+	}
+	if (extra.max_interval_ms !== undefined) {
+		if (extra.max_interval_ms === null) delete obj.max_interval_ms
+		else obj.max_interval_ms = Number(extra.max_interval_ms)
+	}
+	return Object.keys(obj).length > 0 ? JSON.stringify(obj) : null
+}
+
 const sourcesDir = join(CONFIG_DIR, "sources")
 const DEFAULT_SOURCES = []
 if (existsSync(sourcesDir)) {
@@ -17,7 +35,10 @@ if (existsSync(sourcesDir)) {
 					description: content.description || "",
 					mode: content.mode || "pull",
 					url: content.url || null,
-					parameters: content.parameters ? JSON.stringify(content.parameters) : null,
+					parameters: mergeSourceParameters(content.parameters, {
+						primary: content.primary === true ? true : undefined,
+						max_interval_ms: content.max_interval_ms
+					}),
 					is_public: content.is_public !== undefined ? (content.is_public ? 1 : 0) : 1
 				})
 			}
@@ -88,7 +109,10 @@ export function create (db, data) {
 	const ownerId = data.owner_id !== undefined && data.owner_id !== null ? data.owner_id : ""
 	const mode = (data.mode || "pull").toLowerCase()
 	const isPublic = data.is_public !== undefined ? (data.is_public ? 1 : 0) : 0
-	const paramsStr = data.parameters ? (typeof data.parameters === "string" ? data.parameters : JSON.stringify(data.parameters)) : null
+	const paramsStr = mergeSourceParameters(data.parameters, {
+		primary: data.primary,
+		max_interval_ms: data.max_interval_ms
+	})
 	const now = Date.now()
 	db.prepare(`
 		INSERT INTO sources (id, owner_id, name, description, mode, url, parameters, is_public, created_at, updated_at)
@@ -120,9 +144,11 @@ export function update (db, id, ownerId = "", data = {}) {
 	const description = data.description !== undefined ? data.description : existing.description
 	const mode = data.mode !== undefined ? data.mode.toLowerCase() : existing.mode
 	const url = data.url !== undefined ? data.url : existing.url
-	const parameters = data.parameters !== undefined
-		? (typeof data.parameters === "string" ? data.parameters : JSON.stringify(data.parameters))
-		: (existing.parameters ? JSON.stringify(existing.parameters) : null)
+	const baseParams = data.parameters !== undefined ? data.parameters : existing.parameters
+	const parameters = mergeSourceParameters(baseParams, {
+		primary: data.primary,
+		max_interval_ms: data.max_interval_ms
+	})
 	const isPublic = data.is_public !== undefined ? (data.is_public ? 1 : 0) : (existing.is_public ? 1 : 0)
 	const now = Date.now()
 	db.prepare(`

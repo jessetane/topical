@@ -6,7 +6,7 @@
 	"extends": "theme",
 	"sources": [
 		"finnhub_general",
-		"https://www.cisa.gov/cybersecurity-advisories/all.xml",
+		{ "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml", "primary": true },
 		"https://www.bleepingcomputer.com/feed/",
 		"https://krebsonsecurity.com/feed/"
 	],

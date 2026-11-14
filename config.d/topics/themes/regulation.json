@@ -6,8 +6,8 @@
 	"extends": "theme",
 	"sources": [
 		"finnhub_general",
-		"https://www.sec.gov/news/pressreleases.rss",
-		"https://www.ftc.gov/feeds/press-release.xml",
+		{ "url": "https://www.sec.gov/news/pressreleases.rss", "primary": true },
+		{ "url": "https://www.ftc.gov/feeds/press-release.xml", "primary": true },
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000113",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"

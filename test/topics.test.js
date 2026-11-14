@@ -1908,11 +1908,11 @@ test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-o
 		assert.equal(th.extends, "theme")
 		assert.ok(typeof th.score === "string" && th.score.includes("+1.0") && th.score.includes("-1.0"))
 		assert.ok(Array.isArray(th.sources) && th.sources.length >= 2, `Theme ${th.id} must declare explicit curated sources`)
-		assert.ok(!th.sources.some(function(s) { return s.includes("news.google.com") }), `Built-in theme ${th.id} must not poll headline-only Google News RSS`)
+		assert.ok(!th.sources.some(function(s) { return (typeof s === "string" ? s : s.url).includes("news.google.com") }), `Built-in theme ${th.id} must not poll headline-only Google News RSS`)
 		assert.ok(Array.isArray(th.meta?.keywords) && th.meta.keywords.length >= 5 && th.meta.keywords.length <= 6)
 	}
 	const vixCheck = topics.find(function(t) { return t.id === "VIX" })
-	assert.ok(!vixCheck.sources.some(function(s) { return s.includes("news.google.com") }), "Built-in VIX topic must not poll headline-only Google News RSS")
+	assert.ok(!vixCheck.sources.some(function(s) { return (typeof s === "string" ? s : s.url).includes("news.google.com") }), "Built-in VIX topic must not poll headline-only Google News RSS")
 	assert.equal(topics.find(function(t) { return t.id === "spx_direct" }), undefined, "spx_direct must be removed")
 	assert.equal(topics.find(function(t) { return t.id === "vix" }), undefined, "lowercase vix theme must be removed")
 	assert.equal(topics.find(function(t) { return t.id === "fed_rates" }), undefined, "fed_rates must be removed")

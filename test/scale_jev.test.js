@@ -1084,3 +1084,97 @@ test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawi
 	assert.equal(recomputedSpinLog.metadata_json.burst_factor, spinLog.metadata_json.burst_factor)
 	engine.stop()
 })
+
+test("Declarative primary source fast-polling: config validation, RssSource sync, 304 caps, error backoff, and Migration 030", async function() {
+	const { validateTopicDefinition } = await import("../topic.js")
+	const { isArticleSourceAllowedForTopic, SubscriptionIndex } = await import("../resolver.js")
+	const { up: up030 } = await import("../db/migrations/030_primary_source_polling.js")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	assert.doesNotThrow(function() {
+		validateTopicDefinition({
+			id: "CUSTOM_MACRO",
+			name: "Custom Macro",
+			sources: [
+				{ url: "https://www.bls.gov/feed/ppi.rss", primary: true },
+				{ url: "https://example.com/custom.xml", max_interval_ms: 180000 },
+				"finnhub_general"
+			],
+			match: "Match macro prints",
+			score: "Score macro prints"
+		}, db)
+	})
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "BAD_PRIMARY",
+			name: "Bad Primary",
+			sources: [{ url: "https://www.bls.gov/feed/ppi.rss", primary: "yes" }],
+			match: "m"
+		}, db)
+	}, /primary/)
+	assert.throws(function() {
+		validateTopicDefinition({
+			id: "BAD_MAX",
+			name: "Bad Max",
+			sources: [{ url: "https://www.bls.gov/feed/ppi.rss", max_interval_ms: -10 }],
+			match: "m"
+		}, db)
+	}, /max_interval_ms/)
+	const inflation = db.topics.get("inflation", "")
+	const nvda = db.topics.get("NVDA", "")
+	const ppiArticle = {
+		id: "bls_ppi_1",
+		url: "https://www.bls.gov/news.release/ppi.nr0.htm",
+		title: "Producer Price Index Summary",
+		source_instance: "https://www.bls.gov/feed/ppi.rss",
+		sources: ["https://www.bls.gov/feed/ppi.rss", "bls.gov"]
+	}
+	assert.equal(isArticleSourceAllowedForTopic(inflation, ppiArticle, db), true, "Object source descriptor must remain routable in isArticleSourceAllowedForTopic")
+	const subIdx = new SubscriptionIndex()
+	subIdx.rebuild([inflation, nvda], db)
+	const matched = subIdx.matchStage1(ppiArticle)
+	assert.ok(matched.some(function(t) { return t.id === "inflation" }), "SubscriptionIndex must index object source descriptors")
+	const rss = new RssSource()
+	rss.fetchWithConditionalCache = async function() {
+		return { notModified: true, status: 304, response: null }
+	}
+	await rss.fetchArticles({ db, leafTopics: [inflation, nvda], respectSchedule: true })
+	const ppiFeed = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
+	const wsjFeed = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
+	const secNvdaFeed = db.feeds.get("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom")
+	assert.equal(ppiFeed.max_interval_ms, 60000, "Primary theme feed (BLS PPI) must cap max_interval_ms at 60s")
+	assert.equal(ppiFeed.avg_interval_ms, 60000, "Primary theme feed must stay pinned at 60s across 304 Not Modified responses")
+	assert.equal(secNvdaFeed.max_interval_ms, 120000, "Equity 'sec' source must inherit primary max_interval_ms=120000 from sec.json")
+	assert.equal(wsjFeed.max_interval_ms, 900000, "Secondary RSS feed must cap max_interval_ms at 15m (900000ms)")
+	let t = 1700000000000
+	let ppiRow = ppiFeed
+	let wsjRow = wsjFeed
+	for (let i = 0; i < 12; i++) {
+		t += 60000
+		ppiRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t, status: 304, newItems: 0 })
+		wsjRow = db.feeds.recordFetchResult(wsjFeed.url, { now: t, status: 304, newItems: 0 })
+	}
+	assert.equal(ppiRow.avg_interval_ms, 60000, "Primary feed must never back off past 60s on weeks of 304 responses")
+	assert.equal(wsjRow.avg_interval_ms, 900000, "Secondary feed must cap 304 backoff at 15m instead of 60m")
+	let errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + 60000, status: 503, error: "HTTP 503" })
+	for (let i = 0; i < 5; i++) {
+		errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + (i + 2) * 60000, status: 503, error: "HTTP 503" })
+	}
+	assert.equal(errRow.next_fetch_at - errRow.last_fetched_at, 60000 * 32, "HTTP 5xx/429 errors on primary feeds must still apply full exponential backoff")
+	// Simulate pre-030 legacy state with 60-minute avg_interval_ms and stale next_fetch_at
+	const legacyNow = Date.now()
+	db.sqlite.prepare("UPDATE sources SET parameters = NULL WHERE owner_id = '' AND id = 'sec'").run()
+	db.sqlite.prepare("UPDATE feeds SET max_interval_ms = 3600000, avg_interval_ms = 3600000, last_fetched_at = ?, next_fetch_at = ?, error_count = 0").run(legacyNow - 180000, legacyNow + 3420000)
+	up030({ sqlite: db.sqlite })
+	const migratedSec = db.sources.get("sec", "")
+	assert.equal(migratedSec.parameters.primary, true, "Migration 030 must mark sec source as primary")
+	assert.equal(migratedSec.parameters.max_interval_ms, 120000, "Migration 030 must set sec max_interval_ms=120000")
+	const migratedPpi = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
+	assert.equal(migratedPpi.max_interval_ms, 60000)
+	assert.equal(migratedPpi.avg_interval_ms, 60000)
+	assert.ok(migratedPpi.next_fetch_at <= legacyNow, "Migration 030 must clamp stale 60m next_fetch_at timers so primary feeds become due immediately")
+	const migratedWsj = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
+	assert.equal(migratedWsj.max_interval_ms, 900000)
+	assert.equal(migratedWsj.avg_interval_ms, 900000)
+	db.close()
+})

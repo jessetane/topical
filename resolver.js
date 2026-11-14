@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, extractSourceSpec, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
 import { isAdmin } from "./db/users.js"
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
@@ -219,53 +219,81 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 	return out
 }
 
-export function resolveTopicSources(topic, db = null) {
+export function resolveTopicSourceEntries(topic, db = null) {
 	if (!topic) return []
 	const effective = resolveEffectiveTopic(topic, db)
 	const rawSources = Array.isArray(effective?.sources) ? effective.sources : []
-	const resolved = []
+	const byUrl = new Map()
 	const ownerId = effective?.owner_id || ""
-	const addSrc = function(val) {
-		if (val && typeof val === "string" && !resolved.includes(val)) {
-			resolved.push(val)
+	const addEntry = function(url, primary, maxIntervalMs) {
+		if (!url || typeof url !== "string") return
+		const prev = byUrl.get(url)
+		if (!prev) {
+			byUrl.set(url, { url, primary: Boolean(primary), maxIntervalMs: maxIntervalMs || null })
+			return
+		}
+		prev.primary = prev.primary || Boolean(primary)
+		if (maxIntervalMs) {
+			prev.maxIntervalMs = prev.maxIntervalMs ? Math.min(prev.maxIntervalMs, maxIntervalMs) : maxIntervalMs
 		}
 	}
-	for (const src of rawSources) {
-		if (typeof src !== "string") continue
-		const s = src.trim()
-		if (!s) continue
+	for (const rawEntry of rawSources) {
+		const spec = extractSourceSpec(rawEntry)
+		if (!spec) continue
+		const s = spec.ref
 		if (s.startsWith("http://") || s.startsWith("https://")) {
-			addSrc(s)
+			addEntry(s, spec.primary, spec.maxIntervalMs)
 			continue
 		}
 		let resolvedUrl = null
+		let sourcePrimary = false
+		let sourceMaxIntervalMs = null
 		if (db && db.sources && typeof db.sources.get === "function") {
 			let sourceRow = db.sources.get(s, ownerId)
 			if (!sourceRow && ownerId) {
 				sourceRow = db.sources.get(s, "")
 			}
-			if (sourceRow && sourceRow.url) {
-				resolvedUrl = sourceRow.url
+			if (sourceRow) {
+				if (sourceRow.url) resolvedUrl = sourceRow.url
+				const p = sourceRow.parameters && typeof sourceRow.parameters === "object" ? sourceRow.parameters : null
+				if (sourceRow.primary === true || p?.primary === true) sourcePrimary = true
+				const rawMax = sourceRow.max_interval_ms ?? p?.max_interval_ms
+				if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+					sourceMaxIntervalMs = Math.round(Number(rawMax))
+				}
 			}
 		} else {
 			const diskPath = `config.d/sources/${s}.json`
 			if (existsSync(diskPath)) {
 				const cfg = JSON.parse(readFileSync(diskPath, "utf8"))
-				if (cfg && cfg.url) {
-					resolvedUrl = cfg.url
+				if (cfg) {
+					if (cfg.url) resolvedUrl = cfg.url
+					if (cfg.primary === true || cfg.parameters?.primary === true) sourcePrimary = true
+					const rawMax = cfg.max_interval_ms ?? cfg.parameters?.max_interval_ms
+					if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+						sourceMaxIntervalMs = Math.round(Number(rawMax))
+					}
 				}
 			}
 		}
+		const mergedPrimary = spec.primary || sourcePrimary
+		const mergedMax = (spec.maxIntervalMs && sourceMaxIntervalMs)
+			? Math.min(spec.maxIntervalMs, sourceMaxIntervalMs)
+			: (spec.maxIntervalMs || sourceMaxIntervalMs)
 		if (resolvedUrl) {
-			addSrc(resolvedUrl)
+			addEntry(resolvedUrl, mergedPrimary, mergedMax)
 			if (!resolvedUrl.includes("{")) {
-				addSrc(s)
+				addEntry(s, mergedPrimary, mergedMax)
 			}
 		} else {
-			addSrc(s)
+			addEntry(s, mergedPrimary, mergedMax)
 		}
 	}
-	return resolved
+	return Array.from(byUrl.values())
+}
+
+export function resolveTopicSources(topic, db = null) {
+	return resolveTopicSourceEntries(topic, db).map(function(e) { return e.url })
 }
 
 export function extractDomainDescriptors(urlOrDomain) {

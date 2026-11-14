@@ -310,9 +310,42 @@ export function formatTopic(t, db = null) {
 	return out
 }
 
+export function extractSourceSpec(entry) {
+	if (typeof entry === "string") {
+		const ref = entry.trim()
+		return ref ? { ref, primary: false, maxIntervalMs: null } : null
+	}
+	if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null
+	const rawRef = entry.url !== undefined ? entry.url : (entry.source !== undefined ? entry.source : entry.id)
+	if (typeof rawRef !== "string" || !rawRef.trim()) return null
+	const primary = entry.primary === true
+	let maxIntervalMs = null
+	if (entry.max_interval_ms !== undefined && entry.max_interval_ms !== null) {
+		const num = Number(entry.max_interval_ms)
+		if (Number.isFinite(num) && num > 0) maxIntervalMs = Math.round(num)
+	}
+	return { ref: rawRef.trim(), primary, maxIntervalMs }
+}
+
 export function validateTopicSource(src) {
+	if (src && typeof src === "object" && !Array.isArray(src)) {
+		const spec = extractSourceSpec(src)
+		if (!spec) {
+			throw new Error(`Invalid source object: ${JSON.stringify(src)}. Expected non-empty string 'url' or 'source'.`)
+		}
+		if (src.primary !== undefined && typeof src.primary !== "boolean") {
+			throw new Error(`Invalid source 'primary' flag on "${spec.ref}": must be a boolean.`)
+		}
+		if (src.max_interval_ms !== undefined && src.max_interval_ms !== null) {
+			const num = Number(src.max_interval_ms)
+			if (!Number.isFinite(num) || num <= 0) {
+				throw new Error(`Invalid source 'max_interval_ms' on "${spec.ref}": must be a positive number of milliseconds.`)
+			}
+		}
+		return validateTopicSource(spec.ref)
+	}
 	if (typeof src !== "string" || !src.trim()) {
-		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string.`)
+		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string or { url, primary } object.`)
 	}
 	const s = src.trim()
 	if (s.startsWith("http://") || s.startsWith("https://")) {
@@ -381,7 +414,7 @@ export function validateTopicDefinition(topic, db = null) {
 	let resolvedSources = topic.sources
 	if (resolvedSources !== undefined && resolvedSources !== null) {
 		if (!Array.isArray(resolvedSources)) {
-			throw new Error("Topic sources must be an array of strings")
+			throw new Error("Topic sources must be an array of strings or source descriptor objects")
 		}
 		for (const src of resolvedSources) {
 			validateTopicSource(src)

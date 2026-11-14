@@ -6,8 +6,8 @@
 	"extends": "theme",
 	"sources": [
 		"finnhub_general",
-		"https://www.eia.gov/rss/press_rss.xml",
-		"https://www.eia.gov/rss/todayinenergy.xml",
+		{ "url": "https://www.eia.gov/rss/press_rss.xml", "primary": true },
+		{ "url": "https://www.eia.gov/rss/todayinenergy.xml", "primary": true },
 		"https://oilprice.com/rss/main",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19836768"
 	],

@@ -8,7 +8,7 @@ This document details the internal architecture, evaluation pipeline, database s
 
 * **Unified Topic Taxonomy & Flat Ergonomics:** Everything in Topical is modeled as a first-class Topic. Topics can be standalone, inherit from reusable blueprint templates (`is_template = 1`, e.g. `"equity"`, `"theme"`), or aggregate other topics as weighted `COMPOSITE` graphs. Topics are configured using concise top-level fields (`sources`, `themes`, `match`, `score`, `score_formula`, `extract`, `synthesize`).
 * **Namespacing & Multi-Tenancy:** Topics follow `[owner/]id` namespacing (e.g. shared platform topics use bare IDs like `GRID_RELIABILITY`, `monetary_policy`, or `SPX`; user-owned topics follow `alice/NYC_GALLERIES`). Private topics (`is_public = 0`) are isolated to their owner and cannot be referenced across tenant boundaries.
-* **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and adaptive polling intervals (60s–3600s + exponential error backoff).
+* **Deduplicated Adaptive Feed Scheduler (`feeds`):** Persistent feed scheduling in SQLite tracks concrete `source_instance` URLs across all active topics, deduplicating shared RSS/Atom feeds so identical feeds tracked by multiple topics are polled once with `ETag` / `If-Modified-Since` conditional caching, per-domain concurrency limiting (`maxPerDomain = 2`), and per-feed adaptive polling caps (`max_interval_ms`: 60s for declarative `primary: true` feeds such as BLS/BEA/Fed/FDA/EIA, 120s for SEC EDGAR `8-K` feeds, and 15m default for secondary/aggregator feeds, with exponential HTTP error backoff up to 60m).
 * **Two-Stage $O(1)$ Inverted Subscription & Theme Cross-Pollination Index (`SubscriptionIndex`):** An in-memory inverted index (`byInstance`, `byDomain`, `subscribersByTheme`, `activeThemes`) maps incoming articles in two stages: Stage 1 evaluates direct source subscribers (`matchArticle`) plus active theme topics (`getActiveThemeTopics`); Stage 2 cross-pollinates any matched theme topics to their subscribed downstream topics (`matchStage2`), paired with zero-dependency token + bigram shingle semantic deduplication (`SemanticDeduplicator`).
 * **Single-Pass System 1 Evaluation (`Jev`) + Context-Aware Delta Scoring + Conditional System 2 Extraction (`Gemini`):**
   * **System 1 Gate & Context-Aware Rubric Scoring (`Jev`):** Evaluates each incoming article across all $K$ subscribed candidate topics in a single parallel `POST https://api.typesafe.ai/v1/systemone` request (chunked at 50 topics/call), simultaneously answering probabilistic relevance (`type: "noul"`) and 5-point catalyst rubrics (`type: "score"`).
@@ -27,7 +27,7 @@ This document details the internal architecture, evaluation pipeline, database s
 ```mermaid
 flowchart TD
 	subgraph Ingestion ["1. Adaptive Feed Scheduler & Deduplication"]
-		FeedsTable[("feeds (next_fetch_at, etag, avg_interval_ms)")]
+		FeedsTable[("feeds (next_fetch_at, etag, avg_interval_ms, max_interval_ms)")]
 		Sources["RssSource (Per-Domain Throttled), Push Webhooks, Built-in Adapters"]
 		Dedup["SHA-256 URL/Content + Shingle Semantic Deduplication"]
 		FeedsTable --> Sources
@@ -103,7 +103,7 @@ PRAGMA foreign_keys = ON;
   * `(owner_id, id)` Primary Key
   * `extends`: Inherited template ID (e.g. `'equity'`, `'theme'`)
   * `is_template`: Blueprint flag (`1` for templates, `0` for active leaf/composite topics)
-  * `sources`: JSON array of concrete RSS/Atom URLs, parameterized URL templates (`{tickers}`, `{keywords}`), or registered source IDs
+  * `sources`: JSON array of concrete RSS/Atom URLs, parameterized URL templates (`{tickers}`, `{keywords}`), registered source IDs, or `{ "url": "...", "primary": true, "max_interval_ms": 60000 }` descriptors
   * `themes`: JSON array of subscribed platform theme topic references (`owner_id = ''`, `extends = 'theme'`, e.g. `["energy", "geopolitics"]`) for Stage 2 cross-pollination routing
   * `meta`: JSON object of template parameters and metadata
   * `dependencies`: JSON weighted map for composite topics (`{"monetary_policy": -0.10, "inflation": -0.08, "VIX": -0.08}`)
@@ -121,7 +121,7 @@ PRAGMA foreign_keys = ON;
 * **`feeds`**: Persistent adaptive feed scheduler state:
   * `url` Primary Key, `source_id`, `domain`
   * `etag`, `last_modified`: HTTP conditional cache headers
-  * `avg_interval_ms`, `next_fetch_at`, `last_fetched_at`: Adaptive poll scheduling state
+  * `avg_interval_ms`, `max_interval_ms`, `next_fetch_at`, `last_fetched_at`: Adaptive poll scheduling state (`max_interval_ms` defaults to 15m and tightens to 60s–120s for `primary: true` feeds)
   * `last_status`, `last_error`, `error_count`: Per-feed health and exponential backoff telemetry
 * **`logs`**: Sparse ledger of positive matches, semantic duplicates, shifts, syntheses, and errors:
   * `event`: `'analyzed'` | `'duplicate'` | `'synthesized'` | `'error'`
