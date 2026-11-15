@@ -2,6 +2,9 @@ import { createHash } from "node:crypto"
 import { parseTopicRef, DEFAULT_OWNER } from "../topic.js"
 
 export function initFts (db) {
+	const cols = db.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
+	if (!cols.includes("author")) return false
+	const hadFts = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'articles_fts'").get())
 	db.exec(`
 		CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
 			title,
@@ -22,6 +25,10 @@ export function initFts (db) {
 			INSERT INTO articles_fts(rowid, title, content, author) VALUES (new.rowid, new.title, new.content, new.author);
 		END;
 	`)
+	if (!hadFts) {
+		db.exec("INSERT INTO articles_fts(articles_fts) VALUES ('rebuild');")
+	}
+	return !hadFts
 }
 
 export function init (db) {
@@ -44,6 +51,7 @@ export function init (db) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_published_id ON articles(published_at DESC, id DESC);
+		CREATE INDEX IF NOT EXISTS idx_articles_source_lower_pub ON articles(LOWER(source), published_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
 		CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);
 		CREATE INDEX IF NOT EXISTS idx_articles_source_instance ON articles(source_instance);
@@ -117,11 +125,13 @@ function upgradeStubContent (db, existingRow, article) {
 	if (oldContent.length >= 400 || newContent.length <= oldContent.length + 100) return
 	const newFp = computeFingerprint(existingRow.title || article.title, newContent)
 	const rawObj = (article.raw && typeof article.raw === "object") ? { ...article.raw } : null
+	const nextAuthor = article.author || rawObj?.author || null
+	if (nextAuthor && rawObj && !rawObj.author) rawObj.author = nextAuthor
 	const rawStr = rawObj ? JSON.stringify(rawObj) : (typeof article.raw === "string" ? article.raw : null)
 	if (rawStr) {
-		db.prepare("UPDATE articles SET content = ?, fingerprint = ?, raw = ? WHERE id = ?").run(newContent, newFp, rawStr, existingRow.id)
+		db.prepare("UPDATE articles SET content = ?, fingerprint = ?, author = COALESCE(author, ?), raw = ? WHERE id = ?").run(newContent, newFp, nextAuthor, rawStr, existingRow.id)
 	} else {
-		db.prepare("UPDATE articles SET content = ?, fingerprint = ? WHERE id = ?").run(newContent, newFp, existingRow.id)
+		db.prepare("UPDATE articles SET content = ?, fingerprint = ?, author = COALESCE(author, ?) WHERE id = ?").run(newContent, newFp, nextAuthor, existingRow.id)
 	}
 }
 
