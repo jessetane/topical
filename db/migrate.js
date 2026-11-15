@@ -33,6 +33,7 @@ import * as m029 from "./migrations/029_fix_log_causality_timestamps.js"
 import * as m030 from "./migrations/030_primary_source_polling.js"
 import * as m031 from "./migrations/031_invert_legacy_theme_polarity_logs.js"
 import * as m032 from "./migrations/032_backfill_rollup_regime_metrics.js"
+import * as m033 from "./migrations/033_add_articles_fts.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -69,7 +70,8 @@ const BUILTIN_MIGRATIONS = [
 	["029_fix_log_causality_timestamps.js", m029],
 	["030_primary_source_polling.js", m030],
 	["031_invert_legacy_theme_polarity_logs.js", m031],
-	["032_backfill_rollup_regime_metrics.js", m032]
+	["032_backfill_rollup_regime_metrics.js", m032],
+	["033_add_articles_fts.js", m033]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

@@ -1,6 +1,29 @@
 import { createHash } from "node:crypto"
 import { parseTopicRef, DEFAULT_OWNER } from "../topic.js"
 
+export function initFts (db) {
+	db.exec(`
+		CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+			title,
+			content,
+			author,
+			content='articles',
+			content_rowid='rowid',
+			tokenize='porter unicode61'
+		);
+		CREATE TRIGGER IF NOT EXISTS articles_ai AFTER INSERT ON articles BEGIN
+			INSERT INTO articles_fts(rowid, title, content, author) VALUES (new.rowid, new.title, new.content, new.author);
+		END;
+		CREATE TRIGGER IF NOT EXISTS articles_ad AFTER DELETE ON articles BEGIN
+			INSERT INTO articles_fts(articles_fts, rowid, title, content, author) VALUES ('delete', old.rowid, old.title, old.content, old.author);
+		END;
+		CREATE TRIGGER IF NOT EXISTS articles_au AFTER UPDATE OF title, content, author ON articles BEGIN
+			INSERT INTO articles_fts(articles_fts, rowid, title, content, author) VALUES ('delete', old.rowid, old.title, old.content, old.author);
+			INSERT INTO articles_fts(rowid, title, content, author) VALUES (new.rowid, new.title, new.content, new.author);
+		END;
+	`)
+}
+
 export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS articles (
@@ -26,6 +49,7 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_articles_source_instance ON articles(source_instance);
 		CREATE INDEX IF NOT EXISTS idx_articles_source_template ON articles(source_template);
 	`)
+	initFts(db)
 }
 
 export function normalizeTitle (title) {
@@ -180,48 +204,123 @@ export function updateSources (db, id, sources) {
 	db.prepare("UPDATE articles SET sources = ? WHERE id = ?").run(str, id)
 }
 
-export function list (db, limitOrOptions = 50, options = {}) {
-	let opts = options
-	let lim = 50
-	if (typeof limitOrOptions === "number") {
-		lim = limitOrOptions
-		opts = options || {}
-	} else if (limitOrOptions && typeof limitOrOptions === "object") {
-		lim = limitOrOptions.limit || 50
-		opts = limitOrOptions
+export function buildFtsQuery (rawQuery) {
+	if (rawQuery === undefined || rawQuery === null) return null
+	const trimmed = String(rawQuery).replace(/\u0000/g, "").trim()
+	if (!trimmed) return null
+	const terms = []
+	const hasWordChar = /[\p{L}\p{N}]/u
+	const tokenRegex = /"([^"]*)"|([^\s"]+)/g
+	let match
+	while ((match = tokenRegex.exec(trimmed)) !== null) {
+		if (match[1] !== undefined) {
+			const phrase = match[1].trim()
+			if (hasWordChar.test(phrase)) terms.push(`"${phrase}"`)
+			continue
+		}
+		const rawToken = match[2]
+		if (!hasWordChar.test(rawToken)) continue
+		const isPrefix = rawToken.endsWith("*") && rawToken.length > 1
+		const body = isPrefix ? rawToken.slice(0, -1) : rawToken
+		if (hasWordChar.test(body)) terms.push(isPrefix ? `"${body}"*` : `"${body}"`)
 	}
-	const limit = Math.min(200, Math.max(1, parseInt(lim || 50, 10)))
-	const offset = Math.max(0, parseInt(opts.offset || 0, 10))
-	const since = opts.since !== undefined && opts.since !== null ? Number(opts.since) : null
-	if (opts.topicId || opts.topic) {
+	return terms.length > 0 ? terms.join(" ") : ""
+}
+
+function parseNumericOption (val, { fallback = null, integer = false, name = "parameter" } = {}) {
+	if (val === undefined || val === null) return fallback
+	if (typeof val !== "number" && typeof val !== "string") {
+		const err = new Error(`${name} must be a valid ${integer ? "integer" : "number"}.`)
+		err.status = 400
+		err.statusCode = 400
+		throw err
+	}
+	if (typeof val === "string" && val.trim() === "") return fallback
+	const num = typeof val === "number" ? val : Number(val.trim())
+	if (integer ? !Number.isSafeInteger(num) : !Number.isFinite(num)) {
+		const err = new Error(`${name} must be a valid ${integer ? "integer" : "epoch ms timestamp"}.`)
+		err.status = 400
+		err.statusCode = 400
+		throw err
+	}
+	return num
+}
+
+export function list (db, limitOrOptions = 50, options = {}) {
+	let opts = {}
+	let lim
+	if (limitOrOptions && typeof limitOrOptions === "object") {
+		opts = limitOrOptions
+		lim = opts.limit
+	} else {
+		opts = options || {}
+		lim = limitOrOptions
+	}
+	const defaultLimit = opts.defaultLimit !== undefined ? opts.defaultLimit : 50
+	const rawLimit = parseNumericOption(lim, { fallback: defaultLimit, integer: true, name: "limit" })
+	const limit = Math.min(200, Math.max(1, rawLimit))
+	const rawOffset = parseNumericOption(opts.offset, { fallback: 0, integer: true, name: "offset" })
+	const offset = Math.max(0, rawOffset)
+	const since = parseNumericOption(opts.since, { fallback: null, integer: false, name: "since" })
+	const until = parseNumericOption(opts.until, { fallback: null, integer: false, name: "until" })
+	const source = typeof opts.source === "string" && opts.source.trim() ? opts.source.trim() : null
+	const ftsQuery = buildFtsQuery(opts.q)
+	if (ftsQuery === "") return []
+	const hasTopic = Boolean(opts.topicId || opts.topic)
+	const joins = []
+	const conditions = []
+	const params = []
+	let fromClause = "FROM articles a"
+	if (ftsQuery !== null) {
+		fromClause = "FROM articles_fts"
+		joins.push("JOIN articles a ON a.rowid = articles_fts.rowid")
+		conditions.push("articles_fts MATCH ?")
+		params.push(ftsQuery)
+	}
+	if (hasTopic) {
 		const rawTopic = opts.topicId || opts.topic
 		const parsed = parseTopicRef(rawTopic, opts.ownerId)
-		let query = `
-			SELECT a.rowid AS seq, a.*
-			FROM logs l
-			JOIN articles a ON a.id = l.article_id
-			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
-		`
-		const params = [parsed.owner_id, parsed.id]
-		if (since !== null) {
-			query += ` AND l.created_at >= ? AND a.published_at >= ?`
-			params.push(since, since)
+		if (ftsQuery !== null) {
+			joins.push("JOIN logs l ON l.article_id = a.id")
+		} else {
+			fromClause = "FROM logs l"
+			joins.push("JOIN articles a ON a.id = l.article_id")
 		}
-		query += ` ORDER BY l.created_at DESC, l.id DESC LIMIT ? OFFSET ?`
-		params.push(limit, offset)
-		const rows = db.prepare(query).all(...params)
-		return rows.map(hydrateArticleRow)
+		conditions.push("l.owner_id = ?", "l.topic_id = ?", "l.event = 'analyzed'")
+		params.push(parsed.owner_id, parsed.id)
 	}
-	let query = `
-		SELECT a.rowid AS seq, a.*
-		FROM articles a
-	`
-	const params = []
+	if (source) {
+		conditions.push("LOWER(a.source) = LOWER(?)")
+		params.push(source)
+	}
 	if (since !== null) {
-		query += ` WHERE a.published_at >= ?`
-		params.push(since)
+		if (hasTopic) {
+			conditions.push("l.created_at >= ?", "a.published_at >= ?")
+			params.push(since, since)
+		} else {
+			conditions.push("a.published_at >= ?")
+			params.push(since)
+		}
 	}
-	query += ` ORDER BY a.published_at DESC, a.id DESC LIMIT ? OFFSET ?`
+	if (until !== null) {
+		conditions.push("a.published_at <= ?")
+		params.push(until)
+	}
+	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
+	let orderClause = "ORDER BY a.published_at DESC, a.id DESC"
+	if (ftsQuery !== null) {
+		orderClause = "ORDER BY bm25(articles_fts, 5.0, 1.0, 2.0) ASC, a.published_at DESC, a.id DESC"
+	} else if (hasTopic) {
+		orderClause = "ORDER BY l.created_at DESC, l.id DESC"
+	}
+	const query = `
+		SELECT a.rowid AS seq, a.*
+		${fromClause}
+		${joins.join("\n\t\t")}
+		${whereClause}
+		${orderClause}
+		LIMIT ? OFFSET ?
+	`
 	params.push(limit, offset)
 	const rows = db.prepare(query).all(...params)
 	return rows.map(hydrateArticleRow)
