@@ -829,7 +829,7 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	assert.throws(function () { testDb.articles.list({ limit: 1e30 }) }, function (err) {
 		return err.status === 400 && /integer/.test(err.message)
 	})
-	// upgradeStubContent triggers UPDATE FTS sync (removes stale stub words, indexes upgraded body)
+	// upgradeStubContent triggers UPDATE FTS sync (removes stale stub words, indexes upgraded body + newly supplied author)
 	testDb.articles.insert({
 		id: "art_stub_upgrade",
 		url: "https://example.com/stub",
@@ -845,22 +845,53 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 		title: "Quantum Computing Milestone",
 		content: "Full wire dispatch detailing fault-tolerant logical qubits and post-quantum cryptography breakthroughs across enterprise cloud infrastructure.",
 		source: "Reuters",
+		raw: { author: "Dr. Evelyn Vance" },
 		published_at: t0 + 4000
 	})
 	assert.equal(testDb.articles.list({ q: "stubword" }).length, 0, "Replaced stub content must be evicted from FTS index")
 	assert.equal(testDb.articles.list({ q: "cryptography" })[0].id, "art_stub_upgrade", "Upgraded full content must be searchable via FTS")
+	assert.equal(testDb.articles.list({ q: "Evelyn Vance" })[0].id, "art_stub_upgrade", "Upgraded raw.author must be backfilled and indexed into FTS")
+	// Expression index backs LOWER(source) filtering without full table scan
+	const sourcePlan = testDb.sqlite.prepare("EXPLAIN QUERY PLAN SELECT a.rowid AS seq, a.* FROM articles a WHERE LOWER(a.source) = LOWER(?) ORDER BY a.published_at DESC, a.id DESC LIMIT ? OFFSET ?").all("reuters", 20, 0)
+	assert.ok(sourcePlan.some(function (step) { return String(step.detail || "").includes("idx_articles_source_lower_pub") }), "LOWER(source) query must use idx_articles_source_lower_pub")
 	// DELETE trigger removes row from FTS index cleanly
 	testDb.sqlite.prepare("DELETE FROM articles WHERE id = ?").run("art_stub_upgrade")
 	assert.equal(testDb.articles.list({ q: "cryptography" }).length, 0)
 	testDb.sqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
-	// Migration 033 backfill parity: drop FTS table + triggers, insert legacy rows, run migration 033
-	testDb.sqlite.exec(`
-		DROP TRIGGER IF EXISTS articles_ai;
-		DROP TRIGGER IF EXISTS articles_ad;
-		DROP TRIGGER IF EXISTS articles_au;
-		DROP TABLE IF EXISTS articles_fts;
+	// Pre-028 / pre-033 DB upgrade parity: init(db) rebuilds articles_fts on creation before migrations (e.g. 028 DELETE) run
+	const { DatabaseSync } = await import("node:sqlite")
+	const { init: initArticles, list: listArticles } = await import("../db/articles.js")
+	const { up: up028 } = await import("../db/migrations/028_remove_stocktwits.js")
+	const { up: up033 } = await import("../db/migrations/033_add_articles_fts.js")
+	const legacySqlite = new DatabaseSync(":memory:")
+	legacySqlite.exec(`
+		CREATE TABLE articles (
+			id TEXT PRIMARY KEY,
+			url TEXT,
+			url_hash TEXT UNIQUE,
+			fingerprint TEXT,
+			title TEXT,
+			content TEXT,
+			source TEXT,
+			author TEXT,
+			sources TEXT,
+			source_instance TEXT,
+			source_template TEXT,
+			published_at INTEGER,
+			ingested_at INTEGER,
+			raw TEXT
+		);
 	`)
-	testDb.sqlite.prepare("INSERT INTO articles (id, title, content, source, author, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+	legacySqlite.prepare("INSERT INTO articles (id, title, content, source, author, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+		"stocktwits_1",
+		"Legacy Stocktwits Post",
+		"Should be deleted cleanly by migration 028.",
+		"stocktwits",
+		"Trader",
+		t0 + 4500,
+		t0 + 4500
+	)
+	legacySqlite.prepare("INSERT INTO articles (id, title, content, source, author, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
 		"art_pre_fts",
 		"Legacy Pre-Migration Headline",
 		"Historical body mentioning lithium refinery expansion.",
@@ -869,12 +900,16 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 		t0 + 5000,
 		t0 + 5000
 	)
-	const { up: up033 } = await import("../db/migrations/033_add_articles_fts.js")
-	up033({ sqlite: testDb.sqlite })
-	const backfilled = testDb.articles.list({ q: "lithium refinery" })
+	initArticles(legacySqlite)
+	up028({ sqlite: legacySqlite })
+	up033({ sqlite: legacySqlite })
+	const backfilled = listArticles(legacySqlite, { q: "lithium refinery" })
 	assert.equal(backfilled.length, 1)
 	assert.equal(backfilled[0].id, "art_pre_fts")
-	// Idempotency + triggers still active after migration 033
+	assert.equal(legacySqlite.prepare("SELECT * FROM articles_fts WHERE articles_fts MATCH ?").all("\"stocktwits\"").length, 0)
+	legacySqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
+	legacySqlite.close()
+	// Idempotency + triggers still active after migration 033 on existing DB
 	up033({ sqlite: testDb.sqlite })
 	testDb.articles.insert({
 		id: "art_post_mig",
