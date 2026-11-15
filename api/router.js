@@ -1107,8 +1107,8 @@ addRoute("GET", "/api/articles", {
 			source: { type: "string", description: "Optional source name filter (case-insensitive exact match)" },
 			since: { type: "number", description: "Optional lower-bound published_at epoch ms timestamp" },
 			until: { type: "number", description: "Optional upper-bound published_at epoch ms timestamp" },
-			limit: { type: "number", description: "Maximum results to return (1-200, default 20)" },
-			offset: { type: "number", description: "Pagination offset (default 0)" }
+			limit: { type: "integer", description: "Maximum results to return (1-200, default 20)" },
+			offset: { type: "integer", description: "Pagination offset (default 0)" }
 		}
 	},
 	handler: function (params, ctx) {

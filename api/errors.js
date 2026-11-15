@@ -29,7 +29,7 @@ function resolveAccessibleTopic (rawRef, actor, db, { requireExists = false, exc
 	if (requireExists && (!foundTopic || (excludeTemplates && foundTopic.is_template))) {
 		throw createError(`Topic not found: ${rawRef}`, 404)
 	}
-	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
+	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || Boolean(actor && parsed.owner_id === actor.id) || hasCapability(actor, "admin")
 	if (!isAllowed) {
 		throw createError(`Forbidden: Access to private topic denied: ${rawRef}`, 403)
 	}
