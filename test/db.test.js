@@ -742,5 +742,151 @@ test("timestamp causality: clamping future published_at, migration 029, and getS
 	testDb.close()
 })
 
+test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/delete), boundary queries, and migration 033 backfill", async function () {
+	const testDb = createDb(":memory:")
+	const t0 = 1700000000000
+	testDb.topics.upsert({ id: "NVDA", owner_id: "", is_public: 1 })
+	testDb.articles.insert({
+		id: "art_fts_1",
+		url: "https://example.com/1",
+		title: "Nvidia Accelerates Rubin Datacenter Roadmap",
+		content: "Hyperscalers expand AI GPU clusters across global regions.",
+		source: "Reuters",
+		author: "Jane Reporter",
+		published_at: t0 + 1000
+	})
+	testDb.articles.insert({
+		id: "art_fts_2",
+		url: "https://example.com/2",
+		title: "Quarterly Semiconductor Supply Chain Note",
+		content: "Nvidia foundry packaging capacity improves in Q4; COVID-19 legacy bottlenecks fade. Details on node:sqlite telemetry.",
+		source: "SEC EDGAR",
+		author: "Bob Analyst",
+		published_at: t0 + 2000
+	})
+	testDb.articles.insert({
+		id: "art_fts_3",
+		url: "https://example.com/3",
+		title: "Federal Reserve Holds Benchmark Rates Steady",
+		content: "Chair noted inflation cooling steadily across services.",
+		source: "Reuters",
+		author: "Alice Macro",
+		published_at: t0 + 3000
+	})
+	testDb.logs.insert({
+		event: "analyzed",
+		article_id: "art_fts_1",
+		topic_id: "NVDA",
+		owner_id: "",
+		score_delta: 0.3,
+		created_at: t0 + 1500
+	})
+	// Porter stemming + title weighting over body content
+	const nvdaResults = testDb.articles.list({ q: "accelerate nvidia" })
+	assert.equal(nvdaResults.length, 1)
+	assert.equal(nvdaResults[0].id, "art_fts_1")
+	const rankedNvda = testDb.articles.list({ q: "nvidia" })
+	assert.equal(rankedNvda.length, 2)
+	assert.equal(rankedNvda[0].id, "art_fts_1", "Title match must rank ahead of body-only match via bm25 weights")
+	// Author and exact phrase matching
+	assert.equal(testDb.articles.list({ q: "Alice Macro" })[0].id, "art_fts_3")
+	assert.equal(testDb.articles.list({ q: "\"Rubin Datacenter\"" }).length, 1)
+	assert.equal(testDb.articles.list({ q: "\"Datacenter Rubin\"" }).length, 0)
+	// Combined filters: topic, source (case-insensitive), since/until, limit/offset
+	assert.equal(testDb.articles.list({ q: "nvidia", topicId: "NVDA", ownerId: "" }).length, 1)
+	assert.equal(testDb.articles.list({ q: "nvidia", source: "sec edgar" })[0].id, "art_fts_2")
+	assert.equal(testDb.articles.list({ q: "nvidia", since: t0 + 1500, until: t0 + 2500 })[0].id, "art_fts_2")
+	const page2 = testDb.articles.list({ q: "nvidia", limit: 1, offset: 1 })
+	assert.equal(page2.length, 1)
+	assert.equal(page2[0].id, "art_fts_2")
+	// Boundary safety: hyphens, colons, unbalanced quotes, operators, empty/whitespace, punctuation-only
+	assert.equal(testDb.articles.list({ q: "COVID-19" })[0].id, "art_fts_2")
+	assert.equal(testDb.articles.list({ q: "node:sqlite" })[0].id, "art_fts_2")
+	assert.equal(testDb.articles.list({ q: "title:nvidia" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "\"unclosed quote" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "NOT" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "AND" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "OR" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "NEAR/3" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "-nvidia" })[0].id, "art_fts_1")
+	assert.equal(testDb.articles.list({ q: "---" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "???" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "\"\"" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "*" }).length, 0)
+	assert.equal(testDb.articles.list({ q: "   " }).length, 3, "Whitespace q must fall back cleanly to normal listing")
+	assert.equal(testDb.articles.list({ q: "nvidia\u0000" }).length, 2, "NUL bytes must be stripped before FTS5 MATCH")
+	assert.equal(testDb.articles.list({ q: "\"nvidia\u0000\"" }).length, 2, "NUL bytes inside quoted phrase must not trigger unterminated string")
+	assert.equal(testDb.articles.list({ q: "Rubin\"Datacenter" }).length, 1, "Unmatched quote mid-token acts as token separator")
+	assert.equal(testDb.articles.list({ q: "nvi\"dia" }).length, 0, "Unmatched quote must not fuse into 'nvidia'")
+	assert.equal(testDb.articles.list({ limit: 0 }).length, 1, "Explicit limit: 0 must clamp to 1 instead of defaulting to 50")
+	assert.equal(testDb.articles.list({ limit: "   ", offset: "  ", since: "  ", until: "  " }).length, 3, "Whitespace numeric params must be treated as omitted, not 0")
+	assert.throws(function () { testDb.articles.list({ limit: true }) }, /integer/)
+	assert.throws(function () { testDb.articles.list({ since: false }) }, /number/)
+	assert.throws(function () { testDb.articles.list({ limit: "10px" }) }, /integer/)
+	assert.throws(function () { testDb.articles.list({ offset: "1e20" }) }, function (err) {
+		return err.status === 400 && /integer/.test(err.message)
+	})
+	assert.throws(function () { testDb.articles.list({ limit: 1e30 }) }, function (err) {
+		return err.status === 400 && /integer/.test(err.message)
+	})
+	// upgradeStubContent triggers UPDATE FTS sync (removes stale stub words, indexes upgraded body)
+	testDb.articles.insert({
+		id: "art_stub_upgrade",
+		url: "https://example.com/stub",
+		title: "Quantum Computing Milestone",
+		content: "Placeholder stubword brief.",
+		source: "Reuters",
+		published_at: t0 + 4000
+	})
+	assert.equal(testDb.articles.list({ q: "stubword" }).length, 1)
+	assert.equal(testDb.articles.list({ q: "cryptography" }).length, 0)
+	testDb.articles.insert({
+		url: "https://example.com/stub",
+		title: "Quantum Computing Milestone",
+		content: "Full wire dispatch detailing fault-tolerant logical qubits and post-quantum cryptography breakthroughs across enterprise cloud infrastructure.",
+		source: "Reuters",
+		published_at: t0 + 4000
+	})
+	assert.equal(testDb.articles.list({ q: "stubword" }).length, 0, "Replaced stub content must be evicted from FTS index")
+	assert.equal(testDb.articles.list({ q: "cryptography" })[0].id, "art_stub_upgrade", "Upgraded full content must be searchable via FTS")
+	// DELETE trigger removes row from FTS index cleanly
+	testDb.sqlite.prepare("DELETE FROM articles WHERE id = ?").run("art_stub_upgrade")
+	assert.equal(testDb.articles.list({ q: "cryptography" }).length, 0)
+	testDb.sqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
+	// Migration 033 backfill parity: drop FTS table + triggers, insert legacy rows, run migration 033
+	testDb.sqlite.exec(`
+		DROP TRIGGER IF EXISTS articles_ai;
+		DROP TRIGGER IF EXISTS articles_ad;
+		DROP TRIGGER IF EXISTS articles_au;
+		DROP TABLE IF EXISTS articles_fts;
+	`)
+	testDb.sqlite.prepare("INSERT INTO articles (id, title, content, source, author, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+		"art_pre_fts",
+		"Legacy Pre-Migration Headline",
+		"Historical body mentioning lithium refinery expansion.",
+		"LegacyWire",
+		"Archivist",
+		t0 + 5000,
+		t0 + 5000
+	)
+	const { up: up033 } = await import("../db/migrations/033_add_articles_fts.js")
+	up033({ sqlite: testDb.sqlite })
+	const backfilled = testDb.articles.list({ q: "lithium refinery" })
+	assert.equal(backfilled.length, 1)
+	assert.equal(backfilled[0].id, "art_pre_fts")
+	// Idempotency + triggers still active after migration 033
+	up033({ sqlite: testDb.sqlite })
+	testDb.articles.insert({
+		id: "art_post_mig",
+		title: "Post Migration Copper Outlook",
+		content: "Smelter utilization climbs.",
+		source: "LegacyWire",
+		published_at: t0 + 6000
+	})
+	assert.equal(testDb.articles.list({ q: "copper smelter" })[0].id, "art_post_mig")
+	testDb.sqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
+	testDb.close()
+})
+
 
 

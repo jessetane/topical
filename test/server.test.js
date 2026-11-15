@@ -1267,3 +1267,153 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 	})
 })
 
+test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation & topic ACLs", async function (t) {
+	const testDb = createDb(":memory:")
+	const server = createServer({
+		db: testDb,
+		appName: "Topical",
+		appUrl: "http://127.0.0.1:9199",
+		port: 0,
+		host: "127.0.0.1"
+	})
+	const listenInfo = await server.listen(0, "127.0.0.1")
+	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
+	t.after(async function () {
+		await server.close()
+		testDb.close()
+	})
+	const alice = testDb.users.create({ id: "art_alice", email: "alice@art.test", capabilities: ["paid"] })
+	const bob = testDb.users.create({ id: "art_bob", email: "bob@art.test" })
+	const admin = testDb.users.create({ id: "art_admin", email: "admin@art.test", capabilities: ["admin", "paid"] })
+	const aliceToken = testDb.sessions.create(alice.id, { type: "bearer" }).token
+	const bobToken = testDb.sessions.create(bob.id, { type: "bearer" }).token
+	const adminToken = testDb.sessions.create(admin.id, { type: "bearer" }).token
+	testDb.topics.upsert({ id: "ALICE_PRIVATE", owner_id: alice.id, name: "Alice Private", is_public: 0 })
+	testDb.topics.upsert({ id: "ALICE_PUBLIC", owner_id: alice.id, name: "Alice Public", is_public: 1 })
+	const baseTs = 1700000000000
+	testDb.articles.insert({
+		id: "http_art_1",
+		title: "TSMC Arizona Fab Reaches Volume Production",
+		content: "Advanced 4nm wafer manufacturing ramps ahead of schedule.",
+		source: "Reuters",
+		author: "Staff Writer",
+		published_at: baseTs + 1000
+	})
+	testDb.articles.insert({
+		id: "http_art_2",
+		title: "Biotech COVID-19 Antiviral Trial Results",
+		content: "Phase 3 endpoint met with strong safety profile; protocol node:sqlite telemetry.",
+		source: "SEC EDGAR",
+		published_at: baseTs + 2000
+	})
+	testDb.articles.insert({
+		id: "http_art_3",
+		title: "TSMC Packaging Expansion in Kyushu",
+		content: "CoWoS capacity doubles for AI accelerators.",
+		source: "Nikkei",
+		published_at: baseTs + 3000
+	})
+	testDb.logs.insert({ event: "analyzed", article_id: "http_art_1", topic_id: "ALICE_PRIVATE", owner_id: alice.id, score_delta: 0.2, created_at: baseTs + 1500 })
+	testDb.logs.insert({ event: "analyzed", article_id: "http_art_3", topic_id: "ALICE_PUBLIC", owner_id: alice.id, score_delta: 0.3, created_at: baseTs + 3500 })
+	await t.test("Unauthenticated GET /api/articles returns 401 and OpenAPI documents search params", async function () {
+		const unauth = await fetch(`${baseUrl}/api/articles?q=TSMC`)
+		assert.equal(unauth.status, 401)
+		const specRes = await fetch(`${baseUrl}/api/openapi.json`)
+		assert.equal(specRes.status, 200)
+		const spec = await specRes.json()
+		const paramNames = spec.paths["/api/articles"].get.parameters.map(function (p) { return p.name })
+		for (const expected of ["q", "topic", "source", "since", "until", "limit", "offset"]) {
+			assert.ok(paramNames.includes(expected), `OpenAPI /api/articles must document ${expected}`)
+		}
+	})
+	await t.test("Authenticated users can search shared articles corpus with filters, pagination, and safe boundary handling", async function () {
+		const res = await fetch(`${baseUrl}/api/articles?q=TSMC&source=reuters&since=${baseTs}&until=${baseTs + 2500}`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(res.status, 200)
+		const hits = await res.json()
+		assert.equal(hits.length, 1)
+		assert.equal(hits[0].id, "http_art_1")
+		const pagedRes = await fetch(`${baseUrl}/api/articles?q=TSMC&limit=1&offset=1`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(pagedRes.status, 200)
+		const paged = await pagedRes.json()
+		assert.equal(paged.length, 1)
+		for (const tricky of ["COVID-19", "node:sqlite", "\"unclosed", "TSMC\"Kyushu", "TSMC\u0000", "---", "   "]) {
+			const trickyRes = await fetch(`${baseUrl}/api/articles?q=${encodeURIComponent(tricky)}`, {
+				headers: { authorization: `Bearer ${bobToken}` }
+			})
+			assert.equal(trickyRes.status, 200, `Query ${tricky} must not error`)
+			const body = await trickyRes.json()
+			assert.ok(Array.isArray(body))
+		}
+		const limitZeroRes = await fetch(`${baseUrl}/api/articles?limit=0`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(limitZeroRes.status, 200)
+		assert.equal((await limitZeroRes.json()).length, 1, "limit=0 must clamp to 1")
+		const wsParamsRes = await fetch(`${baseUrl}/api/articles?limit=${encodeURIComponent("   ")}&since=${encodeURIComponent("  ")}&until=${encodeURIComponent("  ")}`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(wsParamsRes.status, 200)
+		assert.equal((await wsParamsRes.json()).length, 3, "Whitespace limit/since/until must be treated as omitted")
+		const badSince = await fetch(`${baseUrl}/api/articles?since=not-a-timestamp`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(badSince.status, 400)
+		const badLimit = await fetch(`${baseUrl}/api/articles?limit=abc`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(badLimit.status, 400)
+		const floatLimit = await fetch(`${baseUrl}/api/articles?limit=1.5`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(floatLimit.status, 400)
+		const boolRes = await fetch(`${baseUrl}/api/articles?since=true`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(boolRes.status, 400)
+		const unsafeOffsetRes = await fetch(`${baseUrl}/api/articles?offset=1e20`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(unsafeOffsetRes.status, 400)
+		const unsafeLimitRes = await fetch(`${baseUrl}/api/articles?limit=1e30`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(unsafeLimitRes.status, 400)
+		for (const invalidTopic of ["~", "~/"]) {
+			const badTopicRes = await fetch(`${baseUrl}/api/articles?topic=${encodeURIComponent(invalidTopic)}`, {
+				headers: { authorization: `Bearer ${bobToken}` }
+			})
+			assert.equal(badTopicRes.status, 400, `Invalid topic '${invalidTopic}' must return 400, not 500`)
+		}
+	})
+	await t.test("Topic filter enforces visibility ACLs (403 for private foreign topic, 200 for owner/public/admin)", async function () {
+		const bobPrivate = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent(`${alice.username}/ALICE_PRIVATE`)}`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(bobPrivate.status, 403)
+		const aliceOwn = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent("~/ALICE_PRIVATE")}`, {
+			headers: { authorization: `Bearer ${aliceToken}` }
+		})
+		assert.equal(aliceOwn.status, 200)
+		const aliceOwnData = await aliceOwn.json()
+		assert.equal(aliceOwnData.length, 1)
+		assert.equal(aliceOwnData[0].id, "http_art_1")
+		const bobPublic = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent(`${alice.username}/ALICE_PUBLIC`)}`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(bobPublic.status, 200)
+		const bobPublicData = await bobPublic.json()
+		assert.equal(bobPublicData.length, 1)
+		assert.equal(bobPublicData[0].id, "http_art_3")
+		const adminPrivate = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent(`${alice.username}/ALICE_PRIVATE`)}`, {
+			headers: { authorization: `Bearer ${adminToken}` }
+		})
+		assert.equal(adminPrivate.status, 200)
+		assert.equal((await adminPrivate.json()).length, 1)
+	})
+})
+
+

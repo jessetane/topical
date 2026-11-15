@@ -97,6 +97,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.ok(initJson.result.instructions.includes("http_api"))
 		assert.ok(initJson.result.instructions.includes("/api/topics/:topic/state"))
 		assert.ok(initJson.result.instructions.includes("/api/users/:id/grant"))
+		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topic=&source=&since=&until="))
 	})
 	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
 		const listRes = await handler.handleRpcMessage({
@@ -216,6 +217,15 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(artList.result.isError, false)
 		const arts = JSON.parse(artList.result.content[0].text)
 		assert.ok(arts.some(function (a) { return a.title.includes("Rubin Ultra") }))
+		const artSearch = await callHttpApi(analystToken, { url: "/api/articles?q=Rubin%20Ultra&source=custom_wire&limit=5" }, 221)
+		assert.equal(artSearch.result.isError, false)
+		const searchHits = JSON.parse(artSearch.result.content[0].text)
+		assert.equal(searchHits.length, 1)
+		assert.ok(searchHits[0].title.includes("Rubin Ultra"))
+		testDb.topics.upsert({ id: "ADMIN_SECRET", owner_id: adminUser.id, name: "Admin Secret", is_public: 0 })
+		const forbiddenTopicSearch = await callHttpApi(analystToken, { url: `/api/articles?q=Rubin&topic=${encodeURIComponent(`${adminUser.id}/ADMIN_SECRET`)}` }, 222)
+		assert.equal(forbiddenTopicSearch.result.isError, true)
+		assert.match(forbiddenTopicSearch.result.content[0].text, /403|Forbidden/)
 		testDb.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", is_public: 1, meta: { tickers: ["NVDA"] } })
 		const wlCreate = await callHttpApi(analystToken, {
 			method: "POST",
