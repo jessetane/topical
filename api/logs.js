@@ -1,6 +1,5 @@
-import { createError, hasCapability } from "./errors.js"
-import { resolveTopicRef, resolveTargetUserId } from "../resolver.js"
-import { DEFAULT_OWNER } from "../topic.js"
+import { createError, hasCapability, resolveAccessibleTopic } from "./errors.js"
+import { resolveTargetUserId } from "../resolver.js"
 
 export {
 	list,
@@ -27,12 +26,7 @@ function list ({ db, actor, topic, event, article_id, min_delta, since, until, l
 	let effectiveTopicId = null
 	let effectiveOwnerId = null
 	if (topic) {
-		const parsed = resolveTopicRef(topic, actor, db)
-		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
-		if (!isAllowed) {
-			throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
-		}
+		const { parsed } = resolveAccessibleTopic(topic, actor, db)
 		effectiveTopicId = parsed.id
 		effectiveOwnerId = parsed.owner_id
 	} else if (isAdmin && targetOwner) {
@@ -61,15 +55,7 @@ function getEntities ({ db, actor, topic, limit = 20 } = {}) {
 	if (!topic) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(topic, actor, db)
-	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${topic}`, 400)
-	}
-	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
-	if (!isAllowed) {
-		throw createError(`Forbidden. Access to private topic denied: ${topic}`, 403)
-	}
+	const { parsed } = resolveAccessibleTopic(topic, actor, db)
 	const parsedLimit = Math.min(100, Math.max(1, parseInt(limit || "20", 10)))
 	return db.logs ? db.logs.getEntitiesForTopic(parsed.id, parsed.owner_id, { limit: parsedLimit }) : []
 }
@@ -111,29 +97,13 @@ function getShifts ({ db, actor, topic, topics, after_id, min_delta, since, unti
 	if (rawTopicList.length > 0) {
 		const resolvedList = []
 		for (const ref of rawTopicList) {
-			const parsed = resolveTopicRef(ref, actor, db)
-			if (!parsed || !parsed.id) {
-				throw createError(`Invalid topic reference: ${ref}`, 400)
-			}
-			const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-			const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
-			if (!isAllowed) {
-				throw createError(`Forbidden. Access to private topic denied: ${ref}`, 403)
-			}
+			const { parsed } = resolveAccessibleTopic(ref, actor, db)
 			resolvedList.push(parsed)
 		}
 		return db.logs ? db.logs.getShifts(null, null, parsedLimit, { ...queryOpts, topics: resolvedList, isAdmin: true }) : []
 	}
 	if (topic) {
-		const parsed = resolveTopicRef(topic, actor, db)
-		if (!parsed || !parsed.id) {
-			throw createError(`Invalid topic reference: ${topic}`, 400)
-		}
-		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
-		if (!isAllowed) {
-			throw createError(`Forbidden. Access to private topic denied: ${topic}`, 403)
-		}
+		const { parsed } = resolveAccessibleTopic(topic, actor, db)
 		return db.logs ? db.logs.getShifts(parsed.id, parsed.owner_id, parsedLimit, queryOpts) : []
 	}
 	if (isAdmin && isAll) {

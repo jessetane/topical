@@ -1,6 +1,5 @@
-import { createError, hasCapability } from "./errors.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "../topic.js"
-import { resolveTopicRef } from "../resolver.js"
+import { createError, hasCapability, resolveAccessibleTopic } from "./errors.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic } from "../topic.js"
 import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
 
 const KEEPALIVE_INTERVAL_MS = 20000
@@ -182,18 +181,7 @@ function resolveSubscribedTopics (db, actor, rawTopicsParam) {
 		throw createError("topics parameter must contain at least one topic reference or '*'.", 400)
 	}
 	for (const ref of refs) {
-		const parsed = resolveTopicRef(ref, actor, db)
-		if (!parsed || !parsed.id) {
-			throw createError(`Invalid topic reference: ${ref}`, 400)
-		}
-		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-		if (!foundTopic || foundTopic.is_template) {
-			throw createError(`Topic not found: ${ref}`, 404)
-		}
-		const isAllowed = Boolean(foundTopic.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || isAdmin
-		if (!isAllowed) {
-			throw createError(`Forbidden. Access to private topic denied: ${ref}`, 403)
-		}
+		const { parsed, topic: foundTopic } = resolveAccessibleTopic(ref, actor, db, { requireExists: true, excludeTemplates: true })
 		const qk = toQualifiedTopicId(parsed)
 		if (seen.has(qk)) continue
 		seen.add(qk)

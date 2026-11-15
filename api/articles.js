@@ -1,31 +1,32 @@
-import { createError, hasCapability, isPaid } from "./errors.js"
-import { resolveTopicRef } from "../resolver.js"
-import { DEFAULT_OWNER } from "../topic.js"
+import { createError, hasCapability, isPaid, resolveAccessibleTopic } from "./errors.js"
 
 export {
 	list,
 	ingest
 }
 
-function list ({ db, actor, topic, limit = 20, offset = 0 } = {}) {
+function list ({ db, actor, q, topic, source, since, until, limit = 20, offset = 0 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
-	const parsedLimit = Math.min(200, Math.max(1, parseInt(limit || "20", 10)))
-	const parsedOffset = Math.max(0, parseInt(offset || "0", 10))
 	let topicId = null
 	let ownerId = null
-	if (topic) {
-		const parsed = resolveTopicRef(topic, actor, db)
-		const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-		const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
-		if (!isAllowed) {
-			throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
-		}
+	if (topic !== undefined && topic !== null && (typeof topic !== "string" || topic.trim() !== "")) {
+		const { parsed } = resolveAccessibleTopic(topic, actor, db)
 		topicId = parsed.id
 		ownerId = parsed.owner_id
 	}
-	return db.articles ? db.articles.list({ topicId, ownerId, limit: parsedLimit, offset: parsedOffset }) : []
+	return db.articles ? db.articles.list({
+		q: q !== undefined && q !== null ? String(q) : null,
+		topicId,
+		ownerId,
+		source: typeof source === "string" ? source.trim() : null,
+		since,
+		until,
+		limit,
+		offset,
+		defaultLimit: 20
+	}) : []
 }
 
 async function ingest ({ db, engine, actor, article, articles, data } = {}) {

@@ -1,4 +1,4 @@
-import { createError, hasCapability, isPaid } from "./errors.js"
+import { createError, hasCapability, isPaid, resolveAccessibleTopic } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, resolveOwnerUsername, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
 import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
@@ -193,18 +193,7 @@ function get ({ db, actor, topic, include } = {}) {
 	if (!topic || typeof topic !== "string" || !topic.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const parsed = resolveTopicRef(topic.trim(), actor, db)
-	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${topic}`, 400)
-	}
-	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-	if (!foundTopic) {
-		throw createError(`Topic not found: ${topic}`, 404)
-	}
-	const isAllowed = Boolean(foundTopic && foundTopic.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
-	if (!isAllowed) {
-		throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
-	}
+	const { topic: foundTopic } = resolveAccessibleTopic(topic, actor, db, { requireExists: true })
 	const formatted = formatTopicWithOwner(foundTopic, db)
 	if (include === "state") {
 		const finalState = resolveTopicRuntimeState(foundTopic, db)

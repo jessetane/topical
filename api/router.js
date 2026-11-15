@@ -1098,13 +1098,17 @@ addRoute("DELETE", "/api/sources/:id", {
 // 10. Articles & Ingestion
 addRoute("GET", "/api/articles", {
 	public: false,
-	description: "List ingested news articles with optional topic routing filter and pagination.",
+	description: "Search and list ingested news articles with SQLite FTS5 full-text search, optional topic/source/time filters, and pagination.",
 	schema: {
 		type: "object",
 		properties: {
-			topic: { type: "string", description: "Optional topic ID filter" },
-			limit: { type: "number" },
-			offset: { type: "number" }
+			q: { type: "string", description: "Full-text search query across article title, content, and author" },
+			topic: { type: "string", description: "Optional topic ID filter (e.g. NVDA, ~/MY_TOPIC, alice/TECH)" },
+			source: { type: "string", description: "Optional source name filter (case-insensitive exact match)" },
+			since: { type: "number", description: "Optional lower-bound published_at epoch ms timestamp" },
+			until: { type: "number", description: "Optional upper-bound published_at epoch ms timestamp" },
+			limit: { type: "number", description: "Maximum results to return (1-200, default 20)" },
+			offset: { type: "number", description: "Pagination offset (default 0)" }
 		}
 	},
 	handler: function (params, ctx) {
