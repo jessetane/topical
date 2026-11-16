@@ -788,6 +788,22 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	const rankedNvda = testDb.articles.list({ q: "nvidia" })
 	assert.equal(rankedNvda.length, 2)
 	assert.equal(rankedNvda[0].id, "art_fts_1", "Title match must rank ahead of body-only match via bm25 weights")
+	// sort=recent overrides BM25 relevance to order chronologically by published_at DESC
+	const recentNvda = testDb.articles.list({ q: "nvidia", sort: "recent" })
+	assert.equal(recentNvda[0].id, "art_fts_2", "sort=recent must put newer body match ahead of older title match")
+	// Lean projection omits raw/url_hash/fingerprint by default, and include='raw' restores them
+	assert.equal(rankedNvda[0].raw, undefined, "Default list projection must omit raw payload")
+	assert.equal(rankedNvda[0].url_hash, undefined)
+	assert.equal(rankedNvda[0].fingerprint, undefined)
+	const withRaw = testDb.articles.list({ q: "nvidia", include: "raw" })
+	assert.ok(withRaw[0].raw && typeof withRaw[0].raw === "object")
+	assert.ok(withRaw[0].url_hash)
+	// ISO-8601 and relative duration support for since/until
+	const isoSince = new Date(t0 + 1500).toISOString()
+	const isoUntil = new Date(t0 + 2500).toISOString()
+	assert.equal(testDb.articles.list({ q: "nvidia", since: isoSince, until: isoUntil })[0].id, "art_fts_2")
+	assert.equal(testDb.articles.list({ q: "nvidia", since: "1h" }).length, 0, "Relative duration 1h excludes historical 2023 fixtures")
+	assert.equal(testDb.articles.list({ q: "nvidia", until: "1d" }).length, 2)
 	// Author and exact phrase matching
 	assert.equal(testDb.articles.list({ q: "Alice Macro" })[0].id, "art_fts_3")
 	assert.equal(testDb.articles.list({ q: "\"Rubin Datacenter\"" }).length, 1)
@@ -821,7 +837,15 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	assert.equal(testDb.articles.list({ limit: 0 }).length, 1, "Explicit limit: 0 must clamp to 1 instead of defaulting to 50")
 	assert.equal(testDb.articles.list({ limit: "   ", offset: "  ", since: "  ", until: "  " }).length, 3, "Whitespace numeric params must be treated as omitted, not 0")
 	assert.throws(function () { testDb.articles.list({ limit: true }) }, /integer/)
-	assert.throws(function () { testDb.articles.list({ since: false }) }, /number/)
+	assert.throws(function () { testDb.articles.list({ since: false }) }, /timestamp|ISO|duration/)
+	assert.throws(function () { testDb.articles.list({ since: "-5d" }) }, /timestamp|ISO|duration/)
+	assert.throws(function () { testDb.articles.list({ since: "2026-13-01" }) }, /timestamp|ISO|duration/)
+	assert.throws(function () { testDb.articles.list({ sort: "oldest" }) }, function (err) {
+		return err.status === 400 && /relevance.*recent/.test(err.message)
+	})
+	assert.throws(function () { testDb.articles.list({ include: "all" }) }, function (err) {
+		return err.status === 400 && /raw/.test(err.message)
+	})
 	assert.throws(function () { testDb.articles.list({ limit: "10px" }) }, /integer/)
 	assert.throws(function () { testDb.articles.list({ offset: "1e20" }) }, function (err) {
 		return err.status === 400 && /integer/.test(err.message)

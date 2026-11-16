@@ -1322,7 +1322,7 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		assert.equal(specRes.status, 200)
 		const spec = await specRes.json()
 		const paramNames = spec.paths["/api/articles"].get.parameters.map(function (p) { return p.name })
-		for (const expected of ["q", "topic", "source", "since", "until", "limit", "offset"]) {
+		for (const expected of ["q", "topic", "source", "since", "until", "sort", "include", "limit", "offset"]) {
 			assert.ok(paramNames.includes(expected), `OpenAPI /api/articles must document ${expected}`)
 		}
 	})
@@ -1334,6 +1334,28 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		const hits = await res.json()
 		assert.equal(hits.length, 1)
 		assert.equal(hits[0].id, "http_art_1")
+		assert.equal(hits[0].raw, undefined, "Default REST response omits raw blob")
+		const rawRes = await fetch(`${baseUrl}/api/articles?q=TSMC&sort=recent&include=raw&since=${encodeURIComponent(new Date(baseTs).toISOString())}`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(rawRes.status, 200)
+		const rawHits = await rawRes.json()
+		assert.equal(rawHits.length, 2)
+		assert.equal(rawHits[0].id, "http_art_3", "sort=recent must return newest TSMC article first")
+		assert.ok(rawHits[0].raw && typeof rawHits[0].raw === "object", "include=raw must restore raw field")
+		const recentDurRes = await fetch(`${baseUrl}/api/articles?q=TSMC&since=24h`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(recentDurRes.status, 200)
+		assert.equal((await recentDurRes.json()).length, 0)
+		const badSortRes = await fetch(`${baseUrl}/api/articles?sort=bogus`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(badSortRes.status, 400)
+		const badIncludeRes = await fetch(`${baseUrl}/api/articles?include=bogus`, {
+			headers: { authorization: `Bearer ${bobToken}` }
+		})
+		assert.equal(badIncludeRes.status, 400)
 		const pagedRes = await fetch(`${baseUrl}/api/articles?q=TSMC&limit=1&offset=1`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
