@@ -84,12 +84,16 @@ export function hydrateArticleRow (row) {
 	} catch {
 		row.sources = []
 	}
-	try {
-		row.raw = row.raw ? (typeof row.raw === "string" ? JSON.parse(row.raw) : row.raw) : {}
-	} catch {
-		row.raw = {}
+	if (row.raw !== undefined) {
+		try {
+			row.raw = row.raw ? (typeof row.raw === "string" ? JSON.parse(row.raw) : row.raw) : {}
+		} catch {
+			row.raw = {}
+		}
+		row.author = row.author || row.raw?.author || null
+	} else {
+		row.author = row.author || null
 	}
-	row.author = row.author || row.raw?.author || null
 	return row
 }
 
@@ -237,23 +241,90 @@ export function buildFtsQuery (rawQuery) {
 	return terms.length > 0 ? terms.join(" ") : ""
 }
 
-function parseNumericOption (val, { fallback = null, integer = false, name = "parameter" } = {}) {
+const DURATION_MS = { m: 60000, h: 3600000, d: 86400000, w: 7 * 86400000 }
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
+
+function createBadOptionError (message) {
+	const err = new Error(message)
+	err.status = 400
+	err.statusCode = 400
+	return err
+}
+
+function parseIntOption (val, fallback, name) {
 	if (val === undefined || val === null) return fallback
 	if (typeof val !== "number" && typeof val !== "string") {
-		const err = new Error(`${name} must be a valid ${integer ? "integer" : "number"}.`)
-		err.status = 400
-		err.statusCode = 400
-		throw err
+		throw createBadOptionError(`${name} must be a valid integer.`)
 	}
 	if (typeof val === "string" && val.trim() === "") return fallback
 	const num = typeof val === "number" ? val : Number(val.trim())
-	if (integer ? !Number.isSafeInteger(num) : !Number.isFinite(num)) {
-		const err = new Error(`${name} must be a valid ${integer ? "integer" : "epoch ms timestamp"}.`)
-		err.status = 400
-		err.statusCode = 400
-		throw err
+	if (!Number.isSafeInteger(num)) {
+		throw createBadOptionError(`${name} must be a valid integer.`)
 	}
 	return num
+}
+
+function parseTimeOption (val, name) {
+	if (val === undefined || val === null) return null
+	if (typeof val !== "number" && typeof val !== "string") {
+		throw createBadOptionError(`${name} must be an epoch ms timestamp, ISO date, or relative duration (e.g. '24h', '7d').`)
+	}
+	if (typeof val === "number") {
+		if (!Number.isFinite(val)) {
+			throw createBadOptionError(`${name} must be a valid epoch ms timestamp.`)
+		}
+		return val
+	}
+	const trimmed = val.trim()
+	if (!trimmed) return null
+	const durMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*([mhdw])$/i)
+	if (durMatch) {
+		const amount = Number(durMatch[1])
+		const unit = durMatch[2].toLowerCase()
+		if (Number.isFinite(amount)) {
+			return Date.now() - Math.round(amount * DURATION_MS[unit])
+		}
+	}
+	if (ISO_DATE_RE.test(trimmed)) {
+		const ts = Date.parse(trimmed)
+		if (Number.isFinite(ts)) return ts
+	}
+	if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
+		const num = Number(trimmed)
+		if (Number.isFinite(num)) return num
+	}
+	throw createBadOptionError(`${name} must be an epoch ms timestamp, ISO date, or relative duration (e.g. '24h', '7d').`)
+}
+
+function parseSortOption (val, hasQuery) {
+	const fallback = hasQuery ? "relevance" : "recent"
+	if (val === undefined || val === null) return fallback
+	if (typeof val !== "string") {
+		throw createBadOptionError("sort must be 'relevance' or 'recent'.")
+	}
+	const trimmed = val.trim().toLowerCase()
+	if (!trimmed) return fallback
+	if (trimmed !== "relevance" && trimmed !== "recent") {
+		throw createBadOptionError("sort must be 'relevance' or 'recent'.")
+	}
+	return trimmed
+}
+
+function parseIncludeRaw (opts) {
+	if (opts.includeRaw === true) return true
+	if (opts.include === undefined || opts.include === null) return false
+	if (typeof opts.include !== "string") {
+		throw createBadOptionError("include must be 'raw'.")
+	}
+	const trimmed = opts.include.trim().toLowerCase()
+	if (!trimmed) return false
+	const parts = trimmed.split(",").map(function (s) { return s.trim() }).filter(Boolean)
+	for (const p of parts) {
+		if (p !== "raw") {
+			throw createBadOptionError("include must be 'raw'.")
+		}
+	}
+	return parts.includes("raw")
 }
 
 export function list (db, limitOrOptions = 50, options = {}) {
@@ -267,14 +338,16 @@ export function list (db, limitOrOptions = 50, options = {}) {
 		lim = limitOrOptions
 	}
 	const defaultLimit = opts.defaultLimit !== undefined ? opts.defaultLimit : 50
-	const rawLimit = parseNumericOption(lim, { fallback: defaultLimit, integer: true, name: "limit" })
+	const rawLimit = parseIntOption(lim, defaultLimit, "limit")
 	const limit = Math.min(200, Math.max(1, rawLimit))
-	const rawOffset = parseNumericOption(opts.offset, { fallback: 0, integer: true, name: "offset" })
+	const rawOffset = parseIntOption(opts.offset, 0, "offset")
 	const offset = Math.max(0, rawOffset)
-	const since = parseNumericOption(opts.since, { fallback: null, integer: false, name: "since" })
-	const until = parseNumericOption(opts.until, { fallback: null, integer: false, name: "until" })
+	const since = parseTimeOption(opts.since, "since")
+	const until = parseTimeOption(opts.until, "until")
+	const includeRaw = parseIncludeRaw(opts)
 	const source = typeof opts.source === "string" && opts.source.trim() ? opts.source.trim() : null
 	const ftsQuery = buildFtsQuery(opts.q)
+	const sort = parseSortOption(opts.sort, ftsQuery !== null && ftsQuery !== "")
 	if (ftsQuery === "") return []
 	const hasTopic = Boolean(opts.topicId || opts.topic)
 	const joins = []
@@ -318,13 +391,16 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	}
 	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
 	let orderClause = "ORDER BY a.published_at DESC, a.id DESC"
-	if (ftsQuery !== null) {
+	if (ftsQuery !== null && sort === "relevance") {
 		orderClause = "ORDER BY bm25(articles_fts, 5.0, 1.0, 2.0) ASC, a.published_at DESC, a.id DESC"
-	} else if (hasTopic) {
+	} else if (hasTopic && ftsQuery === null) {
 		orderClause = "ORDER BY l.created_at DESC, l.id DESC"
 	}
+	const selectCols = includeRaw
+		? "a.rowid AS seq, a.*"
+		: "a.rowid AS seq, a.id, a.url, a.title, a.content, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at"
 	const query = `
-		SELECT a.rowid AS seq, a.*
+		SELECT ${selectCols}
 		${fromClause}
 		${joins.join("\n\t\t")}
 		${whereClause}
