@@ -1105,8 +1105,10 @@ addRoute("GET", "/api/articles", {
 			q: { type: "string", description: "Full-text search query across article title, content, and author" },
 			topic: { type: "string", description: "Optional topic ID filter (e.g. NVDA, ~/MY_TOPIC, alice/TECH)" },
 			source: { type: "string", description: "Optional source name filter (case-insensitive exact match)" },
-			since: { type: "number", description: "Optional lower-bound published_at epoch ms timestamp" },
-			until: { type: "number", description: "Optional upper-bound published_at epoch ms timestamp" },
+			since: { type: ["number", "string"], description: "Lower-bound published_at: epoch ms, ISO-8601 date (e.g. '2026-11-12'), or relative duration (e.g. '24h', '7d')" },
+			until: { type: ["number", "string"], description: "Upper-bound published_at: epoch ms, ISO-8601 date, or relative duration" },
+			sort: { type: "string", enum: ["relevance", "recent"], description: "Sort order ('relevance' default when q is provided, 'recent' for chronological published_at DESC)" },
+			include: { type: "string", description: "Optional comma-separated fields to include (pass 'raw' to include raw source payload, url_hash, and fingerprint)" },
 			limit: { type: "integer", description: "Maximum results to return (1-200, default 20)" },
 			offset: { type: "integer", description: "Pagination offset (default 0)" }
 		}

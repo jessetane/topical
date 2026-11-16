@@ -5,7 +5,7 @@ export {
 	ingest
 }
 
-function list ({ db, actor, q, topic, source, since, until, limit = 20, offset = 0 } = {}) {
+function list ({ db, actor, q, topic, source, since, until, sort, include, limit = 20, offset = 0 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
@@ -23,6 +23,8 @@ function list ({ db, actor, q, topic, source, since, until, limit = 20, offset =
 		source: typeof source === "string" ? source.trim() : null,
 		since,
 		until,
+		sort,
+		include,
 		limit,
 		offset,
 		defaultLimit: 20

@@ -53,7 +53,7 @@ export function buildMcpInstructions (appName = "Topical") {
 		"  - `GET /api/watchlists` (admin: `?all=true&user_id=`) | `POST /api/watchlists` | `GET|PUT|PATCH|DELETE /api/watchlists/:id`.",
 		"- **Sources & Articles**:",
 		"  - `GET /api/sources` (`?mode=push|pull`) | `POST /api/sources` (`{ id, name, mode: \"push\"|\"pull\", url, primary, max_interval_ms, is_public }`) | `GET|PUT|PATCH|DELETE /api/sources/:id`.",
-		"  - `GET /api/articles` (`?q=&topic=&source=&since=&until=&limit=20&offset=0`) | `POST /api/ingest` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
+		"  - `GET /api/articles` (`?q=&topic=&source=&since=7d&until=&sort=relevance|recent&include=raw&limit=20&offset=0`) | `POST /api/ingest` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
 		"- **Live Stream, Logs, Shifts & Errors**:",
 		"  - `GET /api/events` (`?topics=SPX,VIX,*&after_id=&heartbeat=60&min_delta=&include_prose=false`) — Outbound `text/event-stream` SSE stream (or one-shot snapshot/replay when called via `http_api`): emits `event: snapshot`, gapless `after_id` / `Last-Event-ID` catch-up `event: shift`, live push shifts, and periodic decayed `event: state` heartbeats.",
 		"  - `GET /api/logs` (`?topic=&event=all|analyzed|synthesized|duplicate|error&article_id=&min_delta=&since=&until=&limit=50&offset=0`, admin: `&all=true&owner_id=`).",
