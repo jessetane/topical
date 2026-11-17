@@ -966,6 +966,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 			}
 		}),
 		engineConfig: {
+			composite_shift_threshold: 0.02,
 			synthesizer: { drift_threshold: 0.50, ttl_ms: 86400000 }
 		}
 	})

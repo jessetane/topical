@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { calculateTier1Rollup, computeConcentrationScale, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
+import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { defaultEventHandlers } from "../notify.js"
@@ -871,7 +871,7 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	assert.equal(tugLogsAfterNoop.length, 1, "Previous Rollup attribution baseline prevents re-emitting Rollup on subsequent tiny ticks")
 })
 
-test("Concentration-scaled composite synthesis thresholds (Herfindahl sqrt(sum u_i^2)) adapt dynamically across basket breadth", function() {
+test("Concentration-scaled composite shift & synthesis thresholds (Herfindahl sqrt(sum u_i^2)) adapt dynamically across basket breadth", async function() {
 	const now = Date.now()
 	const cfg = { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }
 	assert.equal(computeConcentrationScale(null), 1.0)
@@ -917,6 +917,20 @@ test("Concentration-scaled composite synthesis thresholds (Herfindahl sqrt(sum u
 		T_1: { norm_weight: 0.04, score: -0.60, contribution: -0.024 }
 	}
 	assert.equal(needsSynthesis(broadState, cfg, { score: 0.0, factorAttribution: offsetRotationAttr, baselineAttribution: broadBaseAttr }), true, "Exact zero net-drift internal rotation (0.048 >= 0.04 = 2 * scaled drift) triggers composite re-synthesis")
+	assert.equal(resolveScaledThreshold(cfg, concentratedAttr), 0.0906)
+	assert.equal(resolveScaledThreshold(cfg, broadBaseAttr), 0.02)
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "PAIR_A", owner_id: "", name: "Pair A", score: "Score" })
+	db.topics.upsert({ id: "PAIR_B", owner_id: "", name: "Pair B", score: "Score" })
+	const pairComp = db.topics.upsert({ id: "PAIR_COMP", owner_id: "", name: "Pair Comp", dependencies: { "PAIR_A": 0.5, "PAIR_B": 0.5 } })
+	db.topicState.upsert({ topic_id: "PAIR_A", owner_id: "", score: 0.06, confidence: 0.9, updated_at: now })
+	db.topicState.upsert({ topic_id: "PAIR_B", owner_id: "", score: 0.0, confidence: 0.9, updated_at: now })
+	const subRes = await rollupAndSynthesizeComposites({ db, rankedComposites: [{ topic: pairComp, rank: 1 }], engineConfig: cfg })
+	assert.equal(subRes.shifts.length, 0, "50/50 basket (+0.03 < 0.0707 scaled threshold) must not emit Rollup shift on small wobble")
+	db.topicState.upsert({ topic_id: "PAIR_A", owner_id: "", score: 0.16, confidence: 0.9, updated_at: now + 100 })
+	const crossRes = await rollupAndSynthesizeComposites({ db, rankedComposites: [{ topic: pairComp, rank: 1 }], engineConfig: cfg })
+	assert.equal(crossRes.shifts.length, 1, "50/50 basket (+0.08 >= 0.0707 scaled threshold) emits Rollup shift")
+	db.close()
 })
 
 

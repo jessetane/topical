@@ -138,6 +138,13 @@ export function computeConcentrationScale(factorAttribution) {
 	return Math.max(0.0, Math.min(1.0, Math.sqrt(hhi)))
 }
 
+export function resolveScaledThreshold(effectiveConfig = {}, factorAttribution = null) {
+	const baseThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
+	if (baseThresh <= 0) return 0.0
+	const scale = factorAttribution ? computeConcentrationScale(factorAttribution) : 1.0
+	return Math.max(0.01, Math.round(baseThresh * scale * 10000) / 10000)
+}
+
 export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	if (!state) return true
 	const scoreToCheck = options.score !== undefined ? options.score : state.score
@@ -145,14 +152,12 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	const isFirst = state.score_at_last_synthesis === null || state.score_at_last_synthesis === undefined || (options.requireThesis && !state.thesis)
 	const drift = Math.abs(scoreToCheck - lastSynthScore)
 	const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
-	const baseThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
 	const synthAt = state.synthesized_at !== undefined && state.synthesized_at !== null ? state.synthesized_at : (isFirst ? 0 : (state.updated_at || 0))
 	const isStale = (Date.now() - synthAt) > ttlMs
 	const nextAttr = options.factorAttribution || null
 	const baseAttr = options.baselineAttribution || state.factor_attribution || null
 	const attrForScale = nextAttr || state.factor_attribution || null
-	const scale = attrForScale ? computeConcentrationScale(attrForScale) : 1.0
-	const driftThresh = baseThresh > 0 ? Math.max(0.01, Math.round(baseThresh * scale * 10000) / 10000) : 0.0
+	const driftThresh = resolveScaledThreshold(effectiveConfig, attrForScale)
 	const rotationThresh = Math.round(driftThresh * 2 * 10000) / 10000
 	const attributionShift = computeAttributionShift(nextAttr, baseAttr)
 	return isFirst || drift >= driftThresh || (rotationThresh > 0 && attributionShift >= rotationThresh) || isStale
@@ -402,7 +407,7 @@ export async function rollupAndSynthesizeComposites({
 	rankedComposites = [],
 	articles = [],
 	articlesByComposite = null,
-	shiftThreshold = 0.02,
+	shiftThreshold = undefined,
 	synthesizer = null,
 	lazySynthesis = false,
 	baselineCutoffMs = null,
@@ -438,9 +443,12 @@ export async function rollupAndSynthesizeComposites({
 		const validCompArticles = (compArticlesRaw || []).filter(function(a) { return a && a.id })
 		const cumulativeDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
 		const attributionShift = computeAttributionShift(rollup.factor_attribution, lastShiftAttribution)
-		const rotationThreshold = shiftThreshold > 0 ? Math.round(shiftThreshold * 2 * 10000) / 10000 : 0.0
-		const crossedNetShift = Math.abs(cumulativeDelta) >= shiftThreshold
-		const crossedRotationShift = shiftThreshold > 0 && attributionShift >= rotationThreshold
+		const resolvedShiftThreshold = (shiftThreshold !== undefined && shiftThreshold !== null)
+			? shiftThreshold
+			: resolveScaledThreshold(engineConfig, rollup.factor_attribution)
+		const rotationThreshold = resolvedShiftThreshold > 0 ? Math.round(resolvedShiftThreshold * 2 * 10000) / 10000 : 0.0
+		const crossedNetShift = Math.abs(cumulativeDelta) >= resolvedShiftThreshold
+		const crossedRotationShift = resolvedShiftThreshold > 0 && attributionShift >= rotationThreshold
 		let scoreAtLastShift = lastShiftScore
 		const now = Date.now()
 		const triggerArticleIds = validCompArticles.map(function(a) { return a.id })

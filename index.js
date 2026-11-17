@@ -579,7 +579,7 @@ export class Engine extends EventTarget {
 		const scopeTopics = this.watchedTopics && this.watchedTopics.size > 0 ? Array.from(this.watchedTopics) : this.db.topics.list()
 		const ancestorComposites = this.dagResolver.getAncestorComposites(modifiedLeafRefs, scopeTopics, this.db)
 		if (ancestorComposites.length === 0) return
-		const compShiftThreshold = effectiveConfig.composite_shift_threshold ?? effectiveConfig.shift_threshold ?? 0.02
+		const compShiftThreshold = effectiveConfig.composite_shift_threshold ?? effectiveConfig.shift_threshold
 		const uniqueArticlesMap = new Map()
 		if (Array.isArray(scoredArticles)) {
 			for (const art of scoredArticles) {
