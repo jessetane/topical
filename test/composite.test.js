@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { calculateTier1Rollup, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
+import { calculateTier1Rollup, computeConcentrationScale, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { defaultEventHandlers } from "../notify.js"
@@ -869,6 +869,54 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	await engine.routeArticles([artNoop])
 	const tugLogsAfterNoop = db.logs.list({ topicId: "TUG_COMP", ownerId: "", event: "analyzed" })
 	assert.equal(tugLogsAfterNoop.length, 1, "Previous Rollup attribution baseline prevents re-emitting Rollup on subsequent tiny ticks")
+})
+
+test("Concentration-scaled composite synthesis thresholds (Herfindahl sqrt(sum u_i^2)) adapt dynamically across basket breadth", function() {
+	const now = Date.now()
+	const cfg = { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }
+	assert.equal(computeConcentrationScale(null), 1.0)
+	const concentratedAttr = {
+		"NVDA": { norm_weight: 0.90, score: 0.2, contribution: 0.18 },
+		"AMD": { norm_weight: 0.10, score: 0.0, contribution: 0.0 }
+	}
+	const concentratedScale = computeConcentrationScale(concentratedAttr)
+	assert.ok(concentratedScale > 0.90 && concentratedScale < 0.91, `90/10 basket stays near leaf scale (${concentratedScale})`)
+	const baseConcState = {
+		score: 0.18,
+		score_at_last_synthesis: 0.18,
+		synthesized_at: now - 1000,
+		thesis: "Concentrated baseline",
+		factor_attribution: concentratedAttr
+	}
+	assert.equal(needsSynthesis(baseConcState, cfg, { score: 0.24, factorAttribution: concentratedAttr, baselineAttribution: concentratedAttr }), false, "0.06 drift < ~0.0906 scaled threshold on 90/10 concentrated basket")
+	assert.equal(needsSynthesis(baseConcState, cfg, { score: 0.28, factorAttribution: concentratedAttr, baselineAttribution: concentratedAttr }), true, "0.10 drift >= ~0.0906 scaled threshold on 90/10 concentrated basket")
+	const broadBaseAttr = {}
+	for (let i = 0; i < 25; i++) {
+		broadBaseAttr[`T_${i}`] = { norm_weight: 0.04, score: 0.0, contribution: 0.0 }
+	}
+	const broadScale = computeConcentrationScale(broadBaseAttr)
+	assert.equal(Number(broadScale.toFixed(4)), 0.2000, "25-constituent equal-weight index scales by 1/sqrt(25) = 0.20 (drift 0.02, rotation 0.04)")
+	const broadState = {
+		score: 0.0,
+		score_at_last_synthesis: 0.0,
+		synthesized_at: now - 1000,
+		thesis: "Broad index baseline",
+		factor_attribution: broadBaseAttr
+	}
+	const subNoiseAttr = { ...broadBaseAttr, T_0: { norm_weight: 0.04, score: 0.30, contribution: 0.012 } }
+	assert.equal(needsSynthesis(broadState, cfg, { score: 0.012, factorAttribution: subNoiseAttr, baselineAttribution: broadBaseAttr }), false, "Sub-threshold single constituent move (+0.012 < 0.02 drift and < 0.04 rotation) does not over-synthesize")
+	const nvdaPrintAttr = {
+		...broadBaseAttr,
+		T_0: { norm_weight: 0.04, score: 0.55, contribution: 0.022 },
+		T_1: { norm_weight: 0.04, score: 0.65, contribution: 0.026 }
+	}
+	assert.equal(needsSynthesis(broadState, cfg, { score: 0.048, factorAttribution: nvdaPrintAttr, baselineAttribution: broadBaseAttr }), true, "Major constituent earnings print (+0.048 >= 0.02 scaled drift and >= 0.04 rotation) immediately triggers composite re-synthesis")
+	const offsetRotationAttr = {
+		...broadBaseAttr,
+		T_0: { norm_weight: 0.04, score: 0.60, contribution: 0.024 },
+		T_1: { norm_weight: 0.04, score: -0.60, contribution: -0.024 }
+	}
+	assert.equal(needsSynthesis(broadState, cfg, { score: 0.0, factorAttribution: offsetRotationAttr, baselineAttribution: broadBaseAttr }), true, "Exact zero net-drift internal rotation (0.048 >= 0.04 = 2 * scaled drift) triggers composite re-synthesis")
 })
 
 

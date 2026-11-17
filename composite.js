@@ -122,6 +122,22 @@ export function deriveRegimeMetricsFromAttribution(factorAttribution, netScore =
 	}
 }
 
+export function computeConcentrationScale(factorAttribution) {
+	if (!factorAttribution || typeof factorAttribution !== "object") return 1.0
+	let sumAbs = 0.0
+	let sumSq = 0.0
+	for (const entry of Object.values(factorAttribution)) {
+		if (!entry || typeof entry !== "object") continue
+		const w = Math.abs(Number(entry.norm_weight) || 0.0)
+		if (w <= 0) continue
+		sumAbs += w
+		sumSq += w * w
+	}
+	if (sumAbs <= 0 || sumSq <= 0) return 1.0
+	const hhi = sumSq / (sumAbs * sumAbs)
+	return Math.max(0.0, Math.min(1.0, Math.sqrt(hhi)))
+}
+
 export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	if (!state) return true
 	const scoreToCheck = options.score !== undefined ? options.score : state.score
@@ -129,13 +145,17 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	const isFirst = state.score_at_last_synthesis === null || state.score_at_last_synthesis === undefined || (options.requireThesis && !state.thesis)
 	const drift = Math.abs(scoreToCheck - lastSynthScore)
 	const ttlMs = effectiveConfig.synthesizer?.ttl_ms || effectiveConfig.synthesis_ttl_ms || 86400000
-	const driftThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
+	const baseThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
 	const synthAt = state.synthesized_at !== undefined && state.synthesized_at !== null ? state.synthesized_at : (isFirst ? 0 : (state.updated_at || 0))
 	const isStale = (Date.now() - synthAt) > ttlMs
 	const nextAttr = options.factorAttribution || null
 	const baseAttr = options.baselineAttribution || state.factor_attribution || null
+	const attrForScale = nextAttr || state.factor_attribution || null
+	const scale = attrForScale ? computeConcentrationScale(attrForScale) : 1.0
+	const driftThresh = baseThresh > 0 ? Math.max(0.01, Math.round(baseThresh * scale * 10000) / 10000) : 0.0
+	const rotationThresh = Math.round(driftThresh * 2 * 10000) / 10000
 	const attributionShift = computeAttributionShift(nextAttr, baseAttr)
-	return isFirst || drift >= driftThresh || attributionShift >= driftThresh || isStale
+	return isFirst || drift >= driftThresh || (rotationThresh > 0 && attributionShift >= rotationThresh) || isStale
 }
 
 export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis") {
