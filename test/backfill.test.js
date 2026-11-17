@@ -808,7 +808,7 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		user_id: user.id,
 		name: "Retail Alerts",
 		topics: ["ACI", "RETAIL_COMP"],
-		triggers: { min_delta: 0.01, min_confidence: 0.0, events: ["analyzed", "synthesized"] },
+		triggers: { min_delta: 0.01, min_confidence: 0.0 },
 		destinations: { emails: ["alerts@example.com"], webhooks: [] },
 		delivery: { cadence: "realtime", debounce_ms: 5 }
 	})
@@ -1129,7 +1129,7 @@ test("notifier.flush() immediately dispatches pending debounced watchlist notifi
 		user_id: user.id,
 		name: "Long Debounce Alerts",
 		topics: ["ACI"],
-		triggers: { min_delta: 0.01, min_confidence: 0.0, events: ["analyzed"] },
+		triggers: { min_delta: 0.01, min_confidence: 0.0 },
 		destinations: { emails: ["flush@example.com"], webhooks: [] },
 		delivery: { cadence: "realtime", debounce_ms: 60000 }
 	})

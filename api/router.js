@@ -768,7 +768,7 @@ addRoute("POST", "/api/watchlists", {
 		properties: {
 			name: { type: "string", description: "Watchlist name" },
 			topics: { type: "array", description: "Array of topic IDs or objects with custom triggers" },
-			triggers: { type: "object", description: "{ min_delta, min_confidence, events }" },
+			triggers: { type: "object", description: "{ min_delta, min_confidence }" },
 			destinations: { type: "object", description: "{ emails: [], webhooks: [] }" },
 			delivery: { type: "object", description: "{ cadence, debounce_ms }" },
 			is_active: { type: "boolean" }

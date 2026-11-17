@@ -36,6 +36,7 @@ import * as m032 from "./migrations/032_backfill_rollup_regime_metrics.js"
 import * as m033 from "./migrations/033_add_articles_fts.js"
 import * as m034 from "./migrations/034_strip_jev_rubric_legends.js"
 import * as m035 from "./migrations/035_clean_synthetic_log_reasons.js"
+import * as m036 from "./migrations/036_strip_watchlist_trigger_events.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -75,7 +76,8 @@ const BUILTIN_MIGRATIONS = [
 	["032_backfill_rollup_regime_metrics.js", m032],
 	["033_add_articles_fts.js", m033],
 	["034_strip_jev_rubric_legends.js", m034],
-	["035_clean_synthetic_log_reasons.js", m035]
+	["035_clean_synthetic_log_reasons.js", m035],
+	["036_strip_watchlist_trigger_events.js", m036]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

@@ -240,7 +240,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				emails: ["rollup_driver@example.com"]
 			},
 			triggers: {
-				events: ["analyzed"],
 				min_delta: 0.02
 			},
 			delivery: {
@@ -693,7 +692,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				emails: ["coalesce@example.com"]
 			},
 			triggers: {
-				events: ["analyzed", "synthesized"],
 				min_delta: 0.05
 			},
 			delivery: {
@@ -907,52 +905,20 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("New hardware cycle launch."))
 		testDb.close()
 	})
-	await t.test("Watchlist rejects invalid or unknown events with an explicit error", function () {
-		const testDb = createDb(":memory:")
-		const testUser = testDb.users.findOrCreateByEmail("events@example.com", { capabilities: ["paid"] })
-		// Reject at watchlist trigger level on create
-		assert.throws(function () {
-			testDb.watchlists.create({
-				user_id: testUser.id,
-				name: "Invalid Triggers",
-				topics: ["NVDA"],
-				triggers: {
-					events: ["analysis", "synthesis"]
-				}
-			})
-		}, /Invalid watchlist event: "analysis"/)
-		// Reject at item trigger level on create
-		assert.throws(function () {
-			testDb.watchlists.create({
-				user_id: testUser.id,
-				name: "Invalid Item Triggers",
-				topics: [{ topic: "NVDA", triggers: { events: ["unknown_event"] } }]
-			})
-		}, /Invalid watchlist event: "unknown_event"/)
-		// Valid creation
-		const validList = testDb.watchlists.create({
-			user_id: testUser.id,
-			name: "Valid Events",
-			topics: ["NVDA"],
-			triggers: {
-				events: ["analyzed", "synthesized"]
-			}
-		})
-		assert.ok(validList)
-		// Reject at update
-		assert.throws(function () {
-			testDb.watchlists.update(validList.id, {
-				triggers: {
-					events: ["routing"]
-				}
-			})
-		}, /Invalid watchlist event: "routing"/)
-		testDb.close()
-	})
-	await t.test("Watchlist strips invalid events gracefully on read from legacy database records", function () {
+	await t.test("Watchlist strips legacy events from triggers on create, update, read, and migration 036", async function () {
 		const testDb = createDb(":memory:")
 		const testUser = testDb.users.findOrCreateByEmail("legacy@example.com", { capabilities: ["paid"] })
-		// Insert directly into sqlite to simulate legacy records
+		const created = testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Clean Triggers",
+			topics: [{ topic: "NVDA", triggers: { events: ["analyzed"], min_delta: 0.1 } }, { topic: "AAPL", triggers: { events: ["synthesized"] } }],
+			triggers: {
+				events: ["analyzed"],
+				min_delta: 0.05
+			}
+		})
+		assert.deepEqual(created.triggers, { min_delta: 0.05, min_confidence: 0 })
+		assert.deepEqual(created.topics, [{ topic: "NVDA", triggers: { min_delta: 0.1 } }, "AAPL"])
 		testDb.sqlite.prepare(`
 			INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -961,21 +927,22 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			testUser.id,
 			"Legacy Watchlist",
 			1,
-			JSON.stringify([{ topic: "NVDA", triggers: { events: ["processed", "analyzed"] } }]),
-			JSON.stringify({ events: ["processed"] }),
+			JSON.stringify([{ topic: "NVDA", triggers: { events: ["processed", "analyzed"], min_delta: 0.08 } }, { topic: "SPX", triggers: { events: ["analyzed"] } }]),
+			JSON.stringify({ events: ["analyzed"], min_delta: 0.05 }),
 			JSON.stringify({}),
 			JSON.stringify({}),
 			Date.now(),
 			Date.now()
 		)
 		const fetched = testDb.watchlists.get("legacy-wl-1")
-		assert.ok(fetched)
-		assert.deepEqual(fetched.triggers.events, ["analyzed", "synthesized"])
+		assert.deepEqual(fetched.triggers, { min_delta: 0.05, min_confidence: 0 })
 		const normalized = testDb.watchlists.normalizeTopicItem(fetched.topics[0], fetched.triggers)
-		assert.deepEqual(normalized.triggers.events, ["analyzed"])
-		const active = testDb.watchlists.listActive()
-		assert.equal(active.length, 1)
-		assert.deepEqual(active[0].normalized_topics[0].triggers.events, ["analyzed"])
+		assert.deepEqual(normalized.triggers, { min_delta: 0.08, min_confidence: 0 })
+		const m036 = await import("../db/migrations/036_strip_watchlist_trigger_events.js")
+		m036.up({ sqlite: testDb.sqlite })
+		const rawRow = testDb.sqlite.prepare("SELECT topics, triggers FROM watchlists WHERE id = ?").get("legacy-wl-1")
+		assert.deepEqual(JSON.parse(rawRow.triggers), { min_delta: 0.05 })
+		assert.deepEqual(JSON.parse(rawRow.topics), [{ topic: "NVDA", triggers: { min_delta: 0.08 } }, "SPX"])
 		testDb.close()
 	})
 	await t.test("Multi-tenant isolation: private topic shifts do not leak to other users via bare ID or wildcard watchlists", async function () {
@@ -1093,7 +1060,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				emails: ["synthts@example.com"],
 				webhooks: [{ url: webhookUrl }]
 			},
-			triggers: { events: ["synthesized"] },
 			delivery: { cadence: "realtime", debounce_ms: 5 }
 		})
 		const dispatched = []
@@ -1267,7 +1233,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			destinations: {
 				emails: ["batch_coalesce@example.com"]
 			},
-			triggers: { events: ["analyzed", "synthesized"], min_delta: 0.05 },
+			triggers: { min_delta: 0.05 },
 			delivery: { cadence: "realtime", debounce_ms: 20 }
 		})
 		const dispatched = []
@@ -1356,14 +1322,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(msftMail)
 		assert.ok(msftMail.subject.includes("(+0.08) [3 updates]"), "MSFT email must coalesce 3 sub-threshold articles into +0.075 (+0.08)")
 		assert.ok(msftMail.text.includes("(+0.10 → +0.17)") || msftMail.text.includes("(+0.10 → +0.18)"))
-		// Scenario 3: Sub-threshold analyzed (+0.01 < 0.05) paired with synthesized event -> strips sub-threshold analyzed event and dispatches pure synthesized email
+		// Scenario 3: Sub-threshold analyzed (+0.006 from notified baseline 0.9740 < 0.05) paired with synthesized event -> both suppressed by min_delta
 		dispatched.length = 0
 		notifier.handleEvent("analyzed", {
 			topic_id: "ABNB",
 			owner_id: "",
-			old_score: 0.97,
-			new_score: 0.98,
-			score_delta: 0.01,
+			old_score: 0.9740,
+			new_score: 0.9800,
+			score_delta: 0.0060,
 			confidence: 0.90,
 			reason: "Tiny sub-threshold move"
 		})
@@ -1371,15 +1337,13 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			topic_id: "ABNB",
 			owner_id: "",
 			state: {
-				score: 0.98,
+				score: 0.9800,
 				confidence: 0.90,
-				thesis: "Synthesized narrative after TTL"
+				thesis: "Synthesized narrative on tiny move"
 			}
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 1)
-		assert.equal(dispatched[0].subject, "[Batch Coalesce Watch] ABNB - Narrative Synthesized")
-		assert.ok(!dispatched[0].text.includes("Tiny sub-threshold move"))
+		assert.equal(dispatched.length, 0, "synthesized must not bypass min_delta when net move from baseline is below threshold")
 		testDb.close()
 	})
 	await t.test("Watchlist topic_state seeding on create/update, cumulative cross-rollup threshold gating, and 7-day staggered decay check-in", async function () {
@@ -1414,7 +1378,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			name: "Stateful Watch",
 			topics: ["SPX", "UNSCORED_NEW", "EXTRACT_ONLY"],
 			destinations: { emails: ["stateful@example.com"] },
-			triggers: { events: ["analyzed"], min_delta: 0.05 },
+			triggers: { min_delta: 0.05 },
 			delivery: { cadence: "realtime", debounce_ms: 10 }
 		})
 		assert.equal(list.topic_state["SPX"].score, 0.50, "SPX synchronously seeded at +0.50 on db.watchlists.create")
@@ -1439,34 +1403,42 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(dispatched.length, 1)
 		assert.equal(testDb.watchlists.get(list.id).topic_state["UNSCORED_NEW"].score, 0.06)
 		dispatched.length = 0
-		// 2. Three separate -0.02 SPX rollups accumulate against watchlist.topic_state["SPX"].score (0.50):
-		// Rollup 1: 0.50 -> 0.48 (net -0.02 < 0.05) -> suppressed
+		// 2. Three separate -0.02 SPX rollups (+ immediate synthesis) accumulate against watchlist.topic_state["SPX"].score (0.50):
+		// Rollup 1: 0.50 -> 0.48 (net -0.02 < 0.05) -> both analyzed and synthesized suppressed
 		notifier.handleEvent("analyzed", {
 			topic_id: "SPX",
 			owner_id: "",
 			old_score: 0.50,
 			new_score: 0.48,
 			score_delta: -0.02,
-			confidence: 0.9,
-			reason: "Rollup"
+			confidence: 0.9
+		})
+		notifier.handleEvent("synthesized", {
+			topic_id: "SPX",
+			owner_id: "",
+			state: { score: 0.48, confidence: 0.9, thesis: "Mild dip", top_drivers: ["AAPL softness"] }
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 0, "Rollup 1 (-0.02 from 0.50) suppressed")
+		assert.equal(dispatched.length, 0, "Rollup 1 + synthesis (-0.02 from 0.50) suppressed")
 		assert.equal(testDb.watchlists.get(list.id).topic_state["SPX"].score, 0.50, "SPX baseline remains 0.50")
-		// Rollup 2: 0.48 -> 0.46 (net -0.04 < 0.05) -> suppressed
+		// Rollup 2: 0.48 -> 0.46 (net -0.04 < 0.05) -> both analyzed and synthesized suppressed
 		notifier.handleEvent("analyzed", {
 			topic_id: "SPX",
 			owner_id: "",
 			old_score: 0.48,
 			new_score: 0.46,
 			score_delta: -0.02,
-			confidence: 0.9,
-			reason: "Rollup"
+			confidence: 0.9
+		})
+		notifier.handleEvent("synthesized", {
+			topic_id: "SPX",
+			owner_id: "",
+			state: { score: 0.46, confidence: 0.9, thesis: "Continued dip", top_drivers: ["AAPL softness"] }
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 0, "Rollup 2 (-0.04 cumulative from 0.50) suppressed")
+		assert.equal(dispatched.length, 0, "Rollup 2 + synthesis (-0.04 cumulative from 0.50) suppressed")
 		assert.equal(testDb.watchlists.get(list.id).topic_state["SPX"].score, 0.50, "SPX baseline remains 0.50")
-		// Rollup 3: 0.46 -> 0.44 (net -0.06 >= 0.05) -> dispatches with both Score Shift and Since Alert!
+		// Rollup 3: 0.46 -> 0.44 (net -0.06 >= 0.05) -> dispatches ONE coalesced email with Score Shift, Since Alert, Thesis, Top Drivers, and Constituent Drivers!
 		notifier.handleEvent("analyzed", {
 			topic_id: "SPX",
 			owner_id: "",
@@ -1474,12 +1446,33 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			new_score: 0.44,
 			score_delta: -0.02,
 			confidence: 0.9,
-			reason: "Rollup"
+			previous_factor_attribution: {
+				NVDA: { norm_weight: 0.5, score: 0.60, confidence: 0.9, contribution: 0.30 },
+				AAPL: { norm_weight: 0.5, score: 0.32, confidence: 0.9, contribution: 0.16 }
+			},
+			factor_attribution: {
+				NVDA: { norm_weight: 0.5, score: 0.60, confidence: 0.9, contribution: 0.30 },
+				AAPL: { norm_weight: 0.5, score: 0.28, confidence: 0.9, contribution: 0.14 }
+			}
+		})
+		notifier.handleEvent("synthesized", {
+			topic_id: "SPX",
+			owner_id: "",
+			state: {
+				score: 0.44,
+				confidence: 0.9,
+				thesis: "Tech hardware pullback trims broad index.",
+				top_drivers: ["Apple hardware demand slows"]
+			}
 		})
 		await notifier.flush()
-		assert.equal(dispatched.length, 1, "Rollup 3 (-0.06 cumulative from 0.50) dispatches!")
+		assert.equal(dispatched.length, 1, "Rollup 3 + synthesis (-0.06 cumulative from 0.50) dispatches single coalesced email!")
+		assert.ok(dispatched[0].subject.includes("Analysis & Narrative Update (-0.02)"))
 		assert.ok(dispatched[0].text.includes("Score Shift:  -0.02 (+0.46 → +0.44)"), "Renders immediate catalyst Score Shift")
 		assert.ok(dispatched[0].text.includes("Since Alert:  -0.06 (+0.50 → +0.44)"), "Renders cumulative Since Alert change")
+		assert.ok(dispatched[0].text.includes("Thesis:\nTech hardware pullback trims broad index."), "Includes fresh synthesized Thesis")
+		assert.ok(dispatched[0].text.includes("Top Drivers:\n  • Apple hardware demand slows"), "Includes fresh Top Drivers")
+		assert.ok(dispatched[0].text.includes("Constituent Drivers:"), "Shows shift-specific Constituent Drivers instead of static full constituent dump")
 		assert.equal(testDb.watchlists.get(list.id).topic_state["SPX"].score, 0.44, "Updates SPX baseline to 0.44 after alert")
 		dispatched.length = 0
 		// 3. Topic addition via handleWatchlistUpdate seeds new topic NVDA and prunes removed topic UNSCORED_NEW
@@ -1550,7 +1543,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				emails: ["a@example.com", "b@example.com"],
 				webhooks: [{ url: whUrl }]
 			},
-			triggers: { events: ["analyzed"], min_delta: 0.05 },
+			triggers: { min_delta: 0.05 },
 			delivery: { cadence: "realtime", debounce_ms: 10 },
 			topic_state: { "NVDA": { score: 0.50, at: now } }
 		})

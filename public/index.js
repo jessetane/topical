@@ -937,7 +937,6 @@ class XWatchlists extends HTMLElement {
 					<tbody>
 						${this.watchlists.map(function (w) {
 							const trig = w.triggers || {}
-							const listEvents = Array.isArray(trig.events) && trig.events.length > 0 ? trig.events.join(", ") : "analyzed, synthesized"
 							const listDelta = Number(trig.min_delta || 0)
 							const listConf = Number(trig.min_confidence || 0)
 							const topicsArr = Array.isArray(w.topics) ? w.topics : []
@@ -948,20 +947,19 @@ class XWatchlists extends HTMLElement {
 										return `<code>${escapeHtml(topicKey)}</code>`
 									}
 									const itemTrig = item.triggers
-									const itemEvents = Array.isArray(itemTrig.events) && itemTrig.events.length > 0 ? itemTrig.events.join(", ") : listEvents
 									const itemDelta = Number(itemTrig.min_delta || 0)
 									const itemConf = Number(itemTrig.min_confidence || 0)
 									const overrideParts = []
-									if (itemEvents !== listEvents) overrideParts.push(escapeHtml(itemEvents))
 									if (itemDelta !== listDelta) overrideParts.push(`&Delta;&ge;${itemDelta.toFixed(2)}`)
 									if (itemConf !== listConf) overrideParts.push(`conf&ge;${itemConf.toFixed(2)}`)
 									const suffix = overrideParts.length > 0 ? ` (${overrideParts.join(", ")})` : ""
 									return `<code>${escapeHtml(topicKey)}${suffix}</code>`
 								}).join(" ")
 								: `<span class="muted">-</span>`
-							const trigParts = [escapeHtml(listEvents)]
+							const trigParts = []
 							if (listDelta > 0) trigParts.push(`&Delta;&ge;${listDelta.toFixed(2)}`)
 							if (listConf > 0) trigParts.push(`conf&ge;${listConf.toFixed(2)}`)
+							const trigHtml = trigParts.length > 0 ? trigParts.join(" &middot; ") : `<span class="muted">any</span>`
 							const dest = w.destinations || {}
 							const emails = Array.isArray(dest.emails) ? dest.emails : []
 							const webhooks = Array.isArray(dest.webhooks) ? dest.webhooks.map(function (wh) { return typeof wh === "object" && wh ? wh.url : wh }).filter(Boolean) : []
@@ -974,7 +972,7 @@ class XWatchlists extends HTMLElement {
 									<td data-label="Name">${escapeHtml(w.name || w.id)}</td>
 									<td data-label="Status"><span class="badge">${w.is_active ? "active" : "paused"}</span></td>
 									<td data-label="Topics">${topicsHtml}</td>
-									<td data-label="Triggers">${trigParts.join(" &middot; ")}</td>
+									<td data-label="Triggers">${trigHtml}</td>
 									<td data-label="Destinations">${destHtml}</td>
 								</tr>
 							`

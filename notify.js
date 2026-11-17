@@ -528,7 +528,7 @@ export function formatCoalescedEmail (events, ctx) {
 			sections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
 		}
 	}
-	const hasSynthesized = synthesizedEvents.length > 0
+	const showAllConstituents = analyzedEvents.length === 0 && synthesizedEvents.length > 0
 	let factorAttr = null
 	let prevFactorAttr = null
 	if (analyzedEvents.length > 0) {
@@ -540,12 +540,12 @@ export function formatCoalescedEmail (events, ctx) {
 		factorAttr = lastEv.factor_attribution || lastMeta?.factor_attribution || (lastEv.state && lastEv.state.factor_attribution) || null
 	}
 	const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, {
-		all: hasSynthesized,
+		all: showAllConstituents,
 		factorAttribution: factorAttr,
 		previousFactorAttribution: prevFactorAttr
 	})
 	if (movers.length > 0) {
-		sections.push(formatConstituentDriversSection(movers, { title: hasSynthesized ? "Constituents" : "Constituent Drivers", all: hasSynthesized }).trim())
+		sections.push(formatConstituentDriversSection(movers, { title: showAllConstituents ? "Constituents" : "Constituent Drivers", all: showAllConstituents }).trim())
 	}
 	return {
 		subject: subject,
@@ -761,11 +761,18 @@ export function createNotifier (options = {}) {
 	function filterCoalescedBuffer (eventBuffer, effectiveMinDelta = 0, priorNotifiedScore = null) {
 		if (!Array.isArray(eventBuffer) || eventBuffer.length === 0) return { filteredBuffer: [], latestNewScore: null, firstOldScore: null }
 		const analyzedEvents = eventBuffer.filter(function(e) { return e.eventType === "analyzed" })
+		const synthEvents = eventBuffer.filter(function(e) { return e.eventType === "synthesized" })
+		const lastSynthScore = synthEvents.length > 0 && synthEvents[synthEvents.length - 1].eventData?.state?.score !== undefined && synthEvents[synthEvents.length - 1].eventData?.state?.score !== null
+			? Number(synthEvents[synthEvents.length - 1].eventData.state.score)
+			: null
+		const minDeltaNum = (effectiveMinDelta !== null && effectiveMinDelta !== undefined) ? Number(effectiveMinDelta) : 0
 		if (analyzedEvents.length === 0) {
-			const synthEvents = eventBuffer.filter(function(e) { return e.eventType === "synthesized" })
-			const lastSynthScore = synthEvents.length > 0 && synthEvents[synthEvents.length - 1].eventData?.state?.score !== undefined
-				? synthEvents[synthEvents.length - 1].eventData.state.score
-				: null
+			if (priorNotifiedScore !== null && priorNotifiedScore !== undefined && lastSynthScore !== null) {
+				const synthDelta = Math.round((lastSynthScore - Number(priorNotifiedScore)) * 10000) / 10000
+				if (minDeltaNum > 0 && Math.abs(synthDelta) < minDeltaNum) {
+					return { filteredBuffer: [], latestNewScore: null, firstOldScore: Number(priorNotifiedScore) }
+				}
+			}
 			return { filteredBuffer: eventBuffer, latestNewScore: lastSynthScore, firstOldScore: null }
 		}
 		let totalDelta = 0
@@ -793,15 +800,18 @@ export function createNotifier (options = {}) {
 			}
 		}
 		if (hasScoredEvent) {
+			if (latestNewScore === null && lastSynthScore !== null) {
+				latestNewScore = lastSynthScore
+			}
 			const roundedNetDelta = Math.round(totalDelta * 10000) / 10000
 			const baselineScore = (priorNotifiedScore !== null && priorNotifiedScore !== undefined) ? Number(priorNotifiedScore) : firstOldScore
 			const effectiveDelta = (baselineScore !== null && baselineScore !== undefined && latestNewScore !== null && latestNewScore !== undefined)
 				? Math.round((latestNewScore - baselineScore) * 10000) / 10000
 				: roundedNetDelta
-			const rotationThresh = effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 ? effectiveMinDelta * 2 : 0.04
-			const belowMinDelta = (effectiveDelta === 0 || (effectiveMinDelta !== null && effectiveMinDelta !== undefined && effectiveMinDelta > 0 && Math.abs(effectiveDelta) < effectiveMinDelta)) && maxAttrShift < rotationThresh
+			const crossedRotation = minDeltaNum > 0 ? maxAttrShift >= minDeltaNum * 2 : maxAttrShift > 0
+			const belowMinDelta = (effectiveDelta === 0 || (minDeltaNum > 0 && Math.abs(effectiveDelta) < minDeltaNum)) && !crossedRotation
 			if (belowMinDelta) {
-				const remaining = eventBuffer.filter(function(e) { return e.eventType !== "analyzed" || !isScoredAnalyzedEvent(e.eventData) })
+				const remaining = eventBuffer.filter(function(e) { return e.eventType === "analyzed" && !isScoredAnalyzedEvent(e.eventData) })
 				return { filteredBuffer: remaining, latestNewScore: null, firstOldScore: firstOldScore }
 			}
 		}
@@ -953,10 +963,6 @@ export function createNotifier (options = {}) {
 				return false
 			})
 			if (!match) continue
-			const allowedEvents = match.triggers?.events || list.triggers?.events || null
-			if (Array.isArray(allowedEvents) && allowedEvents.length > 0) {
-				if (!allowedEvents.includes(eventType)) continue
-			}
 			const targetTrig = match.triggers || {}
 			const effectiveMinDelta = targetTrig.min_delta !== undefined ? targetTrig.min_delta : list.triggers?.min_delta
 			const effectiveMinConf = targetTrig.min_confidence !== undefined ? targetTrig.min_confidence : list.triggers?.min_confidence
@@ -1027,8 +1033,6 @@ export function createNotifier (options = {}) {
 			}
 			for (const match of targetsByQualified.values()) {
 				if (debouncers.has(`${list.id}:${match.topic}`)) continue
-				const allowedEvents = match.triggers?.events || list.triggers?.events || null
-				if (Array.isArray(allowedEvents) && allowedEvents.length > 0 && !allowedEvents.includes("analyzed")) continue
 				const priorEntry = list.topic_state?.[match.topic]
 				if (!priorEntry || typeof priorEntry.score !== "number" || typeof priorEntry.at !== "number") continue
 				if ((now - priorEntry.at) < maxSilenceMs) continue
