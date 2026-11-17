@@ -1931,7 +1931,24 @@ test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/s
 		assert.ok(typeof comp.state.old_score === "number" && comp.state.old_score > 0, "Composite old_score rolls up decayed historical constituent scores")
 		assert.equal(comp.state.score_delta, Math.round((comp.state.score - comp.state.old_score) * 10000) / 10000)
 	})
-	await t.test("supports extends, min_delta, min_confidence, sort, fields, limit, offset, and fails loud (400) on invalid combinations", async function () {
+	await t.test("supports extends, min_delta, min_confidence, sort, order (asc|desc|abs), fields, limit, offset, and fails loud (400) on invalid combinations", async function () {
+		db.topics.upsert({
+			id: "BEAR_EQ",
+			owner_id: user.id,
+			name: "Bearish Corp",
+			extends: "equity",
+			meta: { tickers: ["BEAR"] },
+			is_public: 0
+		})
+		db.topicState.upsert({
+			topic_id: "BEAR_EQ",
+			owner_id: user.id,
+			score: -0.78,
+			confidence: 0.91,
+			thesis: "Severe guidance cut.",
+			top_drivers: ["Guidance cut"],
+			updated_at: now - 1 * hourMs
+		})
 		const sortedRes = await fetch(`${baseUrl}/api/topics?include=state&since=${cutoffEpoch}&extends=equity,theme&min_delta=0.10&min_confidence=0.80&sort=delta&fields=id,extends,state.score,state.old_score,state.score_delta`, {
 			headers: { authorization: `Bearer ${token}` }
 		})
@@ -1939,13 +1956,42 @@ test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/s
 		const sorted = await sortedRes.json()
 		const ownIds = sorted.map(function (x) { return x.id })
 		assert.ok(ownIds.includes("ACME_EQ"))
+		assert.ok(ownIds.includes("BEAR_EQ"))
 		assert.ok(ownIds.includes("RISK_GAUGE"))
 		assert.ok(ownIds.includes("HC_THEME"))
 		assert.ok(!ownIds.includes("MACRO_INDEX"), "extends=equity,theme excludes composite without extends")
 		for (let i = 1; i < sorted.length; i++) {
-			assert.ok(Math.abs(sorted[i - 1].state.score_delta) >= Math.abs(sorted[i].state.score_delta), "sort=delta orders by |state.score_delta| DESC")
+			assert.ok(Math.abs(sorted[i - 1].state.score_delta) >= Math.abs(sorted[i].state.score_delta), "sort=delta defaults to order=abs (|state.score_delta| DESC)")
 		}
 		assert.equal(sorted[0].state.thesis, undefined, "fields= dot-path projection strips unselected state.thesis")
+		const scoreDescRes = await fetch(`${baseUrl}/api/topics?include=state&owner_id=${user.id}&is_template=false&sort=score&fields=id,state.score`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(scoreDescRes.status, 200)
+		const scoreDesc = await scoreDescRes.json()
+		assert.equal(scoreDesc[0].id, "ACME_EQ", "sort=score defaults to signed DESC (top bull first)")
+		assert.equal(scoreDesc[scoreDesc.length - 1].id, "BEAR_EQ", "sort=score defaults to signed DESC (top bear last)")
+		for (let i = 1; i < scoreDesc.length; i++) {
+			assert.ok(scoreDesc[i - 1].state.score >= scoreDesc[i].state.score)
+		}
+		const scoreAscRes = await fetch(`${baseUrl}/api/topics?include=state&owner_id=${user.id}&is_template=false&sort=score&order=asc&fields=id,state.score`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		const scoreAsc = await scoreAscRes.json()
+		assert.equal(scoreAsc[0].id, "BEAR_EQ", "sort=score&order=asc puts top bear (-0.78) first")
+		const scoreAbsRes = await fetch(`${baseUrl}/api/topics?include=state&owner_id=${user.id}&is_template=false&sort=score&order=abs&fields=id,state.score`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		const scoreAbs = await scoreAbsRes.json()
+		assert.equal(scoreAbs[0].id, "BEAR_EQ", "sort=score&order=abs puts largest |score| (-0.78 vs +0.65) first")
+		assert.equal(scoreAbs[1].id, "ACME_EQ")
+		const deltaAscRes = await fetch(`${baseUrl}/api/topics?include=state&since=${cutoffEpoch}&owner_id=${user.id}&is_template=false&sort=delta&order=asc&fields=id,state.score_delta`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		const deltaAsc = await deltaAscRes.json()
+		for (let i = 1; i < deltaAsc.length; i++) {
+			assert.ok(deltaAsc[i - 1].state.score_delta <= deltaAsc[i].state.score_delta, "sort=delta&order=asc sorts biggest negative movers first")
+		}
 		const pagedRes = await fetch(`${baseUrl}/api/topics?extends=theme&is_template=false&limit=1&offset=1`, {
 			headers: { authorization: `Bearer ${token}` }
 		})
@@ -1958,6 +2004,9 @@ test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/s
 			"sort=score",
 			"include=state&sort=delta",
 			"sort=bogus",
+			"include=state&sort=score&order=bogus",
+			"sort=id&order=abs",
+			"include=state&sort=confidence&order=abs",
 			"offset=-1",
 			"extends=,,,"
 		]) {

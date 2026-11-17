@@ -5,6 +5,8 @@ import { calculateTier1Rollup, buildConstituentStateMap, formatFactorAttribution
 import { parseBooleanOption, parseIntOption, parseNumberOption, parseTimeOption, parseIncludeOption } from "../db/options.js"
 
 const ALLOWED_SORTS = new Set(["id", "score", "delta", "confidence", "updated_at"])
+const ALLOWED_ORDERS = new Set(["asc", "desc", "abs"])
+const DEFAULT_ORDERS = { id: "asc", score: "desc", delta: "abs", confidence: "desc", updated_at: "desc" }
 
 export {
 	list,
@@ -122,26 +124,35 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 	}
 }
 
-function compareTopics (a, b, sortKey) {
+function compareTopics (a, b, sortKey, orderKey) {
 	if (sortKey === "score") {
-		const diff = Math.abs(Number(b.state?.score || 0)) - Math.abs(Number(a.state?.score || 0))
+		const va = Number(a.state?.score || 0)
+		const vb = Number(b.state?.score || 0)
+		const diff = orderKey === "abs" ? (Math.abs(vb) - Math.abs(va)) : (orderKey === "asc" ? (va - vb) : (vb - va))
 		if (diff !== 0) return diff
 	} else if (sortKey === "delta") {
-		const diff = Math.abs(Number(b.state?.score_delta || 0)) - Math.abs(Number(a.state?.score_delta || 0))
+		const va = Number(a.state?.score_delta || 0)
+		const vb = Number(b.state?.score_delta || 0)
+		const diff = orderKey === "abs" ? (Math.abs(vb) - Math.abs(va)) : (orderKey === "asc" ? (va - vb) : (vb - va))
 		if (diff !== 0) return diff
 	} else if (sortKey === "confidence") {
-		const diff = Number(b.state?.confidence || 0) - Number(a.state?.confidence || 0)
+		const va = Number(a.state?.confidence || 0)
+		const vb = Number(b.state?.confidence || 0)
+		const diff = orderKey === "asc" ? (va - vb) : (vb - va)
 		if (diff !== 0) return diff
 	} else if (sortKey === "updated_at") {
-		const diff = Number(b.state?.updated_at ?? b.updated_at ?? 0) - Number(a.state?.updated_at ?? a.updated_at ?? 0)
+		const va = Number(a.state?.updated_at ?? a.updated_at ?? 0)
+		const vb = Number(b.state?.updated_at ?? b.updated_at ?? 0)
+		const diff = orderKey === "asc" ? (va - vb) : (vb - va)
 		if (diff !== 0) return diff
 	}
 	const ownerCmp = String(a.owner_id || "").localeCompare(String(b.owner_id || ""))
-	if (ownerCmp !== 0) return ownerCmp
-	return String(a.id || "").localeCompare(String(b.id || ""))
+	if (ownerCmp !== 0) return sortKey === "id" && orderKey === "desc" ? -ownerCmp : ownerCmp
+	const idCmp = String(a.id || "").localeCompare(String(b.id || ""))
+	return sortKey === "id" && orderKey === "desc" ? -idCmp : idCmp
 }
 
-function list ({ db, actor, is_template, extends: extendsFilter, include, since, min_delta, min_confidence, sort, limit, offset, all, owner_id } = {}) {
+function list ({ db, actor, is_template, extends: extendsFilter, include, since, min_delta, min_confidence, sort, order, limit, offset, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	const includeState = parseIncludeOption(include, ["state"]).has("state")
 	const parsedIsTemplate = parseBooleanOption(is_template, undefined, "is_template")
@@ -151,6 +162,13 @@ function list ({ db, actor, is_template, extends: extendsFilter, include, since,
 	const chosenSort = (sort !== undefined && sort !== null && String(sort).trim() !== "") ? String(sort).trim().toLowerCase() : "id"
 	if (!ALLOWED_SORTS.has(chosenSort)) {
 		throw createError(`sort must be one of: ${Array.from(ALLOWED_SORTS).join(", ")}.`, 400)
+	}
+	const chosenOrder = (order !== undefined && order !== null && String(order).trim() !== "") ? String(order).trim().toLowerCase() : DEFAULT_ORDERS[chosenSort]
+	if (!ALLOWED_ORDERS.has(chosenOrder)) {
+		throw createError(`order must be one of: ${Array.from(ALLOWED_ORDERS).join(", ")}.`, 400)
+	}
+	if (chosenOrder === "abs" && chosenSort !== "score" && chosenSort !== "delta") {
+		throw createError("order=abs is only supported with sort=score or sort=delta on /api/topics.", 400)
 	}
 	if (sinceMs !== null && !includeState) {
 		throw createError("since requires include=state on /api/topics.", 400)
@@ -262,8 +280,8 @@ function list ({ db, actor, is_template, extends: extendsFilter, include, since,
 			formattedList.push(formatted)
 		}
 	}
-	if (chosenSort !== "id") {
-		formattedList.sort(function (a, b) { return compareTopics(a, b, chosenSort) })
+	if (chosenSort !== "id" || chosenOrder !== "asc") {
+		formattedList.sort(function (a, b) { return compareTopics(a, b, chosenSort, chosenOrder) })
 	}
 	return formattedList.slice(parsedOffset, parsedOffset + parsedLimit)
 }

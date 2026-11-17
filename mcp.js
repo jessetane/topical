@@ -57,7 +57,7 @@ export function buildMcpInstructions (appName = "Topical") {
 		"### Endpoints (use via `http_api`)",
 		"- **Topics & Templates**:",
 		"  - `GET /api/templates` | `GET /api/templates/:template` — Inspect blueprint templates.",
-		"  - `GET /api/topics` (`?include=state&since=16h&extends=equity,theme&is_template=false&min_delta=0.05&min_confidence=0.5&sort=id|score|delta|confidence|updated_at&fields=...&limit=500&offset=0`, admin: `&all=true&owner_id=`) | `POST /api/topics`.",
+		"  - `GET /api/topics` (`?include=state&since=16h&extends=equity,theme&is_template=false&min_delta=0.05&min_confidence=0.5&sort=id|score|delta|confidence|updated_at&order=asc|desc|abs&fields=...&limit=500&offset=0`, admin: `&all=true&owner_id=`) | `POST /api/topics`.",
 		"  - `GET /api/topics/:topic` (`?include=state&since=24h&fields=...`) | `PUT|PATCH /api/topics/:topic` | `DELETE /api/topics/:topic` (`?force=true`).",
 		"  - `POST /api/topics/:topic/backfill` — Body: `{ duration: \"24h\", fetch_feeds: true, max_articles: 100, notify: false }`.",
 		"- **Watchlists**:",
