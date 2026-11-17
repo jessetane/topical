@@ -240,7 +240,6 @@ export const defaultEventHandlers = {
 				confLine = `\nConfidence:   ${Math.round(conf * 100)}%`
 			}
 			let rawReason = event.reason || (event.result && event.result.reason) || ""
-			if (rawReason === "Analysis completed.") rawReason = ""
 			let summarySection = ""
 			if (rawReason) {
 				summarySection = `\n\nSummary:\n${rawReason}`
@@ -288,7 +287,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 				score_delta: event.score_delta !== undefined ? event.score_delta : res.score_delta,
 				score: newScoreVal,
 				confidence: res.confidence !== undefined ? res.confidence : (event.state ? event.state.confidence : null),
-				reason: res.reason || "",
+				reason: res.reason || null,
 				entities: res.entities || event.entities || null,
 				timestamp: event.timestamp || Date.now()
 			}
@@ -477,7 +476,7 @@ export function formatCoalescedEmail (events, ctx) {
 	const catalystReasons = []
 	for (const a of analyzedEvents) {
 		const r = a.eventData.reason || (a.eventData.result && a.eventData.result.reason) || ""
-		if (r && r !== "Rollup" && r !== "Analysis completed." && !catalystReasons.includes(r)) {
+		if (r && !catalystReasons.includes(r)) {
 			catalystReasons.push(r)
 		}
 	}

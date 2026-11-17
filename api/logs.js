@@ -19,7 +19,7 @@ function formatLog (r, includeArticle) {
 		new_score: r.new_score ?? null,
 		score_delta: r.score_delta ?? null,
 		confidence: r.confidence ?? null,
-		reason: r.reason || "",
+		reason: r.reason || null,
 		created_at: r.created_at
 	}
 	if (r.entities !== undefined && r.entities !== null) out.entities = r.entities

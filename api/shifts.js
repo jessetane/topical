@@ -30,7 +30,7 @@ function formatShift (src, options = {}) {
 	const includeArticle = Boolean(options && options.includeArticle)
 	const fieldsTree = options && options.fields instanceof Map ? options.fields : null
 	const meta = src.metadata_json && typeof src.metadata_json === "object" ? src.metadata_json : src
-	const isRollup = src.event ? src.article_id === null : (src.reason === "Rollup" && !src.result)
+	const isRollup = src.type === "rollup" || (src.event ? src.article_id === null : Boolean(!src.result && (src.factor_attribution || src.gross_score !== undefined)))
 	const delta = src.score_delta !== undefined ? src.score_delta : null
 	if (!isRollup && !delta) return null
 	const rawId = src.id ?? src.log_id

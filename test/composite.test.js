@@ -509,7 +509,7 @@ test("Engine: composite rollup scopes trigger_article_ids only to articles that 
 	const emittedCompositeShifts = new Map()
 	engine.addEventListener("analyzed", function(ev) {
 		const detail = ev.detail || ev
-		if (detail.reason === "Rollup") {
+		if (detail.type === "rollup") {
 			emittedCompositeShifts.set(detail.topic_id, detail)
 		}
 	})
@@ -835,7 +835,7 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	assert.equal(leafState.gross_score, undefined, "Leaf topics must not carry composite regime fields")
 	const tugLogs = db.logs.list({ topicId: "TUG_COMP", ownerId: "", event: "analyzed" })
 	assert.equal(tugLogs.length, 1, "Offset constituent tug-of-war exceeding rotation threshold must record a Rollup analyzed log even when |net_delta| < 0.02")
-	assert.equal(tugLogs[0].reason, "Rollup")
+	assert.equal(tugLogs[0].reason, null)
 	assert.equal(tugLogs[0].metadata_json.gross_score, compStateRaw.gross_score)
 	assert.equal(tugLogs[0].metadata_json.conflict, compStateRaw.conflict)
 	assert.equal(tugLogs[0].metadata_json.dispersion, compStateRaw.dispersion)

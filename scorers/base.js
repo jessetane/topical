@@ -178,7 +178,7 @@ export class BaseScorer {
 		if (result.confidence !== undefined && (typeof result.confidence !== "number" || result.confidence < 0 || result.confidence > 1)) {
 			throw new Error("'confidence' must be a number between 0.0 and 1.0")
 		}
-		if (result.reason !== undefined && typeof result.reason !== "string") {
+		if (result.reason !== undefined && result.reason !== null && typeof result.reason !== "string") {
 			throw new Error("'reason' must be a string")
 		}
 		if (result.reason === undefined && result.summary === undefined) {

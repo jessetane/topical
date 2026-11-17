@@ -6,7 +6,7 @@ import { FinnhubSource } from "./sources/finnhub.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, decayLeafState, applyScoreDelta, applyConfidenceUpdate, computeBurstDampedDelta, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
-import { mapJevScoreToDelta, deriveJevConfidence, buildGroundedSummary } from "./scorers/jev.js"
+import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
@@ -634,6 +634,7 @@ export class Engine extends EventTarget {
 				this.broadcastEvent("analyzed", {
 					id: shift.id || null,
 					log_id: shift.id || null,
+					type: "rollup",
 					topic: shiftQk,
 					topic_id: shift.topic_id,
 					owner_id: shift.owner_id,
@@ -646,7 +647,7 @@ export class Engine extends EventTarget {
 					conflict: shift.conflict,
 					dispersion: shift.dispersion,
 					attribution_shift: shift.attribution_shift,
-					reason: "Rollup",
+					reason: null,
 					article: article || undefined,
 					trigger_article_ids: shift.trigger_article_ids || (article?.id ? [article.id] : undefined),
 					factor_attribution: shift.factor_attribution,
@@ -1021,7 +1022,7 @@ export class Engine extends EventTarget {
 				}
 				let rawDelta = typeof row.score_delta === "number" ? row.score_delta : 0.0
 				let nextConfidence = typeof row.confidence === "number" ? row.confidence : 0.8
-				let nextReason = row.reason || ""
+				let nextReason = row.reason || null
 				const jev = row.metadata_json?.jev
 				if (effective.score_formula) {
 					rawDelta = evaluateFormula(effective.score_formula, row.entities || {})
@@ -1031,7 +1032,7 @@ export class Engine extends EventTarget {
 					rawDelta = mapJevScoreToDelta(rawScore)
 					nextConfidence = deriveJevConfidence(scoreAns, jev.noul, rawDelta)
 					if (!row.entities) {
-						nextReason = buildGroundedSummary({ title: rawRow.article_title }, topicLabel, rawDelta)
+						nextReason = null
 					}
 				}
 				const dampRes = rawDelta !== 0 ? computeBurstDampedDelta(rawDelta, t, burstShifts) : { effectiveDelta: 0.0, factor: 1.0 }
@@ -1062,7 +1063,7 @@ export class Engine extends EventTarget {
 				const prevNew = row.new_score !== null && row.new_score !== undefined ? Number(row.new_score) : null
 				const prevDelta = row.score_delta !== null && row.score_delta !== undefined ? Number(row.score_delta) : null
 				const prevConf = row.confidence !== null && row.confidence !== undefined ? Number(row.confidence) : null
-				if (prevOld !== baseScore || prevNew !== newScore || prevDelta !== appliedDelta || prevConf !== nextConfidence || (row.reason || "") !== nextReason || prevMetaStr !== nextMetaStr) {
+				if (prevOld !== baseScore || prevNew !== newScore || prevDelta !== appliedDelta || prevConf !== nextConfidence || (row.reason || null) !== nextReason || prevMetaStr !== nextMetaStr) {
 					logUpdates.push({
 						id: row.id,
 						old_score: baseScore,

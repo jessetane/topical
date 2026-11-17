@@ -224,7 +224,7 @@ export function list (db, options = {}) {
 			new_score: hydrated.new_score,
 			score_delta: hydrated.score_delta,
 			confidence: hydrated.confidence,
-			reason: hydrated.reason || "",
+			reason: hydrated.reason || null,
 			entities: hydrated.entities,
 			metadata_json: hydrated.metadata_json || null,
 			created_at: hydrated.created_at

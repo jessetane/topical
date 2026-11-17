@@ -51,15 +51,6 @@ export function deriveJevConfidence(scoreAns, noul = null, scoreDelta = 0.0) {
 	return 0.8
 }
 
-export function buildGroundedSummary(article, topicLabel, scoreDelta) {
-	const title = (article?.title || "Article event").trim()
-	if (scoreDelta >= 0.15) return `Positive catalyst for ${topicLabel}: ${title}`
-	if (scoreDelta > 0) return `Moderate positive signal for ${topicLabel}: ${title}`
-	if (scoreDelta <= -0.15) return `Negative catalyst for ${topicLabel}: ${title}`
-	if (scoreDelta < 0) return `Moderate negative signal for ${topicLabel}: ${title}`
-	return `Evaluated for ${topicLabel}: ${title}`
-}
-
 function stripJevAnswerBloat (ans) {
 	if (!ans || typeof ans !== "object" || Array.isArray(ans)) return ans
 	const { legend: _legend, criteria: _criteria, instructions: _instructions, question: _question, ...rest } = ans
@@ -87,10 +78,6 @@ export class JevScorer extends BaseScorer {
 
 	_mapJevScoreToDelta(rawScore) {
 		return mapJevScoreToDelta(rawScore)
-	}
-
-	_buildGroundedSummary(article, topicLabel, scoreDelta) {
-		return buildGroundedSummary(article, topicLabel, scoreDelta)
 	}
 
 	_buildStateText(article) {
@@ -302,7 +289,7 @@ export class JevScorer extends BaseScorer {
 				jevMeta.raw_score = rawScore
 				jevMeta.score = stripJevAnswerBloat(scoreAns)
 			}
-			const reason = stage2Reason || this._buildGroundedSummary(article, spec.topicLabel, scoreDelta)
+			const reason = stage2Reason || null
 			const out = {
 				match: true,
 				score_delta: scoreDelta,

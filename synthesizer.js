@@ -174,8 +174,7 @@ export class Synthesizer {
 				const cleanContent = typeof log.article_content === "string" ? log.article_content.replace(/\s+/g, " ").trim() : ""
 				const hasDistinctContent = cleanContent && cleanContent.toLowerCase() !== titleStr.toLowerCase()
 				const snippetStr = hasDistinctContent ? `\n    Summary: ${cleanContent.length > 320 ? cleanContent.slice(0, 320) + "..." : cleanContent}` : ""
-				const hasDistinctReason = log.reason && (!snippetStr || !titleStr || !log.reason.endsWith(titleStr))
-				const reasonStr = hasDistinctReason ? `\n    Impact: ${log.reason}` : ""
+				const reasonStr = log.reason ? `\n    Impact: ${log.reason}` : ""
 				eventLines.push(`  - [${dateStr}] (${deltaStr})${sigStr} "${titleStr}"${srcStr}${snippetStr}${reasonStr}`)
 			}
 		}

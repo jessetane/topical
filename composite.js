@@ -448,7 +448,7 @@ export async function rollupAndSynthesizeComposites({
 				new_score: rollup.score,
 				score_delta: cumulativeDelta,
 				confidence: rollup.confidence,
-				reason: "Rollup",
+				reason: null,
 				metadata_json: shiftMeta,
 				created_at: now
 			}))
@@ -456,6 +456,7 @@ export async function rollupAndSynthesizeComposites({
 			const shift = {
 				id: rollupLogId,
 				log_id: rollupLogId,
+				type: "rollup",
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
 				old_score: lastShiftScore,
@@ -466,7 +467,7 @@ export async function rollupAndSynthesizeComposites({
 				conflict: rollup.conflict,
 				dispersion: rollup.dispersion,
 				attribution_shift: attributionShift,
-				reason: "Rollup",
+				reason: null,
 				trigger_article_ids: triggerArticleIds.length > 0 ? triggerArticleIds : undefined,
 				factor_attribution: rollup.factor_attribution,
 				previous_factor_attribution: lastShiftAttribution,
