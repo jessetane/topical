@@ -6,8 +6,7 @@ import { parseIncludeOption, parseFieldsOption, projectFields } from "../db/opti
 
 export {
 	list,
-	formatShift,
-	formatFactorAttribution
+	formatShift
 }
 
 function formatShift (src, options = {}) {

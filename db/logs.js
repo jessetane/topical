@@ -74,7 +74,6 @@ export function createLogs (db, bundleRef = null) {
 		has: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		getShifts: function(topicId, ownerId, limit, options) { return getShifts(db, topicId, ownerId, limit, options) },
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
-		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
 		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
 		reconstructStateBefore: function(topicId, ownerId, cutoffMs) { return reconstructStateBefore(db, topicId, ownerId, cutoffMs) },
 		getLatestSynthesized: function(topicId, ownerId) { return getLatestSynthesized(db, topicId, ownerId) },
@@ -459,41 +458,6 @@ export function getBaselineScore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	return row ? row.old_score : null
-}
-
-export function getScoreHistory (db, topicId, ownerId = DEFAULT_OWNER, sinceTimestamp = 0, limit = 500) {
-	const parsed = parseTopicRef(topicId, ownerId)
-	const evals = db.prepare(`
-		SELECT l.created_at, l.old_score, l.new_score, l.score_delta, l.reason,
-		       a.title as article_title
-		FROM logs l
-		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.owner_id = ? AND l.topic_id = ? AND l.created_at >= ? AND l.score_delta IS NOT NULL AND l.score_delta != 0
-		ORDER BY l.created_at ASC
-		LIMIT ?
-	`).all(parsed.owner_id, parsed.id, sinceTimestamp, limit)
-	const priorEval = sinceTimestamp > 0 ? db.prepare(`
-		SELECT new_score FROM logs
-		WHERE owner_id = ? AND topic_id = ? AND created_at < ? AND score_delta IS NOT NULL AND score_delta != 0
-		ORDER BY created_at DESC
-		LIMIT 1
-	`).get(parsed.owner_id, parsed.id, sinceTimestamp) : null
-	const baselineScore = priorEval ? priorEval.new_score : (evals.length > 0 ? evals[0].old_score : null)
-	return {
-		topic_id: parsed.id,
-		owner_id: parsed.owner_id,
-		baseline_score: baselineScore,
-		events: evals.map(function(item) {
-			return {
-				time: item.created_at,
-				score: item.new_score,
-				oldScore: item.old_score,
-				delta: item.score_delta,
-				reason: item.reason,
-				article_title: item.article_title
-			}
-		})
-	}
 }
 
 export function getScoreAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
