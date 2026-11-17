@@ -23,8 +23,8 @@ function formatShift (src, options = {}) {
 		id: rawId !== undefined && rawId !== null ? Number(rawId) : null,
 		topic: src.topic || toQualifiedTopicId({ id: src.topic_id, owner_id: src.owner_id }),
 		type: isRollup ? "rollup" : "article",
+		score: src.score ?? src.new_score ?? null,
 		old_score: src.old_score ?? null,
-		new_score: src.new_score ?? null,
 		score_delta: delta,
 		confidence: src.confidence ?? null,
 		created_at: src.created_at || Date.now()

@@ -1180,6 +1180,9 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.equal(catchup[0].id, firstShiftId)
 		assert.equal(catchup[0].topic, "NVDA")
 		assert.equal(catchup[0].type, "article")
+		assert.equal(catchup[0].score, 0.22)
+		assert.equal(catchup[0].old_score, 0.0)
+		assert.equal(catchup[0].new_score, undefined, "Shifts expose canonical score instead of new_score")
 		assert.equal(catchup[0].article_id, "art_sse_1")
 		assert.equal(catchup[0].article, undefined, "Default /api/shifts skips LEFT JOIN articles unless include=article")
 		assert.equal(catchup[0].article_title, undefined, "Flat article_title is eliminated in favor of ?include=article")
@@ -1384,13 +1387,14 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		})
 		assert.equal(defaultLimitRes.status, 200)
 		assert.equal((await defaultLimitRes.json()).length, 20, "Default limit must remain 20")
-		const compactBulkRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&limit=5000&fields=id,topic,type,new_score,score_delta,created_at`, {
+		const compactBulkRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&limit=5000&fields=id,topic,type,score,score_delta,created_at`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
 		assert.equal(compactBulkRes.status, 200)
 		const compactBulk = await compactBulkRes.json()
 		assert.ok(compactBulk.length >= 652, "No-join default must return >500 shifts (up to 5000)")
 		assert.equal(compactBulk[0].type, "rollup")
+		assert.equal(typeof compactBulk[0].score, "number")
 		assert.equal(compactBulk[0].reason, undefined, "fields= projection omits unselected reason")
 		assert.equal(compactBulk[0].factor_attribution, undefined, "fields= projection omits unselected factor_attribution")
 		const joinCappedRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&include=article&limit=5000`, {
