@@ -238,7 +238,7 @@ test("Scorer skips state mutation and decay but persists analyzed log on zero-de
 	db.close()
 })
 
-test("db.logs.getStateAt and db.logs.getScoreAt ignore zero-delta analyzed logs and preserve parity with live topic_state", async function() {
+test("db.logs.reconstructStateBefore and db.logs.getScoreAt ignore zero-delta analyzed logs and preserve parity with live topic_state", async function() {
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "AAPL",
@@ -264,11 +264,11 @@ test("db.logs.getStateAt and db.logs.getScoreAt ignore zero-delta analyzed logs 
 	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_after", title: "Apple Noise 1", content: "Noise", published_at: tZeroAfter })
 	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", published_at: tZeroBefore })
 	const liveState = db.topicState.get("AAPL", "", { raw: true })
-	const reconstructed = db.logs.getStateAt("AAPL", "", Date.now() + 1)
+	const reconstructed = db.logs.reconstructStateBefore("AAPL", "", Date.now() + 1)
 	assert.equal(reconstructed.score, liveState.score)
-	assert.equal(reconstructed.confidence, 0.9, "getStateAt must not overwrite confidence with zero-delta log confidence (0.55)")
-	assert.equal(reconstructed.last_article_id, "art_shift", "getStateAt must preserve last shift article_id over zero-delta logs")
-	assert.equal(reconstructed.updated_at, tShift, "getStateAt must preserve last shift timestamp over zero-delta logs")
+	assert.equal(reconstructed.confidence, 0.9, "reconstructStateBefore must not overwrite confidence with zero-delta log confidence (0.55)")
+	assert.equal(reconstructed.last_article_id, "art_shift", "reconstructStateBefore must preserve last shift article_id over zero-delta logs")
+	assert.equal(reconstructed.updated_at, tShift, "reconstructStateBefore must preserve last shift timestamp over zero-delta logs")
 	assert.equal(db.logs.getScoreAt("AAPL", "", tShift - 1000), null, "Out-of-order zero-delta log before tShift must not leak post-tShift score into earlier cutoffs")
 	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now() + 1), 0.4621)
 	db.close()

@@ -94,7 +94,7 @@ export class Synthesizer {
 		return result
 	}
 
-	async synthesizeComposite(compositeTopic, compositeThesis, baselineScoresMap = new Map()) {
+	async synthesizeComposite(compositeTopic, compositeThesis, baselineScoresMap = new Map(), db = null) {
 		const parsed = parseTopicId(compositeTopic)
 		const qualifiedKey = toQualifiedTopicId(parsed)
 		const topicName = compositeTopic.name || parsed.id
@@ -111,9 +111,15 @@ export class Synthesizer {
 		const entries = Object.entries(attribution).sort(function(a, b) { return Math.abs(b[1].norm_weight || 0) - Math.abs(a[1].norm_weight || 0) })
 		const topEntries = entries.slice(0, 12)
 		for (const [constituentId, attr] of topEntries) {
+			let depThesis = attr.thesis || ""
+			if (!depThesis && db?.topicState && typeof db.topicState.get === "function") {
+				const depParsed = parseTopicId(constituentId)
+				const depState = db.topicState.get(depParsed.id, depParsed.owner_id)
+				if (depState?.thesis) depThesis = depState.thesis
+			}
 			let sumStr = ""
-			if (attr.thesis) {
-				const shortSummary = attr.thesis.length > 100 ? attr.thesis.slice(0, 97) + "..." : attr.thesis
+			if (depThesis) {
+				const shortSummary = depThesis.length > 100 ? depThesis.slice(0, 97) + "..." : depThesis
 				sumStr = ` -> "${shortSummary}"`
 			}
 			constituentDetailLines.push(`  - ${constituentId} (Weight: ${(attr.norm_weight * 100).toFixed(1)}%, Score: ${attr.score > 0 ? "+" : ""}${attr.score.toFixed(2)}, Contrib: ${attr.contribution > 0 ? "+" : ""}${attr.contribution.toFixed(3)}):${sumStr}`)
@@ -145,7 +151,7 @@ export class Synthesizer {
 		} catch (err) {
 			console.error(`[Synthesizer] Synthesis failed for ${qualifiedKey}:`, err.message)
 			return {
-				thesis: compositeThesis ? compositeThesis.thesis : `Composite score: ${score}`,
+				thesis: compositeThesis ? compositeThesis.thesis : "",
 				top_drivers: compositeThesis ? compositeThesis.top_drivers : [],
 				failed: true
 			}
@@ -203,7 +209,7 @@ export class Synthesizer {
 		} catch (err) {
 			console.error(`[Synthesizer] Leaf synthesis failed for ${qualifiedKey}:`, err.message)
 			return {
-				thesis: leafThesis ? leafThesis.thesis : `Sentiment score: ${score}`,
+				thesis: leafThesis ? leafThesis.thesis : "",
 				top_drivers: leafThesis ? leafThesis.top_drivers : [],
 				failed: true
 			}

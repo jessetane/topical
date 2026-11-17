@@ -24,8 +24,7 @@ export function buildConstituentStateMap(compTopic, stateSource, db = null, opti
 		if (depState) {
 			const mappedState = {
 				score: depState.score,
-				confidence: depState.confidence,
-				thesis: depState.thesis
+				confidence: depState.confidence
 			}
 			constituentStateMap.set(depQualified, mappedState)
 			constituentStateMap.set(depRef, mappedState)
@@ -50,6 +49,22 @@ export function computeCompositeBaselineScores(db, compTopic, cutoffMs) {
 		}
 	}
 	return baselineScoresMap
+}
+
+export function formatFactorAttribution(factorAttribution) {
+	if (!factorAttribution || typeof factorAttribution !== "object") return undefined
+	const compact = {}
+	for (const [k, v] of Object.entries(factorAttribution)) {
+		if (!v || typeof v !== "object") continue
+		compact[k] = {
+			score: Number(v.score || 0),
+			confidence: v.confidence !== undefined ? Number(v.confidence) : undefined,
+			norm_weight: v.norm_weight !== undefined ? Number(v.norm_weight) : undefined,
+			contribution: v.contribution !== undefined ? Number(v.contribution) : undefined,
+			evaluated: v.evaluated !== undefined ? Boolean(v.evaluated) : undefined
+		}
+	}
+	return compact
 }
 
 export function computeAttributionShift(nextAttr, baseAttr) {
@@ -158,7 +173,7 @@ export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafS
 export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis") {
 	if (!synthesizer || !compState || typeof synthesizer.synthesizeComposite !== "function") return null
 	const baselineScoresMap = computeCompositeBaselineScores(db, compTopic, baselineCutoffMs)
-	const synthResult = await synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap)
+	const synthResult = await synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap, db)
 	if (synthResult && !synthResult.failed) {
 		const synthNow = Date.now()
 		const regime = deriveRegimeMetricsFromAttribution(compState.factor_attribution, compState.score)
@@ -254,13 +269,11 @@ export function calculateTier1Rollup(topic, constituentStateMap = new Map()) {
 		grossScore += Math.abs(contribution)
 		rawConfidence += Math.abs(normWeight) * constituentConfidence
 		attribution[qualified] = {
-			raw_weight: weightNum,
 			norm_weight: Number(normWeight.toFixed(4)),
 			score: Number(constituentScore.toFixed(4)),
 			confidence: Number(constituentConfidence.toFixed(4)),
 			contribution: Number(contribution.toFixed(4)),
-			evaluated: evaluated,
-			thesis: state ? state.thesis : null
+			evaluated: evaluated
 		}
 	}
 	const coverageRatio = totalAbsWeight > 0 ? evaluatedAbsWeight / totalAbsWeight : 0.0
@@ -354,7 +367,7 @@ export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 		score_at_last_synthesis: existingState ? existingState.score_at_last_synthesis : null,
 		synthesized_at: existingState ? existingState.synthesized_at : null,
 		score_at_last_shift: scoreAtLastShift,
-		thesis: existingState ? existingState.thesis : `Composite rolled up score: ${rollup.score}`,
+		thesis: existingState ? existingState.thesis : "",
 		top_drivers: existingState ? existingState.top_drivers : [],
 		factor_attribution: rollup.factor_attribution,
 		last_article_id: null,
@@ -362,20 +375,6 @@ export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 	}
 	db.topicState.upsert(updatedState)
 	return updatedState
-}
-
-function stripAttributionTheses (factorAttribution) {
-	if (!factorAttribution || typeof factorAttribution !== "object") return factorAttribution
-	const out = {}
-	for (const [k, v] of Object.entries(factorAttribution)) {
-		if (!v || typeof v !== "object") {
-			out[k] = v
-			continue
-		}
-		const { thesis: _thesis, ...rest } = v
-		out[k] = rest
-	}
-	return out
 }
 
 export async function rollupAndSynthesizeComposites({
@@ -427,14 +426,13 @@ export async function rollupAndSynthesizeComposites({
 		const triggerArticleIds = validCompArticles.map(function(a) { return a.id })
 		const triggerArticle = validCompArticles.length > 0 ? validCompArticles[validCompArticles.length - 1] : null
 		if (crossedNetShift || crossedRotationShift) {
-			const compactPriorAttr = stripAttributionTheses(lastShiftAttribution)
 			const shiftMeta = {
 				gross_score: rollup.gross_score,
 				conflict: rollup.conflict,
 				dispersion: rollup.dispersion,
 				attribution_shift: attributionShift,
 				factor_attribution: rollup.factor_attribution,
-				previous_factor_attribution: compactPriorAttr
+				previous_factor_attribution: lastShiftAttribution
 			}
 			if (triggerArticleIds.length > 0) {
 				shiftMeta.trigger_article_ids = triggerArticleIds
@@ -495,7 +493,7 @@ export async function rollupAndSynthesizeComposites({
 			score_at_last_synthesis: lastSynthScore,
 			synthesized_at: previousState ? previousState.synthesized_at : null,
 			score_at_last_shift: scoreAtLastShift,
-			thesis: previousState ? previousState.thesis : `Composite rolled up score: ${rollup.score}`,
+			thesis: previousState ? previousState.thesis : "",
 			top_drivers: previousState ? previousState.top_drivers : [],
 			factor_attribution: rollup.factor_attribution,
 			last_article_id: null,

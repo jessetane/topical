@@ -1983,6 +1983,9 @@ test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/s
 		assert.equal(realRow.reason, "Management raised FY27 gross margin target by 150bps.", "Genuine Stage-2 reason must be preserved")
 		const rollupRow = db.sqlite.prepare("SELECT reason FROM logs WHERE id = ?").get(rollupLogId)
 		assert.equal(rollupRow.reason, null, "Historical 'Rollup' reason must be cleaned to NULL")
+		const storedMacroState = JSON.parse(db.sqlite.prepare("SELECT factor_attribution FROM topic_state WHERE owner_id = ? AND topic_id = 'MACRO_INDEX'").get(user.id).factor_attribution)
+		assert.equal(storedMacroState[`${user.id}/ACME_EQ`].thesis, undefined, "Migration 035 strips factor_attribution.*.thesis from topic_state storage")
+		assert.equal(storedMacroState[`${user.id}/ACME_EQ`].raw_weight, undefined, "Migration 035 strips factor_attribution.*.raw_weight from topic_state storage")
 	})
 })
 

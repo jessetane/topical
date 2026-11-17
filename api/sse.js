@@ -1,7 +1,7 @@
 import { createError, resolveListScope, resolveAccessibleTopics } from "./errors.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic } from "../topic.js"
-import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
-import { formatShift, formatFactorAttribution } from "./shifts.js"
+import { toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic } from "../topic.js"
+import { formatShift } from "./shifts.js"
+import { formatTopicState, resolveTopicRuntimeState } from "./topics.js"
 import { parseIntOption, parseNumberOption, parseIncludeOption, parseFieldsOption } from "../db/options.js"
 
 const KEEPALIVE_INTERVAL_MS = 20000
@@ -9,43 +9,26 @@ const MIN_HEARTBEAT_SEC = 1
 const MAX_HEARTBEAT_SEC = 300
 const MAX_REPLAY_BATCH = 500
 
-function buildTopicSnapshot (topic, effective, st, stateMap, db, includeDetails) {
-	const parsed = parseTopicId(topic)
-	const qk = toQualifiedTopicId(parsed)
-	const composite = isCompositeTopic(effective)
-	let score = st ? Number(st.score || 0) : 0.0
-	let confidence = st ? Number(st.confidence || 0) : 0.0
-	let grossScore = st && st.gross_score !== undefined ? st.gross_score : (composite ? 0.0 : undefined)
-	let conflict = st && st.conflict !== undefined ? st.conflict : (composite ? 0.0 : undefined)
-	let dispersion = st && st.dispersion !== undefined ? st.dispersion : (composite ? 0.0 : undefined)
-	let factorAttr = st ? st.factor_attribution : null
-	if (!st && composite) {
-		const constituentMap = buildConstituentStateMap(effective, stateMap, db)
-		const rollup = calculateTier1Rollup(effective, constituentMap)
-		if (rollup && rollup.coverage_ratio > 0) {
-			score = rollup.score
-			confidence = rollup.confidence
-			grossScore = rollup.gross_score
-			conflict = rollup.conflict
-			dispersion = rollup.dispersion
-			factorAttr = rollup.factor_attribution
-		}
+function buildTopicSnapshot (entry, stateMap, db, includeDetails) {
+	const composite = isCompositeTopic(entry.effective)
+	const rawState = resolveTopicRuntimeState(entry.topic, db, stateMap)
+	const formatted = formatTopicState({
+		...(rawState || {}),
+		updated_at: rawState?.updated_at ?? entry.topic.updated_at ?? null
+	}, composite)
+	if (includeDetails) {
+		return { topic: entry.qk, ...formatted }
 	}
 	const snap = {
-		topic: qk,
-		score,
-		confidence,
-		updated_at: st ? st.updated_at : (topic.updated_at || null)
+		topic: entry.qk,
+		score: formatted.score,
+		confidence: formatted.confidence,
+		updated_at: formatted.updated_at
 	}
-	if (composite || grossScore !== undefined) {
-		snap.gross_score = grossScore !== undefined ? grossScore : 0.0
-		snap.conflict = conflict !== undefined ? conflict : 0.0
-		snap.dispersion = dispersion !== undefined ? dispersion : 0.0
-	}
-	if (includeDetails) {
-		snap.thesis = st ? (st.thesis || "") : ""
-		snap.top_drivers = st && Array.isArray(st.top_drivers) ? st.top_drivers : []
-		if (factorAttr) snap.factor_attribution = formatFactorAttribution(factorAttr)
+	if (composite || formatted.gross_score !== undefined) {
+		snap.gross_score = formatted.gross_score
+		snap.conflict = formatted.conflict
+		snap.dispersion = formatted.dispersion
 	}
 	return snap
 }
@@ -58,8 +41,7 @@ function computeSubscribedSnapshot (subscribedEntries, db, includeDetails) {
 	}
 	const snapshots = []
 	for (const entry of subscribedEntries) {
-		const st = stateMap.get(entry.qk) || null
-		snapshots.push(buildTopicSnapshot(entry.topic, entry.effective, st, stateMap, db, includeDetails))
+		snapshots.push(buildTopicSnapshot(entry, stateMap, db, includeDetails))
 	}
 	return snapshots
 }

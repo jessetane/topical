@@ -261,21 +261,17 @@ test("calculateTier1Rollup: computes pure weighted rollup and factor attribution
 	])
 	const rollup = calculateTier1Rollup(compTopic, constituentState)
 	assert.deepEqual(rollup.factor_attribution["NVDA"], {
-		raw_weight: 0.5,
 		norm_weight: 0.5,
 		score: 0.9,
 		confidence: 0.9,
 		contribution: 0.45,
-		thesis: "Strong AI GPU demand",
 		evaluated: true
 	})
 	assert.deepEqual(rollup.factor_attribution["AAPL"], {
-		raw_weight: 0.5,
 		norm_weight: 0.5,
 		score: 0.4,
 		confidence: 0.8,
 		contribution: 0.2,
-		thesis: "Steady iPhone services",
 		evaluated: true
 	})
 	assert.equal(rollup.score, 0.65)

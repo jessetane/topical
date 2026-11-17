@@ -1415,7 +1415,8 @@ test("Template inheritance resolution in isScoredTopic, formatTopic, validateTop
 	assert.ok(apiResult.state, "GET /api/topics/:topic?include=state must attach default zeroed state for scored topic without topic_state row")
 	assert.equal(apiResult.state.score, 0.0)
 	assert.equal(apiResult.state.confidence, 0.0)
-	assert.equal(apiResult.state.thesis, "Awaiting sufficient signal data to synthesize thesis.")
+	assert.equal(apiResult.state.thesis, "")
+	assert.equal(apiResult.state.synthesized_at, null)
 
 	// 2-hop template inheritance: LEAF_2HOP -> alice/MID_TPL -> BASE_TPL
 	db.users.updateProfile(user.id, { username: "alice" })

@@ -1,5 +1,6 @@
 import { resolveListScope, resolveAccessibleTopics } from "./errors.js"
 import { toQualifiedTopicId } from "../topic.js"
+import { formatFactorAttribution } from "../composite.js"
 import { formatArticle } from "../db/articles.js"
 import { parseIncludeOption, parseFieldsOption, projectFields } from "../db/options.js"
 
@@ -7,22 +8,6 @@ export {
 	list,
 	formatShift,
 	formatFactorAttribution
-}
-
-function formatFactorAttribution (factorAttribution) {
-	if (!factorAttribution || typeof factorAttribution !== "object") return undefined
-	const compact = {}
-	for (const [k, v] of Object.entries(factorAttribution)) {
-		if (!v || typeof v !== "object") continue
-		compact[k] = {
-			score: Number(v.score || 0),
-			confidence: v.confidence !== undefined ? Number(v.confidence) : undefined,
-			norm_weight: v.norm_weight !== undefined ? Number(v.norm_weight) : undefined,
-			contribution: v.contribution !== undefined ? Number(v.contribution) : undefined,
-			evaluated: v.evaluated !== undefined ? Boolean(v.evaluated) : undefined
-		}
-	}
-	return compact
 }
 
 function formatShift (src, options = {}) {

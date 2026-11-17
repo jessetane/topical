@@ -398,7 +398,7 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 	db.close()
 })
 
-test("db.logs.getStateAt recovers score, confidence, thesis, and drivers at historical cutoff timestamp", function() {
+test("db.logs.reconstructStateBefore recovers score, confidence, thesis, and drivers at historical cutoff timestamp", function() {
 	const db = createDb(":memory:")
 	const t0 = 1700000000000
 	db.logs.insert({
@@ -458,14 +458,14 @@ test("db.logs.getStateAt recovers score, confidence, thesis, and drivers at hist
 		created_at: t0 + 6000
 	})
 	// 1. Check state before any logs exist (t0)
-	const cleanState = db.logs.getStateAt("ACI", "", t0)
+	const cleanState = db.logs.reconstructStateBefore("ACI", "", t0)
 	assert.equal(cleanState.score, 0.0)
 	assert.equal(cleanState.confidence, 0.0)
 	assert.equal(cleanState.thesis, "")
 	assert.deepEqual(cleanState.top_drivers, [])
 	assert.equal(cleanState.factor_attribution, null)
 	// 2. Check state at t0 + 3000 (after first analysis + synthesis, before second)
-	const midState = db.logs.getStateAt("ACI", "", t0 + 3000)
+	const midState = db.logs.reconstructStateBefore("ACI", "", t0 + 3000)
 	assert.equal(midState.score, -0.5)
 	assert.equal(midState.confidence, 0.85)
 	assert.equal(midState.score_at_last_synthesis, -0.5)
@@ -474,7 +474,7 @@ test("db.logs.getStateAt recovers score, confidence, thesis, and drivers at hist
 	assert.deepEqual(midState.factor_attribution, { inflation: -0.5 })
 	assert.equal(midState.last_article_id, "art_early_1")
 	// 3. Check state at t0 + 10000 (after both syntheses)
-	const lateState = db.logs.getStateAt("ACI", "", t0 + 10000)
+	const lateState = db.logs.reconstructStateBefore("ACI", "", t0 + 10000)
 	assert.equal(lateState.score, -0.9)
 	assert.equal(lateState.confidence, 0.95)
 	assert.equal(lateState.thesis, "Late thesis on severe DOJ intervention")

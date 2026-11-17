@@ -2,7 +2,7 @@ import crypto from "node:crypto"
 import { sendMail } from "./util.js"
 import { parseTopicId, toQualifiedTopicId, isCompositeTopic, isScoredTopic } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
-import { calculateTier1Rollup, calculateNetImpact, hydrateCompositeMath } from "./composite.js"
+import { calculateTier1Rollup, calculateNetImpact, hydrateCompositeMath, formatFactorAttribution } from "./composite.js"
 
 export const WATCHLIST_MAX_SILENCE_MS = 7 * 86400000
 
@@ -307,7 +307,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 				payload.attribution_shift = event.attribution_shift
 			}
 			if (event.factor_attribution || event.state?.factor_attribution) {
-				payload.factor_attribution = event.factor_attribution || event.state.factor_attribution
+				payload.factor_attribution = formatFactorAttribution(event.factor_attribution || event.state.factor_attribution) || {}
 			}
 			if (event.article) {
 				payload.article = {
@@ -386,7 +386,7 @@ ${th.thesis || "No synthesis narrative available."}${topDriversSection}${constit
 				thesis: th.thesis || "",
 				top_drivers: th.top_drivers || [],
 				...(th.gross_score !== undefined ? { gross_score: th.gross_score, conflict: th.conflict ?? 0, dispersion: th.dispersion ?? 0 } : {}),
-				factor_attribution: th.factor_attribution || null,
+				factor_attribution: th.factor_attribution ? formatFactorAttribution(th.factor_attribution) : null,
 				timestamp: th.synthesized_at || th.updated_at || Date.now()
 			}
 			if (ctx.watchlist) {

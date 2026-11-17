@@ -76,7 +76,7 @@ export function createLogs (db, bundleRef = null) {
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
 		getScoreAt: function(topicId, ownerId, cutoffMs) { return getScoreAt(db, topicId, ownerId, cutoffMs) },
-		getStateAt: function(topicId, ownerId, cutoffMs) { return getStateAt(db, topicId, ownerId, cutoffMs) },
+		reconstructStateBefore: function(topicId, ownerId, cutoffMs) { return reconstructStateBefore(db, topicId, ownerId, cutoffMs) },
 		getLatestSynthesized: function(topicId, ownerId) { return getLatestSynthesized(db, topicId, ownerId) },
 		getLatestRollup: function(topicId, ownerId) { return getLatestRollup(db, topicId, ownerId) },
 		updateMetadata: function(logId, metadata) { return updateMetadata(db, logId, metadata) },
@@ -540,7 +540,7 @@ export function updateMetadata (db, logId, metadata) {
 	return db.prepare("UPDATE logs SET metadata_json = ? WHERE id = ?").run(metaStr, logId)
 }
 
-export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
+export function reconstructStateBefore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const scoreRow = db.prepare(`
 		SELECT l.new_score, l.confidence, l.article_id, COALESCE(a.published_at, l.created_at) AS effective_at

@@ -303,6 +303,21 @@ function createTopicLookupBundle (db, bundle = null) {
 	return { topicMap, cachedBundle }
 }
 
+function decayHistoricalLeaf (db, effective, leaf, validCutoff, statsMap = null) {
+	if (!leaf || !leaf.score) {
+		return { score: 0.0, confidence: leaf && leaf.confidence ? Number(Number(leaf.confidence).toFixed(4)) : 0.0 }
+	}
+	const elapsedMs = Math.max(0, validCutoff - Number(leaf.effective_at || validCutoff))
+	const halfLifeMs = resolveTopicHalfLifeMs(db, effective, validCutoff, statsMap)
+	const decayed = (elapsedMs > 0 && halfLifeMs)
+		? decayLeafState(Number(leaf.score), Number(leaf.confidence || 0), elapsedMs, halfLifeMs)
+		: { score: Number(leaf.score), confidence: Number(leaf.confidence || 0) }
+	return {
+		score: Number(decayed.score.toFixed(4)),
+		confidence: Number(decayed.confidence.toFixed(4))
+	}
+}
+
 export function getStatesAt (db, cutoffMs = Date.now(), bundle = null) {
 	const validCutoff = typeof cutoffMs === "number" && Number.isFinite(cutoffMs) ? cutoffMs : Date.now()
 	const { topicMap, cachedBundle } = createTopicLookupBundle(db, bundle)
@@ -363,20 +378,7 @@ export function getStatesAt (db, cutoffMs = Date.now(), bundle = null) {
 				? { score: Number(rollup.score.toFixed(4)), confidence: Number(rollup.confidence.toFixed(4)) }
 				: { score: 0.0, confidence: 0.0 }
 		} else {
-			const leaf = rawLeafMap.get(qk)
-			if (!leaf || leaf.score === 0) {
-				result = { score: 0.0, confidence: leaf ? Number(leaf.confidence.toFixed(4)) : 0.0 }
-			} else {
-				const elapsedMs = Math.max(0, validCutoff - leaf.effective_at)
-				const halfLifeMs = resolveTopicHalfLifeMs(db, effective, validCutoff, statsMap)
-				const decayed = (elapsedMs > 0 && halfLifeMs)
-					? decayLeafState(leaf.score, leaf.confidence, elapsedMs, halfLifeMs)
-					: { score: leaf.score, confidence: leaf.confidence }
-				result = {
-					score: Number(decayed.score.toFixed(4)),
-					confidence: Number(decayed.confidence.toFixed(4))
-				}
-			}
+			result = decayHistoricalLeaf(db, effective, rawLeafMap.get(qk), validCutoff, statsMap)
 		}
 		visiting.delete(qk)
 		resolvedMap.set(qk, result)
@@ -402,7 +404,7 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		return allAt.get(toQualifiedTopicId(parsed)) || { score: 0.0, confidence: 0.0 }
 	}
 	const row = db.prepare(`
-		SELECT l.new_score, l.confidence,
+		SELECT l.new_score AS score, l.confidence,
 		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
@@ -413,16 +415,5 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		ORDER BY MIN(COALESCE(a.published_at, l.created_at), l.created_at) DESC, l.id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, validCutoff)
-	if (!row || !row.new_score) {
-		return { score: 0.0, confidence: row && row.confidence ? Number(Number(row.confidence).toFixed(4)) : 0.0 }
-	}
-	const elapsedMs = Math.max(0, validCutoff - Number(row.effective_at || validCutoff))
-	const halfLifeMs = resolveTopicHalfLifeMs(db, effective, validCutoff)
-	const decayed = (elapsedMs > 0 && halfLifeMs)
-		? decayLeafState(Number(row.new_score), Number(row.confidence || 0), elapsedMs, halfLifeMs)
-		: { score: Number(row.new_score), confidence: Number(row.confidence || 0) }
-	return {
-		score: Number(decayed.score.toFixed(4)),
-		confidence: Number(decayed.confidence.toFixed(4))
-	}
+	return decayHistoricalLeaf(db, effective, row, validCutoff)
 }

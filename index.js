@@ -776,7 +776,7 @@ export class Engine extends EventTarget {
 			if (topicArticles.length === 0) continue
 			if (hasScoring) {
 				const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
-				const baselineState = this.db.logs.getStateAt(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+				const baselineState = this.db.logs.reconstructStateBefore(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 				this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
 				this.db.topicState.upsert(baselineState)
 			}

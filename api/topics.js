@@ -1,8 +1,7 @@
 import { createError, hasCapability, isPaid, resolveListScope, resolveAccessibleTopic } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, resolveOwnerUsername, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
-import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
-import { formatFactorAttribution } from "./shifts.js"
+import { calculateTier1Rollup, buildConstituentStateMap, formatFactorAttribution } from "../composite.js"
 import { parseBooleanOption, parseIntOption, parseNumberOption, parseTimeOption, parseIncludeOption } from "../db/options.js"
 
 const ALLOWED_SORTS = new Set(["id", "score", "delta", "confidence", "updated_at"])
@@ -16,7 +15,8 @@ export {
 	backfill,
 	listTemplates,
 	getTemplate,
-	formatTopicState
+	formatTopicState,
+	resolveTopicRuntimeState
 }
 
 function listTemplates ({ db } = {}) {
@@ -115,7 +115,7 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 		score: 0.0,
 		confidence: 0.0,
 		...coldCompositeRegime,
-		thesis: "Awaiting sufficient signal data to synthesize thesis.",
+		thesis: "",
 		top_drivers: [],
 		factor_attribution: {},
 		last_article_id: null,
@@ -530,12 +530,17 @@ async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feed
 	const resolvedMaxArticles = Math.min(100, Math.max(1, rawMaxArticles))
 	const shouldNotify = parseBooleanOption(notify, false, "notify")
 	if (engine && typeof engine.backfillTopic === "function") {
-		return await engine.backfillTopic(toQualifiedTopicId(parsed), {
+		const bfRes = await engine.backfillTopic(toQualifiedTopicId(parsed), {
 			duration: duration,
 			fetchFeeds: resolvedFetchFeeds,
 			maxArticles: resolvedMaxArticles,
 			notify: shouldNotify
 		})
+		if (bfRes && bfRes.state) {
+			const effectiveTopic = resolveEffectiveTopic(existing, db) || existing
+			bfRes.state = formatTopicState(bfRes.state, isCompositeTopic(effectiveTopic))
+		}
+		return bfRes
 	}
 	throw createError("Engine backfill is unavailable in standalone mode.", 503)
 }
