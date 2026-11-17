@@ -745,7 +745,7 @@ addRoute("DELETE", "/api/topics/:topic", {
 // 8. Watchlists
 addRoute("GET", "/api/watchlists", {
 	public: false,
-	description: "List alert watchlists configured for the user (enriched with topic scores and theses).",
+	description: "List alert watchlists configured for the user.",
 	schema: {
 		type: "object",
 		properties: {

@@ -402,13 +402,15 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(otherGet.status, 404)
 		const otherPatch = await makeOtherReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" })
 		assert.equal(otherPatch.status, 404)
-		// 5. GET /api/watchlists (enriched)
+		// 5. GET /api/watchlists (lean, omits internal topic_state)
 		const listRes = await makeReq("GET", "/api/watchlists")
 		assert.equal(listRes.status, 200)
 		const listData = listRes.json()
 		const found = listData.find(function(l) { return l.id === listId })
 		assert.ok(found)
 		assert.equal(found.topics.length, 3)
+		assert.equal(found.topic_state, undefined, "API watchlist must omit internal topic_state baseline map")
+		assert.equal(found.topics[0].state, undefined, "API watchlist topics omit unrequested state joins")
 		// 6. PUT /api/watchlists/:id
 		const updateRes = await makeReq("PUT", `/api/watchlists/${listId}`, {
 			name: "Tech Giants & Chips",

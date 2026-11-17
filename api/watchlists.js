@@ -1,6 +1,6 @@
 import { createError, hasCapability, isPaid, resolveListScope } from "./errors.js"
 import { validateAndQualifyWatchlistTopics, buildOwnerUsernameMap } from "../resolver.js"
-import { toQualifiedTopicId, isScoredTopic, resolveOwnerUsername } from "../topic.js"
+import { resolveOwnerUsername } from "../topic.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
 export {
@@ -11,29 +11,17 @@ export {
 	remove
 }
 
-function enrichWatchlist (listObj, db, { stateMap = null, topicMap = null, ownerUsernameMap = null } = {}) {
+function formatWatchlist (listObj, db, ownerUsernameMap = null) {
 	if (!listObj) return listObj
 	const listOwnerUsername = resolveOwnerUsername(listObj.user_id, db, ownerUsernameMap)
-	const enrichedTopics = (listObj.topics || []).map(function (item) {
+	const formattedTopics = (listObj.topics || []).map(function (item) {
 		const normalized = db.watchlists.normalizeTopicItem(item, listObj.triggers)
 		if (!normalized) return item
 		const itemOwnerUsername = resolveOwnerUsername(normalized.owner_id, db, ownerUsernameMap)
-		const baseItem = itemOwnerUsername ? { ...normalized, owner_username: itemOwnerUsername } : normalized
-		const top = topicMap ? topicMap.get(normalized.topic) : (db.topics && typeof db.topics.get === "function" ? db.topics.get(normalized.id, normalized.owner_id) : null)
-		if (top && !isScoredTopic(top, db)) {
-			return baseItem
-		}
-		const st = stateMap ? stateMap.get(normalized.topic) : (db.topicState && typeof db.topicState.get === "function" ? db.topicState.get(normalized.id, normalized.owner_id) : null)
-		return {
-			...baseItem,
-			state: {
-				score: st ? st.score : 0.0,
-				confidence: st ? st.confidence : 0.0,
-				thesis: st ? st.thesis : null
-			}
-		}
+		return itemOwnerUsername ? { ...normalized, owner_username: itemOwnerUsername } : normalized
 	})
-	const out = { ...listObj, topics: enrichedTopics }
+	const { topic_state: _topicState, normalized_topics: _normTopics, ...rest } = listObj
+	const out = { ...rest, topics: formattedTopics }
 	if (listOwnerUsername) out.owner_username = listOwnerUsername
 	return out
 }
@@ -48,20 +36,9 @@ function list ({ db, actor, all, owner_id } = {}) {
 	} else {
 		lists = db.watchlists.listForUser(actorId)
 	}
-	const allStates = db.topicState ? db.topicState.list() : []
-	const stateMap = new Map()
-	for (const st of allStates) {
-		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
-	}
-	const allTopics = db.topics ? db.topics.list() : []
-	const topicMap = new Map()
-	for (const t of allTopics) {
-		topicMap.set(toQualifiedTopicId(t), t)
-		topicMap.set(t.id, t)
-	}
 	const ownerUsernameMap = buildOwnerUsernameMap(db)
 	return lists.map(function (listObj) {
-		return enrichWatchlist(listObj, db, { stateMap, topicMap, ownerUsernameMap })
+		return formatWatchlist(listObj, db, ownerUsernameMap)
 	})
 }
 
@@ -76,7 +53,7 @@ function get ({ db, actor, id } = {}) {
 	if (!item || (item.user_id !== actor.id && !hasCapability(actor, "admin"))) {
 		throw createError("Watchlist not found.", 404)
 	}
-	return enrichWatchlist(item, db)
+	return formatWatchlist(item, db)
 }
 
 function create ({ db, engine, actor, data = {}, appName = "" } = {}) {
@@ -109,7 +86,7 @@ function create ({ db, engine, actor, data = {}, appName = "" } = {}) {
 	handleWatchlistCreate(created, { db, appName }).catch(function (err) {
 		console.error("[Watchlist] Welcome email error:", err.message)
 	})
-	return enrichWatchlist(created, db)
+	return formatWatchlist(created, db)
 }
 
 function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
@@ -149,7 +126,7 @@ function update ({ db, engine, actor, id, data = {}, appName = "" } = {}) {
 	handleWatchlistUpdate(existing, updated, { db, appName }).catch(function (err) {
 		console.error("[Watchlist] Update email error:", err.message)
 	})
-	return enrichWatchlist(updated, db)
+	return formatWatchlist(updated, db)
 }
 
 function remove ({ db, engine, actor, id } = {}) {
