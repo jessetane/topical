@@ -145,7 +145,7 @@ export function createHttpHandler (options = {}) {
 			sendJson(200, rpcRes)
 			return
 		}
-		if ((method === "GET" || method === "HEAD") && (pathname === "/api/spec" || pathname === "/api/openapi.json")) {
+		if ((method === "GET" || method === "HEAD") && pathname === "/api/openapi.json") {
 			sendJson(200, getApiSpec({ appName, appUrl: baseUrl }))
 			return
 		}

@@ -1,5 +1,5 @@
-import { createError, hasCapability, isPaid } from "./errors.js"
-import { validateAndQualifyWatchlistTopics, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
+import { createError, hasCapability, isPaid, resolveListScope } from "./errors.js"
+import { validateAndQualifyWatchlistTopics, buildOwnerUsernameMap } from "../resolver.js"
 import { toQualifiedTopicId, isScoredTopic, resolveOwnerUsername } from "../topic.js"
 import { handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
 
@@ -38,26 +38,15 @@ function enrichWatchlist (listObj, db, { stateMap = null, topicMap = null, owner
 	return out
 }
 
-function list ({ db, actor, all, user_id } = {}) {
-	if (!actor) {
-		throw createError("Unauthorized. Please provide a valid auth token.", 401)
-	}
-	const isAdmin = hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true")
-	const targetUser = resolveTargetUserId(user_id || undefined, db)
-	if (isAll && !isAdmin) {
-		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
-	}
-	if (targetUser && targetUser !== actor.id && !isAdmin) {
-		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
-	}
+function list ({ db, actor, all, owner_id } = {}) {
+	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	let lists
 	if (isAdmin && isAll) {
-		lists = db.watchlists.list ? db.watchlists.list() : db.watchlists.listForUser(actor.id)
-	} else if (isAdmin && targetUser) {
-		lists = db.watchlists.listForUser(targetUser)
+		lists = db.watchlists.list ? db.watchlists.list() : db.watchlists.listForUser(actorId)
+	} else if (targetOwner) {
+		lists = db.watchlists.listForUser(targetOwner)
 	} else {
-		lists = db.watchlists.listForUser(actor.id)
+		lists = db.watchlists.listForUser(actorId)
 	}
 	const allStates = db.topicState ? db.topicState.list() : []
 	const stateMap = new Map()

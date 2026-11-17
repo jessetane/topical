@@ -36,7 +36,7 @@ export async function apiFetch (path, options = {}) {
 
 export async function refreshAuth () {
 	try {
-		const status = await apiFetch("/api/auth/status")
+		const status = await apiFetch("/api/auth")
 		state.authenticated = Boolean(status.authenticated)
 		state.user = status.user || null
 		state.providers = Array.isArray(status.providers) ? status.providers : ["email"]
@@ -395,7 +395,7 @@ class XOAuthAuthorize extends HTMLElement {
 				const url = new URL(window.location.href)
 				const payload = Object.fromEntries(url.searchParams.entries())
 				payload.approve = approve
-				const res = await apiFetch("/oauth/authorize/consent", {
+				const res = await apiFetch("/oauth/authorize", {
 					method: "POST",
 					body: payload
 				})
@@ -431,12 +431,12 @@ class XAccount extends HTMLElement {
 			return
 		}
 		try {
-			const [acc, sessRes] = await Promise.all([
+			const [acc, sessList] = await Promise.all([
 				apiFetch("/api/account"),
 				apiFetch("/api/sessions")
 			])
 			this.account = acc
-			this.sessions = sessRes.sessions || []
+			this.sessions = Array.isArray(sessList) ? sessList : []
 		} catch (err) {
 			this.error = err.message
 		}
@@ -629,7 +629,7 @@ class XAccount extends HTMLElement {
 			mfaForm.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				try {
-					self.account = await apiFetch("/api/account/security", {
+					self.account = await apiFetch("/api/account", {
 						method: "PATCH",
 						body: { required_factors: Number(mfaForm.required_factors.value) }
 					})
@@ -696,7 +696,7 @@ class XAccount extends HTMLElement {
 			linkReqForm.addEventListener("submit", async function (e) {
 				e.preventDefault()
 				try {
-					self.linkChallenge = await apiFetch("/api/account/identities/request", {
+					self.linkChallenge = await apiFetch("/api/account/identities", {
 						method: "POST",
 						body: { identifier: linkReqForm.identifier.value.trim() }
 					})
@@ -715,8 +715,8 @@ class XAccount extends HTMLElement {
 			btn.addEventListener("click", async function () {
 				const factorId = btn.getAttribute("data-factor-id")
 				try {
-					const res = await apiFetch("/api/account/identities/verify", {
-						method: "POST",
+					const res = await apiFetch("/api/account/identities", {
+						method: "PATCH",
 						body: {
 							id: self.linkChallenge.id,
 							factor_id: factorId
@@ -738,8 +738,8 @@ class XAccount extends HTMLElement {
 				e.preventDefault()
 				const code = linkVerifyForm.code.value.trim()
 				try {
-					await apiFetch("/api/account/identities/verify", {
-						method: "POST",
+					await apiFetch("/api/account/identities", {
+						method: "PATCH",
 						body: {
 							id: self.linkChallenge.id,
 							code,
@@ -803,7 +803,7 @@ class XAccount extends HTMLElement {
 			revokeOthersBtn.addEventListener("click", async function () {
 				if (!window.confirm("Revoke all other sessions? Headless API tokens will be preserved.")) return
 				try {
-					await apiFetch("/api/sessions/others", { method: "DELETE" })
+					await apiFetch("/api/sessions?others=true", { method: "DELETE" })
 					self.message = "Other sessions revoked."
 					self.error = null
 					await self.loadData()

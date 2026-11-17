@@ -1,10 +1,8 @@
-import { hasCapability } from "../db/users.js"
+import { createError, requireAuthActor, hasCapability } from "./errors.js"
 
 function requireAdmin (actor) {
 	if (!hasCapability(actor, "admin")) {
-		const err = new Error("Forbidden: admin capability required")
-		err.status = 403
-		throw err
+		throw createError("Forbidden: admin capability required", 403)
 	}
 }
 
@@ -18,188 +16,63 @@ function resolveUserLookup (db, idOrEmailOrUsername) {
 }
 
 export function list ({ db, actor } = {}) {
-	if (!actor) {
-		const err = new Error("Unauthorized: authentication required")
-		err.status = 401
-		throw err
-	}
+	requireAuthActor(actor)
 	requireAdmin(actor)
 	return db.users.list()
 }
 
-export function get ({ db, actor, id, email, username } = {}) {
-	const target = id || email || username
-	if (!target) {
-		if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
-			const err = new Error("Unauthorized: authentication required")
-			err.status = 401
-			throw err
-		}
-		if (actor.isAdmin && !actor.userId && !actor.id) {
-			return {
-				id: "admin",
-				username: "admin",
-				email: null,
-				required_factors: 1,
-				capabilities: ["admin", "paid"],
-				created: null
-			}
-		}
-		const selfUser = db.users.get(actor.userId || actor.id)
-		if (!selfUser) {
-			const err = new Error("User not found")
-			err.status = 404
-			throw err
-		}
-		return selfUser
+export function get ({ db, actor, id } = {}) {
+	const authActor = requireAuthActor(actor)
+	if (!id) {
+		throw createError("Missing target user ID", 400)
 	}
-	if (!actor) {
-		const err = new Error("Unauthorized: authentication required")
-		err.status = 401
-		throw err
+	if (!hasCapability(authActor, "admin") && authActor.userId !== id && authActor.email !== id && authActor.username !== id) {
+		throw createError("Forbidden: admin capability required to inspect other users", 403)
 	}
-	const selfId = actor.userId || actor.id
-	if (!hasCapability(actor, "admin") && selfId !== target && actor.email !== target && actor.username !== target) {
-		const err = new Error("Forbidden: admin capability required to inspect other users")
-		err.status = 403
-		throw err
-	}
-	const user = resolveUserLookup(db, target)
+	const user = resolveUserLookup(db, id)
 	if (!user) {
-		const err = new Error(`User '${target}' not found`)
-		err.status = 404
-		throw err
+		throw createError(`User '${id}' not found`, 404)
 	}
 	return user
 }
 
-export function update ({ db, actor, id, email, username, data } = {}) {
-	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
-		const err = new Error("Unauthorized: authentication required")
-		err.status = 401
-		throw err
-	}
-	const selfId = actor.userId || actor.id
-	const target = id || email || data?.id || data?.email || selfId
+export function update ({ db, actor, id, username, capabilities, data } = {}) {
+	const authActor = requireAuthActor(actor)
+	const target = id || data?.id
 	if (!target) {
-		const err = new Error("Missing target user ID")
-		err.status = 400
-		throw err
-	}
-	const user = resolveUserLookup(db, target)
-	if (!user) {
-		const err = new Error(`User '${target}' not found`)
-		err.status = 404
-		throw err
-	}
-	if (!hasCapability(actor, "admin") && selfId !== user.id) {
-		const err = new Error("Forbidden: cannot update another user's profile")
-		err.status = 403
-		throw err
+		throw createError("Missing target user ID", 400)
 	}
 	const nextUsername = username !== undefined ? username : data?.username
-	if (nextUsername === undefined) {
-		const err = new Error("Missing 'username' field to update")
-		err.status = 400
-		throw err
+	const nextCapabilities = capabilities !== undefined ? capabilities : data?.capabilities
+	if (nextUsername === undefined && nextCapabilities === undefined) {
+		throw createError("At least one of 'username' or 'capabilities' is required", 400)
 	}
-	try {
-		return db.users.updateProfile(user.id, {
-			username: nextUsername
-		})
-	} catch (e) {
-		const err = new Error(e.message)
-		err.status = 400
-		throw err
-	}
-}
-
-export function grantCapability ({ db, actor, id, email, username, capability } = {}) {
-	if (!actor) {
-		const err = new Error("Unauthorized: authentication required")
-		err.status = 401
-		throw err
-	}
-	requireAdmin(actor)
-	const target = id || email || username
-	if (!target || !capability) {
-		const err = new Error("Both user ('id', 'email', or 'username') and 'capability' are required")
-		err.status = 400
-		throw err
+	if (nextCapabilities !== undefined) {
+		requireAdmin(authActor)
+		if (!Array.isArray(nextCapabilities)) {
+			throw createError("'capabilities' must be an array", 400)
+		}
 	}
 	let user = resolveUserLookup(db, target)
-	if (!user && String(target).includes("@")) {
+	if (!user && nextCapabilities !== undefined && String(target).includes("@")) {
 		user = db.users.findOrCreateByEmail(String(target))
 	}
 	if (!user) {
-		const err = new Error(`User '${target}' not found`)
-		err.status = 404
-		throw err
+		throw createError(`User '${target}' not found`, 404)
+	}
+	if (!hasCapability(authActor, "admin") && authActor.userId !== user.id) {
+		throw createError("Forbidden: cannot update another user's profile", 403)
 	}
 	try {
-		return db.users.grantCapability(user.id, capability)
+		let updated = user
+		if (nextUsername !== undefined) {
+			updated = db.users.updateProfile(user.id, { username: nextUsername })
+		}
+		if (nextCapabilities !== undefined) {
+			updated = db.users.setCapabilities(user.id, nextCapabilities)
+		}
+		return updated
 	} catch (e) {
-		const err = new Error(e.message)
-		err.status = 400
-		throw err
-	}
-}
-
-export function revokeCapability ({ db, actor, id, email, username, capability } = {}) {
-	if (!actor) {
-		const err = new Error("Unauthorized: authentication required")
-		err.status = 401
-		throw err
-	}
-	requireAdmin(actor)
-	const target = id || email || username
-	if (!target || !capability) {
-		const err = new Error("Both user ('id', 'email', or 'username') and 'capability' are required")
-		err.status = 400
-		throw err
-	}
-	const user = resolveUserLookup(db, target)
-	if (!user) {
-		const err = new Error(`User '${target}' not found`)
-		err.status = 404
-		throw err
-	}
-	try {
-		return db.users.revokeCapability(user.id, capability)
-	} catch (e) {
-		const err = new Error(e.message)
-		err.status = 400
-		throw err
-	}
-}
-
-export function setCapabilities ({ db, actor, id, email, username, capabilities } = {}) {
-	if (!actor) {
-		const err = new Error("Unauthorized: authentication required")
-		err.status = 401
-		throw err
-	}
-	requireAdmin(actor)
-	const target = id || email || username
-	if (!target || !Array.isArray(capabilities)) {
-		const err = new Error("Both user ('id', 'email', or 'username') and 'capabilities' array are required")
-		err.status = 400
-		throw err
-	}
-	let user = resolveUserLookup(db, target)
-	if (!user && String(target).includes("@")) {
-		user = db.users.findOrCreateByEmail(String(target))
-	}
-	if (!user) {
-		const err = new Error(`User '${target}' not found`)
-		err.status = 404
-		throw err
-	}
-	try {
-		return db.users.setCapabilities(user.id, capabilities)
-	} catch (e) {
-		const err = new Error(e.message)
-		err.status = 400
-		throw err
+		throw createError(e.message, 400)
 	}
 }

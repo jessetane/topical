@@ -3,11 +3,12 @@ import * as watchlists from "./watchlists.js"
 import * as sources from "./sources.js"
 import * as articles from "./articles.js"
 import * as logs from "./logs.js"
+import * as shifts from "./shifts.js"
 import * as users from "./users.js"
 import * as account from "./account.js"
 import * as sessions from "./sessions.js"
 import * as auth from "./auth.js"
-import * as events from "./events.js"
+import * as sse from "./sse.js"
 import * as oauth from "../oauth.js"
 
 const routes = []
@@ -82,6 +83,20 @@ export async function executeRoute (route, params = {}, ctx = {}) {
 		const err = new Error("Unauthorized. Please provide a valid auth token or sign in first.")
 		err.status = 401
 		throw err
+	}
+	if ((route.method === "GET" || route.method === "DELETE") && route.schema && route.schema.properties) {
+		const allowedKeys = new Set([
+			...Object.keys(route.schema.properties),
+			...(route.paramNames || []),
+			"_rawBody"
+		])
+		for (const key of Object.keys(params)) {
+			if (!allowedKeys.has(key)) {
+				const err = new Error(`Unknown query parameter: '${key}'.`)
+				err.status = 400
+				throw err
+			}
+		}
 	}
 	const fullCtx = {
 		...ctx,
@@ -167,6 +182,7 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 addRoute("GET", "/api/health", {
 	public: true,
 	description: "Check service health status.",
+	schema: { type: "object", properties: {} },
 	handler: function (params, ctx) {
 		const appName = ctx.appName || process.env.APP_NAME || "Topical"
 		return {
@@ -177,11 +193,20 @@ addRoute("GET", "/api/health", {
 })
 
 // 2. Auth & Challenge State Machine
-addRoute("GET", "/api/auth/status", {
+addRoute("GET", "/api/auth", {
 	public: true,
-	description: "Get current authentication status, active user profile, and enabled auth providers.",
+	description: "Get current authentication status, active user profile, and enabled auth providers (or inspect an active authentication challenge when `id` is provided).",
+	schema: {
+		type: "object",
+		properties: {
+			id: { type: "string", description: "Optional challenge session ID to inspect" }
+		}
+	},
 	handler: function (params, ctx) {
-		return auth.status(ctx)
+		if (!params.id) {
+			return auth.status(ctx)
+		}
+		return auth.inspectChallenge({ ...ctx, id: params.id })
 	}
 })
 
@@ -192,35 +217,18 @@ addRoute("POST", "/api/auth", {
 		type: "object",
 		properties: {
 			identifier: { type: "string", description: "Email address or E.164 phone number" },
-			email: { type: "string", description: "Alias for identifier" },
 			channel: { type: "string", enum: ["email", "phone"] },
 			return_to: { type: "string", description: "Relative path to redirect after magic link authentication" }
-		}
+		},
+		required: ["identifier"]
 	},
 	handler: async function (params, ctx) {
 		return await auth.initiateChallenge({
 			...ctx,
-			identifier: params.identifier || params.email || params.phone,
-			channel: params.channel || params.provider,
+			identifier: params.identifier,
+			channel: params.channel,
 			return_to: params.return_to
 		})
-	}
-})
-
-addRoute("GET", "/api/auth", {
-	public: true,
-	description: "Inspect an active authentication challenge or return session auth status if no challenge id is given.",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "Challenge session ID" }
-		}
-	},
-	handler: function (params, ctx) {
-		if (!params.id && !params.session_id) {
-			return auth.status(ctx)
-		}
-		return auth.inspectChallenge({ ...ctx, id: params.id || params.session_id })
 	}
 })
 
@@ -239,7 +247,7 @@ addRoute("PATCH", "/api/auth", {
 	handler: async function (params, ctx) {
 		return await auth.updateOrVerifyChallenge({
 			...ctx,
-			id: params.id || params.session_id,
+			id: params.id,
 			code: params.code,
 			factor_id: params.factor_id
 		})
@@ -257,7 +265,7 @@ addRoute("DELETE", "/api/auth", {
 		required: ["id"]
 	},
 	handler: function (params, ctx) {
-		return auth.cancelChallenge({ ...ctx, id: params.id || params.session_id })
+		return auth.cancelChallenge({ ...ctx, id: params.id })
 	}
 })
 
@@ -328,17 +336,9 @@ addRoute("GET", "/oauth/authorize", {
 	}
 })
 
-addRoute("POST", "/oauth/authorize/consent", {
-	public: true,
-	description: "Approve or deny an OAuth 2.1 authorization request and issue an authorization code.",
-	handler: function (params, ctx) {
-		return oauth.submitAuthorizeConsent(ctx, params)
-	}
-})
-
 addRoute("POST", "/oauth/authorize", {
 	public: true,
-	description: "Approve or deny an OAuth 2.1 authorization request.",
+	description: "Approve or deny an OAuth 2.1 authorization request and issue an authorization code.",
 	handler: function (params, ctx) {
 		return oauth.submitAuthorizeConsent(ctx, params)
 	}
@@ -366,37 +366,22 @@ addRoute("GET", "/api/account", {
 	description: "Get the current authenticated user's account profile, security settings, and linked identities.",
 	schema: { type: "object", properties: {} },
 	handler: function (params, ctx) {
-		return account.getAccount(ctx)
+		return account.get(ctx)
 	}
 })
 
 addRoute("PATCH", "/api/account", {
 	public: false,
-	description: "Update the current user's username.",
+	description: "Update the current user's username and/or MFA security settings (`required_factors`).",
 	schema: {
 		type: "object",
 		properties: {
-			username: { type: "string", description: "New unique username (2-32 chars)" }
-		},
-		required: ["username"]
-	},
-	handler: function (params, ctx) {
-		return account.updateProfile({ ...ctx, ...params })
-	}
-})
-
-addRoute("PATCH", "/api/account/security", {
-	public: false,
-	description: "Update account MFA security settings (required_factors).",
-	schema: {
-		type: "object",
-		properties: {
+			username: { type: "string", description: "New unique username (2-32 chars)" },
 			required_factors: { type: "integer", description: "Number of authentication factors required on login (>= 1)" }
-		},
-		required: ["required_factors"]
+		}
 	},
 	handler: function (params, ctx) {
-		return account.updateSecurity({ ...ctx, ...params })
+		return account.update({ ...ctx, ...params })
 	}
 })
 
@@ -409,9 +394,9 @@ addRoute("GET", "/api/account/identities", {
 	}
 })
 
-addRoute("POST", "/api/account/identities/request", {
+addRoute("POST", "/api/account/identities", {
 	public: false,
-	description: "Send a verification challenge code to link a new email or phone identity to the current account.",
+	description: "Initiate a verification challenge to link a new email or phone identity to the current account.",
 	schema: {
 		type: "object",
 		properties: {
@@ -425,9 +410,9 @@ addRoute("POST", "/api/account/identities/request", {
 	}
 })
 
-addRoute("POST", "/api/account/identities/verify", {
+addRoute("PATCH", "/api/account/identities", {
 	public: false,
-	description: "Verify a challenge code to link an identity to the current account (or merge accounts if merge=true).",
+	description: "Verify a challenge code to link an identity to the current account (or merge accounts if `merge=true`).",
 	schema: {
 		type: "object",
 		properties: {
@@ -440,20 +425,6 @@ addRoute("POST", "/api/account/identities/verify", {
 	},
 	handler: async function (params, ctx) {
 		return await account.verifyIdentityLink({ ...ctx, ...params })
-	}
-})
-
-addRoute("DELETE", "/api/account/identities/:identityId", {
-	public: false,
-	description: "Unlink an authentication identity from the current account (enforces required_factors minimum).",
-	schema: {
-		type: "object",
-		properties: {
-			identityId: { type: "string", description: "Identity ID to unlink" }
-		}
-	},
-	handler: function (params, ctx) {
-		return account.unlinkIdentity({ ...ctx, ...params })
 	}
 })
 
@@ -474,14 +445,29 @@ addRoute("PATCH", "/api/account/identities/:identityId", {
 	}
 })
 
-// 5. Sessions & Headless API Tokens
-addRoute("GET", "/api/sessions", {
+addRoute("DELETE", "/api/account/identities/:identityId", {
 	public: false,
-	description: "List active sessions and API tokens for the authenticated user (or all users with scope='all' for admins). Raw secret tokens are never returned in list responses.",
+	description: "Unlink an authentication identity from the current account (enforces required_factors minimum).",
 	schema: {
 		type: "object",
 		properties: {
-			scope: { type: "string", description: "Optional: 'all' (admin only)" }
+			identityId: { type: "string", description: "Identity ID to unlink" }
+		}
+	},
+	handler: function (params, ctx) {
+		return account.unlinkIdentity({ ...ctx, ...params })
+	}
+})
+
+// 5. Sessions & Headless API Tokens
+addRoute("GET", "/api/sessions", {
+	public: false,
+	description: "List active sessions and API tokens for the authenticated user (or across users with `all=true` / `owner_id=` for admins). Raw secret tokens are never returned in list responses.",
+	schema: {
+		type: "object",
+		properties: {
+			all: { type: "boolean", description: "Admin only: list sessions across all users" },
+			owner_id: { type: "string", description: "Admin only: filter sessions by user ID or username" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -497,25 +483,11 @@ addRoute("POST", "/api/sessions", {
 		properties: {
 			name: { type: "string", description: "Human-readable token label (e.g. 'market-muxer')" },
 			ttl_days: { type: "number", description: "Optional lifetime in days (0 or omitted = non-expiring)" },
-			user: { type: "string", description: "Optional target username, email, or user ID (admin only)" }
+			owner_id: { type: "string", description: "Admin only: target user ID, username, or email" }
 		}
 	},
 	handler: function (params, ctx) {
 		return sessions.create({ ...ctx, ...params })
-	}
-})
-
-addRoute("DELETE", "/api/sessions/others", {
-	public: false,
-	description: "Revoke all other browser/OAuth sessions for the current user except the active session (preserves named headless API tokens unless include_tokens=true).",
-	schema: {
-		type: "object",
-		properties: {
-			include_tokens: { type: "boolean", description: "Also revoke named headless API tokens (default false)" }
-		}
-	},
-	handler: function (params, ctx) {
-		return sessions.revokeOthers({ ...ctx, ...params })
 	}
 })
 
@@ -525,7 +497,7 @@ addRoute("DELETE", "/api/sessions/:id", {
 	schema: {
 		type: "object",
 		properties: {
-			id: { type: "string", description: "Session ID to revoke (omit to revoke current session)" }
+			id: { type: "string", description: "Session ID to revoke" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -535,11 +507,12 @@ addRoute("DELETE", "/api/sessions/:id", {
 
 addRoute("DELETE", "/api/sessions", {
 	public: false,
-	description: "Logout / revoke the current active session or specified session ID.",
+	description: "Logout / revoke the current active session, or pass `others=true` to revoke all other browser/OAuth sessions (preserving headless API tokens unless `include_tokens=true`).",
 	schema: {
 		type: "object",
 		properties: {
-			id: { type: "string", description: "Optional session ID to revoke" }
+			others: { type: "boolean", description: "Revoke all other sessions except the current session" },
+			include_tokens: { type: "boolean", description: "When others=true, also revoke named headless API tokens (default false)" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -547,7 +520,7 @@ addRoute("DELETE", "/api/sessions", {
 	}
 })
 
-// 6. Users & Capabilities
+// 6. Users (Admin Directory)
 addRoute("GET", "/api/users", {
 	public: false,
 	description: "List all registered users and their capabilities (admin only).",
@@ -557,39 +530,16 @@ addRoute("GET", "/api/users", {
 	}
 })
 
-addRoute("GET", "/api/user", {
-	public: false,
-	description: "Get user profile and capabilities (current user or specified id/email/username for admins).",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "Optional user ID, email, or username" }
-		}
-	},
-	handler: function (params, ctx) {
-		return users.get({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-addRoute("PATCH", "/api/user", {
-	public: false,
-	description: "Update user profile fields (username).",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "Optional target user ID (admin only)" },
-			username: { type: "string", description: "New username" }
-		},
-		required: ["username"]
-	},
-	handler: function (params, ctx) {
-		return users.update({ db: ctx.db, actor: ctx.actor, data: params, ...params })
-	}
-})
-
 addRoute("GET", "/api/users/:id", {
 	public: false,
 	description: "Get a specific user by ID, email, or username (admin or self).",
+	schema: {
+		type: "object",
+		properties: {
+			id: { type: "string", description: "User ID, email, or username" }
+		},
+		required: ["id"]
+	},
 	handler: function (params, ctx) {
 		return users.get({ db: ctx.db, actor: ctx.actor, ...params })
 	}
@@ -597,86 +547,30 @@ addRoute("GET", "/api/users/:id", {
 
 addRoute("PATCH", "/api/users/:id", {
 	public: false,
-	description: "Update a specific user's profile (admin or self).",
+	description: "Update a user's `username` (admin or self) or replace `capabilities` (`[\"admin\", \"paid\"]`, admin only).",
+	schema: {
+		type: "object",
+		properties: {
+			id: { type: "string", description: "User ID, email, or username" },
+			username: { type: "string", description: "New unique username" },
+			capabilities: { type: "array", items: { type: "string" }, description: "Admin only: full list of capabilities (e.g. ['paid'], ['admin', 'paid'])" }
+		},
+		required: ["id"]
+	},
 	handler: function (params, ctx) {
 		return users.update({ db: ctx.db, actor: ctx.actor, data: params, ...params })
 	}
 })
 
-addRoute("POST", "/api/users/:id/grant", {
-	public: false,
-	description: "Grant a capability ('admin', 'paid') to a user (admin only).",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "User ID, email, or username" },
-			capability: { type: "string", enum: ["admin", "paid"] }
-		},
-		required: ["id", "capability"]
-	},
-	handler: function (params, ctx) {
-		return users.grantCapability({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-addRoute("POST", "/api/users/:id/revoke", {
-	public: false,
-	description: "Revoke a capability ('admin', 'paid') from a user (admin only).",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "User ID, email, or username" },
-			capability: { type: "string", enum: ["admin", "paid"] }
-		},
-		required: ["id", "capability"]
-	},
-	handler: function (params, ctx) {
-		return users.revokeCapability({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-addRoute("PUT", "/api/users/:id/capabilities", {
-	public: false,
-	description: "Replace the full list of capabilities for a user (admin only).",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "User ID, email, or username" },
-			capabilities: { type: "array", items: { type: "string" } }
-		},
-		required: ["id", "capabilities"]
-	},
-	handler: function (params, ctx) {
-		return users.setCapabilities({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-addRoute("POST", "/api/users/:id/capabilities", {
-	public: false,
-	description: "Set capabilities for a user (admin only).",
-	handler: function (params, ctx) {
-		return users.setCapabilities({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-// 7. Topics & Templates
-// Note: sub-routes (/state, /backfill, /shifts, /entities) MUST be registered before /api/topics/:topic
-// so multi-segment `:topic` (`owner/id` or `~/id`) matches sub-routes first!
+// 7. Templates & Topics
+// Note: `/api/topics/:topic/backfill` MUST be registered before `/api/topics/:topic`
+// so multi-segment `:topic` (`owner/id` or `~/id`) matches `/backfill` first!
 addRoute("GET", "/api/templates", {
 	public: true,
-	description: "List supported topic blueprint templates (e.g. equity, theme) or inspect a specific template.",
-	schema: {
-		type: "object",
-		properties: {
-			template: { type: "string", description: "Optional template ID to inspect" }
-		}
-	},
+	description: "List supported topic blueprint templates (e.g. equity, theme).",
+	schema: { type: "object", properties: {} },
 	handler: function (params, ctx) {
-		const res = topics.listTemplates({ db: ctx.db, template: params.template })
-		if (Array.isArray(res) && ctx.req) {
-			return { count: res.length, templates: res }
-		}
-		return res
+		return topics.listTemplates({ db: ctx.db })
 	}
 })
 
@@ -703,7 +597,7 @@ addRoute("GET", "/api/topics", {
 		properties: {
 			is_template: { type: "boolean", description: "Filter by template blueprint status" },
 			all: { type: "boolean", description: "Admin only: list topics across all users" },
-			owner_id: { type: "string", description: "Admin only: filter by owner ID" }
+			owner_id: { type: "string", description: "Admin only: filter by owner user ID or username" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -742,105 +636,42 @@ addRoute("POST", "/api/topics", {
 	}
 })
 
-addRoute("GET", "/api/topics/:topic/state", {
-	public: false,
-	description: "Get active runtime state (score, confidence, gross_score, conflict, dispersion, thesis, top_drivers, factor_attribution) for a topic.",
-	schema: {
-		type: "object",
-		properties: {
-			topic: { type: "string", description: "Topic symbol or reference (e.g. SPX, ~/MY_TOPIC, alice/TECH)" }
-		},
-		required: ["topic"]
-	},
-	handler: async function (params, ctx) {
-		return await topics.getState({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id })
-	}
-})
-
-const backfillSchema = {
-	type: "object",
-	properties: {
-		topic: { type: "string", description: "Topic identifier" },
-		duration: { type: "string", description: "Lookback duration (e.g. '24h', '3d', '5d')" },
-		fetch_feeds: { type: "boolean" },
-		max_articles: { type: "integer" },
-		notify: { type: "boolean", description: "Emit notification events for watchlist delivery (default: false)" }
-	},
-	required: ["topic"]
-}
-
 addRoute("POST", "/api/topics/:topic/backfill", {
 	public: false,
 	description: "Trigger an on-demand historical article backfill and thesis evaluation for a topic.",
-	schema: backfillSchema,
-	handler: async function (params, ctx) {
-		return await topics.backfill({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, ...params, topic: params.topic || params.id })
-	}
-})
-
-addRoute("POST", "/api/backfill", {
-	public: false,
-	description: "Trigger an on-demand historical backfill for a topic.",
-	schema: backfillSchema,
-	handler: async function (params, ctx) {
-		return await topics.backfill({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, ...params, topic: params.topic || params.id })
-	}
-})
-
-addRoute("GET", "/api/topics/:topic/shifts", {
-	public: false,
-	description: "Get chronological sentiment score shifts for a specific topic.",
 	schema: {
 		type: "object",
 		properties: {
 			topic: { type: "string", description: "Topic identifier" },
-			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
-			min_delta: { type: "number" },
-			since: { type: "number" },
-			until: { type: "number" },
-			limit: { type: "number" },
-			offset: { type: "number" }
+			duration: { type: "string", description: "Lookback duration (e.g. '24h', '3d', '5d')" },
+			fetch_feeds: { type: "boolean" },
+			max_articles: { type: "integer" },
+			notify: { type: "boolean", description: "Emit notification events for watchlist delivery (default: false)" }
 		},
 		required: ["topic"]
 	},
-	handler: function (params, ctx) {
-		return logs.getShifts({ db: ctx.db, actor: ctx.actor, ...params, topic: params.topic })
-	}
-})
-
-addRoute("GET", "/api/topics/:topic/entities", {
-	public: false,
-	description: "Get structured entities extracted during Stage 2 analysis for a specific topic.",
-	schema: {
-		type: "object",
-		properties: {
-			topic: { type: "string", description: "Topic identifier" },
-			limit: { type: "number" }
-		},
-		required: ["topic"]
-	},
-	handler: function (params, ctx) {
-		return logs.getEntities({ db: ctx.db, actor: ctx.actor, ...params, topic: params.topic })
+	handler: async function (params, ctx) {
+		return await topics.backfill({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, ...params })
 	}
 })
 
 addRoute("GET", "/api/topics/:topic", {
 	public: false,
-	description: "Get topic definition and pipeline configuration (pass include='state' to include runtime state).",
+	description: "Get topic definition and pipeline configuration (pass `include=state` to attach active runtime `state` including `score`, `confidence`, `thesis`, `top_drivers`, and composite `gross_score`/`conflict`/`dispersion`/`factor_attribution`).",
 	schema: {
 		type: "object",
 		properties: {
 			topic: { type: "string", description: "Topic identifier" },
-			include: { type: "string", description: "Optional: 'state'" }
+			include: { type: "string", description: "Optional comma-separated fields to include ('state')" }
 		},
 		required: ["topic"]
 	},
-	handler: function (params, ctx) {
-		return topics.get({ db: ctx.db, actor: ctx.actor, topic: params.topic || params.id, include: params.include })
+	handler: async function (params, ctx) {
+		return await topics.get({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic, include: params.include })
 	}
 })
 
-addRoute("PUT", "/api/topics/:topic", {
+const TOPIC_UPDATE_ROUTE = {
 	public: false,
 	description: "Update an existing topic's configuration, pipeline stages, or dependencies.",
 	schema: {
@@ -864,17 +695,11 @@ addRoute("PUT", "/api/topics/:topic", {
 		required: ["topic"]
 	},
 	handler: async function (params, ctx) {
-		return await topics.update({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id, data: params })
+		return await topics.update({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic, data: params })
 	}
-})
-
-addRoute("PATCH", "/api/topics/:topic", {
-	public: false,
-	description: "Update an existing topic's configuration.",
-	handler: async function (params, ctx) {
-		return await topics.update({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id, data: params })
-	}
-})
+}
+addRoute("PUT", "/api/topics/:topic", TOPIC_UPDATE_ROUTE)
+addRoute("PATCH", "/api/topics/:topic", TOPIC_UPDATE_ROUTE)
 
 addRoute("DELETE", "/api/topics/:topic", {
 	public: false,
@@ -888,7 +713,7 @@ addRoute("DELETE", "/api/topics/:topic", {
 		required: ["topic"]
 	},
 	handler: async function (params, ctx) {
-		return await topics.remove({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic || params.id, force: params.force === true || params.force === "true" })
+		return await topics.remove({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic, force: params.force })
 	}
 })
 
@@ -900,7 +725,7 @@ addRoute("GET", "/api/watchlists", {
 		type: "object",
 		properties: {
 			all: { type: "boolean", description: "Admin only: list watchlists across all users" },
-			user_id: { type: "string", description: "Admin only: filter by user ID" }
+			owner_id: { type: "string", description: "Admin only: filter by owner user ID or username" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -945,7 +770,7 @@ addRoute("GET", "/api/watchlists/:id", {
 	}
 })
 
-addRoute("PUT", "/api/watchlists/:id", {
+const WATCHLIST_UPDATE_ROUTE = {
 	public: false,
 	description: "Update an existing alert watchlist.",
 	schema: {
@@ -964,15 +789,9 @@ addRoute("PUT", "/api/watchlists/:id", {
 	handler: function (params, ctx) {
 		return watchlists.update({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, id: params.id, data: params, appName: ctx.appName })
 	}
-})
-
-addRoute("PATCH", "/api/watchlists/:id", {
-	public: false,
-	description: "Update an existing alert watchlist.",
-	handler: function (params, ctx) {
-		return watchlists.update({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, id: params.id, data: params, appName: ctx.appName })
-	}
-})
+}
+addRoute("PUT", "/api/watchlists/:id", WATCHLIST_UPDATE_ROUTE)
+addRoute("PATCH", "/api/watchlists/:id", WATCHLIST_UPDATE_ROUTE)
 
 addRoute("DELETE", "/api/watchlists/:id", {
 	public: false,
@@ -1048,7 +867,7 @@ addRoute("GET", "/api/sources/:id", {
 	}
 })
 
-addRoute("PUT", "/api/sources/:id", {
+const SOURCE_UPDATE_ROUTE = {
 	public: false,
 	description: "Update an existing ingestion source configuration.",
 	schema: {
@@ -1069,15 +888,9 @@ addRoute("PUT", "/api/sources/:id", {
 	handler: function (params, ctx) {
 		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, owner_id: params.owner_id })
 	}
-})
-
-addRoute("PATCH", "/api/sources/:id", {
-	public: false,
-	description: "Update an existing ingestion source configuration.",
-	handler: function (params, ctx) {
-		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, owner_id: params.owner_id })
-	}
-})
+}
+addRoute("PUT", "/api/sources/:id", SOURCE_UPDATE_ROUTE)
+addRoute("PATCH", "/api/sources/:id", SOURCE_UPDATE_ROUTE)
 
 addRoute("DELETE", "/api/sources/:id", {
 	public: false,
@@ -1095,7 +908,7 @@ addRoute("DELETE", "/api/sources/:id", {
 	}
 })
 
-// 10. Articles & Ingestion
+// 10. Articles
 addRoute("GET", "/api/articles", {
 	public: false,
 	description: "Search and list ingested news articles with SQLite FTS5 full-text search, optional topic/source/time filters, and pagination.",
@@ -1103,14 +916,14 @@ addRoute("GET", "/api/articles", {
 		type: "object",
 		properties: {
 			q: { type: "string", description: "Full-text search query across article title, content, and author" },
-			topic: { type: "string", description: "Optional topic ID filter (e.g. NVDA, ~/MY_TOPIC, alice/TECH)" },
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'NVDA', '~/MY_TOPIC', 'SPX,VIX')" },
 			source: { type: "string", description: "Optional source name filter (case-insensitive exact match)" },
 			since: { type: ["number", "string"], description: "Lower-bound published_at: epoch ms, ISO-8601 date (e.g. '2026-11-12'), or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound published_at: epoch ms, ISO-8601 date, or relative duration" },
 			sort: { type: "string", enum: ["relevance", "recent"], description: "Sort order ('relevance' default when q is provided, 'recent' for chronological published_at DESC)" },
-			include: { type: "string", description: "Optional comma-separated fields to include (pass 'raw' to include raw source payload, url_hash, and fingerprint)" },
-			limit: { type: "integer", description: "Maximum results to return (1-200, default 20)" },
-			offset: { type: "integer", description: "Pagination offset (default 0)" }
+			include: { type: "string", description: "Optional comma-separated fields to include ('raw' for raw source payload, url_hash, and fingerprint)" },
+			limit: { type: "integer", default: 20, minimum: 1, maximum: 200, description: "Maximum results to return (1-200, default 20)" },
+			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -1118,7 +931,7 @@ addRoute("GET", "/api/articles", {
 	}
 })
 
-addRoute("POST", "/api/ingest", {
+addRoute("POST", "/api/articles", {
 	public: false,
 	description: "Ingest one or more news articles or CloudEvents/JSON Feed items for a registered push-mode source.",
 	schema: {
@@ -1134,27 +947,51 @@ addRoute("POST", "/api/ingest", {
 	},
 	handler: async function (params, ctx) {
 		const payload = params._rawBody !== undefined ? params._rawBody : params
-		return await articles.ingest({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, data: payload, articles: params.articles, article: payload })
+		return await articles.create({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, data: payload, articles: params.articles, article: payload })
 	}
 })
 
-// 11. Execution Logs, Shifts, Entities & Errors
+// 11. Shifts, Execution Logs & Live SSE Stream
+addRoute("GET", "/api/shifts", {
+	public: false,
+	description: "Query material sentiment shifts and score change events using the canonical shift schema (`topic`, `type: \"article\" | \"rollup\"`, top-level `gross_score`/`conflict`/`dispersion`). Omit `topics` for all accessible topics, or pass `topics=SPX,VIX,...` and `after_id=<log_id>` for gapless cursor catch-up.",
+	schema: {
+		type: "object",
+		properties: {
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible topics" },
+			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
+			min_delta: { type: "number", description: "Optional minimum absolute score delta filter" },
+			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
+			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
+			include: { type: "string", description: "Optional comma-separated fields to include ('prose' for `reason`, `entities`, and constituent factor `thesis`; omitted by default for compact numeric payloads)" },
+			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000 by default, 500 when include=prose)" },
+			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
+			all: { type: "boolean", description: "Admin only: include private shifts across all users" },
+			owner_id: { type: "string", description: "Admin only: filter shifts by owner user ID or username" }
+		}
+	},
+	handler: function (params, ctx) {
+		return shifts.list({ db: ctx.db, actor: ctx.actor, ...params })
+	}
+})
+
 addRoute("GET", "/api/logs", {
 	public: false,
 	description: "Query pipeline execution logs across analyzed, synthesized, duplicate, and error events.",
 	schema: {
 		type: "object",
 		properties: {
-			topic: { type: "string" },
-			event: { type: "string", enum: ["all", "analyzed", "synthesized", "duplicate", "error"] },
-			article_id: { type: "string" },
-			min_delta: { type: "number" },
-			since: { type: "number" },
-			until: { type: "number" },
-			limit: { type: "number" },
-			offset: { type: "number" },
-			all: { type: "boolean" },
-			owner_id: { type: "string" }
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'NVDA', 'SPX,VIX')" },
+			event: { type: "string", enum: ["all", "analyzed", "synthesized", "duplicate", "error"], description: "Filter by pipeline event type (default 'all')" },
+			article_id: { type: "string", description: "Filter by article ID" },
+			has_entities: { type: "boolean", description: "Filter to evaluations with extracted structured entities" },
+			min_delta: { type: "number", description: "Optional minimum absolute score delta filter" },
+			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
+			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
+			limit: { type: "integer", default: 50, minimum: 1, maximum: 200, description: "Maximum logs to return (1-200, default 50)" },
+			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
+			all: { type: "boolean", description: "Admin only: include private logs across all users" },
+			owner_id: { type: "string", description: "Admin only: filter logs by owner user ID or username" }
 		}
 	},
 	handler: function (params, ctx) {
@@ -1162,62 +999,21 @@ addRoute("GET", "/api/logs", {
 	}
 })
 
-addRoute("GET", "/api/shifts", {
-	public: false,
-	description: "Query recent material sentiment shifts and score change events. Supports multi-topic filtering (`topics=SPX,VIX,...`) and gapless cursor catch-up (`after_id=<log_id>`).",
-	schema: {
-		type: "object",
-		properties: {
-			topic: { type: "string", description: "Optional single topic ID filter" },
-			topics: { type: "string", description: "Optional comma-separated list of topic references (e.g. 'SPX,VIX,NVDA,monetary_policy')" },
-			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
-			min_delta: { type: "number" },
-			since: { type: "number" },
-			until: { type: "number" },
-			limit: { type: "number" },
-			offset: { type: "number" },
-			all: { type: "boolean" },
-			owner_id: { type: "string" }
-		}
-	},
-	handler: function (params, ctx) {
-		return logs.getShifts({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-addRoute("GET", "/api/events", {
+addRoute("GET", "/api/sse", {
 	public: false,
 	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream for live topic shifts, initial state snapshots, gapless `after_id` / `Last-Event-ID` catch-up replay, and optional periodic decayed numeric `state` heartbeats.",
 	schema: {
 		type: "object",
 		properties: {
-			topics: { type: "string", description: "Comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy') or '*' for all accessible scored topics" },
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible scored topics" },
 			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts on connect (also accepts `Last-Event-ID` HTTP header)" },
 			heartbeat: { type: "number", description: "Optional interval in seconds (1-300) to emit periodic decayed numeric `event: state` snapshots" },
 			min_delta: { type: "number", description: "Optional minimum absolute score delta filter for `shift` events" },
-			include_prose: { type: "boolean", description: "Include prose `thesis`, `top_drivers`, and `reason` fields (default false for compact numeric payloads)" }
+			include: { type: "string", description: "Optional comma-separated fields to include ('prose' for `thesis`, `top_drivers`, `reason`, and `entities`; omitted by default for compact numeric payloads)" },
+			all: { type: "boolean", description: "Admin only: subscribe across all users' private scored topics when `topics` is omitted" }
 		}
 	},
 	handler: function (params, ctx) {
-		return events.streamEvents({ ...ctx, ...params })
-	}
-})
-
-addRoute("GET", "/api/errors", {
-	public: false,
-	description: "Query quarantined pipeline execution errors.",
-	schema: {
-		type: "object",
-		properties: {
-			topic: { type: "string" },
-			article_id: { type: "string" },
-			limit: { type: "number" },
-			offset: { type: "number" },
-			all: { type: "boolean" },
-			owner_id: { type: "string" }
-		}
-	},
-	handler: function (params, ctx) {
-		return logs.list({ db: ctx.db, actor: ctx.actor, ...params, event: "error" })
+		return sse.stream({ ...ctx, ...params })
 	}
 })

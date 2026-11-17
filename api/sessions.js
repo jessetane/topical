@@ -1,38 +1,20 @@
 import { setCookie } from "../util.js"
 import { resolveTargetUserId } from "../resolver.js"
+import { parseBooleanOption } from "../db/options.js"
+import { createError, requireAuthActor, resolveListScope } from "./errors.js"
 
-function requireAuthActor (actor) {
-	if (!actor || (!actor.userId && !actor.id && !actor.isAdmin)) {
-		const err = new Error("Authentication required")
-		err.status = 401
-		throw err
-	}
-	return {
-		...actor,
-		userId: actor.userId !== undefined ? actor.userId : (actor.id || "")
-	}
-}
-
-export function list ({ db, actor, scope, all, owner_id, user_id, owner, user } = {}) {
+export function list ({ db, actor, all, owner_id } = {}) {
 	const authActor = requireAuthActor(actor)
-	const isAll = Boolean(scope === "all" || all === true || all === "true")
-	const rawTargetOwner = owner_id || user_id || owner || user
-	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
-	const isAdmin = Boolean(authActor.isAdmin || (Array.isArray(authActor.capabilities) && authActor.capabilities.includes("admin")))
-	if ((isAll || (targetOwner && targetOwner !== authActor.userId)) && !isAdmin) {
-		const err = new Error("Forbidden: Listing sessions for other users is restricted to admin users.")
-		err.status = 403
-		throw err
-	}
+	const { isAdmin, isAll, targetOwner } = resolveListScope({ actor: authActor, db, all, owner_id })
 	let rawSessions
 	if (isAdmin && (isAll || !authActor.userId)) {
 		rawSessions = db.sessions.list(null, { all: true })
-	} else if (isAdmin && targetOwner) {
+	} else if (targetOwner) {
 		rawSessions = db.sessions.list(targetOwner)
 	} else {
 		rawSessions = db.sessions.list(authActor.userId)
 	}
-	const mapped = rawSessions.map(function (s) {
+	return rawSessions.map(function (s) {
 		const isCurrent = Boolean((authActor.sessionId && s.id === authActor.sessionId) || (authActor.token && (s.token === authActor.token || s.id === authActor.token)))
 		const { token, ...safe } = s
 		return {
@@ -40,42 +22,33 @@ export function list ({ db, actor, scope, all, owner_id, user_id, owner, user } 
 			current: isCurrent
 		}
 	})
-	return {
-		user: authActor.userId ? db.users.get(authActor.userId) : { id: "admin", username: "admin", capabilities: ["admin", "paid"] },
-		sessions: mapped
-	}
 }
 
-export function create ({ db, actor, res, name, ttl_days, owner_id, user_id, owner, user, userAgent, ip } = {}) {
+export function create ({ db, actor, res, name, ttl_days, owner_id, userAgent, ip } = {}) {
 	const authActor = requireAuthActor(actor)
 	const isAdmin = Boolean(authActor.isAdmin || (Array.isArray(authActor.capabilities) && authActor.capabilities.includes("admin")))
-	const rawTargetOwner = owner_id || user_id || owner || user
-	const targetOwner = resolveTargetUserId(rawTargetOwner, db)
+	const hasOwnerFilter = owner_id !== undefined && owner_id !== null && String(owner_id).trim() !== ""
+	if (hasOwnerFilter && !isAdmin && owner_id !== authActor.userId && owner_id !== authActor.username) {
+		throw createError("Forbidden: Creating API tokens for other users is restricted to admin users.", 403)
+	}
+	const targetOwner = hasOwnerFilter ? resolveTargetUserId(owner_id, db) : null
 	if (targetOwner && targetOwner !== authActor.userId && !isAdmin) {
-		const err = new Error("Forbidden: Creating API tokens for other users is restricted to admin users.")
-		err.status = 403
-		throw err
+		throw createError("Forbidden: Creating API tokens for other users is restricted to admin users.", 403)
 	}
 	const effectiveUserId = targetOwner || authActor.userId
 	if (!effectiveUserId) {
-		const err = new Error("Target user account is required to create a bearer API token.")
-		err.status = 400
-		throw err
+		throw createError("Target user account is required to create a bearer API token.", 400)
 	}
 	const targetUser = db.users.get(effectiveUserId)
 	if (!targetUser) {
-		const err = new Error(`User not found: ${effectiveUserId}`)
-		err.status = 404
-		throw err
+		throw createError(`User not found: ${effectiveUserId}`, 404)
 	}
 	const cleanName = typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : "API Token"
 	let ttlDays = null
 	if (ttl_days !== undefined && ttl_days !== null && ttl_days !== "") {
 		const parsedTtl = Number(ttl_days)
 		if (!Number.isFinite(parsedTtl) || parsedTtl < 0 || parsedTtl > 3650) {
-			const err = new Error("ttl_days must be a number between 0 and 3650")
-			err.status = 400
-			throw err
+			throw createError("ttl_days must be a number between 0 and 3650", 400)
 		}
 		ttlDays = parsedTtl > 0 ? parsedTtl : null
 	}
@@ -93,9 +66,22 @@ export function create ({ db, actor, res, name, ttl_days, owner_id, user_id, own
 	return created
 }
 
-export function revoke ({ db, actor, res, id, session_id } = {}) {
+export function revoke ({ db, actor, res, id, others, include_tokens } = {}) {
 	const authActor = requireAuthActor(actor)
-	const targetId = id || session_id || authActor.sessionId || authActor.token
+	const revokeOthersFlag = parseBooleanOption(others, false, "others")
+	if (revokeOthersFlag) {
+		if (!authActor.userId) {
+			return { ok: true, revoked_count: 0 }
+		}
+		const currentId = authActor.sessionId || authActor.token || null
+		const includeTokens = parseBooleanOption(include_tokens, false, "include_tokens")
+		const info = db.sessions.deleteOthers(authActor.userId, currentId, { includeTokens })
+		return {
+			ok: true,
+			revoked_count: info ? info.changes : 0
+		}
+	}
+	const targetId = id || authActor.sessionId || authActor.token
 	if (!targetId) {
 		if (res) {
 			setCookie(res, "session_id", "", { maxAge: 0, path: "/" })
@@ -108,27 +94,11 @@ export function revoke ({ db, actor, res, id, session_id } = {}) {
 	if (res && (targetId === authActor.sessionId || targetId === authActor.token)) {
 		setCookie(res, "session_id", "", { maxAge: 0, path: "/" })
 	}
-	if (!id && !session_id) {
+	if (!id) {
 		return { ok: true, deleted: targetId }
 	}
 	if (!info || info.changes === 0) {
-		const err = new Error("Session not found")
-		err.status = 404
-		throw err
+		throw createError("Session not found", 404)
 	}
 	return { ok: true, deleted: targetId }
-}
-
-export function revokeOthers ({ db, actor, include_tokens } = {}) {
-	const authActor = requireAuthActor(actor)
-	if (!authActor.userId) {
-		return { ok: true, revoked_count: 0 }
-	}
-	const currentId = authActor.sessionId || authActor.token || null
-	const includeTokens = Boolean(include_tokens === true || include_tokens === "true")
-	const info = db.sessions.deleteOthers(authActor.userId, currentId, { includeTokens })
-	return {
-		ok: true,
-		revoked_count: info ? info.changes : 0
-	}
 }

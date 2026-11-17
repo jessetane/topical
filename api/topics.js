@@ -1,12 +1,12 @@
-import { createError, hasCapability, isPaid, resolveAccessibleTopic } from "./errors.js"
+import { createError, hasCapability, isPaid, resolveListScope, resolveAccessibleTopic } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, resolveOwnerUsername, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
 import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
+import { parseBooleanOption, parseIntOption, parseIncludeOption } from "../db/options.js"
 
 export {
 	list,
 	get,
-	getState,
 	create,
 	update,
 	remove,
@@ -15,19 +15,19 @@ export {
 	getTemplate
 }
 
-function listTemplates ({ db, template } = {}) {
-	if (template && typeof template === "string" && template.trim()) {
-		const result = getTemplateUtil(template.trim(), db)
-		if (!result) {
-			throw createError(`Invalid topic template: ${template}`, 400)
-		}
-		return result
-	}
+function listTemplates ({ db } = {}) {
 	return listTemplatesUtil(db)
 }
 
 function getTemplate ({ db, template } = {}) {
-	return listTemplates({ db, template })
+	if (!template || typeof template !== "string" || !template.trim()) {
+		throw createError("Template ID is required.", 400)
+	}
+	const result = getTemplateUtil(template.trim(), db)
+	if (!result) {
+		throw createError(`Invalid topic template: ${template}`, 400)
+	}
+	return result
 }
 
 function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
@@ -95,19 +95,8 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 }
 
 function list ({ db, actor, is_template, all, owner_id } = {}) {
-	if (!actor) {
-		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
-	}
-	const isAdmin = hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true")
-	const targetOwner = resolveTargetUserId(owner_id || undefined, db)
-	if (isAll && !isAdmin) {
-		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
-	}
-	if (targetOwner && targetOwner !== actor.id && !isAdmin) {
-		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
-	}
-	const parsedIsTemplate = is_template === "true" || is_template === true ? true : (is_template === "false" || is_template === false ? false : undefined)
+	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
+	const parsedIsTemplate = parseBooleanOption(is_template, undefined, "is_template")
 	const listOpts = {}
 	if (parsedIsTemplate !== undefined) {
 		listOpts.is_template = parsedIsTemplate
@@ -115,10 +104,10 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 	let allTopics
 	if (isAdmin && isAll) {
 		allTopics = db.topics.list(listOpts)
-	} else if (isAdmin && targetOwner) {
+	} else if (targetOwner) {
 		allTopics = db.topics.list({ ...listOpts, owner_id: targetOwner })
 	} else {
-		allTopics = db.topics.list({ ...listOpts, owner_id: actor.id })
+		allTopics = db.topics.list({ ...listOpts, owner_id: actorId })
 	}
 	const allStates = db.topicState ? db.topicState.list() : []
 	const stateMap = new Map()
@@ -186,66 +175,31 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 	})
 }
 
-function get ({ db, actor, topic, include } = {}) {
+async function synthesizeAndAttachState (foundTopic, parsed, formatted, engine, db) {
+	const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
+	const finalState = synthState || resolveTopicRuntimeState(foundTopic, db)
+	return { ...formatted, ...(finalState ? { state: finalState } : {}) }
+}
+
+function get ({ db, engine, actor, topic, include } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
 	if (!topic || typeof topic !== "string" || !topic.trim()) {
 		throw createError("Topic reference is required.", 400)
 	}
-	const { topic: foundTopic } = resolveAccessibleTopic(topic, actor, db, { requireExists: true })
+	const includeSet = parseIncludeOption(include, ["state"])
+	const { parsed, topic: foundTopic } = resolveAccessibleTopic(topic, actor, db, { requireExists: true })
 	const formatted = formatTopicWithOwner(foundTopic, db)
-	if (include === "state") {
+	if (includeSet.has("state")) {
+		const effectiveTopic = resolveEffectiveTopic(foundTopic, db) || foundTopic
+		if (isScoredTopic(effectiveTopic, db) && engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
+			return synthesizeAndAttachState(foundTopic, parsed, formatted, engine, db)
+		}
 		const finalState = resolveTopicRuntimeState(foundTopic, db)
 		return { ...formatted, ...(finalState ? { state: finalState } : {}) }
 	}
 	return formatted
-}
-
-async function getState ({ db, engine, actor, topic } = {}) {
-	if (!actor) {
-		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
-	}
-	if (!topic || typeof topic !== "string" || !topic.trim()) {
-		throw createError("Topic reference is required.", 400)
-	}
-	const parsed = resolveTopicRef(topic.trim(), actor, db)
-	if (!parsed || !parsed.id) {
-		throw createError(`Invalid topic reference: ${topic}`, 400)
-	}
-	const foundTopic = db.topics.get(parsed.id, parsed.owner_id)
-	const state = db.topicState ? db.topicState.get(parsed.id, parsed.owner_id) : null
-	if (!foundTopic && !state) {
-		throw createError(`Topic not found: ${topic}`, 404)
-	}
-	const isAllowed = Boolean(foundTopic?.is_public) || parsed.owner_id === DEFAULT_OWNER || parsed.owner_id === actor.id || hasCapability(actor, "admin")
-	if (!isAllowed) {
-		throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
-	}
-	const effectiveTopic = foundTopic ? (resolveEffectiveTopic(foundTopic, db) || foundTopic) : null
-	if (effectiveTopic && !isScoredTopic(effectiveTopic, db)) {
-		return {
-			topic_id: parsed.id,
-			owner_id: parsed.owner_id,
-			score: 0.0,
-			confidence: 0.0,
-			score_at_last_synthesis: null,
-			score_at_last_shift: null,
-			thesis: "",
-			top_drivers: [],
-			factor_attribution: null,
-			last_article_id: null,
-			updated_at: foundTopic.updated_at || Date.now()
-		}
-	}
-	if (engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
-		const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
-		if (synthState) return synthState
-	}
-	if (!state) {
-		return resolveTopicRuntimeState(foundTopic || { id: parsed.id, owner_id: parsed.owner_id }, db)
-	}
-	return state
 }
 
 async function create ({ db, engine, actor, data = {} } = {}) {
@@ -429,7 +383,7 @@ async function remove ({ db, engine, actor, topic, force } = {}) {
 	if (!existing) {
 		throw createError(`Topic not found: ${topic}`, 404)
 	}
-	db.topics.delete(parsed.id, parsed.owner_id, { force: !!force })
+	db.topics.delete(parsed.id, parsed.owner_id, { force: parseBooleanOption(force, false, "force") })
 	if (engine && engine.dagResolver?.clearCache) {
 		engine.dagResolver.clearCache()
 	}
@@ -463,9 +417,10 @@ async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feed
 	} else if (!isOwner && !isAdmin) {
 		throw createError(`Forbidden: Access to private topic denied: ${topic}`, 403)
 	}
-	const resolvedFetchFeeds = fetch_feeds !== undefined ? Boolean(fetch_feeds) : true
-	const resolvedMaxArticles = Math.min(100, Math.max(1, parseInt(max_articles || "100", 10)))
-	const shouldNotify = notify === true || notify === "true"
+	const resolvedFetchFeeds = parseBooleanOption(fetch_feeds, true, "fetch_feeds")
+	const rawMaxArticles = parseIntOption(max_articles, 100, "max_articles")
+	const resolvedMaxArticles = Math.min(100, Math.max(1, rawMaxArticles))
+	const shouldNotify = parseBooleanOption(notify, false, "notify")
 	if (engine && typeof engine.backfillTopic === "function") {
 		return await engine.backfillTopic(toQualifiedTopicId(parsed), {
 			duration: duration,

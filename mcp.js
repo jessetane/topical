@@ -1,6 +1,6 @@
 import RpcEngine from "rpc-engine"
 import { resolveActorFromRequest } from "./api/auth.js"
-import { matchRoute, executeRoute } from "./api/router.js"
+import { matchRoute, executeRoute, getApiSpec } from "./api/router.js"
 
 const HTTP_API_TOOL = {
 	name: "http_api",
@@ -10,7 +10,7 @@ const HTTP_API_TOOL = {
 		properties: {
 			url: {
 				type: "string",
-				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA/state', '/api/watchlists', '/api/logs?topic=NVDA&limit=20')."
+				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA?include=state', '/api/watchlists', '/api/shifts?topics=NVDA&limit=20')."
 			},
 			method: {
 				type: "string",
@@ -45,24 +45,21 @@ export function buildMcpInstructions (appName = "Topical") {
 		"- **Topics & Templates**:",
 		"  - `GET /api/templates` | `GET /api/templates/:template` — Inspect blueprint templates.",
 		"  - `GET /api/topics` (`?is_template=`, admin: `?all=true&owner_id=`) | `POST /api/topics` — List or create topics.",
-		"  - `GET /api/topics/:topic` (`?include=state`) | `PUT|PATCH /api/topics/:topic` | `DELETE /api/topics/:topic` (`?force=true`).",
-		"  - `GET /api/topics/:topic/state` — Active `score`, `confidence`, `thesis`, `top_drivers`, and composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`.",
+		"  - `GET /api/topics/:topic` (`?include=state`) — Topic definition and optional runtime `state` (`score`, `confidence`, `thesis`, `top_drivers`, and composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`). `PUT|PATCH /api/topics/:topic` | `DELETE /api/topics/:topic` (`?force=true`).",
 		"  - `POST /api/topics/:topic/backfill` — Body: `{ duration: \"24h\", fetch_feeds: true, max_articles: 100, notify: false }`.",
-		"  - `GET /api/topics/:topic/shifts` (`?after_id=&min_delta=&since=&until=&limit=20&offset=0`) | `GET /api/topics/:topic/entities` (`?limit=20`).",
 		"- **Watchlists**:",
-		"  - `GET /api/watchlists` (admin: `?all=true&user_id=`) | `POST /api/watchlists` | `GET|PUT|PATCH|DELETE /api/watchlists/:id`.",
+		"  - `GET /api/watchlists` (admin: `?all=true&owner_id=`) | `POST /api/watchlists` | `GET|PUT|PATCH|DELETE /api/watchlists/:id`.",
 		"- **Sources & Articles**:",
 		"  - `GET /api/sources` (`?mode=push|pull`) | `POST /api/sources` (`{ id, name, mode: \"push\"|\"pull\", url, primary, max_interval_ms, is_public }`) | `GET|PUT|PATCH|DELETE /api/sources/:id`.",
-		"  - `GET /api/articles` (`?q=&topic=&source=&since=7d&until=&sort=relevance|recent&include=raw&limit=20&offset=0`) | `POST /api/ingest` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
-		"- **Live Stream, Logs, Shifts & Errors**:",
-		"  - `GET /api/events` (`?topics=SPX,VIX,*&after_id=&heartbeat=60&min_delta=&include_prose=false`) — Outbound `text/event-stream` SSE stream (or one-shot snapshot/replay when called via `http_api`): emits `event: snapshot`, gapless `after_id` / `Last-Event-ID` catch-up `event: shift`, live push shifts, and periodic decayed `event: state` heartbeats.",
-		"  - `GET /api/logs` (`?topic=&event=all|analyzed|synthesized|duplicate|error&article_id=&min_delta=&since=&until=&limit=50&offset=0`, admin: `&all=true&owner_id=`).",
-		"  - `GET /api/shifts` (`?topic=&topics=SPX,VIX&after_id=&min_delta=&since=&until=&limit=20&offset=0`, admin: `&all=true&owner_id=`) | `GET /api/errors` (`?topic=&limit=50`).",
-		"- **Account, Sessions & Headless API Tokens (IAM)**:",
-		"  - `GET|PATCH /api/account` (`{ username }`) | `PATCH /api/account/security` (`{ required_factors }`).",
-		"  - `GET /api/account/identities` | `POST /api/account/identities/request` | `POST /api/account/identities/verify` | `PATCH|DELETE /api/account/identities/:identityId`.",
-		"  - `POST /api/sessions` (`{ name: \"market-muxer\", ttl_days }`) — Mint a long-lived headless `Bearer` API token (`top_...`, returned once on creation). `GET /api/sessions` (admin: `?scope=all`) | `DELETE /api/sessions/:id` | `DELETE /api/sessions/others`.",
-		"  - `GET|PATCH /api/user` | `GET /api/users` (admin) | `GET|PATCH /api/users/:id` | `POST /api/users/:id/grant` (`{ capability: \"admin\"|\"paid\" }`) | `POST /api/users/:id/revoke` | `PUT /api/users/:id/capabilities` (`{ capabilities: [...] }`).",
+		"  - `GET /api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&include=raw&limit=20&offset=0`) | `POST /api/articles` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
+		"- **Shifts, Execution Logs & Live SSE**:",
+		"  - `GET /api/shifts` (`?topics=SPX,VIX&after_id=&min_delta=&since=7d&until=&include=prose&limit=20&offset=0`, admin: `&all=true&owner_id=`) — Canonical leaf & rollup shifts (compact numeric by default up to `limit=5000`; pass `include=prose` for `reason`, `entities`, and constituent `thesis`).",
+		"  - `GET /api/logs` (`?topics=SPX,VIX&event=all|analyzed|synthesized|duplicate|error&article_id=&has_entities=true&min_delta=&since=7d&until=&limit=50&offset=0`, admin: `&all=true&owner_id=`).",
+		"  - `GET /api/sse` (`?topics=SPX,VIX&after_id=&heartbeat=60&min_delta=&include=prose`; omit `topics` for all accessible scored topics) — Outbound HTTP `text/event-stream` SSE stream (`event: snapshot`, gapless `after_id` / `Last-Event-ID` catch-up `event: shift`, live push shifts, and periodic decayed `event: state` heartbeats).",
+		"- **Account, Sessions & Users (IAM)**:",
+		"  - `GET|PATCH /api/account` (`{ username, required_factors }`) | `GET|POST|PATCH /api/account/identities` | `PATCH|DELETE /api/account/identities/:identityId`.",
+		"  - `POST /api/sessions` (`{ name: \"market-muxer\", ttl_days }`) — Mint a long-lived headless `Bearer` API token (`top_...`, returned once on creation). `GET /api/sessions` (admin: `?all=true&owner_id=`) | `DELETE /api/sessions/:id` | `DELETE /api/sessions` (`?others=true&include_tokens=false`).",
+		"  - `GET /api/users` (admin) | `GET|PATCH /api/users/:id` (`{ username, capabilities: [\"admin\", \"paid\"] }`).",
 		"- **System & OpenAPI**: `GET /api/health` | `GET /api/openapi.json` (full OpenAPI 3.0 parameter schemas)."
 	].join("\n")
 }
@@ -81,8 +78,7 @@ async function executeHttpApi (args = {}, ctx = {}) {
 	}
 	const method = String(args.method || "GET").toUpperCase()
 	const parsedUrl = new URL(rawUrl.startsWith("http") ? rawUrl : `http://localhost${rawUrl}`)
-	if (method === "GET" && (parsedUrl.pathname === "/api/spec" || parsedUrl.pathname === "/api/openapi.json")) {
-		const { getApiSpec } = await import("./api/router.js")
+	if (method === "GET" && parsedUrl.pathname === "/api/openapi.json") {
 		return getApiSpec({ appName: ctx.appName, appUrl: ctx.appUrl })
 	}
 	const matched = matchRoute(method, parsedUrl.pathname)

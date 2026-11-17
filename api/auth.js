@@ -1,5 +1,6 @@
 import crypto from "node:crypto"
 import { normalizeEmail, normalizePhone, sendMail, sendSms, setCookie, getCookies } from "../util.js"
+import { createError } from "./errors.js"
 
 export function getConfiguredAuthProviders (ctx = {}) {
 	if (Array.isArray(ctx.authProviders) && ctx.authProviders.length > 0) {
@@ -93,20 +94,16 @@ export async function dispatchChallengeNotification (ctx, { provider, identifier
 	}
 }
 
-export async function initiateChallenge ({ db, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, email, phone, channel, provider: rawProvider, return_to = null, userIdToLink = null } = {}) {
+export async function initiateChallenge ({ db, authProviders, appName, appUrl, notifier, userAgent, ip, identifier, channel, return_to = null, userIdToLink = null } = {}) {
 	const ctx = { db, authProviders, appName, appUrl, notifier, userAgent, ip }
 	const enabledProviders = getConfiguredAuthProviders(ctx)
-	const detected = detectProvider(identifier || email || phone)
+	const detected = detectProvider(identifier)
 	if (!detected) {
-		const err = new Error("Invalid email address or phone number")
-		err.status = 400
-		throw err
+		throw createError("Invalid email address or phone number", 400)
 	}
-	const provider = (channel || rawProvider) ? String(channel || rawProvider).toLowerCase() : detected.provider
+	const provider = channel ? String(channel).toLowerCase() : detected.provider
 	if (!enabledProviders.includes(provider)) {
-		const err = new Error(`Authentication provider '${provider}' is not enabled. Enabled providers: ${enabledProviders.join(", ")}`)
-		err.status = 400
-		throw err
+		throw createError(`Authentication provider '${provider}' is not enabled. Enabled providers: ${enabledProviders.join(", ")}`, 400)
 	}
 	const normId = detected.identifier
 	const code = generateOtp()
@@ -130,7 +127,6 @@ export async function initiateChallenge ({ db, authProviders, appName, appUrl, n
 	await dispatchChallengeNotification(ctx, { provider, identifier: normId, code, sessionId: created.id, returnTo: safeReturnTo, isLink: Boolean(userIdToLink) })
 	return {
 		id: created.id,
-		session_id: created.id,
 		status: "pending",
 		provider,
 		identifier: maskIdentifier(provider, normId),
@@ -140,22 +136,16 @@ export async function initiateChallenge ({ db, authProviders, appName, appUrl, n
 	}
 }
 
-export function inspectChallenge ({ db, id, session_id } = {}) {
-	const challengeId = id || session_id
-	if (!challengeId) {
-		const err = new Error("Challenge id is required")
-		err.status = 400
-		throw err
+export function inspectChallenge ({ db, id } = {}) {
+	if (!id) {
+		throw createError("Challenge id is required", 400)
 	}
 	const nowIso = new Date().toISOString()
-	const row = db.sessions.getRaw(challengeId)
+	const row = db.sessions.getRaw(id)
 	if (!row || !["challenge", "cookie", "bearer"].includes(row.type)) {
-		const err = new Error("Challenge not found or expired")
-		err.status = 404
-		throw err
+		throw createError("Challenge not found or expired", 404)
 	}
-	let meta = {}
-	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
+	const meta = row.meta ? JSON.parse(row.meta) : {}
 	if (row.type !== "challenge") {
 		const user = row.user_id ? db.users.get(row.user_id) : null
 		return {
@@ -168,13 +158,10 @@ export function inspectChallenge ({ db, id, session_id } = {}) {
 		}
 	}
 	if (row.expires_at && row.expires_at <= nowIso) {
-		db.sessions.deleteChallenge(challengeId)
-		const err = new Error("Challenge expired")
-		err.status = 404
-		throw err
+		db.sessions.deleteChallenge(id)
+		throw createError("Challenge expired", 404)
 	}
-	let verifiedIdentities = []
-	try { verifiedIdentities = row.verified_identities ? JSON.parse(row.verified_identities) : [] } catch (e) { verifiedIdentities = [] }
+	const verifiedIdentities = row.verified_identities ? JSON.parse(row.verified_identities) : []
 	const user = row.user_id ? db.users.get(row.user_id) : null
 	const requiredFactors = user ? Math.max(1, Number(user.required_factors) || 1) : 1
 	let availableFactors = []
@@ -206,55 +193,44 @@ export function inspectChallenge ({ db, id, session_id } = {}) {
 	}
 }
 
-export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notifier, id, session_id, code, factor_id } = {}) {
+export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notifier, id, code, factor_id } = {}) {
 	const ctx = { db, res, appName, appUrl, notifier }
-	const challengeId = id || session_id
-	if (!challengeId) {
-		const err = new Error("Challenge id is required")
-		err.status = 400
-		throw err
+	if (!id) {
+		throw createError("Challenge id is required", 400)
 	}
 	const nowIso = new Date().toISOString()
-	const row = db.sessions.getRaw(challengeId)
+	const row = db.sessions.getRaw(id)
 	if (!row || (row.expires_at && row.expires_at <= nowIso)) {
-		if (row) db.sessions.deleteChallenge(challengeId)
-		const err = new Error("Challenge not found or expired")
-		err.status = 404
-		throw err
+		if (row) db.sessions.deleteChallenge(id)
+		throw createError("Challenge not found or expired", 404)
 	}
-	let meta = {}
-	try { meta = row.meta ? JSON.parse(row.meta) : {} } catch (e) { meta = {} }
+	const meta = row.meta ? JSON.parse(row.meta) : {}
 	if (row.type !== "challenge") {
 		const user = row.user_id ? db.users.get(row.user_id) : null
 		return {
+			id: row.id,
 			status: "authenticated",
 			verified: true,
 			token: row.token || row.id,
-			session_id: row.id,
 			return_to: meta.return_to || undefined,
 			user
 		}
 	}
-	let verifiedIdentities = []
-	try { verifiedIdentities = row.verified_identities ? JSON.parse(row.verified_identities) : [] } catch (e) { verifiedIdentities = [] }
+	const verifiedIdentities = row.verified_identities ? JSON.parse(row.verified_identities) : []
 	if (factor_id && !code) {
 		if (!row.user_id) {
-			const err = new Error("Cannot select secondary factor before primary factor is verified")
-			err.status = 400
-			throw err
+			throw createError("Cannot select secondary factor before primary factor is verified", 400)
 		}
 		const identities = db.users.listIdentities(row.user_id)
 		const target = identities.find(function (i) { return i.id === factor_id })
 		if (!target) {
-			const err = new Error("Selected authentication factor not found")
-			err.status = 404
-			throw err
+			throw createError("Selected authentication factor not found", 404)
 		}
 		const newCode = generateOtp()
 		meta.code = newCode
 		meta.attempts = 0
 		meta.active_factor = { provider: target.provider, identifier: target.identifier }
-		db.sessions.updateChallenge(challengeId, {
+		db.sessions.updateChallenge(id, {
 			channel: target.provider,
 			identifier: target.identifier,
 			meta
@@ -263,11 +239,11 @@ export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notif
 			provider: target.provider,
 			identifier: target.identifier,
 			code: newCode,
-			sessionId: challengeId,
+			sessionId: id,
 			returnTo: meta.return_to || null
 		})
 		return {
-			id: challengeId,
+			id,
 			status: "mfa_required",
 			provider: target.provider,
 			identifier: maskIdentifier(target.provider, target.identifier),
@@ -276,22 +252,16 @@ export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notif
 		}
 	}
 	if (!code) {
-		const err = new Error("Verification code is required")
-		err.status = 400
-		throw err
+		throw createError("Verification code is required", 400)
 	}
 	if (!timingSafeEqualOtp(code, meta.code)) {
 		meta.attempts = (meta.attempts || 0) + 1
 		if (meta.attempts >= 5) {
-			db.sessions.deleteChallenge(challengeId)
-			const err = new Error("Too many invalid verification attempts; challenge cancelled")
-			err.status = 401
-			throw err
+			db.sessions.deleteChallenge(id)
+			throw createError("Too many invalid verification attempts; challenge cancelled", 401)
 		}
-		db.sessions.updateChallenge(challengeId, { meta })
-		const err = new Error("Invalid verification code")
-		err.status = 401
-		throw err
+		db.sessions.updateChallenge(id, { meta })
+		throw createError("Invalid verification code", 401)
 	}
 	const activeFactor = meta.active_factor || { provider: row.channel, identifier: row.identifier }
 	const alreadyVerified = verifiedIdentities.some(function (v) {
@@ -315,13 +285,13 @@ export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notif
 		const remaining = allIdentities.filter(function (i) { return !verifiedSet.has(`${i.provider}:${i.identifier}`) })
 		if (remaining.length > 0) {
 			meta.code = null
-			db.sessions.updateChallenge(challengeId, {
+			db.sessions.updateChallenge(id, {
 				user_id: user.id,
 				verified_identities: verifiedIdentities,
 				meta
 			})
 			return {
-				id: challengeId,
+				id,
 				status: "mfa_required",
 				verified: false,
 				verified_count: verifiedIdentities.length,
@@ -337,20 +307,19 @@ export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notif
 			}
 		}
 	}
-	const token = row.token || challengeId
+	const token = row.token || id
 	const returnTo = meta.return_to || undefined
-	db.sessions.promoteChallengeToCookie(challengeId, {
+	db.sessions.promoteChallengeToCookie(id, {
 		user_id: user.id,
 		token,
 		verified_identities: verifiedIdentities,
 		ttlDays: 30
 	})
 	if (res) {
-		setCookie(res, "session_id", challengeId, { maxAge: 30 * 86400, path: "/", httpOnly: true, sameSite: "Lax" })
+		setCookie(res, "session_id", id, { maxAge: 30 * 86400, path: "/", httpOnly: true, sameSite: "Lax" })
 	}
 	return {
-		id: challengeId,
-		session_id: challengeId,
+		id,
 		token,
 		status: "authenticated",
 		verified: true,
@@ -359,15 +328,12 @@ export async function updateOrVerifyChallenge ({ db, res, appName, appUrl, notif
 	}
 }
 
-export function cancelChallenge ({ db, id, session_id } = {}) {
-	const challengeId = id || session_id
-	if (!challengeId) {
-		const err = new Error("Challenge id is required")
-		err.status = 400
-		throw err
+export function cancelChallenge ({ db, id } = {}) {
+	if (!id) {
+		throw createError("Challenge id is required", 400)
 	}
-	db.sessions.deleteChallenge(challengeId)
-	return { ok: true, deleted: challengeId }
+	db.sessions.deleteChallenge(id)
+	return { ok: true, deleted: id }
 }
 
 export function status ({ db, actor = null, authProviders } = {}) {

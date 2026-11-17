@@ -1,25 +1,19 @@
-import { createError, hasCapability, isPaid, resolveAccessibleTopic } from "./errors.js"
+import { createError, hasCapability, isPaid, resolveAccessibleTopics } from "./errors.js"
 
 export {
 	list,
-	ingest
+	create
 }
 
-function list ({ db, actor, q, topic, source, since, until, sort, include, limit = 20, offset = 0 } = {}) {
+function list ({ db, actor, q, topics, source, since, until, sort, include, limit = 20, offset = 0 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
-	let topicId = null
-	let ownerId = null
-	if (topic !== undefined && topic !== null && (typeof topic !== "string" || topic.trim() !== "")) {
-		const { parsed } = resolveAccessibleTopic(topic, actor, db)
-		topicId = parsed.id
-		ownerId = parsed.owner_id
-	}
+	const resolvedEntries = resolveAccessibleTopics(topics, actor, db)
+	const resolvedTopics = resolvedEntries ? resolvedEntries.map(function (e) { return e.parsed }) : null
 	return db.articles ? db.articles.list({
 		q: q !== undefined && q !== null ? String(q) : null,
-		topicId,
-		ownerId,
+		topics: resolvedTopics,
 		source: typeof source === "string" ? source.trim() : null,
 		since,
 		until,
@@ -31,7 +25,7 @@ function list ({ db, actor, q, topic, source, since, until, sort, include, limit
 	}) : []
 }
 
-async function ingest ({ db, engine, actor, article, articles, data } = {}) {
+async function create ({ db, engine, actor, article, articles, data } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized.", 401)
 	}

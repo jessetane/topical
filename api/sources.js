@@ -1,5 +1,6 @@
-import { createError, hasCapability, isPaid } from "./errors.js"
+import { createError, hasCapability, isPaid, resolveListScope } from "./errors.js"
 import { resolveTargetUserId } from "../resolver.js"
+import { parseBooleanOption } from "../db/options.js"
 
 export {
 	list,
@@ -10,26 +11,19 @@ export {
 }
 
 function list ({ db, actor, mode, is_public, all, owner_id } = {}) {
-	const isAdmin = actor && hasCapability(actor, "admin")
-	const isAll = Boolean(all === true || all === "true")
-	const targetOwner = resolveTargetUserId(owner_id || undefined, db)
-	if (isAll && !isAdmin) {
-		throw createError("Forbidden: Listing objects for all users is restricted to admin users.", 403)
-	}
-	if (targetOwner && targetOwner !== (actor ? actor.id : "") && !isAdmin) {
-		throw createError("Forbidden: Listing objects for other users is restricted to admin users.", 403)
-	}
+	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id, allowAnonymous: true })
+	const parsedIsPublic = parseBooleanOption(is_public, undefined, "is_public")
 	const filter = {}
 	if (mode) filter.mode = mode
-	if (is_public !== undefined) filter.isPublic = is_public
+	if (parsedIsPublic !== undefined) filter.isPublic = parsedIsPublic
 	if (isAdmin && isAll) {
 		// No ownerId filter
-	} else if (isAdmin && targetOwner) {
+	} else if (targetOwner) {
 		filter.ownerId = targetOwner
-		if (is_public === undefined) filter.isPublic = true
+		if (parsedIsPublic === undefined) filter.isPublic = true
 	} else {
-		filter.ownerId = actor ? actor.id : ""
-		if (is_public === undefined) filter.isPublic = true
+		filter.ownerId = actorId
+		if (parsedIsPublic === undefined) filter.isPublic = true
 	}
 	return db.sources ? db.sources.list(filter) : []
 }
