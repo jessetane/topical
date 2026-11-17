@@ -198,11 +198,27 @@ export function list (db, options = {}) {
 	const includeArticle = Boolean(options.includeArticle)
 	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
 	params.push(limit, offset)
-	const articleCols = includeArticle
-		? ", a.url AS article_url, a.title AS article_title, a.content AS article_content, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
-		: ""
+	const fieldsMap = options.fields instanceof Map ? options.fields : null
+	const needReason = !fieldsMap || fieldsMap.has("reason")
+	const needEntities = !fieldsMap || fieldsMap.has("entities") || hasEntities
+	const needMeta = !fieldsMap || fieldsMap.has("metadata_json")
+	const logCols = [
+		"l.id", "l.event", "l.topic_id", "l.owner_id", "l.article_id",
+		"l.old_score", "l.new_score", "l.score_delta", "l.confidence", "l.created_at"
+	]
+	if (needReason) logCols.push("l.reason")
+	if (needEntities) logCols.push("l.entities")
+	if (needMeta) logCols.push("l.metadata_json")
+	let articleCols = ""
+	if (includeArticle) {
+		const subArt = fieldsMap ? fieldsMap.get("article") : true
+		const needArtContent = !subArt || subArt === true || (subArt instanceof Map && subArt.has("content"))
+		articleCols = needArtContent
+			? ", a.url AS article_url, a.title AS article_title, a.content AS article_content, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
+			: ", a.url AS article_url, a.title AS article_title, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
+	}
 	const query = `
-		SELECT l.*${articleCols}
+		SELECT ${logCols.join(", ")}${articleCols}
 		FROM logs l
 		LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id
 		${includeArticle ? "LEFT JOIN articles a ON l.article_id = a.id" : ""}

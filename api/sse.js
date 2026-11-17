@@ -52,13 +52,13 @@ function writeSseFrame (res, eventName, data, id = null) {
 	res.write(out)
 }
 
-export function stream ({ db, engine, actor, req, res, topics, after_id, include, fields, min_delta, all } = {}) {
+export function stream ({ db, engine, actor, req, res, topics, after_id, include, fields, fieldsTree: ctxFieldsTree, min_delta, all } = {}) {
 	const { isAdmin, isAll, actorId } = resolveListScope({ actor, db, all })
 	if (!req || !res || typeof res.writeHead !== "function") {
 		throw createError("GET /api/sse requires a streaming HTTP connection.", 400)
 	}
 	const includeArticle = parseIncludeOption(include, ["article"]).has("article")
-	const fieldsTree = parseFieldsOption(fields)
+	const fieldsTree = ctxFieldsTree !== undefined ? ctxFieldsTree : parseFieldsOption(fields)
 	const shiftFormatOpts = { includeArticle, fields: fieldsTree }
 	const headerLastId = req && req.headers ? (req.headers["last-event-id"] || req.headers["Last-Event-ID"]) : undefined
 	const rawAfter = (after_id !== undefined && after_id !== null && after_id !== "") ? after_id : headerLastId

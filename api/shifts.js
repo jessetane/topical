@@ -50,10 +50,10 @@ function formatShift (src, options = {}) {
 	return fieldsTree ? projectFields(out, fieldsTree) : out
 }
 
-function list ({ db, actor, topics, after_id, min_delta, since, until, include, fields, limit, offset, all, owner_id } = {}) {
+function list ({ db, actor, topics, after_id, min_delta, since, until, include, fields, fieldsTree: ctxFieldsTree, limit, offset, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	const includeArticle = parseIncludeOption(include, ["article"]).has("article")
-	const fieldsTree = parseFieldsOption(fields)
+	const fieldsTree = ctxFieldsTree !== undefined ? ctxFieldsTree : parseFieldsOption(fields)
 	const queryOpts = {
 		offset,
 		afterId: after_id,
@@ -77,6 +77,6 @@ function list ({ db, actor, topics, after_id, min_delta, since, until, include, 
 		rows = db.logs ? db.logs.getShifts(null, null, limit, { ...queryOpts, userId: actorId, isAdmin: false }) : []
 	}
 	return rows.map(function (row) {
-		return formatShift(row, { includeArticle, fields: fieldsTree })
+		return formatShift(row, { includeArticle, fields: ctxFieldsTree !== undefined ? null : fieldsTree })
 	})
 }

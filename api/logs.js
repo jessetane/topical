@@ -1,7 +1,7 @@
 import { createError, resolveListScope, resolveAccessibleTopics } from "./errors.js"
 import { toQualifiedTopicId } from "../topic.js"
 import { formatArticle } from "../db/articles.js"
-import { parseIncludeOption } from "../db/options.js"
+import { parseIncludeOption, parseFieldsOption } from "../db/options.js"
 
 export {
 	list
@@ -27,9 +27,10 @@ function formatLog (r, includeArticle) {
 	return out
 }
 
-function list ({ db, actor, topics, event, article_id, has_entities, min_delta, since, until, include, limit = 50, offset = 0, all, owner_id } = {}) {
+function list ({ db, actor, topics, event, article_id, has_entities, min_delta, since, until, include, fields, fieldsTree: ctxFieldsTree, limit = 50, offset = 0, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	const includeArticle = parseIncludeOption(include, ["article"]).has("article")
+	const fieldsTree = ctxFieldsTree !== undefined ? ctxFieldsTree : parseFieldsOption(fields)
 	const chosenEvent = event ? String(event).trim().toLowerCase() : "all"
 	if (!ALLOWED_EVENTS.has(chosenEvent)) {
 		throw createError(`event must be one of: ${Array.from(ALLOWED_EVENTS).join(", ")}.`, 400)
@@ -46,6 +47,7 @@ function list ({ db, actor, topics, event, article_id, has_entities, min_delta, 
 		since,
 		until,
 		includeArticle,
+		fields: fieldsTree,
 		limit,
 		offset,
 		userId: actorId,

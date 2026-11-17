@@ -104,7 +104,8 @@ export async function executeRoute (route, params = {}, ctx = {}) {
 	const fullCtx = {
 		...ctx,
 		db,
-		actor
+		actor,
+		fieldsTree
 	}
 	const result = await route.handler(params, fullCtx)
 	if (fieldsTree && result !== null && result !== undefined) {
@@ -946,13 +947,12 @@ addRoute("GET", "/api/articles", {
 			since: { type: ["number", "string"], description: "Lower-bound published_at: epoch ms, ISO-8601 date (e.g. '2026-11-12'), or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound published_at: epoch ms, ISO-8601 date, or relative duration" },
 			sort: { type: "string", enum: ["relevance", "recent"], description: "Sort order ('relevance' default when q is provided, 'recent' for chronological published_at DESC)" },
-			fields: { type: "string", description: "Optional comma-separated fields to return (e.g. 'id,title,url,source,published_at'; returns all article fields including `content` when omitted)" },
 			limit: { type: "integer", default: 20, minimum: 1, maximum: 200, description: "Maximum results to return (1-200, default 20)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" }
 		}
 	},
 	handler: function (params, ctx) {
-		return articles.list({ db: ctx.db, actor: ctx.actor, ...params })
+		return articles.list({ db: ctx.db, actor: ctx.actor, fieldsTree: ctx.fieldsTree, ...params })
 	}
 })
 
@@ -989,7 +989,6 @@ addRoute("GET", "/api/shifts", {
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object; omitted by default)" },
-			fields: { type: "string", description: "Optional comma-separated sparse fieldset (e.g. 'id,topic,type,score,old_score,score_delta,confidence,created_at' or 'id,topic,score,score_delta,article_id,article.title,article.url')" },
 			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000 by default, 500 when include=article)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: include private shifts across all users" },
@@ -997,7 +996,7 @@ addRoute("GET", "/api/shifts", {
 		}
 	},
 	handler: function (params, ctx) {
-		return shifts.list({ db: ctx.db, actor: ctx.actor, ...params })
+		return shifts.list({ db: ctx.db, actor: ctx.actor, fieldsTree: ctx.fieldsTree, ...params })
 	}
 })
 
@@ -1015,7 +1014,6 @@ addRoute("GET", "/api/logs", {
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object)" },
-			fields: { type: "string", description: "Optional comma-separated sparse fieldset" },
 			limit: { type: "integer", default: 50, minimum: 1, maximum: 200, description: "Maximum logs to return (1-200, default 50)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: include private logs across all users" },
@@ -1023,7 +1021,7 @@ addRoute("GET", "/api/logs", {
 		}
 	},
 	handler: function (params, ctx) {
-		return logs.list({ db: ctx.db, actor: ctx.actor, ...params })
+		return logs.list({ db: ctx.db, actor: ctx.actor, fieldsTree: ctx.fieldsTree, ...params })
 	}
 })
 
@@ -1037,7 +1035,6 @@ addRoute("GET", "/api/sse", {
 			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts before live streaming (also accepts `Last-Event-ID` HTTP header)" },
 			min_delta: { type: "number", description: "Optional minimum absolute `score_delta` filter for `shift` events" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object on `shift` events)" },
-			fields: { type: "string", description: "Optional comma-separated sparse fieldset applied to `shift` events (e.g. 'id,topic,type,score,old_score,score_delta,confidence,created_at')" },
 			all: { type: "boolean", description: "Admin only: subscribe across all users' private scored topics when `topics` is omitted" }
 		}
 	},

@@ -7,11 +7,11 @@ export {
 	create
 }
 
-function list ({ db, actor, q, topics, source, since, until, sort, fields, limit = 20, offset = 0 } = {}) {
+function list ({ db, actor, q, topics, source, since, until, sort, fields, fieldsTree: ctxFieldsTree, limit = 20, offset = 0 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
-	const fieldsTree = parseFieldsOption(fields)
+	const fieldsTree = ctxFieldsTree !== undefined ? ctxFieldsTree : parseFieldsOption(fields)
 	const resolvedEntries = resolveAccessibleTopics(topics, actor, db)
 	const resolvedTopics = resolvedEntries ? resolvedEntries.map(function (e) { return e.parsed }) : null
 	const rows = db.articles ? db.articles.list({
