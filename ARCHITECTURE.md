@@ -64,7 +64,7 @@ flowchart TD
 	end
 
 	subgraph Distribution ["6. Real-Time Distribution & Clients"]
-		HttpServer["REST, SSE (/api/events) & MCP Server (/api/*, /mcp)"]
+		HttpServer["REST, SSE (/api/sse) & MCP Server (/api/*, /mcp)"]
 		NotifyService["Notifier (Email & HMAC Webhooks)"]
 		CLI["CLI (bin/cli)"]
 	end
@@ -152,7 +152,7 @@ Each scored leaf topic maintains a bounded state score $S \in (-1.0, +1.0)$ (qua
    $$S_{\text{new}} = \text{clamp}(\tanh(\text{atanh}(S_{\text{base}}) + \Delta), -0.9999, +0.9999)$$
 5. **Pure Absolute Baseline Thresholds & Offset Rotation Visibility:** `score_at_last_shift` and `score_at_last_synthesis` store the exact historical scores at the time of the last shift and last narrative synthesis. Composite rollups emit a `Rollup` shift when either $|S_{\text{comp}} - S_{\text{last\_shift}}| \ge \text{shiftThreshold}$ (`0.02`) or constituent L1 attribution turnover $\sum_i |c_{i,\text{new}} - c_{i,\text{prev\_shift}}| \ge 2 \times \text{shiftThreshold}$ (`0.04`), capturing violent internal rotations even when opposing moves cancel near `0.00`. Leaf/composite narrative synthesis triggers when $|S - S_{\text{last\_synthesis}}| \ge \text{drift\_threshold}$ (`0.10`), constituent attribution shift $\ge \text{drift\_threshold}$, or `synthesized_at` exceeds `ttl_ms`.
 6. **Stateful Watchlist Baselines & 7-Day Decay Check-in:** Each watchlist tracks `topic_state[topic] = { score, at }` (seeded on watchlist creation / topic addition after rolling up composites, and updated whenever an alert dispatches). Notification `min_delta` thresholds evaluate the net score change since the watchlist's last notified score (`new_score - topic_state[topic].score`), and `checkStaleTopics` dispatches a 7-day (`WATCHLIST_MAX_SILENCE_MS`) passive time-decay check-in when an inactive topic decays by at least `min_delta` (or `0.05`).
-7. **Outbound Live SSE Streaming (`GET /api/events`) & Headless Bearer Auth (`POST /api/sessions`):** Unattended outbound daemons authenticate via named non-expiring `Bearer` API tokens (`top_...`, stored in `sessions` with distinct `id` vs `token` so `GET /api/sessions` never leaks secrets) and subscribe to `GET /api/events?topics=...&after_id=...&heartbeat=60`. On connect, the server attaches an `Engine` `"analyzed"` listener prior to reading SQLite, emits an initial compact numeric `event: snapshot`, replays any missed `logs` shifts (`id > after_id` / `Last-Event-ID`, `ORDER BY id ASC`) as `event: shift`, streams live leaf and composite `Rollup` shifts immediately on commit with monotonic `id: <log.id>` cursors, and optionally emits zero-write decayed `event: state` heartbeats.
+7. **Outbound Live SSE Streaming (`GET /api/sse`) & Headless Bearer Auth (`POST /api/sessions`):** Unattended outbound daemons authenticate via named non-expiring `Bearer` API tokens (`top_...`, stored in `sessions` with distinct `id` vs `token` so `GET /api/sessions` never leaks secrets) and subscribe to `GET /api/sse?topics=...&after_id=...&heartbeat=60`. On connect, the server attaches an `Engine` `"analyzed"` listener prior to reading SQLite, emits an initial compact numeric `event: snapshot`, replays any missed `logs` shifts (`id > after_id` / `Last-Event-ID`, `ORDER BY id ASC`) as `event: shift`, streams live leaf and composite `Rollup` shifts immediately on commit with monotonic `id: <log.id>` cursors, and optionally emits zero-write decayed `event: state` heartbeats.
 
 ### Deterministic Composite Rollup (Tier 1)
 
