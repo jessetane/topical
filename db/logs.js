@@ -1,5 +1,6 @@
 import { parseTopicId, parseTopicRef, resolveEffectiveTopic, BURST_LOOKBACK_MS, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
+import { createBadOptionError, parseIntOption, parseNumberOption, parseBooleanOption, parseTimeOption } from "./options.js"
 import { isArticleSourceAllowedForTopic, resolveTopicRef } from "../resolver.js"
 
 export function init (db) {
@@ -71,7 +72,6 @@ export function createLogs (db, bundleRef = null) {
 		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
 		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
 		has: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
-		getEntitiesForTopic: function(topicId, ownerId, options) { return getEntitiesForTopic(db, topicId, ownerId, options) },
 		getShifts: function(topicId, ownerId, limit, options) { return getShifts(db, topicId, ownerId, limit, options) },
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
 		getScoreHistory: function(topicId, ownerId, sinceTimestamp, limit) { return getScoreHistory(db, topicId, ownerId, sinceTimestamp, limit) },
@@ -139,9 +139,28 @@ export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event =
 }
 
 export function list (db, options = {}) {
+	const minDeltaVal = parseNumberOption(options.minDelta, null, "min_delta")
+	const sinceVal = parseTimeOption(options.since, "since")
+	const untilVal = parseTimeOption(options.until, "until")
+	const hasEntities = parseBooleanOption(options.hasEntities, false, "has_entities")
+	const rawLimit = parseIntOption(options.limit, 50, "limit")
+	const limit = Math.min(200, Math.max(1, rawLimit))
+	const rawOffset = parseIntOption(options.offset, 0, "offset")
+	if (rawOffset < 0) {
+		throw createBadOptionError("offset must be a non-negative integer.")
+	}
+	const offset = rawOffset
 	const params = []
 	const conditions = []
-	if (options.topicId) {
+	if (Array.isArray(options.topics) && options.topics.length > 0) {
+		const orClauses = []
+		for (const item of options.topics) {
+			const parsed = parseTopicRef(item.id || item, item.owner_id !== undefined ? item.owner_id : options.ownerId)
+			orClauses.push("(l.owner_id = ? AND l.topic_id = ?)")
+			params.push(parsed.owner_id, parsed.id)
+		}
+		conditions.push(`(${orClauses.join(" OR ")})`)
+	} else if (options.topicId) {
 		const parsed = parseTopicRef(options.topicId, options.ownerId)
 		conditions.push("l.owner_id = ? AND l.topic_id = ?")
 		params.push(parsed.owner_id, parsed.id)
@@ -157,26 +176,27 @@ export function list (db, options = {}) {
 		conditions.push("l.article_id = ?")
 		params.push(options.articleId)
 	}
+	if (hasEntities) {
+		conditions.push("l.entities IS NOT NULL AND l.entities != '[]'")
+	}
 	const eventFilter = options.event
 	if (eventFilter && eventFilter !== "all") {
 		conditions.push("l.event = ?")
 		params.push(eventFilter)
 	}
-	if (options.minDelta !== undefined && options.minDelta !== null) {
+	if (minDeltaVal !== null) {
 		conditions.push("ABS(l.score_delta) >= ?")
-		params.push(Math.abs(Number(options.minDelta)))
+		params.push(Math.abs(minDeltaVal))
 	}
-	if (options.since) {
+	if (sinceVal !== null) {
 		conditions.push("l.created_at >= ?")
-		params.push(Number(options.since))
+		params.push(sinceVal)
 	}
-	if (options.until) {
+	if (untilVal !== null) {
 		conditions.push("l.created_at <= ?")
-		params.push(Number(options.until))
+		params.push(untilVal)
 	}
 	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
-	const limit = Math.min(200, Math.max(1, parseInt(options.limit || 50, 10)))
-	const offset = Math.max(0, parseInt(options.offset || 0, 10))
 	params.push(limit, offset)
 	const query = `
 		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
@@ -301,27 +321,26 @@ export function countMatchedArticlesInWindow (db, topicId, ownerId = DEFAULT_OWN
 	return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs).count
 }
 
-export function getEntitiesForTopic (db, topicId, ownerId = DEFAULT_OWNER, options = {}) {
-	const parsed = parseTopicRef(topicId, ownerId)
-	const limit = options.limit || 50
-	const since = options.since || 0
-	const rows = db.prepare(`
-		SELECT l.id, l.article_id, l.topic_id, l.owner_id, l.entities, l.reason, l.created_at,
-		       a.title as article_title, a.source as article_source, a.published_at as article_published_at
-		FROM logs l
-		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.owner_id = ? AND l.topic_id = ? AND l.entities IS NOT NULL AND l.entities != '[]' AND l.created_at >= ?
-		ORDER BY l.created_at DESC
-		LIMIT ?
-	`).all(parsed.owner_id, parsed.id, since, limit)
-	return rows.map(hydrate)
-}
-
 export function getShifts (db, topicId = null, ownerId = null, limit = 20, options = {}) {
-	const hasAfterId = options?.afterId !== undefined && options?.afterId !== null && options?.afterId !== ""
-	const maxLimit = hasAfterId ? 500 : 200
-	const parsedLimit = Math.min(maxLimit, Math.max(1, parseInt(limit || 20, 10)))
-	const offset = Math.max(0, parseInt(options?.offset || 0, 10))
+	const afterIdVal = parseIntOption(options?.afterId, null, "after_id")
+	if (afterIdVal !== null && afterIdVal < 0) {
+		throw createBadOptionError("after_id must be a non-negative integer log ID.")
+	}
+	const hasAfterId = afterIdVal !== null
+	const untilIdVal = parseIntOption(options?.untilId, null, "until_id")
+	const minDeltaVal = parseNumberOption(options?.minDelta, null, "min_delta")
+	const sinceVal = parseTimeOption(options?.since, "since")
+	const untilVal = parseTimeOption(options?.until, "until")
+	const includeProse = options?.includeProse !== false
+	const defaultMaxLimit = includeProse ? 500 : 5000
+	const maxLimit = Number.isInteger(options?.maxLimit) && options.maxLimit > 0 ? options.maxLimit : defaultMaxLimit
+	const rawLimit = parseIntOption(limit, 20, "limit")
+	const parsedLimit = Math.min(maxLimit, Math.max(1, rawLimit))
+	const rawOffset = parseIntOption(options?.offset, 0, "offset")
+	if (rawOffset < 0) {
+		throw createBadOptionError("offset must be a non-negative integer.")
+	}
+	const offset = rawOffset
 	const targetOwnerId = (ownerId !== null && ownerId !== undefined) ? ownerId : ((options && options.ownerId !== undefined) ? options.ownerId : null)
 	const conditions = ["l.score_delta IS NOT NULL", "(l.score_delta != 0 OR (l.event = 'analyzed' AND l.article_id IS NULL))"]
 	const params = []
@@ -349,29 +368,32 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	}
 	if (hasAfterId) {
 		conditions.push("l.id > ?")
-		params.push(Number(options.afterId))
+		params.push(afterIdVal)
 	}
-	if (options?.untilId !== undefined && options?.untilId !== null && options?.untilId !== "") {
+	if (untilIdVal !== null) {
 		conditions.push("l.id <= ?")
-		params.push(Number(options.untilId))
+		params.push(untilIdVal)
 	}
-	if (options?.minDelta !== undefined && options?.minDelta !== null) {
-		const absMin = Math.abs(Number(options.minDelta))
+	if (minDeltaVal !== null) {
+		const absMin = Math.abs(minDeltaVal)
 		conditions.push("(ABS(l.score_delta) >= ? OR (l.event = 'analyzed' AND l.article_id IS NULL AND COALESCE(CAST(json_extract(l.metadata_json, '$.attribution_shift') AS REAL), 0) >= ?))")
 		params.push(absMin, absMin * 2)
 	}
-	if (options?.since !== undefined && options?.since !== null) {
+	if (sinceVal !== null) {
 		conditions.push("l.created_at >= ?")
-		params.push(Number(options.since))
+		params.push(sinceVal)
 	}
-	if (options?.until !== undefined && options?.until !== null) {
+	if (untilVal !== null) {
 		conditions.push("l.created_at <= ?")
-		params.push(Number(options.until))
+		params.push(untilVal)
 	}
 	params.push(parsedLimit, offset)
 	const orderClause = hasAfterId ? "ORDER BY l.id ASC" : "ORDER BY l.created_at DESC, l.id DESC"
+	const selectCols = includeProse
+		? "l.*"
+		: "l.id, l.event, l.topic_id, l.owner_id, l.article_id, l.old_score, l.new_score, l.score_delta, l.confidence, l.metadata_json, l.created_at"
 	const rows = db.prepare(`
-		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
+		SELECT ${selectCols}, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
 		FROM logs l
 		${joinTopics ? "LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id" : ""}
 		LEFT JOIN articles a ON l.article_id = a.id

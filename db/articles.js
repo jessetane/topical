@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { parseTopicRef, DEFAULT_OWNER } from "../topic.js"
+import { createBadOptionError, parseIntOption, parseTimeOption, parseIncludeOption } from "./options.js"
 
 export function initFts (db) {
 	const cols = db.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
@@ -241,61 +242,6 @@ export function buildFtsQuery (rawQuery) {
 	return terms.length > 0 ? terms.join(" ") : ""
 }
 
-const DURATION_MS = { m: 60000, h: 3600000, d: 86400000, w: 7 * 86400000 }
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
-
-function createBadOptionError (message) {
-	const err = new Error(message)
-	err.status = 400
-	err.statusCode = 400
-	return err
-}
-
-function parseIntOption (val, fallback, name) {
-	if (val === undefined || val === null) return fallback
-	if (typeof val !== "number" && typeof val !== "string") {
-		throw createBadOptionError(`${name} must be a valid integer.`)
-	}
-	if (typeof val === "string" && val.trim() === "") return fallback
-	const num = typeof val === "number" ? val : Number(val.trim())
-	if (!Number.isSafeInteger(num)) {
-		throw createBadOptionError(`${name} must be a valid integer.`)
-	}
-	return num
-}
-
-function parseTimeOption (val, name) {
-	if (val === undefined || val === null) return null
-	if (typeof val !== "number" && typeof val !== "string") {
-		throw createBadOptionError(`${name} must be an epoch ms timestamp, ISO date, or relative duration (e.g. '24h', '7d').`)
-	}
-	if (typeof val === "number") {
-		if (!Number.isFinite(val)) {
-			throw createBadOptionError(`${name} must be a valid epoch ms timestamp.`)
-		}
-		return val
-	}
-	const trimmed = val.trim()
-	if (!trimmed) return null
-	const durMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*([mhdw])$/i)
-	if (durMatch) {
-		const amount = Number(durMatch[1])
-		const unit = durMatch[2].toLowerCase()
-		if (Number.isFinite(amount)) {
-			return Date.now() - Math.round(amount * DURATION_MS[unit])
-		}
-	}
-	if (ISO_DATE_RE.test(trimmed)) {
-		const ts = Date.parse(trimmed)
-		if (Number.isFinite(ts)) return ts
-	}
-	if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
-		const num = Number(trimmed)
-		if (Number.isFinite(num)) return num
-	}
-	throw createBadOptionError(`${name} must be an epoch ms timestamp, ISO date, or relative duration (e.g. '24h', '7d').`)
-}
-
 function parseSortOption (val, hasQuery) {
 	const fallback = hasQuery ? "relevance" : "recent"
 	if (val === undefined || val === null) return fallback
@@ -312,19 +258,7 @@ function parseSortOption (val, hasQuery) {
 
 function parseIncludeRaw (opts) {
 	if (opts.includeRaw === true) return true
-	if (opts.include === undefined || opts.include === null) return false
-	if (typeof opts.include !== "string") {
-		throw createBadOptionError("include must be 'raw'.")
-	}
-	const trimmed = opts.include.trim().toLowerCase()
-	if (!trimmed) return false
-	const parts = trimmed.split(",").map(function (s) { return s.trim() }).filter(Boolean)
-	for (const p of parts) {
-		if (p !== "raw") {
-			throw createBadOptionError("include must be 'raw'.")
-		}
-	}
-	return parts.includes("raw")
+	return parseIncludeOption(opts.include, ["raw"]).has("raw")
 }
 
 export function list (db, limitOrOptions = 50, options = {}) {
@@ -341,7 +275,10 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	const rawLimit = parseIntOption(lim, defaultLimit, "limit")
 	const limit = Math.min(200, Math.max(1, rawLimit))
 	const rawOffset = parseIntOption(opts.offset, 0, "offset")
-	const offset = Math.max(0, rawOffset)
+	if (rawOffset < 0) {
+		throw createBadOptionError("offset must be a non-negative integer.")
+	}
+	const offset = rawOffset
 	const since = parseTimeOption(opts.since, "since")
 	const until = parseTimeOption(opts.until, "until")
 	const includeRaw = parseIncludeRaw(opts)
@@ -349,7 +286,11 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	const ftsQuery = buildFtsQuery(opts.q)
 	const sort = parseSortOption(opts.sort, ftsQuery !== null && ftsQuery !== "")
 	if (ftsQuery === "") return []
-	const hasTopic = Boolean(opts.topicId || opts.topic)
+	const topicItems = Array.isArray(opts.topics) && opts.topics.length > 0
+		? opts.topics
+		: ((opts.topicId || opts.topic) ? [parseTopicRef(opts.topicId || opts.topic, opts.ownerId)] : [])
+	const hasTopic = topicItems.length > 0
+	const isMultiTopic = topicItems.length > 1
 	const joins = []
 	const conditions = []
 	const params = []
@@ -361,23 +302,34 @@ export function list (db, limitOrOptions = 50, options = {}) {
 		params.push(ftsQuery)
 	}
 	if (hasTopic) {
-		const rawTopic = opts.topicId || opts.topic
-		const parsed = parseTopicRef(rawTopic, opts.ownerId)
-		if (ftsQuery !== null) {
-			joins.push("JOIN logs l ON l.article_id = a.id")
+		if (isMultiTopic) {
+			const orClauses = []
+			const existsParams = []
+			for (const item of topicItems) {
+				const parsed = parseTopicRef(item.id || item, item.owner_id !== undefined ? item.owner_id : opts.ownerId)
+				orClauses.push("(l.owner_id = ? AND l.topic_id = ?)")
+				existsParams.push(parsed.owner_id, parsed.id)
+			}
+			conditions.push(`EXISTS (SELECT 1 FROM logs l WHERE l.article_id = a.id AND l.event = 'analyzed' AND (${orClauses.join(" OR ")}))`)
+			params.push(...existsParams)
 		} else {
-			fromClause = "FROM logs l"
-			joins.push("JOIN articles a ON a.id = l.article_id")
+			const parsed = parseTopicRef(topicItems[0].id || topicItems[0], topicItems[0].owner_id !== undefined ? topicItems[0].owner_id : opts.ownerId)
+			if (ftsQuery !== null) {
+				joins.push("JOIN logs l ON l.article_id = a.id")
+			} else {
+				fromClause = "FROM logs l"
+				joins.push("JOIN articles a ON a.id = l.article_id")
+			}
+			conditions.push("l.owner_id = ?", "l.topic_id = ?", "l.event = 'analyzed'")
+			params.push(parsed.owner_id, parsed.id)
 		}
-		conditions.push("l.owner_id = ?", "l.topic_id = ?", "l.event = 'analyzed'")
-		params.push(parsed.owner_id, parsed.id)
 	}
 	if (source) {
 		conditions.push("LOWER(a.source) = LOWER(?)")
 		params.push(source)
 	}
 	if (since !== null) {
-		if (hasTopic) {
+		if (hasTopic && !isMultiTopic) {
 			conditions.push("l.created_at >= ?", "a.published_at >= ?")
 			params.push(since, since)
 		} else {
@@ -393,7 +345,7 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	let orderClause = "ORDER BY a.published_at DESC, a.id DESC"
 	if (ftsQuery !== null && sort === "relevance") {
 		orderClause = "ORDER BY bm25(articles_fts, 5.0, 1.0, 2.0) ASC, a.published_at DESC, a.id DESC"
-	} else if (hasTopic && ftsQuery === null) {
+	} else if (hasTopic && !isMultiTopic && ftsQuery === null) {
 		orderClause = "ORDER BY l.created_at DESC, l.id DESC"
 	}
 	const selectCols = includeRaw
