@@ -179,7 +179,7 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 		info: {
 			title: `${appName} API`,
 			version: "2.0.0",
-			description: `Declarative REST & MCP API specification for ${appName}.`
+			description: `Declarative REST & MCP API specification for ${appName}. Every GET endpoint supports universal sparse fieldsets via \`fields=a,b,nested.c\` and performs zero relational joins by default unless requested via \`include=\` (\`include=state\` on \`/api/topics\`, \`/api/topics/:topic\`, \`/api/sse\`; \`include=article\` on \`/api/shifts\`, \`/api/logs\`, \`/api/sse\`).`
 		},
 		servers: [{ url: appUrl }],
 		components: {
@@ -607,12 +607,19 @@ addRoute("GET", "/api/templates/:template", {
 
 addRoute("GET", "/api/topics", {
 	public: false,
-	description: "List tracked topic definitions (pass `include=state` to attach runtime `state` including `score`, `confidence`, `thesis`, and composite metrics).",
+	description: "List tracked topic definitions. Pass `include=state` to attach canonical runtime `state` (`score`, `confidence`, `thesis`, `top_drivers`, `last_article_id`, `synthesized_at`, `updated_at`, plus composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`), and combine with `since=` (e.g. `since=16h`) to compute decay-accurate `state.old_score` and `state.score_delta`. Supports `extends`, `min_delta`, `min_confidence`, `sort`, `fields`, `limit`, and `offset`.",
 	schema: {
 		type: "object",
 		properties: {
 			is_template: { type: "boolean", description: "Filter by template blueprint status" },
+			extends: { type: "string", description: "Optional comma-separated template filter (e.g. 'equity', 'theme')" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('state')" },
+			since: { type: ["number", "string"], description: "Requires include=state. Cutoff timestamp/duration (epoch ms, ISO-8601, or e.g. '16h', '24h') to attach decay-accurate `state.old_score` and `state.score_delta`" },
+			min_delta: { type: "number", description: "Requires include=state and since. Minimum absolute `state.score_delta` filter" },
+			min_confidence: { type: "number", description: "Requires include=state. Minimum `state.confidence` filter (0.0-1.0)" },
+			sort: { type: "string", enum: ["id", "score", "delta", "confidence", "updated_at"], description: "Sort order ('id' default; 'score' by |state.score| DESC; 'delta' by |state.score_delta| DESC; 'confidence' DESC; 'updated_at' DESC)" },
+			limit: { type: "integer", default: 500, minimum: 1, maximum: 500, description: "Maximum topics to return (1-500, default 500)" },
+			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: list topics across all users" },
 			owner_id: { type: "string", description: "Admin only: filter by owner user ID or username" }
 		}
@@ -674,17 +681,18 @@ addRoute("POST", "/api/topics/:topic/backfill", {
 
 addRoute("GET", "/api/topics/:topic", {
 	public: false,
-	description: "Get topic definition and pipeline configuration (pass `include=state` to attach active runtime `state` including `score`, `confidence`, `thesis`, `top_drivers`, and composite `gross_score`/`conflict`/`dispersion`/`factor_attribution`).",
+	description: "Get topic definition and pipeline configuration. Pass `include=state` to attach canonical runtime `state` (`score`, `confidence`, `thesis`, `top_drivers`, `last_article_id`, `synthesized_at`, `updated_at`, and composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`), and optional `since=` (e.g. `since=24h`) to compute decay-accurate `state.old_score` and `state.score_delta`.",
 	schema: {
 		type: "object",
 		properties: {
-			topic: { type: "string", description: "Topic identifier" },
-			include: { type: "string", description: "Optional comma-separated fields to include ('state')" }
+			topic: { type: "string", description: "Topic identifier (e.g. 'SPX', 'NVDA', '~/MY_TOPIC')" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('state')" },
+			since: { type: ["number", "string"], description: "Requires include=state. Cutoff timestamp/duration (epoch ms, ISO-8601, or e.g. '16h', '24h') to attach decay-accurate `state.old_score` and `state.score_delta`" }
 		},
 		required: ["topic"]
 	},
 	handler: async function (params, ctx) {
-		return await topics.get({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic, include: params.include })
+		return await topics.get({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, topic: params.topic, include: params.include, since: params.since })
 	}
 })
 
@@ -971,17 +979,17 @@ addRoute("POST", "/api/articles", {
 // 11. Shifts, Execution Logs & Live SSE Stream
 addRoute("GET", "/api/shifts", {
 	public: false,
-	description: "Query material sentiment shifts and score change events (`topic`, `type: \"article\" | \"rollup\"`, `old_score`, `new_score`, `score_delta`, `confidence`, `reason`, `entities`, `article_id`/`burst_factor`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Pass `include=article` to join the full `article` resource, and `fields=...` to project a sparse fieldset (e.g. pure numbers for 5,000-row catch-up).",
+	description: "Query non-zero sentiment shifts and composite rollup events (`id`, `topic`, `type: \"article\" | \"rollup\"`, `old_score`, `new_score`, `score_delta`, `confidence`, `created_at`, leaf `article_id`/`burst_factor`, optional Stage-2 `reason`/`entities`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Multiple shifts sharing the same `article_id` indicate a single breaking story moving multiple topics simultaneously. Pass `min_delta=` (e.g. `0.05`) to filter out micro-ticks, `include=article` to join the full `article` resource, and `fields=...` for sparse fieldsets.",
 	schema: {
 		type: "object",
 		properties: {
 			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible topics" },
 			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
-			min_delta: { type: "number", description: "Optional minimum absolute score delta filter" },
+			min_delta: { type: "number", description: "Optional minimum absolute `score_delta` filter (e.g. 0.05 to filter micro-ticks)" },
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object; omitted by default)" },
-			fields: { type: "string", description: "Optional comma-separated sparse fieldset (e.g. 'id,topic,type,old_score,new_score,score_delta,confidence,created_at' or 'id,topic,score_delta,article.title,article.url')" },
+			fields: { type: "string", description: "Optional comma-separated sparse fieldset (e.g. 'id,topic,type,old_score,new_score,score_delta,confidence,created_at' or 'id,topic,score_delta,article_id,article.title,article.url')" },
 			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000 by default, 500 when include=article)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: include private shifts across all users" },
@@ -995,7 +1003,7 @@ addRoute("GET", "/api/shifts", {
 
 addRoute("GET", "/api/logs", {
 	public: false,
-	description: "Query pipeline execution logs across analyzed, synthesized, duplicate, and error events (pass `include=article` to join the full `article` resource, and `fields=...` for sparse fieldsets).",
+	description: "Query raw pipeline execution ledger across `analyzed` (including `score_delta: 0` neutral matches that passed relevance gating without moving the score), `synthesized`, `duplicate`, and `error` events. For non-zero score moves and composite rollups, prefer `GET /api/shifts`. Note: `entities` (`has_entities=true`) are only populated on topics configured with an `extract` schema.",
 	schema: {
 		type: "object",
 		properties: {

@@ -1133,7 +1133,7 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			new_score: 0.132,
 			score_delta: 0.132,
 			confidence: 0.85,
-			reason: "Rollup",
+			reason: null,
 			metadata_json: {
 				gross_score: 0.132,
 				conflict: 0.0,
@@ -1369,7 +1369,7 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 				new_score: 0.05,
 				score_delta: 0.05,
 				confidence: 0.8,
-				reason: "Rollup",
+				reason: null,
 				metadata_json: {
 					gross_score: 0.05,
 					conflict: 0.0,
@@ -1399,7 +1399,8 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.equal(joinCappedRes.status, 200)
 		const joinCapped = await joinCappedRes.json()
 		assert.equal(joinCapped.length, 500, "include=article join must fall back to max limit 500")
-		assert.equal(joinCapped[0].reason, "Rollup")
+		assert.equal(joinCapped[0].type, "rollup")
+		assert.equal(joinCapped[0].reason, undefined, "Rollup shifts omit synthetic reason strings")
 		const durSinceRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&since=1h&limit=5`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
@@ -1671,5 +1672,319 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		assert.equal((await multiTopicsRes.json()).length, 2, "GET /api/articles?topics=A,B must support multi-topic filtering")
 	})
 })
+
+test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/sorting, and Migration 035 reason cleanup", async function (t) {
+	const db = createDb(":memory:")
+	const server = createServer({
+		db,
+		engine: null,
+		appName: "Brief Test",
+		host: "127.0.0.1",
+		port: 0
+	})
+	const listenInfo = await server.listen(0, "127.0.0.1")
+	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
+	t.after(async function () {
+		await server.close()
+		db.close()
+	})
+	const user = db.users.create({ email: "brief@example.com", username: "briefuser", capabilities: ["paid"] })
+	const token = db.sessions.create(user.id, { type: "bearer", name: "brief-cli", client_id: "api", ttlDays: null }).token
+	const now = Date.now()
+	const hourMs = 3600000
+	db.topics.upsert({
+		id: "HC_THEME",
+		owner_id: user.id,
+		name: "Healthcare Theme",
+		extends: "theme",
+		is_public: 0,
+		score: "+1 positive -1 negative"
+	})
+	db.topics.upsert({
+		id: "ACME_EQ",
+		owner_id: user.id,
+		name: "Acme Equity",
+		extends: "equity",
+		is_public: 0,
+		meta: { tickers: ["ACME"] },
+		score: "+1 beat -1 miss"
+	})
+	db.topics.upsert({
+		id: "RISK_GAUGE",
+		owner_id: user.id,
+		name: "Risk Gauge",
+		extends: "theme",
+		is_public: 0,
+		score: "+1 elevated risk -1 calm"
+	})
+	db.topics.upsert({
+		id: "MACRO_INDEX",
+		owner_id: user.id,
+		name: "Macro Index Composite",
+		is_public: 0,
+		dependencies: { "~/ACME_EQ": 0.6, "~/RISK_GAUGE": -0.4 },
+		synthesize: "Synthesize macro index."
+	})
+	const dayMs = 86400000
+	db.articles.insert({ id: "art_hc_old", title: "Major drug approval", source: "wire", published_at: now - 16 * dayMs })
+	db.articles.insert({ id: "art_hc_morning", title: "Minor clinic opening", source: "wire", published_at: now - 1 * hourMs })
+	db.articles.insert({ id: "art_acme_old", title: "Acme steady quarter", source: "wire", published_at: now - 20 * hourMs })
+	db.articles.insert({ id: "art_acme_new", title: "Acme raises guidance", source: "wire", published_at: now - 2 * hourMs })
+	db.articles.insert({ id: "art_risk_new", title: "Credit spreads widen", source: "wire", published_at: now - 2 * hourMs })
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_hc_old",
+		topic_id: "HC_THEME",
+		owner_id: user.id,
+		old_score: 0.0,
+		new_score: 0.80,
+		score_delta: 0.80,
+		confidence: 0.95,
+		reason: "Positive catalyst for Healthcare Theme: Major drug approval",
+		created_at: now - 16 * dayMs
+	})
+	// Simulate 16 days of time-decay (14d half-life -> 0.80 decays to ~0.3622), then a tiny +0.02 shift 1h ago -> ~0.3822
+	const cutoffEpoch = now - 15 * dayMs
+	const hcAtCutoff = db.topicState.getStateAt("HC_THEME", user.id, cutoffEpoch)
+	const hcAtMorning = db.topicState.getStateAt("HC_THEME", user.id, now - 1 * hourMs)
+	const hcPostMorningScore = Number((hcAtMorning.score + 0.02).toFixed(4))
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_hc_morning",
+		topic_id: "HC_THEME",
+		owner_id: user.id,
+		old_score: hcAtMorning.score,
+		new_score: hcPostMorningScore,
+		score_delta: 0.02,
+		confidence: 0.85,
+		reason: null,
+		created_at: now - 1 * hourMs
+	})
+	db.topicState.upsert({
+		topic_id: "HC_THEME",
+		owner_id: user.id,
+		score: hcPostMorningScore,
+		confidence: 0.85,
+		score_at_last_synthesis: hcPostMorningScore,
+		synthesized_at: now - 3 * hourMs,
+		score_at_last_shift: hcPostMorningScore,
+		thesis: "Healthcare momentum moderating from yesterday's peak.",
+		top_drivers: ["FDA approval tailwinds fading"],
+		last_article_id: "art_hc_morning",
+		last_routed_seq: 42,
+		updated_at: now - 1 * hourMs
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_acme_old",
+		topic_id: "ACME_EQ",
+		owner_id: user.id,
+		old_score: 0.0,
+		new_score: 0.20,
+		score_delta: 0.20,
+		confidence: 0.80,
+		reason: null,
+		created_at: now - 20 * hourMs
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_acme_new",
+		topic_id: "ACME_EQ",
+		owner_id: user.id,
+		old_score: 0.12,
+		new_score: 0.65,
+		score_delta: 0.53,
+		confidence: 0.92,
+		reason: null,
+		created_at: now - 2 * hourMs
+	})
+	db.topicState.upsert({
+		topic_id: "ACME_EQ",
+		owner_id: user.id,
+		score: 0.65,
+		confidence: 0.92,
+		synthesized_at: now - 2 * hourMs,
+		thesis: "Acme raised full-year guidance.",
+		top_drivers: ["Full-year revenue guidance hike"],
+		last_article_id: "art_acme_new",
+		last_routed_seq: 99,
+		updated_at: now - 2 * hourMs
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_risk_new",
+		topic_id: "RISK_GAUGE",
+		owner_id: user.id,
+		old_score: 0.0,
+		new_score: 0.50,
+		score_delta: 0.50,
+		confidence: 0.88,
+		reason: null,
+		created_at: now - 2 * hourMs
+	})
+	db.topicState.upsert({
+		topic_id: "RISK_GAUGE",
+		owner_id: user.id,
+		score: 0.50,
+		confidence: 0.88,
+		thesis: "Credit spreads widened.",
+		top_drivers: ["IG spread widening"],
+		last_article_id: "art_risk_new",
+		updated_at: now - 2 * hourMs
+	})
+	db.topicState.upsert({
+		topic_id: "MACRO_INDEX",
+		owner_id: user.id,
+		score: 0.19,
+		confidence: 0.90,
+		synthesized_at: now - 2 * hourMs,
+		thesis: "Acme strength partially offset by wider spreads.",
+		top_drivers: ["Acme guidance expansion", "Credit spread headwind"],
+		factor_attribution: {
+			[`${user.id}/ACME_EQ`]: { raw_weight: 0.6, norm_weight: 0.6, score: 0.65, confidence: 0.92, contribution: 0.39, evaluated: true, thesis: "Bloated constituent thesis that must be stripped" },
+			[`${user.id}/RISK_GAUGE`]: { raw_weight: -0.4, norm_weight: -0.4, score: 0.50, confidence: 0.88, contribution: -0.20, evaluated: true, thesis: "Another bloated constituent thesis" }
+		},
+		last_routed_seq: 105,
+		updated_at: now - 2 * hourMs
+	})
+	await t.test("strips internal topic_state columns and constituent factor_attribution.thesis on GET /api/topics and /api/topics/:topic", async function () {
+		const singleRes = await fetch(`${baseUrl}/api/topics/~/MACRO_INDEX?include=state`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(singleRes.status, 200)
+		const macro = await singleRes.json()
+		assert.ok(macro.state)
+		assert.equal(macro.state.topic_id, undefined)
+		assert.equal(macro.state.owner_id, undefined)
+		assert.equal(macro.state.last_routed_seq, undefined)
+		assert.equal(macro.state.score_at_last_synthesis, undefined)
+		assert.equal(macro.state.score_at_last_shift, undefined)
+		assert.equal(macro.state.synthesized_at, now - 2 * hourMs)
+		assert.ok(typeof macro.state.gross_score === "number")
+		assert.ok(typeof macro.state.conflict === "number")
+		assert.ok(typeof macro.state.dispersion === "number")
+		const acmeAttr = macro.state.factor_attribution["~/ACME_EQ"] || macro.state.factor_attribution[`${user.id}/ACME_EQ`]
+		assert.ok(acmeAttr)
+		assert.equal(acmeAttr.thesis, undefined, "Constituent thesis must never be duplicated inside factor_attribution")
+		assert.equal(acmeAttr.raw_weight, undefined, "Internal raw_weight must be omitted in canonical factor_attribution")
+		assert.equal(typeof acmeAttr.contribution, "number")
+		const listWithStateRes = await fetch(`${baseUrl}/api/topics?include=state`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		const listWithState = await listWithStateRes.json()
+		const macroInList = listWithState.find(function (x) { return x.id === "MACRO_INDEX" })
+		assert.ok(macroInList && macroInList.state)
+		assert.equal(macroInList.state.last_routed_seq, undefined)
+		const leafRes = await fetch(`${baseUrl}/api/topics/~/HC_THEME?include=state`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		const leaf = await leafRes.json()
+		assert.equal(leaf.state.last_routed_seq, undefined)
+		assert.equal(leaf.state.factor_attribution, undefined, "Leaf topic.state omits composite-only factor_attribution")
+		assert.equal(leaf.state.gross_score, undefined, "Leaf topic.state omits composite-only gross_score")
+		assert.equal(leaf.state.old_score, undefined, "old_score omitted when since is not passed")
+		assert.equal(leaf.state.score_delta, undefined, "score_delta omitted when since is not passed")
+	})
+	await t.test("computes decay-accurate old_score and negative score_delta via ?include=state&since= even when discrete shifts were positive", async function () {
+		const hcRes = await fetch(`${baseUrl}/api/topics/~/HC_THEME?include=state&since=${cutoffEpoch}`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(hcRes.status, 200)
+		const hc = await hcRes.json()
+		assert.equal(hc.state.old_score, hcAtCutoff.score)
+		assert.ok(hc.state.old_score > 0.70, `Expected decayed score 1d after +0.80 peak to remain >0.70, got ${hc.state.old_score}`)
+		assert.ok(hc.state.score < 0.45, `Expected current score after 16d decay + +0.02 tick to be <0.45, got ${hc.state.score}`)
+		assert.ok(hc.state.score_delta < -0.30, `Net 15d score_delta must be negative (${hc.state.score_delta}) despite only having a +0.02 discrete shift in the window!`)
+		assert.equal(hc.state.score_delta, Math.round((hc.state.score - hc.state.old_score) * 10000) / 10000)
+		const compCutoff = now - 16 * hourMs
+		const compRes = await fetch(`${baseUrl}/api/topics/~/MACRO_INDEX?include=state&since=${compCutoff}`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(compRes.status, 200)
+		const comp = await compRes.json()
+		assert.ok(typeof comp.state.old_score === "number" && comp.state.old_score > 0, "Composite old_score rolls up decayed historical constituent scores")
+		assert.equal(comp.state.score_delta, Math.round((comp.state.score - comp.state.old_score) * 10000) / 10000)
+	})
+	await t.test("supports extends, min_delta, min_confidence, sort, fields, limit, offset, and fails loud (400) on invalid combinations", async function () {
+		const sortedRes = await fetch(`${baseUrl}/api/topics?include=state&since=${cutoffEpoch}&extends=equity,theme&min_delta=0.10&min_confidence=0.80&sort=delta&fields=id,extends,state.score,state.old_score,state.score_delta`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(sortedRes.status, 200)
+		const sorted = await sortedRes.json()
+		const ownIds = sorted.map(function (x) { return x.id })
+		assert.ok(ownIds.includes("ACME_EQ"))
+		assert.ok(ownIds.includes("RISK_GAUGE"))
+		assert.ok(ownIds.includes("HC_THEME"))
+		assert.ok(!ownIds.includes("MACRO_INDEX"), "extends=equity,theme excludes composite without extends")
+		for (let i = 1; i < sorted.length; i++) {
+			assert.ok(Math.abs(sorted[i - 1].state.score_delta) >= Math.abs(sorted[i].state.score_delta), "sort=delta orders by |state.score_delta| DESC")
+		}
+		assert.equal(sorted[0].state.thesis, undefined, "fields= dot-path projection strips unselected state.thesis")
+		const pagedRes = await fetch(`${baseUrl}/api/topics?extends=theme&is_template=false&limit=1&offset=1`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(pagedRes.status, 200)
+		assert.equal((await pagedRes.json()).length, 1)
+		for (const badQuery of [
+			"since=16h",
+			"include=state&min_delta=0.1",
+			"min_confidence=0.5",
+			"sort=score",
+			"include=state&sort=delta",
+			"sort=bogus",
+			"offset=-1",
+			"extends=,,,"
+		]) {
+			const badRes = await fetch(`${baseUrl}/api/topics?${badQuery}`, {
+				headers: { authorization: `Bearer ${token}` }
+			})
+			assert.equal(badRes.status, 400, `Expected 400 for /api/topics?${badQuery}, got ${badRes.status}`)
+		}
+		const badSingleSince = await fetch(`${baseUrl}/api/topics/~/HC_THEME?since=16h`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		assert.equal(badSingleSince.status, 400, "since without include=state on /api/topics/:topic must return 400")
+	})
+	await t.test("Migration 035 cleans historical synthetic Jev template reasons and Rollup strings while preserving genuine Stage-2 reasons", async function () {
+		const realLogId = Number(db.logs.insert({
+			event: "analyzed",
+			article_id: "art_acme_new",
+			topic_id: "RISK_GAUGE",
+			owner_id: user.id,
+			old_score: 0.0,
+			new_score: 0.1,
+			score_delta: 0.1,
+			confidence: 0.9,
+			reason: "Management raised FY27 gross margin target by 150bps.",
+			created_at: now
+		}))
+		const rollupLogId = Number(db.logs.insert({
+			event: "analyzed",
+			article_id: null,
+			topic_id: "MACRO_INDEX",
+			owner_id: user.id,
+			old_score: 0.0,
+			new_score: 0.19,
+			score_delta: 0.19,
+			confidence: 0.9,
+			reason: "Rollup",
+			created_at: now
+		}))
+		const m035 = await import("../db/migrations/035_clean_synthetic_log_reasons.js")
+		m035.up({ sqlite: db.sqlite })
+		const hcShiftRes = await fetch(`${baseUrl}/api/shifts?topics=${encodeURIComponent("~/HC_THEME")}`, {
+			headers: { authorization: `Bearer ${token}` }
+		})
+		const hcShifts = await hcShiftRes.json()
+		for (const s of hcShifts) {
+			assert.equal(s.reason, undefined, "Cleaned Jev template reason must be omitted on /api/shifts")
+		}
+		const realRow = db.sqlite.prepare("SELECT reason FROM logs WHERE id = ?").get(realLogId)
+		assert.equal(realRow.reason, "Management raised FY27 gross margin target by 150bps.", "Genuine Stage-2 reason must be preserved")
+		const rollupRow = db.sqlite.prepare("SELECT reason FROM logs WHERE id = ?").get(rollupLogId)
+		assert.equal(rollupRow.reason, null, "Historical 'Rollup' reason must be cleaned to NULL")
+	})
+})
+
 
 

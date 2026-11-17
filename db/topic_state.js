@@ -56,6 +56,8 @@ export function createTopicState (db, bundleRef = null) {
 		setLastRoutedSeq: function(topicId, ownerId, seq) { return setLastRoutedSeq(db, topicId, ownerId, seq) },
 		get: function(topicId, ownerId, options) { return get(db, topicId, ownerId, options, bundle) },
 		list: function(options) { return list(db, options, bundle) },
+		getStatesAt: function(cutoffMs) { return getStatesAt(db, cutoffMs, bundle) },
+		getStateAt: function(topicId, ownerId, cutoffMs) { return getStateAt(db, topicId, ownerId, cutoffMs, bundle) },
 		delete: function(topicId, ownerId) { return deleteState(db, topicId, ownerId) }
 	}
 }
@@ -158,10 +160,7 @@ export function resolveTopicHalfLifeMs (db, topic, refTime = Date.now(), statsMa
 
 function buildDecayContext (db, rows, options = {}, bundle = null) {
 	const now = typeof options?.now === "number" && !isNaN(options.now) ? options.now : Date.now()
-	const topicMap = new Map()
-	for (const t of listTopics(db)) {
-		topicMap.set(toQualifiedTopicId(t), t)
-	}
+	const { topicMap, cachedBundle } = createTopicLookupBundle(db, bundle)
 	const statsMap = getAllWindowShiftStats(db, now - DECAY_LOOKBACK_WINDOW_MS, now)
 	const rawStateMap = new Map()
 	const hydratedList = []
@@ -170,25 +169,6 @@ function buildDecayContext (db, rows, options = {}, bundle = null) {
 		const qk = toQualifiedTopicId({ id: hydrated.topic_id, owner_id: hydrated.owner_id })
 		rawStateMap.set(qk, hydrated)
 		hydratedList.push({ qk, hydrated })
-	}
-	const cachedBundle = {
-		...(bundle || {}),
-		topics: {
-			get: function(id, ownerId = DEFAULT_OWNER) {
-				const p = parseTopicRef(id, ownerId)
-				return topicMap.get(toQualifiedTopicId(p)) || null
-			},
-			getPublic: function(id) {
-				if (!id) return null
-				const trimmed = String(id).trim()
-				const pub = topicMap.get(trimmed)
-				if (pub && pub.is_public) return pub
-				for (const t of topicMap.values()) {
-					if (t.id === trimmed && t.is_public) return t
-				}
-				return null
-			}
-		}
 	}
 	const decayedMap = new Map()
 	const visiting = new Set()
@@ -294,4 +274,155 @@ export function list (db, options = {}, bundle = null) {
 export function deleteState (db, topicId, ownerId = DEFAULT_OWNER) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	return db.prepare("DELETE FROM topic_state WHERE owner_id = ? AND topic_id = ?").run(parsed.owner_id, parsed.id)
+}
+
+function createTopicLookupBundle (db, bundle = null) {
+	const topicMap = new Map()
+	for (const t of listTopics(db)) {
+		topicMap.set(toQualifiedTopicId(t), t)
+	}
+	const cachedBundle = {
+		...(bundle || {}),
+		topics: {
+			get: function (id, ownerId = DEFAULT_OWNER) {
+				const p = parseTopicRef(id, ownerId)
+				return topicMap.get(toQualifiedTopicId(p)) || null
+			},
+			getPublic: function (id) {
+				if (!id) return null
+				const trimmed = String(id).trim()
+				const pub = topicMap.get(trimmed)
+				if (pub && pub.is_public) return pub
+				for (const t of topicMap.values()) {
+					if (t.id === trimmed && t.is_public) return t
+				}
+				return null
+			}
+		}
+	}
+	return { topicMap, cachedBundle }
+}
+
+export function getStatesAt (db, cutoffMs = Date.now(), bundle = null) {
+	const validCutoff = typeof cutoffMs === "number" && Number.isFinite(cutoffMs) ? cutoffMs : Date.now()
+	const { topicMap, cachedBundle } = createTopicLookupBundle(db, bundle)
+	const shiftRows = db.prepare(`
+		SELECT owner_id, topic_id, new_score, confidence, effective_at
+		FROM (
+			SELECT l.owner_id, l.topic_id, l.new_score, l.confidence,
+			       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY l.owner_id, l.topic_id
+			           ORDER BY MIN(COALESCE(a.published_at, l.created_at), l.created_at) DESC, l.id DESC
+			       ) AS rn
+			FROM logs l
+			LEFT JOIN articles a ON l.article_id = a.id
+			WHERE l.event = 'analyzed'
+			  AND l.article_id IS NOT NULL
+			  AND l.score_delta IS NOT NULL
+			  AND l.score_delta != 0
+			  AND MIN(COALESCE(a.published_at, l.created_at), l.created_at) <= ?
+		)
+		WHERE rn = 1
+	`).all(validCutoff)
+	const rawLeafMap = new Map()
+	for (const row of shiftRows) {
+		const qk = toQualifiedTopicId({ id: row.topic_id, owner_id: row.owner_id })
+		rawLeafMap.set(qk, {
+			score: Number(row.new_score || 0),
+			confidence: Number(row.confidence || 0),
+			effective_at: Number(row.effective_at || validCutoff)
+		})
+	}
+	const statsMap = getAllWindowShiftStats(db, validCutoff - DECAY_LOOKBACK_WINDOW_MS, validCutoff)
+	const resolvedMap = new Map()
+	const visiting = new Set()
+	function resolveHistorical (qk) {
+		if (resolvedMap.has(qk)) return resolvedMap.get(qk)
+		const rawTopic = topicMap.get(qk)
+		if (!rawTopic) return { score: 0.0, confidence: 0.0 }
+		const effective = resolveEffectiveTopic(rawTopic, cachedBundle) || rawTopic
+		if (!isScoredTopic(effective, cachedBundle)) return null
+		if (visiting.has(qk)) return { score: 0.0, confidence: 0.0 }
+		visiting.add(qk)
+		let result
+		if (isCompositeTopic(effective)) {
+			const rawDeps = parseDependencies(effective)
+			const constituentMap = new Map()
+			for (const depRef of Object.keys(rawDeps)) {
+				const depParsed = resolveTopicRef(depRef, { id: rawTopic.owner_id }, cachedBundle) || parseTopicId(depRef)
+				const depQk = toQualifiedTopicId(depParsed)
+				const depHist = resolveHistorical(depQk)
+				if (depHist) {
+					constituentMap.set(depQk, depHist)
+					constituentMap.set(depRef, depHist)
+				}
+			}
+			const rollup = calculateTier1Rollup(effective, constituentMap)
+			result = rollup && rollup.coverage_ratio > 0
+				? { score: Number(rollup.score.toFixed(4)), confidence: Number(rollup.confidence.toFixed(4)) }
+				: { score: 0.0, confidence: 0.0 }
+		} else {
+			const leaf = rawLeafMap.get(qk)
+			if (!leaf || leaf.score === 0) {
+				result = { score: 0.0, confidence: leaf ? Number(leaf.confidence.toFixed(4)) : 0.0 }
+			} else {
+				const elapsedMs = Math.max(0, validCutoff - leaf.effective_at)
+				const halfLifeMs = resolveTopicHalfLifeMs(db, effective, validCutoff, statsMap)
+				const decayed = (elapsedMs > 0 && halfLifeMs)
+					? decayLeafState(leaf.score, leaf.confidence, elapsedMs, halfLifeMs)
+					: { score: leaf.score, confidence: leaf.confidence }
+				result = {
+					score: Number(decayed.score.toFixed(4)),
+					confidence: Number(decayed.confidence.toFixed(4))
+				}
+			}
+		}
+		visiting.delete(qk)
+		resolvedMap.set(qk, result)
+		return result
+	}
+	for (const qk of topicMap.keys()) {
+		const hist = resolveHistorical(qk)
+		if (hist) resolvedMap.set(qk, hist)
+	}
+	return resolvedMap
+}
+
+export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now(), bundle = null) {
+	const validCutoff = typeof cutoffMs === "number" && Number.isFinite(cutoffMs) ? cutoffMs : Date.now()
+	const parsed = parseTopicRef(topicId, ownerId)
+	const rawTopic = bundle?.topics?.get ? bundle.topics.get(parsed.id, parsed.owner_id) : getTopic(db, parsed.id, parsed.owner_id)
+	if (!rawTopic) return { score: 0.0, confidence: 0.0 }
+	const effectiveBundle = bundle || { topics: { get: function (id, oId) { return getTopic(db, id, oId) } } }
+	const effective = resolveEffectiveTopic(rawTopic, effectiveBundle) || rawTopic
+	if (!isScoredTopic(effective, effectiveBundle)) return null
+	if (isCompositeTopic(effective)) {
+		const allAt = getStatesAt(db, validCutoff, bundle)
+		return allAt.get(toQualifiedTopicId(parsed)) || { score: 0.0, confidence: 0.0 }
+	}
+	const row = db.prepare(`
+		SELECT l.new_score, l.confidence,
+		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
+		FROM logs l
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ?
+		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND MIN(COALESCE(a.published_at, l.created_at), l.created_at) <= ?
+		ORDER BY MIN(COALESCE(a.published_at, l.created_at), l.created_at) DESC, l.id DESC
+		LIMIT 1
+	`).get(parsed.owner_id, parsed.id, validCutoff)
+	if (!row || !row.new_score) {
+		return { score: 0.0, confidence: row && row.confidence ? Number(Number(row.confidence).toFixed(4)) : 0.0 }
+	}
+	const elapsedMs = Math.max(0, validCutoff - Number(row.effective_at || validCutoff))
+	const halfLifeMs = resolveTopicHalfLifeMs(db, effective, validCutoff)
+	const decayed = (elapsedMs > 0 && halfLifeMs)
+		? decayLeafState(Number(row.new_score), Number(row.confidence || 0), elapsedMs, halfLifeMs)
+		: { score: Number(row.new_score), confidence: Number(row.confidence || 0) }
+	return {
+		score: Number(decayed.score.toFixed(4)),
+		confidence: Number(decayed.confidence.toFixed(4))
+	}
 }

@@ -1269,7 +1269,8 @@ test("api.topics.get(include=state) and list: dynamically calculates tier-1 roll
 	const topicWithState = await get({ db, actor: user, topic: "MY_COMPOSITE", include: "state" })
 	const state = topicWithState.state
 	assert.ok(state)
-	assert.equal(state.topic_id, "MY_COMPOSITE")
+	assert.equal(state.topic_id, undefined, "Canonical topic.state omits internal topic_id column")
+	assert.equal(state.last_routed_seq, undefined, "Canonical topic.state omits internal last_routed_seq")
 	assert.equal(state.score, 0.8) // 0.6 * 1.0 + 0.4 * 0.5 = 0.8
 	assert.ok(state.confidence > 0)
 	assert.ok(state.factor_attribution)

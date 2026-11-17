@@ -2,7 +2,10 @@ import { createError, hasCapability, isPaid, resolveListScope, resolveAccessible
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, resolveOwnerUsername, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
 import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
-import { parseBooleanOption, parseIntOption, parseIncludeOption } from "../db/options.js"
+import { formatFactorAttribution } from "./shifts.js"
+import { parseBooleanOption, parseIntOption, parseNumberOption, parseTimeOption, parseIncludeOption } from "../db/options.js"
+
+const ALLOWED_SORTS = new Set(["id", "score", "delta", "confidence", "updated_at"])
 
 export {
 	list,
@@ -12,7 +15,8 @@ export {
 	remove,
 	backfill,
 	listTemplates,
-	getTemplate
+	getTemplate,
+	formatTopicState
 }
 
 function listTemplates ({ db } = {}) {
@@ -37,6 +41,34 @@ function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
 		if (uname) formatted.owner_username = uname
 	}
 	return formatted
+}
+
+function formatTopicState (st, isComposite = false, historical = null) {
+	if (!st) return null
+	const score = Number(st.score || 0)
+	const out = {
+		score
+	}
+	if (historical && historical.score !== undefined && historical.score !== null) {
+		const oldScore = Number(Number(historical.score).toFixed(4))
+		out.old_score = oldScore
+		out.score_delta = Math.round((score - oldScore) * 10000) / 10000
+	}
+	out.confidence = Number(st.confidence || 0)
+	if (isComposite || st.gross_score !== undefined) {
+		out.gross_score = Number(st.gross_score || 0)
+		out.conflict = Number(st.conflict || 0)
+		out.dispersion = Number(st.dispersion || 0)
+	}
+	out.thesis = st.thesis || ""
+	out.top_drivers = Array.isArray(st.top_drivers) ? st.top_drivers : []
+	if (isComposite) {
+		out.factor_attribution = formatFactorAttribution(st.factor_attribution) || {}
+	}
+	out.last_article_id = st.last_article_id || null
+	out.synthesized_at = st.synthesized_at ?? null
+	out.updated_at = st.updated_at ?? null
+	return out
 }
 
 function resolveTopicRuntimeState (topic, db, stateMap = null) {
@@ -67,12 +99,11 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 				gross_score: rollup.gross_score,
 				conflict: rollup.conflict,
 				dispersion: rollup.dispersion,
-				score_at_last_synthesis: null,
-				score_at_last_shift: null,
 				thesis: "",
 				top_drivers: [],
 				factor_attribution: rollup.factor_attribution,
 				last_article_id: null,
+				synthesized_at: null,
 				updated_at: topic.updated_at || Date.now()
 			}
 		}
@@ -84,20 +115,80 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 		score: 0.0,
 		confidence: 0.0,
 		...coldCompositeRegime,
-		score_at_last_synthesis: null,
-		score_at_last_shift: null,
 		thesis: "Awaiting sufficient signal data to synthesize thesis.",
 		top_drivers: [],
 		factor_attribution: {},
 		last_article_id: null,
+		synthesized_at: null,
 		updated_at: null
 	}
 }
 
-function list ({ db, actor, is_template, include, all, owner_id } = {}) {
+function compareTopics (a, b, sortKey) {
+	if (sortKey === "score") {
+		const diff = Math.abs(Number(b.state?.score || 0)) - Math.abs(Number(a.state?.score || 0))
+		if (diff !== 0) return diff
+	} else if (sortKey === "delta") {
+		const diff = Math.abs(Number(b.state?.score_delta || 0)) - Math.abs(Number(a.state?.score_delta || 0))
+		if (diff !== 0) return diff
+	} else if (sortKey === "confidence") {
+		const diff = Number(b.state?.confidence || 0) - Number(a.state?.confidence || 0)
+		if (diff !== 0) return diff
+	} else if (sortKey === "updated_at") {
+		const diff = Number(b.state?.updated_at ?? b.updated_at ?? 0) - Number(a.state?.updated_at ?? a.updated_at ?? 0)
+		if (diff !== 0) return diff
+	}
+	const ownerCmp = String(a.owner_id || "").localeCompare(String(b.owner_id || ""))
+	if (ownerCmp !== 0) return ownerCmp
+	return String(a.id || "").localeCompare(String(b.id || ""))
+}
+
+function list ({ db, actor, is_template, extends: extendsFilter, include, since, min_delta, min_confidence, sort, limit, offset, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	const includeState = parseIncludeOption(include, ["state"]).has("state")
 	const parsedIsTemplate = parseBooleanOption(is_template, undefined, "is_template")
+	const sinceMs = parseTimeOption(since, "since")
+	const minDeltaVal = parseNumberOption(min_delta, null, "min_delta")
+	const minConfidenceVal = parseNumberOption(min_confidence, null, "min_confidence")
+	const chosenSort = (sort !== undefined && sort !== null && String(sort).trim() !== "") ? String(sort).trim().toLowerCase() : "id"
+	if (!ALLOWED_SORTS.has(chosenSort)) {
+		throw createError(`sort must be one of: ${Array.from(ALLOWED_SORTS).join(", ")}.`, 400)
+	}
+	if (sinceMs !== null && !includeState) {
+		throw createError("since requires include=state on /api/topics.", 400)
+	}
+	if (minConfidenceVal !== null && !includeState) {
+		throw createError("min_confidence requires include=state on /api/topics.", 400)
+	}
+	if (minDeltaVal !== null && (!includeState || sinceMs === null)) {
+		throw createError("min_delta requires include=state and since on /api/topics.", 400)
+	}
+	if ((chosenSort === "score" || chosenSort === "confidence") && !includeState) {
+		throw createError(`sort=${chosenSort} requires include=state on /api/topics.`, 400)
+	}
+	if (chosenSort === "delta" && (!includeState || sinceMs === null)) {
+		throw createError("sort=delta requires include=state and since on /api/topics.", 400)
+	}
+	const rawLimit = parseIntOption(limit, 500, "limit")
+	const parsedLimit = Math.min(500, Math.max(1, rawLimit))
+	const parsedOffset = parseIntOption(offset, 0, "offset")
+	if (parsedOffset < 0) {
+		throw createError("offset must be a non-negative integer.", 400)
+	}
+	let extendsSet = null
+	if (extendsFilter !== undefined && extendsFilter !== null) {
+		if (typeof extendsFilter !== "string") {
+			throw createError("extends must be a string template name.", 400)
+		}
+		const trimmedExt = extendsFilter.trim().toLowerCase()
+		if (trimmedExt) {
+			const parts = trimmedExt.split(",").map(function (s) { return s.trim() }).filter(Boolean)
+			if (parts.length === 0) {
+				throw createError("extends parameter must contain at least one template name.", 400)
+			}
+			extendsSet = new Set(parts)
+		}
+	}
 	const listOpts = {}
 	if (parsedIsTemplate !== undefined) {
 		listOpts.is_template = parsedIsTemplate
@@ -133,61 +224,63 @@ function list ({ db, actor, is_template, include, all, owner_id } = {}) {
 		}
 	}
 	const ownerUsernameMap = buildOwnerUsernameMap(db)
-	if (!includeState) {
-		return allTopics.map(function (t) {
-			return formatTopicWithOwner(t, cachedDb, ownerUsernameMap)
+	if (extendsSet) {
+		allTopics = allTopics.filter(function (t) {
+			const ext = t.extends ? String(t.extends).trim().toLowerCase() : ""
+			return extendsSet.has(ext)
 		})
 	}
-	const allStates = db.topicState ? db.topicState.list() : []
-	const stateMap = new Map()
-	for (const st of allStates) {
-		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
-	}
-	return allTopics.map(function (t) {
-		const effective = resolveEffectiveTopic(t, cachedDb) || t
-		const st = stateMap.get(toQualifiedTopicId(t))
-		let score = st ? st.score : 0.0
-		let conf = st ? st.confidence : 0.0
-		let fallbackRegime = null
-		if (!st && isCompositeTopic(effective)) {
-			const constituentMap = buildConstituentStateMap(effective, stateMap, cachedDb)
-			const rollup = calculateTier1Rollup(effective, constituentMap)
-			if (rollup && rollup.coverage_ratio > 0) {
-				score = rollup.score
-				conf = rollup.confidence
-				fallbackRegime = {
-					gross_score: rollup.gross_score,
-					conflict: rollup.conflict,
-					dispersion: rollup.dispersion
-				}
-			} else {
-				fallbackRegime = { gross_score: 0.0, conflict: 0.0, dispersion: 0.0 }
-			}
+	let formattedList
+	if (!includeState) {
+		formattedList = allTopics.map(function (t) {
+			return formatTopicWithOwner(t, cachedDb, ownerUsernameMap)
+		})
+	} else {
+		const allStates = db.topicState ? db.topicState.list() : []
+		const stateMap = new Map()
+		for (const st of allStates) {
+			stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 		}
-		const scored = isScoredTopic(effective, cachedDb)
-		const stateObj = scored ? {
-			...(st || {}),
-			...(fallbackRegime || {}),
-			score: score,
-			confidence: conf,
-			updated_at: st ? st.updated_at : t.updated_at
-		} : undefined
-		const formatted = formatTopicWithOwner({
-			...t,
-			updated_at: st ? st.updated_at : t.updated_at
-		}, cachedDb, ownerUsernameMap)
-		if (stateObj) formatted.state = stateObj
-		return formatted
-	})
+		const histMap = (sinceMs !== null && db.topicState?.getStatesAt) ? db.topicState.getStatesAt(sinceMs) : null
+		formattedList = []
+		for (const t of allTopics) {
+			const effective = resolveEffectiveTopic(t, cachedDb) || t
+			const qk = toQualifiedTopicId(t)
+			const composite = isCompositeTopic(effective)
+			const scored = isScoredTopic(effective, cachedDb)
+			const rawState = scored ? resolveTopicRuntimeState(t, cachedDb, stateMap) : null
+			const histEntry = (scored && histMap) ? (histMap.get(qk) || { score: 0.0, confidence: 0.0 }) : null
+			const stateObj = rawState ? formatTopicState({
+				...rawState,
+				updated_at: rawState.updated_at ?? t.updated_at ?? null
+			}, composite, histEntry) : undefined
+			if (minConfidenceVal !== null && (!stateObj || stateObj.confidence < minConfidenceVal)) continue
+			if (minDeltaVal !== null && (!stateObj || Math.abs(stateObj.score_delta) < Math.abs(minDeltaVal))) continue
+			const formatted = formatTopicWithOwner({
+				...t,
+				updated_at: (stateObj && stateObj.updated_at) ? stateObj.updated_at : t.updated_at
+			}, cachedDb, ownerUsernameMap)
+			if (stateObj) formatted.state = stateObj
+			formattedList.push(formatted)
+		}
+	}
+	if (chosenSort !== "id") {
+		formattedList.sort(function (a, b) { return compareTopics(a, b, chosenSort) })
+	}
+	return formattedList.slice(parsedOffset, parsedOffset + parsedLimit)
 }
 
-async function synthesizeAndAttachState (foundTopic, parsed, formatted, engine, db) {
+async function synthesizeAndAttachState (foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs) {
 	const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
-	const finalState = synthState || resolveTopicRuntimeState(foundTopic, db)
-	return { ...formatted, ...(finalState ? { state: finalState } : {}) }
+	const rawState = synthState || resolveTopicRuntimeState(foundTopic, db)
+	const histEntry = (rawState && sinceMs !== null && db.topicState?.getStateAt)
+		? db.topicState.getStateAt(parsed.id, parsed.owner_id, sinceMs)
+		: null
+	const stateObj = rawState ? formatTopicState(rawState, isCompositeTopic(effectiveTopic), histEntry) : null
+	return { ...formatted, ...(stateObj ? { state: stateObj } : {}) }
 }
 
-function get ({ db, engine, actor, topic, include } = {}) {
+function get ({ db, engine, actor, topic, include, since } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token or sign in first.", 401)
 	}
@@ -195,15 +288,24 @@ function get ({ db, engine, actor, topic, include } = {}) {
 		throw createError("Topic reference is required.", 400)
 	}
 	const includeSet = parseIncludeOption(include, ["state"])
+	const includeState = includeSet.has("state")
+	const sinceMs = parseTimeOption(since, "since")
+	if (sinceMs !== null && !includeState) {
+		throw createError("since requires include=state on /api/topics/:topic.", 400)
+	}
 	const { parsed, topic: foundTopic } = resolveAccessibleTopic(topic, actor, db, { requireExists: true })
 	const formatted = formatTopicWithOwner(foundTopic, db)
-	if (includeSet.has("state")) {
+	if (includeState) {
 		const effectiveTopic = resolveEffectiveTopic(foundTopic, db) || foundTopic
 		if (isScoredTopic(effectiveTopic, db) && engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
-			return synthesizeAndAttachState(foundTopic, parsed, formatted, engine, db)
+			return synthesizeAndAttachState(foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs)
 		}
-		const finalState = resolveTopicRuntimeState(foundTopic, db)
-		return { ...formatted, ...(finalState ? { state: finalState } : {}) }
+		const rawState = resolveTopicRuntimeState(foundTopic, db)
+		const histEntry = (rawState && sinceMs !== null && db.topicState?.getStateAt)
+			? db.topicState.getStateAt(parsed.id, parsed.owner_id, sinceMs)
+			: null
+		const stateObj = rawState ? formatTopicState(rawState, isCompositeTopic(effectiveTopic), histEntry) : null
+		return { ...formatted, ...(stateObj ? { state: stateObj } : {}) }
 	}
 	return formatted
 }
