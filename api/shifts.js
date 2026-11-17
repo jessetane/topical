@@ -1,13 +1,15 @@
 import { resolveListScope, resolveAccessibleTopics } from "./errors.js"
 import { toQualifiedTopicId } from "../topic.js"
-import { parseIncludeOption } from "../db/options.js"
+import { formatArticle } from "../db/articles.js"
+import { parseIncludeOption, parseFieldsOption, projectFields } from "../db/options.js"
 
 export {
 	list,
-	formatShift
+	formatShift,
+	formatFactorAttribution
 }
 
-function stripAttributionProse (factorAttribution) {
+function formatFactorAttribution (factorAttribution) {
 	if (!factorAttribution || typeof factorAttribution !== "object") return undefined
 	const compact = {}
 	for (const [k, v] of Object.entries(factorAttribution)) {
@@ -23,8 +25,10 @@ function stripAttributionProse (factorAttribution) {
 	return compact
 }
 
-function formatShift (src, includeProse) {
+function formatShift (src, options = {}) {
 	if (!src) return null
+	const includeArticle = Boolean(options && options.includeArticle)
+	const fieldsTree = options && options.fields instanceof Map ? options.fields : null
 	const meta = src.metadata_json && typeof src.metadata_json === "object" ? src.metadata_json : src
 	const isRollup = src.event ? src.article_id === null : (src.reason === "Rollup" && !src.result)
 	const delta = src.score_delta !== undefined ? src.score_delta : null
@@ -50,34 +54,31 @@ function formatShift (src, includeProse) {
 	const articleId = !isRollup ? (src.article_id || (art && art.id)) : null
 	if (articleId) {
 		out.article_id = articleId
-		const title = src.article_title || (art && art.title)
-		const source = src.article_source || (art && art.source)
-		const publishedAt = src.article_published_at || (art && art.published_at)
-		if (title) out.article_title = title
-		if (source) out.article_source = source
-		if (publishedAt) out.article_published_at = publishedAt
+		if (includeArticle && art) {
+			out.article = formatArticle(art)
+		}
 	}
-	if (includeProse) {
-		if (src.reason) out.reason = src.reason
-		if (src.entities) out.entities = src.entities
-		if (meta.factor_attribution) out.factor_attribution = meta.factor_attribution
-	} else if (isRollup && meta.factor_attribution) {
-		out.factor_attribution = stripAttributionProse(meta.factor_attribution)
+	if (src.reason !== undefined && src.reason !== null && src.reason !== "") out.reason = src.reason
+	if (src.entities !== undefined && src.entities !== null) out.entities = src.entities
+	if (isRollup && meta.factor_attribution) {
+		out.factor_attribution = formatFactorAttribution(meta.factor_attribution)
 	}
-	return out
+	return fieldsTree ? projectFields(out, fieldsTree) : out
 }
 
-function list ({ db, actor, topics, after_id, min_delta, since, until, include, limit, offset, all, owner_id } = {}) {
+function list ({ db, actor, topics, after_id, min_delta, since, until, include, fields, limit, offset, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
-	const includeProse = parseIncludeOption(include, ["prose"]).has("prose")
+	const includeArticle = parseIncludeOption(include, ["article"]).has("article")
+	const fieldsTree = parseFieldsOption(fields)
 	const queryOpts = {
 		offset,
 		afterId: after_id,
 		minDelta: min_delta,
 		since,
 		until,
-		includeProse,
-		maxLimit: includeProse ? 500 : 5000
+		includeArticle,
+		fields: fieldsTree,
+		maxLimit: includeArticle ? 500 : 5000
 	}
 	const resolvedEntries = resolveAccessibleTopics(topics, actor, db)
 	let rows = []
@@ -92,6 +93,6 @@ function list ({ db, actor, topics, after_id, min_delta, since, until, include, 
 		rows = db.logs ? db.logs.getShifts(null, null, limit, { ...queryOpts, userId: actorId, isAdmin: false }) : []
 	}
 	return rows.map(function (row) {
-		return formatShift(row, includeProse)
+		return formatShift(row, { includeArticle, fields: fieldsTree })
 	})
 }

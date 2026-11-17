@@ -10,6 +10,7 @@ import * as sessions from "./sessions.js"
 import * as auth from "./auth.js"
 import * as sse from "./sse.js"
 import * as oauth from "../oauth.js"
+import { parseFieldsOption, projectFields } from "../db/options.js"
 
 const routes = []
 
@@ -88,6 +89,7 @@ export async function executeRoute (route, params = {}, ctx = {}) {
 		const allowedKeys = new Set([
 			...Object.keys(route.schema.properties),
 			...(route.paramNames || []),
+			...(route.method === "GET" ? ["fields"] : []),
 			"_rawBody"
 		])
 		for (const key of Object.keys(params)) {
@@ -98,12 +100,17 @@ export async function executeRoute (route, params = {}, ctx = {}) {
 			}
 		}
 	}
+	const fieldsTree = (route.method === "GET" && params.fields !== undefined) ? parseFieldsOption(params.fields) : null
 	const fullCtx = {
 		...ctx,
 		db,
 		actor
 	}
-	return await route.handler(params, fullCtx)
+	const result = await route.handler(params, fullCtx)
+	if (fieldsTree && result !== null && result !== undefined) {
+		return projectFields(result, fieldsTree)
+	}
+	return result
 }
 
 export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:3000" } = {}) {
@@ -131,6 +138,15 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 					required: reqSet.has(propName),
 					description: propSchema.description,
 					schema: propSchema
+				})
+			}
+			if (r.method === "GET" && !r.schema.properties.fields && r.path !== "/api/health") {
+				parameters.push({
+					name: "fields",
+					in: "query",
+					required: false,
+					description: "Optional comma-separated sparse fieldset (supports nested dot-paths like `state.score` or `article.title`; returns all fields when omitted)",
+					schema: { type: "string" }
 				})
 			}
 		}
@@ -591,11 +607,12 @@ addRoute("GET", "/api/templates/:template", {
 
 addRoute("GET", "/api/topics", {
 	public: false,
-	description: "List tracked topics, sentiment scores (-1.0 to +1.0), and confidence metrics.",
+	description: "List tracked topic definitions (pass `include=state` to attach runtime `state` including `score`, `confidence`, `thesis`, and composite metrics).",
 	schema: {
 		type: "object",
 		properties: {
 			is_template: { type: "boolean", description: "Filter by template blueprint status" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('state')" },
 			all: { type: "boolean", description: "Admin only: list topics across all users" },
 			owner_id: { type: "string", description: "Admin only: filter by owner user ID or username" }
 		}
@@ -911,7 +928,7 @@ addRoute("DELETE", "/api/sources/:id", {
 // 10. Articles
 addRoute("GET", "/api/articles", {
 	public: false,
-	description: "Search and list ingested news articles with SQLite FTS5 full-text search, optional topic/source/time filters, and pagination.",
+	description: "Search and list ingested news articles with SQLite FTS5 full-text search, optional topic/source/time filters, sparse `fields` projection, and pagination.",
 	schema: {
 		type: "object",
 		properties: {
@@ -921,7 +938,7 @@ addRoute("GET", "/api/articles", {
 			since: { type: ["number", "string"], description: "Lower-bound published_at: epoch ms, ISO-8601 date (e.g. '2026-11-12'), or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound published_at: epoch ms, ISO-8601 date, or relative duration" },
 			sort: { type: "string", enum: ["relevance", "recent"], description: "Sort order ('relevance' default when q is provided, 'recent' for chronological published_at DESC)" },
-			include: { type: "string", description: "Optional comma-separated fields to include ('raw' for raw source payload, url_hash, and fingerprint)" },
+			fields: { type: "string", description: "Optional comma-separated fields to return (e.g. 'id,title,url,source,published_at'; returns all article fields including `content` when omitted)" },
 			limit: { type: "integer", default: 20, minimum: 1, maximum: 200, description: "Maximum results to return (1-200, default 20)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" }
 		}
@@ -954,7 +971,7 @@ addRoute("POST", "/api/articles", {
 // 11. Shifts, Execution Logs & Live SSE Stream
 addRoute("GET", "/api/shifts", {
 	public: false,
-	description: "Query material sentiment shifts and score change events using the canonical shift schema (`topic`, `type: \"article\" | \"rollup\"`, top-level `gross_score`/`conflict`/`dispersion`). Omit `topics` for all accessible topics, or pass `topics=SPX,VIX,...` and `after_id=<log_id>` for gapless cursor catch-up.",
+	description: "Query material sentiment shifts and score change events (`topic`, `type: \"article\" | \"rollup\"`, `old_score`, `new_score`, `score_delta`, `confidence`, `reason`, `entities`, `article_id`/`burst_factor`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Pass `include=article` to join the full `article` resource, and `fields=...` to project a sparse fieldset (e.g. pure numbers for 5,000-row catch-up).",
 	schema: {
 		type: "object",
 		properties: {
@@ -963,8 +980,9 @@ addRoute("GET", "/api/shifts", {
 			min_delta: { type: "number", description: "Optional minimum absolute score delta filter" },
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
-			include: { type: "string", description: "Optional comma-separated fields to include ('prose' for `reason`, `entities`, and constituent factor `thesis`; omitted by default for compact numeric payloads)" },
-			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000 by default, 500 when include=prose)" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object; omitted by default)" },
+			fields: { type: "string", description: "Optional comma-separated sparse fieldset (e.g. 'id,topic,type,old_score,new_score,score_delta,confidence,created_at' or 'id,topic,score_delta,article.title,article.url')" },
+			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000 by default, 500 when include=article)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: include private shifts across all users" },
 			owner_id: { type: "string", description: "Admin only: filter shifts by owner user ID or username" }
@@ -977,7 +995,7 @@ addRoute("GET", "/api/shifts", {
 
 addRoute("GET", "/api/logs", {
 	public: false,
-	description: "Query pipeline execution logs across analyzed, synthesized, duplicate, and error events.",
+	description: "Query pipeline execution logs across analyzed, synthesized, duplicate, and error events (pass `include=article` to join the full `article` resource, and `fields=...` for sparse fieldsets).",
 	schema: {
 		type: "object",
 		properties: {
@@ -988,6 +1006,8 @@ addRoute("GET", "/api/logs", {
 			min_delta: { type: "number", description: "Optional minimum absolute score delta filter" },
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object)" },
+			fields: { type: "string", description: "Optional comma-separated sparse fieldset" },
 			limit: { type: "integer", default: 50, minimum: 1, maximum: 200, description: "Maximum logs to return (1-200, default 50)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: include private logs across all users" },
@@ -1001,15 +1021,16 @@ addRoute("GET", "/api/logs", {
 
 addRoute("GET", "/api/sse", {
 	public: false,
-	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream for live topic shifts, initial state snapshots, gapless `after_id` / `Last-Event-ID` catch-up replay, and optional periodic decayed numeric `state` heartbeats.",
+	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream. Replays missed shifts (`after_id` / `Last-Event-ID` .. `last_event_id`) in `id ASC` order first, then emits `event: snapshot` (`last_event_id`) with current decayed state, followed by live `event: shift` frames (`id > last_event_id`) and optional periodic decayed `event: state` heartbeats.",
 	schema: {
 		type: "object",
 		properties: {
 			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible scored topics" },
-			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts on connect (also accepts `Last-Event-ID` HTTP header)" },
+			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts before `snapshot` (also accepts `Last-Event-ID` HTTP header)" },
 			heartbeat: { type: "number", description: "Optional interval in seconds (1-300) to emit periodic decayed numeric `event: state` snapshots" },
 			min_delta: { type: "number", description: "Optional minimum absolute score delta filter for `shift` events" },
-			include: { type: "string", description: "Optional comma-separated fields to include ('prose' for `thesis`, `top_drivers`, `reason`, and `entities`; omitted by default for compact numeric payloads)" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('article' on `shift` events, 'state' for `thesis`/`top_drivers`/`factor_attribution` on `snapshot`)" },
+			fields: { type: "string", description: "Optional comma-separated sparse fieldset applied to `shift` events (e.g. 'id,topic,type,old_score,new_score,score_delta,confidence,created_at')" },
 			all: { type: "boolean", description: "Admin only: subscribe across all users' private scored topics when `topics` is omitted" }
 		}
 	},

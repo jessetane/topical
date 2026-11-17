@@ -1,15 +1,15 @@
 import { createError, resolveListScope, resolveAccessibleTopics } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic } from "../topic.js"
 import { calculateTier1Rollup, buildConstituentStateMap } from "../composite.js"
-import { formatShift } from "./shifts.js"
-import { parseIntOption, parseNumberOption, parseIncludeOption } from "../db/options.js"
+import { formatShift, formatFactorAttribution } from "./shifts.js"
+import { parseIntOption, parseNumberOption, parseIncludeOption, parseFieldsOption } from "../db/options.js"
 
 const KEEPALIVE_INTERVAL_MS = 20000
 const MIN_HEARTBEAT_SEC = 1
 const MAX_HEARTBEAT_SEC = 300
 const MAX_REPLAY_BATCH = 500
 
-function buildCompactTopicSnapshot (topic, effective, st, stateMap, db, includeProse) {
+function buildTopicSnapshot (topic, effective, st, stateMap, db, includeDetails) {
 	const parsed = parseTopicId(topic)
 	const qk = toQualifiedTopicId(parsed)
 	const composite = isCompositeTopic(effective)
@@ -42,15 +42,15 @@ function buildCompactTopicSnapshot (topic, effective, st, stateMap, db, includeP
 		snap.conflict = conflict !== undefined ? conflict : 0.0
 		snap.dispersion = dispersion !== undefined ? dispersion : 0.0
 	}
-	if (includeProse) {
+	if (includeDetails) {
 		snap.thesis = st ? (st.thesis || "") : ""
 		snap.top_drivers = st && Array.isArray(st.top_drivers) ? st.top_drivers : []
-		if (factorAttr) snap.factor_attribution = factorAttr
+		if (factorAttr) snap.factor_attribution = formatFactorAttribution(factorAttr)
 	}
 	return snap
 }
 
-function computeSubscribedSnapshot (subscribedEntries, db, includeProse) {
+function computeSubscribedSnapshot (subscribedEntries, db, includeDetails) {
 	const allStates = db.topicState ? db.topicState.list() : []
 	const stateMap = new Map()
 	for (const st of allStates) {
@@ -59,7 +59,7 @@ function computeSubscribedSnapshot (subscribedEntries, db, includeProse) {
 	const snapshots = []
 	for (const entry of subscribedEntries) {
 		const st = stateMap.get(entry.qk) || null
-		snapshots.push(buildCompactTopicSnapshot(entry.topic, entry.effective, st, stateMap, db, includeProse))
+		snapshots.push(buildTopicSnapshot(entry.topic, entry.effective, st, stateMap, db, includeDetails))
 	}
 	return snapshots
 }
@@ -111,12 +111,16 @@ function writeSseFrame (res, eventName, data, id = null) {
 	res.write(out)
 }
 
-export function stream ({ db, engine, actor, req, res, topics, after_id, heartbeat, include, min_delta, all } = {}) {
+export function stream ({ db, engine, actor, req, res, topics, after_id, heartbeat, include, fields, min_delta, all } = {}) {
 	const { isAdmin, isAll, actorId } = resolveListScope({ actor, db, all })
 	if (!req || !res || typeof res.writeHead !== "function") {
 		throw createError("GET /api/sse requires a streaming HTTP connection.", 400)
 	}
-	const includeProse = parseIncludeOption(include, ["prose"]).has("prose")
+	const includeSet = parseIncludeOption(include, ["article", "state"])
+	const includeArticle = includeSet.has("article")
+	const includeSnapshotDetails = includeSet.has("state")
+	const fieldsTree = parseFieldsOption(fields)
+	const shiftFormatOpts = { includeArticle, fields: fieldsTree }
 	const headerLastId = req && req.headers ? (req.headers["last-event-id"] || req.headers["Last-Event-ID"]) : undefined
 	const rawAfter = (after_id !== undefined && after_id !== null && after_id !== "") ? after_id : headerLastId
 	const parsedAfterId = parseIntOption(rawAfter, null, "after_id / Last-Event-ID")
@@ -143,24 +147,25 @@ export function stream ({ db, engine, actor, req, res, topics, after_id, heartbe
 		}
 		return true
 	}
-	function emitLiveShift (ev) {
+	function emitLiveShift (ev, seqId) {
 		if (!ev) return
-		if (ev.id && ev.id <= highWaterId) return
-		if (ev.id && ev.id > highWaterId) highWaterId = ev.id
-		writeSseFrame(res, "shift", ev, ev.id)
+		if (seqId && seqId <= highWaterId) return
+		if (seqId && seqId > highWaterId) highWaterId = seqId
+		writeSseFrame(res, "shift", ev, seqId)
 	}
 	function onAnalyzed (event) {
 		const detail = event && event.detail
 		if (!detail) return
 		const qk = detail.topic || toQualifiedTopicId({ id: detail.topic_id, owner_id: detail.owner_id })
 		if (!matchesSubscription(qk, detail.score_delta, detail.attribution_shift)) return
-		const formatted = formatShift(detail, includeProse)
+		const seqId = Number(detail.id ?? detail.log_id ?? 0) || null
+		const formatted = formatShift(detail, shiftFormatOpts)
 		if (!formatted) return
 		if (!ready) {
-			bufferedLive.push(formatted)
+			bufferedLive.push({ ev: formatted, seqId })
 			return
 		}
-		emitLiveShift(formatted)
+		emitLiveShift(formatted, seqId)
 	}
 	if (engine && typeof engine.addEventListener === "function") {
 		engine.addEventListener("analyzed", onAnalyzed)
@@ -180,13 +185,7 @@ export function stream ({ db, engine, actor, req, res, topics, after_id, heartbe
 	if (typeof res.flushHeaders === "function") {
 		res.flushHeaders()
 	}
-	const snapshotTopics = computeSubscribedSnapshot(sub.entries, db, includeProse)
 	const snapshotMaxId = Math.max(highWaterId, getMaxLogId(db))
-	writeSseFrame(res, "snapshot", {
-		last_event_id: snapshotMaxId,
-		timestamp: Date.now(),
-		topics: snapshotTopics
-	})
 	if (parsedAfterId !== null && sub.entries.length > 0) {
 		let cursor = parsedAfterId
 		const topicRefs = sub.entries.map(function (e) { return e.parsed })
@@ -197,25 +196,32 @@ export function stream ({ db, engine, actor, req, res, topics, after_id, heartbe
 				minDelta: parsedMinDelta > 0 ? parsedMinDelta : null,
 				topics: topicRefs,
 				isAdmin: true,
-				includeProse
+				includeArticle,
+				fields: fieldsTree
 			})
 			if (batch.length === 0) break
 			for (const row of batch) {
 				if (row.id > snapshotMaxId) break
-				const ev = formatShift(row, includeProse)
-				cursor = ev.id
-				if (ev.id > highWaterId) highWaterId = ev.id
-				writeSseFrame(res, "shift", ev, ev.id)
+				const ev = formatShift(row, shiftFormatOpts)
+				cursor = row.id
+				if (row.id > highWaterId) highWaterId = row.id
+				writeSseFrame(res, "shift", ev, row.id)
 			}
 			if (batch.length < MAX_REPLAY_BATCH || cursor >= snapshotMaxId) break
 		}
 	}
+	const snapshotTopics = computeSubscribedSnapshot(sub.entries, db, includeSnapshotDetails)
+	writeSseFrame(res, "snapshot", {
+		last_event_id: snapshotMaxId,
+		timestamp: Date.now(),
+		topics: snapshotTopics
+	})
 	if (snapshotMaxId > highWaterId) {
 		highWaterId = snapshotMaxId
 	}
 	ready = true
 	for (const pending of bufferedLive) {
-		emitLiveShift(pending)
+		emitLiveShift(pending.ev, pending.seqId)
 	}
 	bufferedLive.length = 0
 	const keepaliveTimer = setInterval(function () {

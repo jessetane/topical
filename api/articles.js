@@ -1,28 +1,32 @@
 import { createError, hasCapability, isPaid, resolveAccessibleTopics } from "./errors.js"
+import { formatArticle } from "../db/articles.js"
+import { parseFieldsOption } from "../db/options.js"
 
 export {
 	list,
 	create
 }
 
-function list ({ db, actor, q, topics, source, since, until, sort, include, limit = 20, offset = 0 } = {}) {
+function list ({ db, actor, q, topics, source, since, until, sort, fields, limit = 20, offset = 0 } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized. Please provide a valid auth token.", 401)
 	}
+	const fieldsTree = parseFieldsOption(fields)
 	const resolvedEntries = resolveAccessibleTopics(topics, actor, db)
 	const resolvedTopics = resolvedEntries ? resolvedEntries.map(function (e) { return e.parsed }) : null
-	return db.articles ? db.articles.list({
+	const rows = db.articles ? db.articles.list({
 		q: q !== undefined && q !== null ? String(q) : null,
 		topics: resolvedTopics,
 		source: typeof source === "string" ? source.trim() : null,
 		since,
 		until,
 		sort,
-		include,
+		fields: fieldsTree,
 		limit,
 		offset,
 		defaultLimit: 20
 	}) : []
+	return rows.map(formatArticle)
 }
 
 async function create ({ db, engine, actor, article, articles, data } = {}) {

@@ -853,7 +853,7 @@ class XTopics extends HTMLElement {
 			return
 		}
 		try {
-			const topicsList = await apiFetch("/api/topics")
+			const topicsList = await apiFetch("/api/topics?include=state")
 			this.topics = (Array.isArray(topicsList) ? topicsList : []).filter(function (t) { return !t.is_template })
 		} catch (err) {
 			this.error = err.message

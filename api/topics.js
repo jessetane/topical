@@ -94,8 +94,9 @@ function resolveTopicRuntimeState (topic, db, stateMap = null) {
 	}
 }
 
-function list ({ db, actor, is_template, all, owner_id } = {}) {
+function list ({ db, actor, is_template, include, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
+	const includeState = parseIncludeOption(include, ["state"]).has("state")
 	const parsedIsTemplate = parseBooleanOption(is_template, undefined, "is_template")
 	const listOpts = {}
 	if (parsedIsTemplate !== undefined) {
@@ -108,11 +109,6 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 		allTopics = db.topics.list({ ...listOpts, owner_id: targetOwner })
 	} else {
 		allTopics = db.topics.list({ ...listOpts, owner_id: actorId })
-	}
-	const allStates = db.topicState ? db.topicState.list() : []
-	const stateMap = new Map()
-	for (const st of allStates) {
-		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
 	}
 	const topicLookup = new Map()
 	for (const t of allTopics) {
@@ -137,6 +133,16 @@ function list ({ db, actor, is_template, all, owner_id } = {}) {
 		}
 	}
 	const ownerUsernameMap = buildOwnerUsernameMap(db)
+	if (!includeState) {
+		return allTopics.map(function (t) {
+			return formatTopicWithOwner(t, cachedDb, ownerUsernameMap)
+		})
+	}
+	const allStates = db.topicState ? db.topicState.list() : []
+	const stateMap = new Map()
+	for (const st of allStates) {
+		stateMap.set(toQualifiedTopicId({ id: st.topic_id, owner_id: st.owner_id }), st)
+	}
 	return allTopics.map(function (t) {
 		const effective = resolveEffectiveTopic(t, cachedDb) || t
 		const st = stateMap.get(toQualifiedTopicId(t))

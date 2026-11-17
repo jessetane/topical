@@ -1,4 +1,7 @@
 import { createError, resolveListScope, resolveAccessibleTopics } from "./errors.js"
+import { toQualifiedTopicId } from "../topic.js"
+import { formatArticle } from "../db/articles.js"
+import { parseIncludeOption } from "../db/options.js"
 
 export {
 	list
@@ -6,8 +9,27 @@ export {
 
 const ALLOWED_EVENTS = new Set(["all", "analyzed", "synthesized", "duplicate", "error"])
 
-function list ({ db, actor, topics, event, article_id, has_entities, min_delta, since, until, limit = 50, offset = 0, all, owner_id } = {}) {
+function formatLog (r, includeArticle) {
+	const out = {
+		id: r.id,
+		topic: toQualifiedTopicId({ id: r.topic_id, owner_id: r.owner_id }),
+		event: r.event,
+		article_id: r.article_id || null,
+		old_score: r.old_score ?? null,
+		new_score: r.new_score ?? null,
+		score_delta: r.score_delta ?? null,
+		confidence: r.confidence ?? null,
+		reason: r.reason || "",
+		created_at: r.created_at
+	}
+	if (r.entities !== undefined && r.entities !== null) out.entities = r.entities
+	if (includeArticle && r.article) out.article = formatArticle(r.article)
+	return out
+}
+
+function list ({ db, actor, topics, event, article_id, has_entities, min_delta, since, until, include, limit = 50, offset = 0, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
+	const includeArticle = parseIncludeOption(include, ["article"]).has("article")
 	const chosenEvent = event ? String(event).trim().toLowerCase() : "all"
 	if (!ALLOWED_EVENTS.has(chosenEvent)) {
 		throw createError(`event must be one of: ${Array.from(ALLOWED_EVENTS).join(", ")}.`, 400)
@@ -23,10 +45,12 @@ function list ({ db, actor, topics, event, article_id, has_entities, min_delta, 
 		minDelta: min_delta,
 		since,
 		until,
+		includeArticle,
 		limit,
 		offset,
 		userId: actorId,
 		isAdmin: Boolean(resolvedTopics || (isAdmin && isAll))
 	}
-	return db.logs ? db.logs.list(options) : []
+	const rows = db.logs ? db.logs.list(options) : []
+	return rows.map(function (r) { return formatLog(r, includeArticle) })
 }
