@@ -458,6 +458,7 @@ export class Engine extends EventTarget {
 						score_delta: res.score_delta,
 						old_score: oldScoreVal,
 						new_score: newScoreVal,
+						burst_factor: res.burst_factor,
 						reason: res.analyzed.reason,
 						entities: res.analyzed.entities,
 						confidence: res.analyzed.confidence,

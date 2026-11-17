@@ -60,6 +60,12 @@ export function buildGroundedSummary(article, topicLabel, scoreDelta) {
 	return `Evaluated for ${topicLabel}: ${title}`
 }
 
+function stripJevAnswerBloat (ans) {
+	if (!ans || typeof ans !== "object" || Array.isArray(ans)) return ans
+	const { legend: _legend, criteria: _criteria, instructions: _instructions, question: _question, ...rest } = ans
+	return rest
+}
+
 export class JevScorer extends BaseScorer {
 	constructor(apiKey = null, model = null, options = {}) {
 		super("JevScorer")
@@ -291,10 +297,10 @@ export class JevScorer extends BaseScorer {
 				scoreDelta = evaluateFormula(spec.scoreFormula, {})
 			}
 			const jevMeta = { noul }
-			if (matchAns !== undefined) jevMeta.match = matchAns
+			if (matchAns !== undefined) jevMeta.match = stripJevAnswerBloat(matchAns)
 			if (spec.hasRubricScoring && scoreAns !== undefined) {
 				jevMeta.raw_score = rawScore
-				jevMeta.score = scoreAns
+				jevMeta.score = stripJevAnswerBloat(scoreAns)
 			}
 			const reason = stage2Reason || this._buildGroundedSummary(article, spec.topicLabel, scoreDelta)
 			const out = {

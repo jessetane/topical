@@ -120,13 +120,14 @@ export class Scorer {
 				db.topicState.upsert(state)
 			}
 		}
+		const appliedBurstFactor = (hasScoring && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) ? burstFactor : undefined
 		let logId = null
 		let committedAt = null
 		if (article.id) {
 			committedAt = commitNow
 			let logMetadata = normalizedAnalysis?.metadata_json ? { ...normalizedAnalysis.metadata_json } : null
-			if (hasScoring && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) {
-				logMetadata = { ...(logMetadata || {}), burst_factor: burstFactor, effective_delta: effectiveDelta }
+			if (appliedBurstFactor !== undefined) {
+				logMetadata = { ...(logMetadata || {}), burst_factor: appliedBurstFactor, effective_delta: effectiveDelta }
 			}
 			logId = Number(db.logs.insert({
 				event: "analyzed",
@@ -159,6 +160,7 @@ export class Scorer {
 			applied: hasScoring ? isShift : undefined,
 			isShift: isShift,
 			score_delta: hasScoring ? appliedDelta : null,
+			burst_factor: appliedBurstFactor,
 			match: true
 		}
 	}

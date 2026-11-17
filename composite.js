@@ -364,6 +364,20 @@ export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 	return updatedState
 }
 
+function stripAttributionTheses (factorAttribution) {
+	if (!factorAttribution || typeof factorAttribution !== "object") return factorAttribution
+	const out = {}
+	for (const [k, v] of Object.entries(factorAttribution)) {
+		if (!v || typeof v !== "object") {
+			out[k] = v
+			continue
+		}
+		const { thesis: _thesis, ...rest } = v
+		out[k] = rest
+	}
+	return out
+}
+
 export async function rollupAndSynthesizeComposites({
 	db,
 	rankedComposites = [],
@@ -413,13 +427,14 @@ export async function rollupAndSynthesizeComposites({
 		const triggerArticleIds = validCompArticles.map(function(a) { return a.id })
 		const triggerArticle = validCompArticles.length > 0 ? validCompArticles[validCompArticles.length - 1] : null
 		if (crossedNetShift || crossedRotationShift) {
+			const compactPriorAttr = stripAttributionTheses(lastShiftAttribution)
 			const shiftMeta = {
 				gross_score: rollup.gross_score,
 				conflict: rollup.conflict,
 				dispersion: rollup.dispersion,
 				attribution_shift: attributionShift,
 				factor_attribution: rollup.factor_attribution,
-				previous_factor_attribution: lastShiftAttribution
+				previous_factor_attribution: compactPriorAttr
 			}
 			if (triggerArticleIds.length > 0) {
 				shiftMeta.trigger_article_ids = triggerArticleIds
