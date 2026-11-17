@@ -97,7 +97,9 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.ok(initJson.result.instructions.includes("http_api"))
 		assert.ok(initJson.result.instructions.includes("/api/topics/:topic"))
 		assert.ok(initJson.result.instructions.includes("/api/users/:id"))
-		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,published_at&limit=20&offset=0"))
+		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,source,published_at&limit=20&offset=0"))
+		assert.ok(initJson.result.instructions.includes("System-1 Scoring vs. System-2 Synthesis"))
+		assert.ok(initJson.result.instructions.includes("Universal `include=` & `fields=`"))
 	})
 	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
 		const listRes = await handler.handleRpcMessage({
@@ -172,7 +174,10 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(JSON.parse(updRes.result.content[0].text).description, "Updated datacenter tracker")
 		const stateRes = await callHttpApi(analystToken, { url: "/api/topics/AI_DATACENTERS?include=state" }, 16)
 		assert.equal(stateRes.result.isError, false)
-		assert.equal(JSON.parse(stateRes.result.content[0].text).state.topic_id, "AI_DATACENTERS")
+		const statePayload = JSON.parse(stateRes.result.content[0].text)
+		assert.equal(statePayload.id, "AI_DATACENTERS")
+		assert.equal(statePayload.state.score, 0.0)
+		assert.equal(statePayload.state.topic_id, undefined)
 		const bfRes = await callHttpApi(analystToken, {
 			method: "POST",
 			url: "/api/topics/AI_DATACENTERS/backfill",
