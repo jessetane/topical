@@ -179,7 +179,7 @@ export function getApiSpec ({ appName = "Topical", appUrl = "http://localhost:30
 		info: {
 			title: `${appName} API`,
 			version: "2.0.0",
-			description: `Declarative REST & MCP API specification for ${appName}. Every GET endpoint supports universal sparse fieldsets via \`fields=a,b,nested.c\` and performs zero relational joins by default unless requested via \`include=\` (\`include=state\` on \`/api/topics\`, \`/api/topics/:topic\`, \`/api/sse\`; \`include=article\` on \`/api/shifts\`, \`/api/logs\`, \`/api/sse\`).`
+			description: `Declarative REST & MCP API specification for ${appName}. Every GET endpoint supports universal sparse fieldsets via \`fields=a,b,nested.c\` and performs zero relational joins by default unless requested via \`include=\` (\`include=state\` on \`/api/topics\` and \`/api/topics/:topic\`; \`include=article\` on \`/api/shifts\`, \`/api/logs\`, and \`/api/sse\`).`
 		},
 		servers: [{ url: appUrl }],
 		components: {
@@ -1029,15 +1029,14 @@ addRoute("GET", "/api/logs", {
 
 addRoute("GET", "/api/sse", {
 	public: false,
-	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream. Replays missed shifts (`after_id` / `Last-Event-ID` .. `last_event_id`) in `id ASC` order first, then emits `event: snapshot` (`last_event_id`) with current decayed state, followed by live `event: shift` frames (`id > last_event_id`) and optional periodic decayed `event: state` heartbeats.",
+	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream of `event: shift` frames (with empty `: keepalive` comments). When `after_id` or `Last-Event-ID` is provided, replays missed shifts in chronological `id ASC` order first, then transitions seamlessly to live `event: shift` frames.",
 	schema: {
 		type: "object",
 		properties: {
 			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible scored topics" },
-			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts before `snapshot` (also accepts `Last-Event-ID` HTTP header)" },
-			heartbeat: { type: "number", description: "Optional interval in seconds (1-300) to emit periodic decayed numeric `event: state` snapshots" },
-			min_delta: { type: "number", description: "Optional minimum absolute score delta filter for `shift` events" },
-			include: { type: "string", description: "Optional comma-separated relations to join ('article' on `shift` events, 'state' for `thesis`/`top_drivers`/`factor_attribution` on `snapshot`)" },
+			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts before live streaming (also accepts `Last-Event-ID` HTTP header)" },
+			min_delta: { type: "number", description: "Optional minimum absolute `score_delta` filter for `shift` events" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object on `shift` events)" },
 			fields: { type: "string", description: "Optional comma-separated sparse fieldset applied to `shift` events (e.g. 'id,topic,type,score,old_score,score_delta,confidence,created_at')" },
 			all: { type: "boolean", description: "Admin only: subscribe across all users' private scored topics when `topics` is omitted" }
 		}

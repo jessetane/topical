@@ -1248,9 +1248,9 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.equal(cursorShifts.length, 1)
 		assert.equal(cursorShifts[0].id, secondShiftId)
 	})
-	await t.test("streams initial compact snapshot, Last-Event-ID replay, live Engine shifts, and periodic state heartbeat", async function () {
+	await t.test("streams Last-Event-ID replay, live Engine shifts, include=article + fields= projection, and empty keepalive comments", async function () {
 		const ac = new AbortController()
-		const res = await fetch(`${baseUrl}/api/sse?topics=SEMI_COMP,NVDA&heartbeat=1`, {
+		const res = await fetch(`${baseUrl}/api/sse?topics=SEMI_COMP,NVDA`, {
 			headers: {
 				"authorization": `Bearer ${daemonToken}`,
 				"Last-Event-ID": String(firstShiftId)
@@ -1282,25 +1282,44 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			return parseSseChunks(buffer)
 		}
 		let frames = await waitForFrames(function (list) {
-			return list.some(function (f) { return f.event === "snapshot" }) && list.some(function (f) { return f.event === "shift" && f.id === secondShiftId })
+			return list.some(function (f) { return f.event === "shift" && f.id === secondShiftId })
 		})
-		const replayIndex = frames.findIndex(function (f) { return f.event === "shift" && f.id === secondShiftId })
-		const snapIndex = frames.findIndex(function (f) { return f.event === "snapshot" })
-		assert.ok(replayIndex !== -1 && snapIndex !== -1, "Must emit both replayed shift and snapshot")
-		assert.ok(replayIndex < snapIndex, "Causality: historical Last-Event-ID catch-up shifts must be emitted BEFORE event: snapshot")
-		const snap = frames[snapIndex]
-		assert.equal(snap.data.topics.length, 2)
-		const compSnap = snap.data.topics.find(function (x) { return x.topic === "SEMI_COMP" })
-		assert.ok(typeof compSnap.score === "number")
-		assert.ok(typeof compSnap.gross_score === "number")
-		assert.ok(typeof compSnap.conflict === "number")
-		assert.ok(typeof compSnap.dispersion === "number")
-		assert.equal(compSnap.thesis, undefined, "Snapshot omits state narrative details unless include=state")
-		const replayedRollup = frames[replayIndex]
+		assert.ok(buffer.includes(": keepalive\n\n"), "SSE stream must emit empty ': keepalive' comment")
+		assert.equal(frames.length, 1, "Only missed shift frames are emitted on connect (no snapshot/state events)")
+		const replayedRollup = frames[0]
+		assert.equal(replayedRollup.event, "shift")
+		assert.equal(replayedRollup.id, secondShiftId)
 		assert.equal(replayedRollup.data.topic, "SEMI_COMP")
 		assert.equal(replayedRollup.data.gross_score, 0.132)
 		assert.equal(replayedRollup.data.factor_attribution.NVDA.thesis, undefined, "Rollup shift strips constituent prose")
-		// Trigger a live article routing pass through Engine and verify immediate SSE push + log.id cursor
+		const acProj = new AbortController()
+		const resProj = await fetch(`${baseUrl}/api/sse?topics=NVDA&include=article&fields=id,topic,score,score_delta,article.title`, {
+			headers: { "authorization": `Bearer ${daemonToken}` },
+			signal: acProj.signal
+		})
+		assert.equal(resProj.status, 200)
+		const readerProj = resProj.body.getReader()
+		let projBuffer = ""
+		async function waitForProjFrames (predicate, timeoutMs = 4000) {
+			const deadline = Date.now() + timeoutMs
+			while (Date.now() < deadline) {
+				const parsed = parseSseChunks(projBuffer)
+				if (predicate(parsed)) return parsed
+				const remaining = Math.max(20, deadline - Date.now())
+				let timer
+				const raceRes = await Promise.race([
+					readerProj.read(),
+					new Promise(function (resolve) {
+						timer = setTimeout(function () { resolve({ timeout: true }) }, remaining)
+					})
+				])
+				clearTimeout(timer)
+				if (raceRes.timeout || raceRes.done) break
+				projBuffer += decoder.decode(raceRes.value, { stream: true })
+			}
+			return parseSseChunks(projBuffer)
+		}
+		await waitForProjFrames(function () { return projBuffer.includes(": keepalive\n\n") })
 		const liveArt = {
 			id: "art_sse_live_3",
 			title: "NVDA announces next-gen Rubin Ultra rack shipments",
@@ -1316,13 +1335,10 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		engine.subscriptionIndex.rebuild(await engine.getActiveLeafTopics(), db)
 		await engine.routeArticles([db.articles.get("art_sse_live_3")])
 		frames = await waitForFrames(function (list) {
-			const liveShifts = list.filter(function (f) { return f.event === "shift" && f.id > secondShiftId })
-			const heartbeats = list.filter(function (f) { return f.event === "state" })
-			return liveShifts.length >= 2 && heartbeats.length >= 1
+			return list.filter(function (f) { return f.event === "shift" && f.id > secondShiftId }).length >= 2
 		})
-		const liveNvdaIdx = frames.findIndex(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "NVDA" })
-		assert.ok(liveNvdaIdx > snapIndex, "Causality: live shifts must arrive AFTER event: snapshot")
-		const liveNvda = frames[liveNvdaIdx]
+		assert.ok(frames.every(function (f) { return f.event === "shift" }), "SSE must only emit event: shift data frames")
+		const liveNvda = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "NVDA" })
 		const liveComp = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "SEMI_COMP" })
 		assert.ok(liveNvda && liveNvda.id > secondShiftId, "Live leaf shift must stream immediately with monotonic log ID")
 		assert.equal(liveNvda.data.article_id, "art_sse_live_3")
@@ -1331,10 +1347,15 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.ok(typeof liveNvda.data.burst_factor === "number" && liveNvda.data.burst_factor < 1.0, "Live SSE shift must preserve burst_factor to match REST /api/shifts")
 		assert.ok(liveComp && liveComp.id > liveNvda.id, "Live composite Rollup shift must stream immediately after leaf shift")
 		assert.ok(typeof liveComp.data.gross_score === "number")
-		const hb = frames.find(function (f) { return f.event === "state" })
-		assert.ok(hb, "Periodic decayed state heartbeat must fire")
-		assert.equal(hb.data.topics.length, 2)
+		const projFrames = await waitForProjFrames(function (list) { return list.length >= 1 })
+		assert.equal(projFrames.length, 1)
+		assert.deepEqual(Object.keys(projFrames[0].data).sort(), ["article", "id", "score", "score_delta", "topic"])
+		assert.deepEqual(projFrames[0].data.article, { title: "NVDA announces next-gen Rubin Ultra rack shipments" })
+		acProj.abort()
 		ac.abort()
+		try {
+			await readerProj.cancel()
+		} catch {}
 		try {
 			await reader.cancel()
 		} catch {}
@@ -1426,7 +1447,7 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			})
 			assert.equal(badRes.status, 400, `Malformed /api/shifts query '${badQuery}' must fail loud with 400`)
 		}
-		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include=prose", "include_prose=true", "fields=,,,", "fields=bad$field", "after_id=abc", "heartbeat=-1", "topics=,,,"]) {
+		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include=state", "include=prose", "include_prose=true", "fields=,,,", "fields=bad$field", "after_id=abc", "heartbeat=60", "topics=,,,"]) {
 			const badEvRes = await fetch(`${baseUrl}/api/sse?${badSseQuery}`, {
 				headers: { "authorization": `Bearer ${daemonToken}` }
 			})

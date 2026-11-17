@@ -14,9 +14,7 @@ export {
 	remove,
 	backfill,
 	listTemplates,
-	getTemplate,
-	formatTopicState,
-	resolveTopicRuntimeState
+	getTemplate
 }
 
 function listTemplates ({ db } = {}) {

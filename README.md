@@ -138,7 +138,7 @@ bin/cli --templates
 ## Interfaces & Integrations
 
 * **Web Dashboard:** Visit `http://localhost:8080` for interactive topic intelligence, watchlists, and account/API token management.
-* **REST API & Live SSE (`/api/*`):** Full CRUD for `/api/topics`, `/api/watchlists`, `/api/sources`, `/api/articles`, `/api/shifts` (`?topics=&after_id=`), `/api/logs`, headless Bearer token creation (`POST /api/sessions`), and real-time Server-Sent Events (`GET /api/sse?topics=...&after_id=...&heartbeat=60`, OpenAPI 3.0 spec at `/api/openapi.json`).
+* **REST API & Live SSE (`/api/*`):** Full CRUD for `/api/topics`, `/api/watchlists`, `/api/sources`, `/api/articles`, `/api/shifts` (`?topics=&after_id=`), `/api/logs`, headless Bearer token creation (`POST /api/sessions`), and real-time Server-Sent Events (`GET /api/sse?topics=...&after_id=...`, OpenAPI 3.0 spec at `/api/openapi.json`).
 * **Model Context Protocol (`/mcp`):** Streamable HTTP MCP server exposing a single unified `http_api` tool alongside embedded endpoint & schema instructions.
 
 ---
