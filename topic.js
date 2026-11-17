@@ -259,9 +259,24 @@ export function normalizeFlatTopicFields(t) {
 	return t
 }
 
+function qualifyTildeRef(rawRef, ownerId) {
+	if (typeof rawRef !== "string") return rawRef
+	const trimmed = rawRef.trim()
+	if (!trimmed.startsWith("~")) return trimmed
+	const bare = trimmed.startsWith("~/") ? trimmed.slice(2).trim() : trimmed.slice(1).trim()
+	if (!bare) return trimmed
+	return ownerId ? `${ownerId}/${bare}` : bare
+}
+
 export function parseDependencies(topic) {
 	if (!topic || !topic.dependencies) return {}
-	return parseJsonValue(topic.dependencies, {}) || {}
+	const raw = parseJsonValue(topic.dependencies, {}) || {}
+	const ownerId = topic.owner_id !== undefined && topic.owner_id !== null ? String(topic.owner_id).trim() : DEFAULT_OWNER
+	const out = {}
+	for (const [depRef, weight] of Object.entries(raw)) {
+		out[qualifyTildeRef(depRef, ownerId)] = weight
+	}
+	return out
 }
 
 export function isCompositeTopic(topic) {

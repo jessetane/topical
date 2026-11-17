@@ -1867,8 +1867,9 @@ test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/s
 		assert.ok(typeof macro.state.gross_score === "number")
 		assert.ok(typeof macro.state.conflict === "number")
 		assert.ok(typeof macro.state.dispersion === "number")
-		const acmeAttr = macro.state.factor_attribution["~/ACME_EQ"] || macro.state.factor_attribution[`${user.id}/ACME_EQ`]
-		assert.ok(acmeAttr)
+		const acmeAttr = macro.state.factor_attribution[`${user.id}/ACME_EQ`]
+		assert.ok(acmeAttr, "factor_attribution must be keyed by canonical qualified owner_id/topic_id")
+		assert.equal(macro.state.factor_attribution["~/ACME_EQ"], undefined, "Shorthand ~/ key must never leak into factor_attribution")
 		assert.equal(acmeAttr.thesis, undefined, "Constituent thesis must never be duplicated inside factor_attribution")
 		assert.equal(acmeAttr.raw_weight, undefined, "Internal raw_weight must be omitted in canonical factor_attribution")
 		assert.equal(typeof acmeAttr.contribution, "number")

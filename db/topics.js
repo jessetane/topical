@@ -1,4 +1,4 @@
-import { parseTopicId, parseTopicRef, toQualifiedTopicId, loadTopicsFromDir, normalizeFlatTopicFields, STANDARD_TOPICS, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, parseTopicRef, toQualifiedTopicId, parseDependencies, loadTopicsFromDir, normalizeFlatTopicFields, STANDARD_TOPICS, DEFAULT_OWNER } from "../topic.js"
 
 function seedBuiltinTemplates (db) {
 	for (const topic of STANDARD_TOPICS) {
@@ -82,7 +82,7 @@ export function upsert (db, topic) {
 	const themesStr = topic.themes !== undefined && topic.themes !== null ? JSON.stringify(topic.themes) : null
 	const metaObj = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const metaStr = JSON.stringify(metaObj)
-	const depsStr = JSON.stringify(topic.dependencies || {})
+	const depsStr = JSON.stringify(parseDependencies({ dependencies: topic.dependencies || {}, owner_id: parsed.owner_id }))
 	const matchVal = topic.match !== undefined && topic.match !== null ? String(topic.match) : null
 	const scoreVal = topic.score !== undefined && topic.score !== null ? String(topic.score) : null
 	const scoreFormulaVal = topic.score_formula !== undefined && topic.score_formula !== null ? String(topic.score_formula) : null
