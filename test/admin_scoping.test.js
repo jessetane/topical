@@ -270,16 +270,16 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		assert.ok(allWlIds.includes(aliceWatchlist.id))
 		assert.ok(allWlIds.includes(bobWatchlist.id))
 		assert.ok(allWlIds.includes(adminWatchlist.id))
-		// 4. Admin list with user_id filter
-		const adminBobWl = api.watchlists.list({ db: testDb, actor: adminUser, user_id: bobUser.id })
+		// 4. Admin list with owner_id filter
+		const adminBobWl = api.watchlists.list({ db: testDb, actor: adminUser, owner_id: bobUser.id })
 		assert.equal(adminBobWl.length, 1)
 		assert.equal(adminBobWl[0].id, bobWatchlist.id)
-		// 5. Non-admin forbidden from all or other user_id
+		// 5. Non-admin forbidden from all or other owner_id
 		assert.throws(function () {
 			api.watchlists.list({ db: testDb, actor: aliceUser, all: true })
 		}, /Forbidden/)
 		assert.throws(function () {
-			api.watchlists.list({ db: testDb, actor: aliceUser, user_id: bobUser.id })
+			api.watchlists.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
 		}, /Forbidden/)
 		// 6. Admin can get another user's watchlist by ID
 		const fetchedByAdmin = api.watchlists.get({ db: testDb, actor: adminUser, id: aliceWatchlist.id })
@@ -309,50 +309,50 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 	})
 	await t.test("Sessions listing scoping (API & MCP & HTTP)", async function () {
 		// 1. Normal user default list -> own session
-		const aliceSess = api.sessions.list({ db: testDb, actor: aliceUser }).sessions
+		const aliceSess = api.sessions.list({ db: testDb, actor: aliceUser })
 		assert.equal(aliceSess.length, 1)
 		assert.equal(aliceSess[0].id, aliceSession.id)
 		// 2. Admin default list -> own session
-		const adminSess = api.sessions.list({ db: testDb, actor: adminUser }).sessions
+		const adminSess = api.sessions.list({ db: testDb, actor: adminUser })
 		assert.equal(adminSess.length, 1)
 		assert.equal(adminSess[0].id, adminSession.id)
 		// 3. Admin list with all: true -> all sessions
-		const adminAllSess = api.sessions.list({ db: testDb, actor: adminUser, all: true }).sessions
+		const adminAllSess = api.sessions.list({ db: testDb, actor: adminUser, all: true })
 		assert.equal(adminAllSess.length, 3)
-		// 4. Admin list with user_id filter
-		const adminBobSess = api.sessions.list({ db: testDb, actor: adminUser, user_id: bobUser.id }).sessions
+		// 4. Admin list with owner_id filter
+		const adminBobSess = api.sessions.list({ db: testDb, actor: adminUser, owner_id: bobUser.id })
 		assert.equal(adminBobSess.length, 1)
 		assert.equal(adminBobSess[0].id, bobSession.id)
-		// 5. Non-admin forbidden from all / other user_id
+		// 5. Non-admin forbidden from all / other owner_id
 		assert.throws(function () {
 			api.sessions.list({ db: testDb, actor: aliceUser, all: true })
 		}, /Forbidden/)
 		assert.throws(function () {
-			api.sessions.list({ db: testDb, actor: aliceUser, user_id: bobUser.id })
+			api.sessions.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
 		}, /Forbidden/)
 	})
 	await t.test("Logs and Shifts listing scoping (API & MCP & HTTP)", async function () {
 		// 1. Admin default shifts -> only admin's own shifts + public
-		const adminDefaultShifts = api.logs.getShifts({ db: testDb, actor: adminUser })
-		const adminDefShiftTopics = adminDefaultShifts.map(function (s) { return s.topic_id })
-		assert.ok(adminDefShiftTopics.includes("ADMIN_CORE"))
-		assert.ok(!adminDefShiftTopics.includes("ALICE_PORTFOLIO"))
-		assert.ok(!adminDefShiftTopics.includes("BOB_ALPHA"))
+		const adminDefaultShifts = api.shifts.list({ db: testDb, actor: adminUser })
+		const adminDefShiftTopics = adminDefaultShifts.map(function (s) { return s.topic })
+		assert.ok(adminDefShiftTopics.includes(`${adminUser.id}/ADMIN_CORE`))
+		assert.ok(!adminDefShiftTopics.includes(`${aliceUser.id}/ALICE_PORTFOLIO`))
+		assert.ok(!adminDefShiftTopics.includes(`${bobUser.id}/BOB_ALPHA`))
 		// 2. Admin all: true shifts -> all shifts
-		const adminAllShifts = api.logs.getShifts({ db: testDb, actor: adminUser, all: true })
-		const adminAllShiftTopics = adminAllShifts.map(function (s) { return s.topic_id })
-		assert.ok(adminAllShiftTopics.includes("ADMIN_CORE"))
-		assert.ok(adminAllShiftTopics.includes("ALICE_PORTFOLIO"))
-		assert.ok(adminAllShiftTopics.includes("BOB_ALPHA"))
+		const adminAllShifts = api.shifts.list({ db: testDb, actor: adminUser, all: true })
+		const adminAllShiftTopics = adminAllShifts.map(function (s) { return s.topic })
+		assert.ok(adminAllShiftTopics.includes(`${adminUser.id}/ADMIN_CORE`))
+		assert.ok(adminAllShiftTopics.includes(`${aliceUser.id}/ALICE_PORTFOLIO`))
+		assert.ok(adminAllShiftTopics.includes(`${bobUser.id}/BOB_ALPHA`))
 		// 3. Admin owner_id filter shifts
-		const adminAliceShifts = api.logs.getShifts({ db: testDb, actor: adminUser, owner_id: aliceUser.id })
-		const adminAliceShiftTopics = adminAliceShifts.map(function (s) { return s.topic_id })
-		assert.ok(adminAliceShiftTopics.includes("ALICE_PORTFOLIO"))
-		assert.ok(!adminAliceShiftTopics.includes("BOB_ALPHA"))
-		assert.ok(!adminAliceShiftTopics.includes("BOB_PUBLIC_MACRO"), "Admin owner_id shift filter must not leak another user's public topic shifts")
+		const adminAliceShifts = api.shifts.list({ db: testDb, actor: adminUser, owner_id: aliceUser.id })
+		const adminAliceShiftTopics = adminAliceShifts.map(function (s) { return s.topic })
+		assert.ok(adminAliceShiftTopics.includes(`${aliceUser.id}/ALICE_PORTFOLIO`))
+		assert.ok(!adminAliceShiftTopics.includes(`${bobUser.id}/BOB_ALPHA`))
+		assert.ok(!adminAliceShiftTopics.includes(`${bobUser.id}/BOB_PUBLIC_MACRO`), "Admin owner_id shift filter must not leak another user's public topic shifts")
 		// 4. Non-admin forbidden from all / other owner_id
 		assert.throws(function () {
-			api.logs.getShifts({ db: testDb, actor: aliceUser, all: true })
+			api.shifts.list({ db: testDb, actor: aliceUser, all: true })
 		}, /Forbidden/)
 		assert.throws(function () {
 			api.logs.list({ db: testDb, actor: aliceUser, all: true })

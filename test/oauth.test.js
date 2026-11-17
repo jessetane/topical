@@ -274,8 +274,8 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 			{ headers: { "accept": "application/json", "authorization": `Bearer ${userToken}` } }
 		)
 		assert.equal(plainMethodRes.status, 400)
-		// 5. Submit consent via POST /oauth/authorize/consent
-		const consentRes = await fetch(`${baseUrl}/oauth/authorize/consent`, {
+		// 5. Submit consent via POST /oauth/authorize
+		const consentRes = await fetch(`${baseUrl}/oauth/authorize`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -312,7 +312,7 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 		const badErr = await badExchange.json()
 		assert.equal(badErr.error, "invalid_grant")
 		// Issue a fresh code since auth codes are single-use
-		const consentRes2 = await fetch(`${baseUrl}/oauth/authorize/consent`, {
+		const consentRes2 = await fetch(`${baseUrl}/oauth/authorize`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -426,7 +426,7 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 		const agyDetails = await agyDetailsRes.json()
 		assert.equal(agyDetails.client.client_id, agyClientId)
 		assert.equal(agyDetails.client.client_name, "Google Antigravity")
-		const agyConsentRes = await fetch(`${baseUrl}/oauth/authorize/consent`, {
+		const agyConsentRes = await fetch(`${baseUrl}/oauth/authorize`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -487,7 +487,7 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 			})
 		})
 		assert.equal(secretRegRes.status, 201)
-		const secretConsent1 = await (await fetch(`${baseUrl}/oauth/authorize/consent`, {
+		const secretConsent1 = await (await fetch(`${baseUrl}/oauth/authorize`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${userToken}` },
 			body: JSON.stringify({
@@ -516,7 +516,7 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 		assert.equal(wrongSecretRes.headers.get("www-authenticate"), 'Basic realm="oauth"')
 		assert.equal((await wrongSecretRes.json()).error, "invalid_client")
 		// Valid RFC 6749 percent-encoded Basic auth succeeds
-		const secretConsent2 = await (await fetch(`${baseUrl}/oauth/authorize/consent`, {
+		const secretConsent2 = await (await fetch(`${baseUrl}/oauth/authorize`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${userToken}` },
 			body: JSON.stringify({

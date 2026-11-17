@@ -8,7 +8,7 @@ import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer } from "../synthesizer.js"
 import { RssSource } from "../sources/rss.js"
-import { getState } from "../api/topics.js"
+import { get as getTopic } from "../api/topics.js"
 
 test("Database Migration 020: backfills last_routed_seq and seeds persistent feeds table", async function() {
 	const db = createDb(":memory:")
@@ -222,9 +222,9 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 		const answers = {}
 		for (const [k, q] of Object.entries(body.questions)) {
 			if (q.type === "noul") {
-				answers[k] = { noul: k.includes("0") ? 0.91 : 0.12 }
+				answers[k] = { noul: k.includes("0") ? 0.91 : 0.12, question: q.question }
 			} else if (q.type === "score") {
-				answers[k] = { score: 3.6, confidence: 0.89 }
+				answers[k] = { score: 3.6, confidence: 0.89, legend: { "0": "verbose legend that must be stripped" }, instructions: q.instructions }
 			}
 		}
 		return {
@@ -341,7 +341,8 @@ test("Sparse analyzed logs & lazy on-read synthesis in Engine", async function()
 	assert.ok(msftState.last_routed_seq >= 1, "Unmatched candidate topic must still advance its last_routed_seq cursor")
 	assert.equal(engine.db.logs.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }).length, 0, "Cursor prevents re-evaluating already evaluated articles")
 	assert.equal(synthCalls, 0, "With lazy_synthesis=true, synthesis is deferred during ingestion")
-	const readState = await getState({ db: engine.db, engine: engine, actor: user, topic: "AAPL" })
+	const readTopic = await getTopic({ db: engine.db, engine: engine, actor: user, topic: "AAPL", include: "state" })
+	const readState = readTopic.state
 	assert.equal(synthCalls, 1, "Reading topic state triggers on-demand synthesis when dirty")
 	assert.equal(readState.thesis, "Synthesized lazily on read")
 	engine.stop()
@@ -1356,5 +1357,75 @@ test("Migration 032 materializes gross_score, conflict, and dispersion on histor
 	assert.equal(rollupRow.metadata_json.gross_score, 0.5, "Migration 032 must materialize gross_score (|0.3| + |-0.2| = 0.5)")
 	assert.equal(rollupRow.metadata_json.conflict, 0.4, "Migration 032 must materialize conflict (0.5 - |0.1| = 0.4)")
 	assert.ok(rollupRow.metadata_json.dispersion > 0.45, "Migration 032 must materialize cross-sectional dispersion")
+	db.close()
+})
+
+test("Migration 034 strips echoed Jev rubric legends/instructions and rollup previous_factor_attribution theses from historical logs", async function() {
+	const db = createDb(":memory:")
+	const { up: up034 } = await import("../db/migrations/034_strip_jev_rubric_legends.js")
+	const logId = Number(db.logs.insert({
+		event: "analyzed",
+		article_id: "art_leg_bloat",
+		topic_id: "NVDA",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.25,
+		score_delta: 0.25,
+		confidence: 0.90,
+		reason: "Positive catalyst",
+		created_at: Date.now(),
+		metadata_json: {
+			burst_factor: 0.65,
+			jev: {
+				noul: 0.92,
+				match: { noul: 0.92, question: "Echoed match question" },
+				raw_score: 3.0,
+				score: {
+					score: 3.0,
+					probabilities: { "0": 0.0, "1": 0.0, "2": 0.1, "3": 0.8, "4": 0.1 },
+					legend: { "0": "Verbose 5-bucket legend string", "4": "Another verbose string" },
+					instructions: "Echoed rubric instructions"
+				}
+			}
+		}
+	}))
+	const rollupLogId = Number(db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.10,
+		score_delta: 0.10,
+		confidence: 0.85,
+		reason: "Composite rollup shift",
+		created_at: Date.now(),
+		metadata_json: {
+			attribution_shift: 0.10,
+			factor_attribution: {
+				NVDA: { norm_weight: 1.0, score: 0.25, contribution: 0.25, thesis: "Current NVDA thesis" }
+			},
+			previous_factor_attribution: {
+				NVDA: { norm_weight: 1.0, score: 0.15, contribution: 0.15, thesis: "Duplicated previous NVDA thesis" }
+			}
+		}
+	}))
+	up034({ sqlite: db.sqlite })
+	up034({ sqlite: db.sqlite })
+	const rows = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true })
+	const row = rows.find(function (r) { return r.id === logId })
+	assert.ok(row)
+	assert.equal(row.metadata_json.burst_factor, 0.65)
+	assert.equal(row.metadata_json.jev.raw_score, 3.0)
+	assert.equal(row.metadata_json.jev.score.probabilities["3"], 0.8)
+	assert.equal(row.metadata_json.jev.score.legend, undefined, "Migration 034 must strip jev.score.legend")
+	assert.equal(row.metadata_json.jev.score.instructions, undefined, "Migration 034 must strip jev.score.instructions")
+	assert.equal(row.metadata_json.jev.match.question, undefined, "Migration 034 must strip jev.match.question")
+	const spxRows = db.logs.list({ topicId: "SPX", event: "analyzed", isAdmin: true })
+	const rollupRow = spxRows.find(function (r) { return r.id === rollupLogId })
+	assert.ok(rollupRow)
+	assert.equal(rollupRow.metadata_json.factor_attribution.NVDA.thesis, "Current NVDA thesis", "Current factor_attribution thesis is preserved in storage")
+	assert.equal(rollupRow.metadata_json.previous_factor_attribution.NVDA.thesis, undefined, "Migration 034 must strip duplicate .thesis from previous_factor_attribution")
+	assert.equal(rollupRow.metadata_json.previous_factor_attribution.NVDA.contribution, 0.15)
 	db.close()
 })

@@ -63,8 +63,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.ok(!jsText.includes("/skill"))
 		assert.ok(!jsText.includes("/api/spec"))
 	})
-	await t.test("GET /api/auth/status returns unauthenticated / authenticated user details", async function () {
-		const unauthRes = await fetch(`${baseUrl}/api/auth/status`)
+	await t.test("GET /api/auth returns unauthenticated / authenticated user details", async function () {
+		const unauthRes = await fetch(`${baseUrl}/api/auth`)
 		assert.equal(unauthRes.status, 200)
 		const unauthData = await unauthRes.json()
 		assert.equal(unauthData.authenticated, false)
@@ -103,8 +103,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(verifyData.user.email, "analyst@example.com")
 		authToken = verifyData.token
 	})
-	await t.test("GET /api/auth/status returns authenticated info when token provided", async function () {
-		const authRes = await fetch(`${baseUrl}/api/auth/status`, {
+	await t.test("GET /api/auth returns authenticated info when token provided", async function () {
+		const authRes = await fetch(`${baseUrl}/api/auth`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(authRes.status, 200)
@@ -118,10 +118,9 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		assert.equal(res.status, 200)
-		const data = await res.json()
-		assert.equal(data.user.email, "analyst@example.com")
-		assert.equal(data.sessions.length, 1)
-		assert.equal(data.sessions[0].token, undefined)
+		const sessionsList = await res.json()
+		assert.equal(sessionsList.length, 1)
+		assert.equal(sessionsList[0].token, undefined)
 		const mintRes = await fetch(`${baseUrl}/api/sessions`, {
 			method: "POST",
 			headers: {
@@ -146,7 +145,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(daemonData.user.email, "analyst@example.com")
 		const userObj = testDb.users.getByEmail("analyst@example.com")
 		const extraCookie = testDb.sessions.create(userObj.id, { type: "cookie" })
-		const revokeOthersRes = await fetch(`${baseUrl}/api/sessions/others`, {
+		const revokeOthersRes = await fetch(`${baseUrl}/api/sessions?others=true`, {
 			method: "DELETE",
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -159,8 +158,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		const afterAddData = await afterAddRes.json()
-		assert.equal(afterAddData.sessions.length, 2)
-		for (const sess of afterAddData.sessions) {
+		assert.equal(afterAddData.length, 2)
+		for (const sess of afterAddData) {
 			assert.equal(sess.token, undefined)
 		}
 		const delIdRes = await fetch(`${baseUrl}/api/sessions/${minted.id}`, {
@@ -175,10 +174,10 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
 		const afterDelData = await afterDelRes.json()
-		assert.equal(afterDelData.sessions.length, 1)
+		assert.equal(afterDelData.length, 1)
 	})
-	await t.test("PATCH /api/user updates username and enforces collision safety", async function () {
-		const patchRes = await fetch(`${baseUrl}/api/user`, {
+	await t.test("PATCH /api/account updates username and enforces collision safety", async function () {
+		const patchRes = await fetch(`${baseUrl}/api/account`, {
 			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
@@ -236,12 +235,6 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(detailRes.status, 200)
 		const detailData = await detailRes.json()
 		assert.equal(detailData.id, "SPY")
-		const stateRes = await fetch(`${baseUrl}/api/topics/SPY/state`, {
-			headers: { "authorization": `Bearer ${authToken}` }
-		})
-		assert.equal(stateRes.status, 200)
-		const stateData = await stateRes.json()
-		assert.equal(stateData.score, 0.35)
 		const fullRes = await fetch(`${baseUrl}/api/topics/SPY?include=state`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -421,12 +414,12 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			body: JSON.stringify({ id: "INVALID_STAGE", extends: "equity", extract: "not-an-object" })
 		})
 		assert.equal(invalidEvalRes.status, 400)
-		// 5c. GET /api/templates returns blueprint templates
+		// 5c. GET /api/templates returns blueprint templates array
 		const listTemplatesRes = await fetch(`${baseUrl}/api/templates`)
 		assert.equal(listTemplatesRes.status, 200)
 		const listTemplatesData = await listTemplatesRes.json()
-		assert.ok(Array.isArray(listTemplatesData.templates))
-		assert.ok(listTemplatesData.templates.length >= 2)
+		assert.ok(Array.isArray(listTemplatesData))
+		assert.ok(listTemplatesData.length >= 2)
 		const equityTemplateRes = await fetch(`${baseUrl}/api/templates/equity`)
 		assert.equal(equityTemplateRes.status, 200)
 		const equityTemplateData = await equityTemplateRes.json()
@@ -521,14 +514,14 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		})
 		assert.equal(user1ShiftsRes.status, 200)
 		const user1Shifts = await user1ShiftsRes.json()
-		assert.ok(user1Shifts.some(function(s) { return s.topic_id === "NYC_CONSTRUCTION" }))
+		assert.ok(user1Shifts.some(function(s) { return s.topic === `${createdTopic.owner_id}/NYC_CONSTRUCTION` }))
 		// User 2 does NOT see user 1's private shift in global /api/shifts feed
 		const user2ShiftsRes = await fetch(`${baseUrl}/api/shifts`, {
 			headers: { "authorization": `Bearer ${otherToken}` }
 		})
 		assert.equal(user2ShiftsRes.status, 200)
 		const user2Shifts = await user2ShiftsRes.json()
-		assert.ok(!user2Shifts.some(function(s) { return s.topic_id === "NYC_CONSTRUCTION" }))
+		assert.ok(!user2Shifts.some(function(s) { return s.topic === `${createdTopic.owner_id}/NYC_CONSTRUCTION` }))
 		// 7. Non-admin cannot update or delete default topics
 		const hackedDefaultPut = await fetch(`${baseUrl}/api/topics/SPY`, {
 			method: "PUT",
@@ -655,43 +648,43 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(getUserByEmailRes.status, 200)
 		const userByEmailData = await getUserByEmailRes.json()
 		assert.equal(userByEmailData.id, regularUser.id)
-		// 5. Non-admin cannot grant capabilities (403)
-		const hackedGrant = await fetch(`${baseUrl}/api/users/${regularUser.id}/grant`, {
-			method: "POST",
+		// 5. Non-admin cannot set capabilities (403)
+		const hackedGrant = await fetch(`${baseUrl}/api/users/${regularUser.id}`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${regToken}`
 			},
-			body: JSON.stringify({ capability: "admin" })
+			body: JSON.stringify({ capabilities: ["admin"] })
 		})
 		assert.equal(hackedGrant.status, 403)
-		// 6. Admin grants capability via POST /api/users/:id/grant
-		const grantRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/grant`, {
-			method: "POST",
+		// 6. Admin grants capability via PATCH /api/users/:id
+		const grantRes = await fetch(`${baseUrl}/api/users/${regularUser.id}`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${adminToken}`
 			},
-			body: JSON.stringify({ capability: "admin" })
+			body: JSON.stringify({ capabilities: ["admin"] })
 		})
 		assert.equal(grantRes.status, 200)
 		const grantedUser = await grantRes.json()
 		assert.ok(grantedUser.capabilities.includes("admin"))
-		// 7. Admin revokes capability via POST /api/users/:id/revoke
-		const revokeRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/revoke`, {
-			method: "POST",
+		// 7. Admin revokes capability via PATCH /api/users/:id
+		const revokeRes = await fetch(`${baseUrl}/api/users/${regularUser.id}`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${adminToken}`
 			},
-			body: JSON.stringify({ capability: "admin" })
+			body: JSON.stringify({ capabilities: [] })
 		})
 		assert.equal(revokeRes.status, 200)
 		const revokedUser = await revokeRes.json()
 		assert.ok(!revokedUser.capabilities.includes("admin"))
-		// 8. Admin sets capabilities via PUT /api/users/:id/capabilities
-		const setCapsRes = await fetch(`${baseUrl}/api/users/${regularUser.id}/capabilities`, {
-			method: "PUT",
+		// 8. Admin sets capabilities via PATCH /api/users/:id
+		const setCapsRes = await fetch(`${baseUrl}/api/users/${regularUser.id}`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${adminToken}`
@@ -736,7 +729,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			created_at: Date.now()
 		})
 		// 2. Query logs via GET /api/logs
-		const logsRes = await fetch(`${baseUrl}/api/logs?topic=SPY`, {
+		const logsRes = await fetch(`${baseUrl}/api/logs?topics=SPY`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
 		})
 		assert.equal(logsRes.status, 200)
@@ -755,22 +748,22 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			reason: "Second SPY shift",
 			created_at: shiftTs + 10
 		})
-		const shiftsFilteredRes = await fetch(`${baseUrl}/api/shifts?topic=SPY&min_delta=0.20&since=${shiftTs}&until=${shiftTs + 20}&limit=1&offset=0`, {
+		const shiftsFilteredRes = await fetch(`${baseUrl}/api/shifts?topics=SPY&min_delta=0.20&since=${shiftTs}&until=${shiftTs + 20}&limit=1&offset=0`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
 		})
 		assert.equal(shiftsFilteredRes.status, 200)
 		const shiftsFiltered = await shiftsFilteredRes.json()
 		assert.equal(shiftsFiltered.length, 1)
 		assert.equal(shiftsFiltered[0].score_delta, 0.25)
-		const topicShiftsPagedRes = await fetch(`${baseUrl}/api/topics/SPY/shifts?limit=1&offset=1`, {
+		const topicShiftsPagedRes = await fetch(`${baseUrl}/api/shifts?topics=SPY&limit=1&offset=1`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
 		})
 		assert.equal(topicShiftsPagedRes.status, 200)
 		const topicShiftsPaged = await topicShiftsPagedRes.json()
 		assert.equal(topicShiftsPaged.length, 1)
 		assert.equal(topicShiftsPaged[0].score_delta, 0.10)
-		// 3. Query errors via GET /api/errors
-		const errorsRes = await fetch(`${baseUrl}/api/errors?topic=SPY`, {
+		// 3. Query errors via GET /api/logs?event=error
+		const errorsRes = await fetch(`${baseUrl}/api/logs?topics=SPY&event=error`, {
 			headers: { "authorization": `Bearer ${adminToken}` }
 		})
 		assert.equal(errorsRes.status, 200)
@@ -805,7 +798,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		})
 		const tokenA = (await verA.json()).token
 		// 2. User A links a second email identity
-		const reqLink = await fetch(`${baseUrl}/api/account/identities/request`, {
+		const reqLink = await fetch(`${baseUrl}/api/account/identities`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -815,8 +808,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		})
 		assert.equal(reqLink.status, 200)
 		const linkCh = await reqLink.json()
-		const verLink = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const verLink = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${tokenA}`
@@ -837,7 +830,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		})
 		assert.equal(unsetAttempt.status, 400)
 		// 3. Enable 2-factor MFA on User A
-		const secRes = await fetch(`${baseUrl}/api/account/security`, {
+		const secRes = await fetch(`${baseUrl}/api/account`, {
 			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
@@ -883,7 +876,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.ok(step2Data.token)
 		// 5. Create standalone User B, then link User B's email into User A (testing 409 conflict -> merge: true)
 		testDb.users.findOrCreateByEmail("standalone_b@example.com", { capabilities: ["paid"] })
-		const reqMerge = await fetch(`${baseUrl}/api/account/identities/request`, {
+		const reqMerge = await fetch(`${baseUrl}/api/account/identities`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -892,8 +885,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			body: JSON.stringify({ identifier: "standalone_b@example.com" })
 		})
 		const mergeCh = await reqMerge.json()
-		const conflictRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const conflictRes = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${tokenA}`
@@ -903,8 +896,8 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(conflictRes.status, 409)
 		const conflictJson = await conflictRes.json()
 		assert.equal(conflictJson.conflict, true)
-		const confirmMergeRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const confirmMergeRes = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: {
 				"content-type": "application/json",
 				"authorization": `Bearer ${tokenA}`
@@ -924,27 +917,27 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const attackerSession = testDb.sessions.create(attackerUser.id, { type: "bearer" })
 		const attackerToken = attackerSession.token
 		// Challenge belonging to User A cannot be verified by Attacker (403)
-		const reqForA = await fetch(`${baseUrl}/api/account/identities/request`, {
+		const reqForA = await fetch(`${baseUrl}/api/account/identities`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${tokenA}` },
 			body: JSON.stringify({ identifier: "extra_a@example.com" })
 		})
 		const chForA = await reqForA.json()
-		const hijackRes = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const hijackRes = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
 			body: JSON.stringify({ id: chForA.id, code: chForA.dev_code })
 		})
 		assert.equal(hijackRes.status, 403)
 		// Merging a 2FA victim account with only 1 factor verified is blocked with 403 MFA_REQUIRED
-		const reqMergeMfa = await fetch(`${baseUrl}/api/account/identities/request`, {
+		const reqMergeMfa = await fetch(`${baseUrl}/api/account/identities`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
 			body: JSON.stringify({ identifier: "victim1@example.com" })
 		})
 		const mfaMergeCh = await reqMergeMfa.json()
-		const mfaMergeBlocked = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const mfaMergeBlocked = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
 			body: JSON.stringify({ id: mfaMergeCh.id, code: mfaMergeCh.dev_code, merge: true })
 		})
@@ -955,16 +948,16 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(mfaBlockedJson.available_factors.length, 1)
 		// Complete MFA-protected merge by selecting the secondary factor and verifying its OTP
 		const mergeFactorId = mfaBlockedJson.available_factors[0].id
-		const dispatchMergeFactor = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const dispatchMergeFactor = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
 			body: JSON.stringify({ id: mfaMergeCh.id, factor_id: mergeFactorId })
 		})
 		assert.equal(dispatchMergeFactor.status, 200)
 		const factorDispatchJson = await dispatchMergeFactor.json()
 		assert.ok(factorDispatchJson.dev_code)
-		const completeMfaMerge = await fetch(`${baseUrl}/api/account/identities/verify`, {
-			method: "POST",
+		const completeMfaMerge = await fetch(`${baseUrl}/api/account/identities`, {
+			method: "PATCH",
 			headers: { "content-type": "application/json", "authorization": `Bearer ${attackerToken}` },
 			body: JSON.stringify({ id: mfaMergeCh.id, code: factorDispatchJson.dev_code, merge: true })
 		})
@@ -1028,7 +1021,7 @@ test("APP_NAME environment variable and option configurability suite", async fun
 	})
 })
 
-test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shifts?after_id=...)", async function (t) {
+test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?after_id=...)", async function (t) {
 	const db = createDb(":memory:")
 	const mockProvider = {
 		async evaluateArticleMultiTopic (article, topicsList) {
@@ -1094,9 +1087,9 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 		return frames
 	}
 	await t.test("enforces 401 when unauthenticated and 403 on unauthorized private topics", async function () {
-		const unauth = await fetch(`${baseUrl}/api/events?topics=SPX,NVDA`)
+		const unauth = await fetch(`${baseUrl}/api/sse?topics=SPX,NVDA`)
 		assert.equal(unauth.status, 401)
-		const forbidden = await fetch(`${baseUrl}/api/events?topics=SPX,${other.id}/SECRET_ALPHA`, {
+		const forbidden = await fetch(`${baseUrl}/api/sse?topics=SPX,${other.id}/SECRET_ALPHA`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
 		assert.equal(forbidden.status, 403)
@@ -1117,6 +1110,11 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 			score_delta: 0.22,
 			confidence: 0.88,
 			reason: "NVDA datacenter beat",
+			entities: [{ name: "Rubin" }],
+			metadata_json: {
+				burst_factor: 0.85,
+				jev: { raw_score: 3.1, score: { legend: "Verbose rubric prose that should never leak in canonical shift events" } }
+			},
 			created_at: now - 5000
 		}))
 		secondShiftId = Number(db.logs.insert({
@@ -1135,6 +1133,7 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 				dispersion: 0.10,
 				attribution_shift: 0.132,
 				trigger_article_ids: ["art_sse_1"],
+				previous_factor_attribution: { NVDA: { contribution: 0.0 } },
 				factor_attribution: {
 					NVDA: { norm_weight: 0.6, score: 0.22, contribution: 0.132, evaluated: true, thesis: "Long prose should be stripped in compact SSE" }
 				}
@@ -1172,7 +1171,45 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 		const catchup = await catchupRes.json()
 		assert.equal(catchup.length, 2)
 		assert.equal(catchup[0].id, firstShiftId)
+		assert.equal(catchup[0].topic, "NVDA")
+		assert.equal(catchup[0].type, "article")
+		assert.equal(catchup[0].topic_id, undefined, "REST /api/shifts must use canonical topic instead of raw topic_id")
+		assert.equal(catchup[0].owner_id, undefined, "REST /api/shifts must omit raw owner_id")
+		assert.equal(catchup[0].event, undefined, "REST /api/shifts must use type instead of raw event")
+		assert.equal(catchup[0].metadata_json, undefined, "REST /api/shifts must omit raw metadata_json")
+		assert.equal(catchup[0].burst_factor, 0.85)
+		assert.equal(catchup[0].reason, undefined, "prose is omitted by default on REST /api/shifts")
+		assert.equal(catchup[0].entities, undefined, "prose omitted by default omits entities")
 		assert.equal(catchup[1].id, secondShiftId)
+		assert.equal(catchup[1].topic, "SEMI_COMP")
+		assert.equal(catchup[1].type, "rollup")
+		assert.equal(catchup[1].gross_score, 0.132)
+		assert.equal(catchup[1].conflict, 0.0)
+		assert.equal(catchup[1].dispersion, 0.10)
+		assert.equal(catchup[1].attribution_shift, 0.132)
+		assert.deepEqual(catchup[1].trigger_article_ids, ["art_sse_1"])
+		assert.equal(catchup[1].factor_attribution.NVDA.contribution, 0.132)
+		assert.equal(catchup[1].factor_attribution.NVDA.thesis, undefined, "compact default strips constituent factor thesis on REST /api/shifts")
+		const proseRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=0&include=prose`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(proseRes.status, 200)
+		const proseShifts = await proseRes.json()
+		assert.equal(proseShifts.length, 2)
+		assert.equal(proseShifts[0].reason, "NVDA datacenter beat")
+		assert.deepEqual(proseShifts[0].entities, [{ name: "Rubin" }])
+		assert.equal(proseShifts[0].metadata_json, undefined, "include=prose still omits raw jev metadata_json")
+		assert.equal(proseShifts[1].factor_attribution.NVDA.thesis, "Long prose should be stripped in compact SSE")
+		const singleTopicShiftsRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(singleTopicShiftsRes.status, 200)
+		const topicShifts = await singleTopicShiftsRes.json()
+		assert.equal(topicShifts.length, 1)
+		assert.equal(topicShifts[0].topic, "SEMI_COMP")
+		assert.equal(topicShifts[0].type, "rollup")
+		assert.equal(topicShifts[0].gross_score, 0.132)
+		assert.equal(topicShifts[0].factor_attribution.NVDA.thesis, undefined)
 		const cursorRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=${firstShiftId}`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
@@ -1182,7 +1219,7 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 	})
 	await t.test("streams initial compact snapshot, Last-Event-ID replay, live Engine shifts, and periodic state heartbeat", async function () {
 		const ac = new AbortController()
-		const res = await fetch(`${baseUrl}/api/events?topics=SEMI_COMP,NVDA&heartbeat=1`, {
+		const res = await fetch(`${baseUrl}/api/sse?topics=SEMI_COMP,NVDA&heartbeat=1`, {
 			headers: {
 				"authorization": `Bearer ${daemonToken}`,
 				"Last-Event-ID": String(firstShiftId)
@@ -1254,7 +1291,8 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 		const liveComp = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "SEMI_COMP" })
 		assert.ok(liveNvda && liveNvda.id > secondShiftId, "Live leaf shift must stream immediately with monotonic log ID")
 		assert.equal(liveNvda.data.article_id, "art_sse_live_3")
-		assert.equal(liveNvda.data.reason, undefined, "Compact live shift omits prose reason unless include_prose=true")
+		assert.equal(liveNvda.data.reason, undefined, "Compact live shift omits prose reason unless include=prose")
+		assert.ok(typeof liveNvda.data.burst_factor === "number" && liveNvda.data.burst_factor < 1.0, "Live SSE shift must preserve burst_factor to match REST /api/shifts")
 		assert.ok(liveComp && liveComp.id > liveNvda.id, "Live composite Rollup shift must stream immediately after leaf shift")
 		assert.ok(typeof liveComp.data.gross_score === "number")
 		const hb = frames.find(function (f) { return f.event === "state" })
@@ -1264,6 +1302,158 @@ test("Live SSE Stream (GET /api/events) and Gapless Shift Cursors (GET /api/shif
 		try {
 			await reader.cancel()
 		} catch {}
+	})
+	await t.test("documents limit bounds/include in OpenAPI and enforces 5000 compact vs 500 prose limit caps", async function () {
+		const specRes = await fetch(`${baseUrl}/api/openapi.json`)
+		assert.equal(specRes.status, 200)
+		const spec = await specRes.json()
+		assert.equal(spec.paths["/api/events"], undefined, "Legacy /api/events must be removed in favor of /api/sse")
+		assert.equal(spec.paths["/api/topics/{topic}/shifts"], undefined, "Duplicate /api/topics/:topic/shifts must be removed in favor of /api/shifts?topics=")
+		assert.equal(spec.paths["/api/errors"], undefined, "Duplicate /api/errors must be removed in favor of /api/logs?event=error")
+		assert.equal(spec.paths["/api/ingest"], undefined, "Duplicate /api/ingest must be removed in favor of POST /api/articles")
+		const params = spec.paths["/api/shifts"].get.parameters
+		const globalShiftParamNames = params.map(function (p) { return p.name })
+		assert.ok(globalShiftParamNames.includes("topics"), "GET /api/shifts must expose topics param")
+		assert.ok(!globalShiftParamNames.includes("topic"), "GET /api/shifts must not expose duplicate singular topic param")
+		const limitParam = params.find(function (p) { return p.name === "limit" })
+		const includeParam = params.find(function (p) { return p.name === "include" })
+		assert.ok(limitParam, "/api/shifts must document limit")
+		assert.equal(limitParam.schema.type, "integer")
+		assert.equal(limitParam.schema.default, 20)
+		assert.equal(limitParam.schema.minimum, 1)
+		assert.equal(limitParam.schema.maximum, 5000)
+		assert.ok(includeParam, "/api/shifts must document include")
+		assert.equal(includeParam.schema.type, "string")
+		const bulkNow = Date.now()
+		const bulkLogs = []
+		for (let i = 0; i < 650; i++) {
+			bulkLogs.push({
+				event: "analyzed",
+				article_id: null,
+				topic_id: "SEMI_COMP",
+				owner_id: "",
+				old_score: 0.0,
+				new_score: 0.05,
+				score_delta: 0.05,
+				confidence: 0.8,
+				reason: "Rollup",
+				metadata_json: {
+					gross_score: 0.05,
+					conflict: 0.0,
+					dispersion: 0.01
+				},
+				created_at: bulkNow + i
+			})
+		}
+		db.logs.insertBatch(bulkLogs)
+		const defaultLimitRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(defaultLimitRes.status, 200)
+		assert.equal((await defaultLimitRes.json()).length, 20, "Default limit must remain 20")
+		const compactBulkRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&limit=5000`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(compactBulkRes.status, 200)
+		const compactBulk = await compactBulkRes.json()
+		assert.ok(compactBulk.length >= 652, "Compact default must return >500 shifts (up to 5000)")
+		assert.equal(compactBulk[0].type, "rollup")
+		assert.equal(compactBulk[0].reason, undefined)
+		const proseCappedRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&include=prose&limit=5000`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(proseCappedRes.status, 200)
+		const proseCapped = await proseCappedRes.json()
+		assert.equal(proseCapped.length, 500, "include=prose must fall back to max limit 500")
+		assert.equal(proseCapped[0].reason, "Rollup")
+		const durSinceRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&since=1h&limit=5`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(durSinceRes.status, 200)
+		assert.equal((await durSinceRes.json()).length, 5, "GET /api/shifts must support relative duration since=1h")
+		const isoSinceRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&since=${encodeURIComponent(new Date(bulkNow - 60000).toISOString())}&limit=5`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(isoSinceRes.status, 200)
+		assert.equal((await isoSinceRes.json()).length, 5, "GET /api/shifts must support ISO-8601 since timestamps")
+		const limitZeroRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&limit=0`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(limitZeroRes.status, 200)
+		assert.equal((await limitZeroRes.json()).length, 1, "limit=0 must clamp to 1 instead of silently falling back to 20")
+		for (const badQuery of ["limit=abc", "limit=1.5", "offset=-1", "offset=abc", "min_delta=abc", "since=abc", "until=abc", "after_id=-1", "after_id=abc", "include=bogus", "include_prose=true", "topic=NVDA", "all=bogus", "topics=,,,"]) {
+			const badRes = await fetch(`${baseUrl}/api/shifts?${badQuery}`, {
+				headers: { "authorization": `Bearer ${daemonToken}` }
+			})
+			assert.equal(badRes.status, 400, `Malformed /api/shifts query '${badQuery}' must fail loud with 400`)
+		}
+		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include_prose=true", "after_id=abc", "heartbeat=-1", "topics=,,,"]) {
+			const badEvRes = await fetch(`${baseUrl}/api/sse?${badSseQuery}`, {
+				headers: { "authorization": `Bearer ${daemonToken}` }
+			})
+			assert.equal(badEvRes.status, 400, `Malformed /api/sse query '${badSseQuery}' must fail loud with 400`)
+		}
+		const nonAdminOwnerProbe = await fetch(`${baseUrl}/api/shifts?owner_id=nonexistent_user_probe`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(nonAdminOwnerProbe.status, 403, "Non-admin owner_id probe must fail with 403 before user lookup")
+		const literalStarShifts = await fetch(`${baseUrl}/api/shifts?topics=*`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(literalStarShifts.status, 404, "topics=* on /api/shifts is treated as a literal topic reference, returning 404")
+		const literalStarSse = await fetch(`${baseUrl}/api/sse?topics=*`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(literalStarSse.status, 404, "topics=* on /api/sse is treated as a literal topic reference, returning 404")
+		db.logs.insert({
+			event: "analyzed",
+			article_id: "art_sse_2",
+			topic_id: "SECRET_ALPHA",
+			owner_id: other.id,
+			old_score: 0.0,
+			new_score: 0.4,
+			score_delta: 0.4,
+			confidence: 0.9,
+			reason: "Private alpha shift",
+			created_at: bulkNow + 900
+		})
+		const omittedTopicsRes = await fetch(`${baseUrl}/api/shifts?after_id=0&limit=5000`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(omittedTopicsRes.status, 200)
+		const omittedTopicsShifts = await omittedTopicsRes.json()
+		assert.ok(omittedTopicsShifts.some(function (s) { return s.topic === "NVDA" }))
+		assert.ok(!omittedTopicsShifts.some(function (s) { return s.topic === `${other.id}/SECRET_ALPHA` }), "Omitting topics returns accessible shifts without leaking private topics")
+		const { formatShift } = await import("../api/shifts.js")
+		const legacySynthRollup = formatShift({
+			id: 9991,
+			event: "synthesized",
+			article_id: null,
+			topic_id: "SEMI_COMP",
+			owner_id: "",
+			old_score: 0.1,
+			new_score: 0.25,
+			score_delta: 0.15,
+			confidence: 0.85,
+			reason: "Legacy synthesized rollup",
+			created_at: bulkNow + 950
+		}, false)
+		assert.ok(legacySynthRollup)
+		assert.equal(legacySynthRollup.type, "rollup", "Legacy synthesized rollup with article_id=null must format as type: 'rollup'")
+		const zeroDeltaLeaf = formatShift({
+			id: 9992,
+			event: "analyzed",
+			article_id: "art_sse_1",
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.2,
+			new_score: 0.2,
+			score_delta: 0,
+			confidence: 0.7,
+			reason: "Matched with neutral 0.0000 score_delta",
+			created_at: bulkNow + 960
+		}, true)
+		assert.equal(zeroDeltaLeaf, null, "Zero-delta leaf matches must return null from formatShift even when includeProse=true")
 	})
 })
 
@@ -1322,7 +1512,7 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		assert.equal(specRes.status, 200)
 		const spec = await specRes.json()
 		const paramNames = spec.paths["/api/articles"].get.parameters.map(function (p) { return p.name })
-		for (const expected of ["q", "topic", "source", "since", "until", "sort", "include", "limit", "offset"]) {
+		for (const expected of ["q", "topics", "source", "since", "until", "sort", "include", "limit", "offset"]) {
 			assert.ok(paramNames.includes(expected), `OpenAPI /api/articles must document ${expected}`)
 		}
 	})
@@ -1405,36 +1595,41 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		})
 		assert.equal(unsafeLimitRes.status, 400)
 		for (const invalidTopic of ["~", "~/"]) {
-			const badTopicRes = await fetch(`${baseUrl}/api/articles?topic=${encodeURIComponent(invalidTopic)}`, {
+			const badTopicRes = await fetch(`${baseUrl}/api/articles?topics=${encodeURIComponent(invalidTopic)}`, {
 				headers: { authorization: `Bearer ${bobToken}` }
 			})
 			assert.equal(badTopicRes.status, 400, `Invalid topic '${invalidTopic}' must return 400, not 500`)
 		}
 	})
 	await t.test("Topic filter enforces visibility ACLs (403 for private foreign topic, 200 for owner/public/admin)", async function () {
-		const bobPrivate = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent(`${alice.username}/ALICE_PRIVATE`)}`, {
+		const bobPrivate = await fetch(`${baseUrl}/api/articles?q=TSMC&topics=${encodeURIComponent(`${alice.username}/ALICE_PRIVATE`)}`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
 		assert.equal(bobPrivate.status, 403)
-		const aliceOwn = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent("~/ALICE_PRIVATE")}`, {
+		const aliceOwn = await fetch(`${baseUrl}/api/articles?q=TSMC&topics=${encodeURIComponent("~/ALICE_PRIVATE")}`, {
 			headers: { authorization: `Bearer ${aliceToken}` }
 		})
 		assert.equal(aliceOwn.status, 200)
 		const aliceOwnData = await aliceOwn.json()
 		assert.equal(aliceOwnData.length, 1)
 		assert.equal(aliceOwnData[0].id, "http_art_1")
-		const bobPublic = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent(`${alice.username}/ALICE_PUBLIC`)}`, {
+		const bobPublic = await fetch(`${baseUrl}/api/articles?q=TSMC&topics=${encodeURIComponent(`${alice.username}/ALICE_PUBLIC`)}`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
 		assert.equal(bobPublic.status, 200)
 		const bobPublicData = await bobPublic.json()
 		assert.equal(bobPublicData.length, 1)
 		assert.equal(bobPublicData[0].id, "http_art_3")
-		const adminPrivate = await fetch(`${baseUrl}/api/articles?q=TSMC&topic=${encodeURIComponent(`${alice.username}/ALICE_PRIVATE`)}`, {
+		const adminPrivate = await fetch(`${baseUrl}/api/articles?q=TSMC&topics=${encodeURIComponent(`${alice.username}/ALICE_PRIVATE`)}`, {
 			headers: { authorization: `Bearer ${adminToken}` }
 		})
 		assert.equal(adminPrivate.status, 200)
 		assert.equal((await adminPrivate.json()).length, 1)
+		const multiTopicsRes = await fetch(`${baseUrl}/api/articles?topics=${encodeURIComponent(`~/ALICE_PRIVATE,${alice.username}/ALICE_PUBLIC`)}`, {
+			headers: { authorization: `Bearer ${aliceToken}` }
+		})
+		assert.equal(multiTopicsRes.status, 200)
+		assert.equal((await multiTopicsRes.json()).length, 2, "GET /api/articles?topics=A,B must support multi-topic filtering")
 	})
 })
 

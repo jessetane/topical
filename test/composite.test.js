@@ -5,7 +5,7 @@ import { calculateTier1Rollup, needsSynthesis, synthesizeAndPersistLeaf } from "
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { defaultEventHandlers } from "../notify.js"
-import { getState as getTopicStateApi } from "../api/topics.js"
+import { get as getTopicApi } from "../api/topics.js"
 
 test("Engine: batch cascade rollup computes pure weighted rollup, emits a single shift log per composite per batch, and propagates across ranks", async function(t) {
 	const db = createDb(":memory:")
@@ -858,8 +858,9 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	db.topics.upsert({ id: "COLD_COMP", owner_id: "", name: "Cold Composite", dependencies: { "BULL_LEAF": 0.5, "BEAR_LEAF": 0.5 } })
 	db.topics.upsert({ id: "COLD_ONLY_LEAF", owner_id: "", name: "Cold Leaf", extends: "theme" })
 	db.topics.upsert({ id: "ZERO_COV_COMP", owner_id: "", name: "Zero Cov Composite", dependencies: { "COLD_ONLY_LEAF": 1.0 } })
-	const zeroCovState = await getTopicStateApi({ db, engine, actor: { isAdmin: true }, topic: "ZERO_COV_COMP" })
-	assert.ok(zeroCovState, "GET /api/topics/:topic/state under lazy_synthesis must return cold runtime state rather than null")
+	const zeroCovTopic = await getTopicApi({ db, engine, actor: { isAdmin: true }, topic: "ZERO_COV_COMP", include: "state" })
+	const zeroCovState = zeroCovTopic.state
+	assert.ok(zeroCovState, "GET /api/topics/:topic?include=state under lazy_synthesis must return cold runtime state rather than null")
 	assert.equal(zeroCovState.score, 0.0)
 	assert.equal(zeroCovState.gross_score, 0.0)
 	assert.equal(zeroCovState.conflict, 0.0)

@@ -95,9 +95,9 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.ok(initJson.result.capabilities.tools)
 		assert.equal(initJson.result.capabilities.resources, undefined)
 		assert.ok(initJson.result.instructions.includes("http_api"))
-		assert.ok(initJson.result.instructions.includes("/api/topics/:topic/state"))
-		assert.ok(initJson.result.instructions.includes("/api/users/:id/grant"))
-		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topic=&source=&since=7d&until=&sort=relevance|recent&include=raw&limit=20&offset=0"))
+		assert.ok(initJson.result.instructions.includes("/api/topics/:topic"))
+		assert.ok(initJson.result.instructions.includes("/api/users/:id"))
+		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&include=raw&limit=20&offset=0"))
 	})
 	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
 		const listRes = await handler.handleRpcMessage({
@@ -120,7 +120,9 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		const spec = JSON.parse(specRes.result.content[0].text)
 		assert.equal(spec.openapi, "3.0.3")
 		assert.ok(spec.paths["/api/topics"])
-		assert.ok(spec.paths["/api/topics/{topic}/state"])
+		assert.ok(spec.paths["/api/topics/{topic}"])
+		assert.ok(spec.paths["/api/shifts"])
+		assert.ok(spec.paths["/api/sse"])
 		assert.ok(spec.paths["/api/account"])
 	})
 	await t.test("http_api topics lifecycle: templates, create, get, state, update, backfill, delete (and relative path normalization)", async function () {
@@ -168,9 +170,9 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		}, 15)
 		assert.equal(updRes.result.isError, false)
 		assert.equal(JSON.parse(updRes.result.content[0].text).description, "Updated datacenter tracker")
-		const stateRes = await callHttpApi(analystToken, { url: "/api/topics/AI_DATACENTERS/state" }, 16)
+		const stateRes = await callHttpApi(analystToken, { url: "/api/topics/AI_DATACENTERS?include=state" }, 16)
 		assert.equal(stateRes.result.isError, false)
-		assert.equal(JSON.parse(stateRes.result.content[0].text).topic_id, "AI_DATACENTERS")
+		assert.equal(JSON.parse(stateRes.result.content[0].text).state.topic_id, "AI_DATACENTERS")
 		const bfRes = await callHttpApi(analystToken, {
 			method: "POST",
 			url: "/api/topics/AI_DATACENTERS/backfill",
@@ -201,7 +203,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(JSON.parse(srcCreate.result.content[0].text).id, "custom_wire")
 		const ingestRes = await callHttpApi(analystToken, {
 			method: "POST",
-			url: "/api/ingest",
+			url: "/api/articles",
 			body: [
 				{
 					source: "custom_wire",
@@ -223,7 +225,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(searchHits.length, 1)
 		assert.ok(searchHits[0].title.includes("Rubin Ultra"))
 		testDb.topics.upsert({ id: "ADMIN_SECRET", owner_id: adminUser.id, name: "Admin Secret", is_public: 0 })
-		const forbiddenTopicSearch = await callHttpApi(analystToken, { url: `/api/articles?q=Rubin&topic=${encodeURIComponent(`${adminUser.id}/ADMIN_SECRET`)}` }, 222)
+		const forbiddenTopicSearch = await callHttpApi(analystToken, { url: `/api/articles?q=Rubin&topics=${encodeURIComponent(`${adminUser.id}/ADMIN_SECRET`)}` }, 222)
 		assert.equal(forbiddenTopicSearch.result.isError, true)
 		assert.match(forbiddenTopicSearch.result.content[0].text, /403|Forbidden/)
 		testDb.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", is_public: 1, meta: { tickers: ["NVDA"] } })
@@ -246,6 +248,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(JSON.parse(wlDel.result.content[0].text).ok, true)
 		testDb.logs.insert({
 			event: "analyzed",
+			article_id: "art_nvda_mcp_1",
 			topic_id: "NVDA",
 			owner_id: "",
 			score_delta: 0.25,
@@ -253,18 +256,15 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 			entities: { product: "Rubin Ultra" },
 			created_at: Date.now()
 		})
-		const shiftsRes = await callHttpApi(analystToken, { url: "/api/topics/NVDA/shifts" }, 25)
+		const shiftsRes = await callHttpApi(analystToken, { url: "/api/shifts?topics=NVDA" }, 25)
 		assert.equal(shiftsRes.result.isError, false)
 		assert.equal(JSON.parse(shiftsRes.result.content[0].text).length, 1)
-		const entRes = await callHttpApi(analystToken, { url: "/api/topics/NVDA/entities" }, 26)
+		const entRes = await callHttpApi(analystToken, { url: "/api/logs?topics=NVDA&has_entities=true" }, 26)
 		assert.equal(entRes.result.isError, false)
 		assert.equal(JSON.parse(entRes.result.content[0].text).length, 1)
-		const eventsSnapRes = await callHttpApi(analystToken, { url: "/api/events?topics=SPX,NVDA&after_id=0" }, 27)
-		assert.equal(eventsSnapRes.result.isError, false)
-		const eventsSnap = JSON.parse(eventsSnapRes.result.content[0].text)
-		assert.ok(Array.isArray(eventsSnap.topics))
-		assert.equal(eventsSnap.topics.length, 2)
-		assert.ok(Array.isArray(eventsSnap.shifts))
+		const sseViaMcp = await callHttpApi(analystToken, { url: "/api/sse?topics=SPX,NVDA" }, 27)
+		assert.equal(sseViaMcp.result.isError, true)
+		assert.match(sseViaMcp.result.content[0].text, /streaming HTTP connection/)
 	})
 	await t.test("http_api account, sessions, and admin users capability endpoints", async function () {
 		const accGet = await callHttpApi(analystToken, { url: "/api/account" }, 30)
@@ -280,8 +280,8 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		const sessList = await callHttpApi(analystToken, { url: "/api/sessions" }, 32)
 		assert.equal(sessList.result.isError, false)
 		const parsedSessList = JSON.parse(sessList.result.content[0].text)
-		assert.ok(parsedSessList.sessions.length >= 1)
-		assert.equal(parsedSessList.sessions[0].token, undefined)
+		assert.ok(parsedSessList.length >= 1)
+		assert.equal(parsedSessList[0].token, undefined)
 		const mintedViaMcp = await callHttpApi(analystToken, {
 			method: "POST",
 			url: "/api/sessions",
@@ -296,13 +296,13 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 			url: `/api/sessions/${mintedObj.id}`
 		}, 322)
 		assert.equal(revokeViaMcp.result.isError, false)
-		const adminSessList = await callHttpApi(adminToken, { url: "/api/sessions?scope=all" }, 33)
+		const adminSessList = await callHttpApi(adminToken, { url: "/api/sessions?all=true" }, 33)
 		assert.equal(adminSessList.result.isError, false)
-		assert.ok(JSON.parse(adminSessList.result.content[0].text).sessions.length >= 3)
+		assert.ok(JSON.parse(adminSessList.result.content[0].text).length >= 3)
 		const grantRes = await callHttpApi(adminToken, {
-			method: "POST",
-			url: `/api/users/${freeUser.id}/grant`,
-			body: { capability: "paid" }
+			method: "PATCH",
+			url: `/api/users/${freeUser.id}`,
+			body: { capabilities: ["paid"] }
 		}, 34)
 		assert.equal(grantRes.result.isError, false)
 		assert.ok(JSON.parse(grantRes.result.content[0].text).capabilities.includes("paid"))

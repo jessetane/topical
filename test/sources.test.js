@@ -946,21 +946,17 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	assert.equal(isArticleSourceAllowedForTopic(equityAapl, sndkSecArt), false)
 })
 
-test("api.articles.ingest: enforces source registration, push-mode, and ownership", async function() {
+test("api.articles.create: enforces source registration, push-mode, and ownership", async function() {
 	const db = createDb(":memory:")
 	const alice = db.users.create({ email: "alice@test.com", capabilities: ["paid"] })
 	const bob = db.users.create({ email: "bob@test.com", capabilities: ["paid"] })
 	const admin = db.users.create({ email: "admin@test.com", capabilities: ["admin", "paid"] })
-
-	// Register a push source for Alice
 	db.sources.create({
 		id: "alice_feed",
 		owner_id: alice.id,
 		name: "Alice Feed",
 		mode: "push"
 	})
-
-	// Register a pull source for Alice
 	db.sources.create({
 		id: "alice_pull_feed",
 		owner_id: alice.id,
@@ -968,13 +964,10 @@ test("api.articles.ingest: enforces source registration, push-mode, and ownershi
 		mode: "pull",
 		url: "https://example.com/rss"
 	})
-
-	const { ingest } = await import("../api/articles.js")
-
-	// 1. Unregistered source -> Rejection (403)
+	const { create } = await import("../api/articles.js")
 	await assert.rejects(
 		async function() {
-			await ingest({
+			await create({
 				db,
 				actor: alice,
 				article: { title: "Unregistered", source: "random_source" }
@@ -986,11 +979,9 @@ test("api.articles.ingest: enforces source registration, push-mode, and ownershi
 			return true
 		}
 	)
-
-	// 2. Pushing to a pull-mode source -> Rejection (403)
 	await assert.rejects(
 		async function() {
-			await ingest({
+			await create({
 				db,
 				actor: alice,
 				article: { title: "Pull Push Attempt", source: "alice_pull_feed" }
@@ -1002,11 +993,9 @@ test("api.articles.ingest: enforces source registration, push-mode, and ownershi
 			return true
 		}
 	)
-
-	// 3. Pushing to another user's push source -> Rejection (403)
 	await assert.rejects(
 		async function() {
-			await ingest({
+			await create({
 				db,
 				actor: bob,
 				article: { title: "Bob Spoofing Alice", source: "alice_feed" }
@@ -1018,25 +1007,20 @@ test("api.articles.ingest: enforces source registration, push-mode, and ownershi
 			return true
 		}
 	)
-
-	// 4. Pushing to own registered push source -> Success (200)
-	const aliceSuccess = await ingest({
+	const aliceSuccess = await create({
 		db,
 		actor: alice,
 		article: { title: "Alice Valid Post", source: "alice_feed", content: "Valid content" }
 	})
 	assert.equal(aliceSuccess.ok, true)
 	assert.equal(aliceSuccess.count, 1)
-
-	// 5. Admin can push to any push or platform source
-	const adminSuccess = await ingest({
+	const adminSuccess = await create({
 		db,
 		actor: admin,
 		article: { title: "Admin Post", source: "alice_feed", content: "Admin content" }
 	})
 	assert.equal(adminSuccess.ok, true)
 	assert.equal(adminSuccess.count, 1)
-
 	db.close()
 })
 

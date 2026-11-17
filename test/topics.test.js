@@ -15,7 +15,7 @@ import { BaseScorer } from "../scorers/base.js"
 import { JevScorer } from "../scorers/jev.js"
 import { GeminiScorer } from "../scorers/gemini.js"
 import { createDb } from "../db/index.js"
-import { list, getState } from "../api/topics.js"
+import { list, get } from "../api/topics.js"
 
 test("Topic parsing: handles bare, qualified, and custom tenant topics", function() {
 	const bare = parseTopicId("NVDA")
@@ -1226,7 +1226,7 @@ test("validateAndQualifyDependencies: resolves local and global topics, rejects 
 	}, /Theme topic "DOES_NOT_EXIST" does not exist/)
 })
 
-test("api.topics.getState and list: dynamically calculates tier-1 rollup for unevaluated composite topics and separates .state", async function() {
+test("api.topics.get(include=state) and list: dynamically calculates tier-1 rollup for unevaluated composite topics and separates .state", async function() {
 	const db = createDb(":memory:")
 	const user = db.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
 	db.topics.upsert({
@@ -1266,7 +1266,8 @@ test("api.topics.getState and list: dynamically calculates tier-1 rollup for une
 		updated_at: Date.now()
 	})
 
-	const state = await getState({ db, actor: user, topic: "MY_COMPOSITE" })
+	const topicWithState = await get({ db, actor: user, topic: "MY_COMPOSITE", include: "state" })
+	const state = topicWithState.state
 	assert.ok(state)
 	assert.equal(state.topic_id, "MY_COMPOSITE")
 	assert.equal(state.score, 0.8) // 0.6 * 1.0 + 0.4 * 0.5 = 0.8
@@ -1473,8 +1474,9 @@ test("Multi-tenant owner-relative references: composite rollup in API and delete
 		name: "Bob Composite B",
 		dependencies: { "~/LEAF_A": 1.0 }
 	})
-	const stateRes = await getState({ db, actor: user, topic: "~/COMP_B" })
-	assert.equal(stateRes.score, 0.6, "getState composite rollup must resolve ~/LEAF_A to owner's constituent state")
+	const topicRes = await get({ db, actor: user, topic: "~/COMP_B", include: "state" })
+	const stateRes = topicRes.state
+	assert.equal(stateRes.score, 0.6, "topics.get(include=state) composite rollup must resolve ~/LEAF_A to owner's constituent state")
 	assert.equal(stateRes.confidence, 0.9)
 	db.logs.insert({
 		event: "analyzed",
