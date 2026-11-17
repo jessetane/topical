@@ -24,7 +24,7 @@ export function up ({ sqlite }) {
 			WHERE event = 'analyzed'
 			  AND reason IS NOT NULL
 			  AND (
-			      reason = 'Rollup'
+			      article_id IS NULL
 			   OR reason LIKE 'Positive catalyst for %: %'
 			   OR reason LIKE 'Moderate positive signal for %: %'
 			   OR reason LIKE 'Negative catalyst for %: %'
