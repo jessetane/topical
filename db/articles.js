@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { parseTopicRef, DEFAULT_OWNER } from "../topic.js"
-import { createBadOptionError, parseIntOption, parseTimeOption, parseIncludeOption } from "./options.js"
+import { createBadOptionError, parseIntOption, parseTimeOption } from "./options.js"
 
 export function initFts (db) {
 	const cols = db.prepare("PRAGMA table_info(articles)").all().map(function(c) { return c.name })
@@ -256,9 +256,18 @@ function parseSortOption (val, hasQuery) {
 	return trimmed
 }
 
-function parseIncludeRaw (opts) {
-	if (opts.includeRaw === true) return true
-	return parseIncludeOption(opts.include, ["raw"]).has("raw")
+export function formatArticle (src) {
+	if (!src) return null
+	return {
+		id: src.id,
+		url: src.url || null,
+		title: src.title || "",
+		content: src.content !== undefined ? src.content : "",
+		source: src.source || "unknown",
+		author: src.author || null,
+		published_at: src.published_at !== undefined && src.published_at !== null ? Number(src.published_at) : null,
+		ingested_at: src.ingested_at !== undefined && src.ingested_at !== null ? Number(src.ingested_at) : null
+	}
 }
 
 export function list (db, limitOrOptions = 50, options = {}) {
@@ -281,7 +290,6 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	const offset = rawOffset
 	const since = parseTimeOption(opts.since, "since")
 	const until = parseTimeOption(opts.until, "until")
-	const includeRaw = parseIncludeRaw(opts)
 	const source = typeof opts.source === "string" && opts.source.trim() ? opts.source.trim() : null
 	const ftsQuery = buildFtsQuery(opts.q)
 	const sort = parseSortOption(opts.sort, ftsQuery !== null && ftsQuery !== "")
@@ -348,9 +356,11 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	} else if (hasTopic && !isMultiTopic && ftsQuery === null) {
 		orderClause = "ORDER BY l.created_at DESC, l.id DESC"
 	}
-	const selectCols = includeRaw
-		? "a.rowid AS seq, a.*"
-		: "a.rowid AS seq, a.id, a.url, a.title, a.content, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at"
+	const fieldsSet = opts.fields instanceof Map ? opts.fields : null
+	const needContent = !fieldsSet || fieldsSet.has("content")
+	const selectCols = needContent
+		? "a.rowid AS seq, a.id, a.url, a.title, a.content, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at"
+		: "a.rowid AS seq, a.id, a.url, a.title, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at"
 	const query = `
 		SELECT ${selectCols}
 		${fromClause}

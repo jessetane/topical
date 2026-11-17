@@ -93,11 +93,85 @@ export function parseIncludeOption (val, allowedValues = []) {
 	const trimmed = val.trim().toLowerCase()
 	if (!trimmed) return out
 	const parts = trimmed.split(",").map(function (s) { return s.trim() }).filter(Boolean)
+	if (parts.length === 0) {
+		throw createBadOptionError("include parameter must contain at least one relation.")
+	}
 	for (const p of parts) {
 		if (!allowed.has(p)) {
-			throw createBadOptionError(`Invalid include field '${p}'. Allowed: ${Array.from(allowed).join(", ")}.`)
+			throw createBadOptionError(`Invalid include relation '${p}'. Allowed: ${Array.from(allowed).join(", ")}.`)
 		}
 		out.add(p)
 	}
 	return out
+}
+
+const FIELD_PATH_RE = /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/
+
+export function parseFieldsOption (val) {
+	if (val === undefined || val === null) return null
+	if (typeof val !== "string") {
+		throw createBadOptionError("fields must be a comma-separated string of field names.")
+	}
+	const trimmed = val.trim()
+	if (!trimmed) return null
+	const parts = trimmed.split(",").map(function (s) { return s.trim() }).filter(Boolean)
+	if (parts.length === 0) {
+		throw createBadOptionError("fields parameter must contain at least one field name.")
+	}
+	const tree = new Map()
+	for (const p of parts) {
+		if (!FIELD_PATH_RE.test(p)) {
+			throw createBadOptionError(`Invalid field path '${p}'.`)
+		}
+		const segs = p.split(".")
+		let node = tree
+		for (let i = 0; i < segs.length; i++) {
+			const seg = segs[i]
+			const isLeaf = i === segs.length - 1
+			if (isLeaf) {
+				node.set(seg, true)
+				break
+			}
+			const existing = node.get(seg)
+			if (existing === true) break
+			if (!existing) {
+				const child = new Map()
+				node.set(seg, child)
+				node = child
+			} else {
+				node = existing
+			}
+		}
+	}
+	return tree
+}
+
+function projectNode (obj, tree) {
+	if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj
+	const out = {}
+	for (const [key, sub] of tree.entries()) {
+		if (!Object.prototype.hasOwnProperty.call(obj, key) || obj[key] === undefined) continue
+		const val = obj[key]
+		if (sub === true || val === null || typeof val !== "object") {
+			out[key] = val
+		} else if (Array.isArray(val)) {
+			out[key] = val.map(function (item) {
+				return (item && typeof item === "object" && !Array.isArray(item)) ? projectNode(item, sub) : item
+			})
+		} else {
+			out[key] = projectNode(val, sub)
+		}
+	}
+	return out
+}
+
+export function projectFields (data, fieldsTree) {
+	if (!fieldsTree || data === null || data === undefined) return data
+	if (Array.isArray(data)) {
+		return data.map(function (item) { return projectNode(item, fieldsTree) })
+	}
+	if (typeof data === "object") {
+		return projectNode(data, fieldsTree)
+	}
+	return data
 }

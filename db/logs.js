@@ -196,13 +196,17 @@ export function list (db, options = {}) {
 		conditions.push("l.created_at <= ?")
 		params.push(untilVal)
 	}
+	const includeArticle = Boolean(options.includeArticle)
 	const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""
 	params.push(limit, offset)
+	const articleCols = includeArticle
+		? ", a.url AS article_url, a.title AS article_title, a.content AS article_content, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
+		: ""
 	const query = `
-		SELECT l.*, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
+		SELECT l.*${articleCols}
 		FROM logs l
 		LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id
-		LEFT JOIN articles a ON l.article_id = a.id
+		${includeArticle ? "LEFT JOIN articles a ON l.article_id = a.id" : ""}
 		${whereClause}
 		ORDER BY l.created_at DESC, l.id DESC
 		LIMIT ? OFFSET ?
@@ -210,14 +214,10 @@ export function list (db, options = {}) {
 	const rows = db.prepare(query).all(...params)
 	return rows.map(function(r) {
 		const hydrated = hydrate(r)
-		return {
+		const out = {
 			id: hydrated.id,
 			event: hydrated.event,
 			article_id: hydrated.article_id || null,
-			article_title: hydrated.article_title || null,
-			article_source: hydrated.article_source || null,
-			article_published_at: hydrated.article_published_at !== undefined && hydrated.article_published_at !== null ? hydrated.article_published_at : null,
-			article_ingested_at: hydrated.article_ingested_at !== undefined && hydrated.article_ingested_at !== null ? hydrated.article_ingested_at : null,
 			topic_id: hydrated.topic_id,
 			owner_id: hydrated.owner_id,
 			old_score: hydrated.old_score,
@@ -229,6 +229,19 @@ export function list (db, options = {}) {
 			metadata_json: hydrated.metadata_json || null,
 			created_at: hydrated.created_at
 		}
+		if (includeArticle && hydrated.article_id && (hydrated.article_title !== undefined || hydrated.article_source !== undefined || hydrated.article_published_at !== undefined)) {
+			out.article = {
+				id: hydrated.article_id,
+				url: hydrated.article_url || null,
+				title: hydrated.article_title || "",
+				content: hydrated.article_content !== undefined ? hydrated.article_content : "",
+				source: hydrated.article_source || "unknown",
+				author: hydrated.article_author || null,
+				published_at: hydrated.article_published_at !== undefined && hydrated.article_published_at !== null ? Number(hydrated.article_published_at) : null,
+				ingested_at: hydrated.article_ingested_at !== undefined && hydrated.article_ingested_at !== null ? Number(hydrated.article_ingested_at) : null
+			}
+		}
+		return out
 	})
 }
 
@@ -331,8 +344,8 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	const minDeltaVal = parseNumberOption(options?.minDelta, null, "min_delta")
 	const sinceVal = parseTimeOption(options?.since, "since")
 	const untilVal = parseTimeOption(options?.until, "until")
-	const includeProse = options?.includeProse !== false
-	const defaultMaxLimit = includeProse ? 500 : 5000
+	const includeArticle = Boolean(options?.includeArticle)
+	const defaultMaxLimit = includeArticle ? 500 : 5000
 	const maxLimit = Number.isInteger(options?.maxLimit) && options.maxLimit > 0 ? options.maxLimit : defaultMaxLimit
 	const rawLimit = parseIntOption(limit, 20, "limit")
 	const parsedLimit = Math.min(maxLimit, Math.max(1, rawLimit))
@@ -389,19 +402,52 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	}
 	params.push(parsedLimit, offset)
 	const orderClause = hasAfterId ? "ORDER BY l.id ASC" : "ORDER BY l.created_at DESC, l.id DESC"
-	const selectCols = includeProse
-		? "l.*"
-		: "l.id, l.event, l.topic_id, l.owner_id, l.article_id, l.old_score, l.new_score, l.score_delta, l.confidence, l.metadata_json, l.created_at"
+	const fieldsMap = options?.fields instanceof Map ? options.fields : null
+	const needReason = !fieldsMap || fieldsMap.has("reason")
+	const needEntities = !fieldsMap || fieldsMap.has("entities")
+	const needMeta = !fieldsMap || fieldsMap.has("gross_score") || fieldsMap.has("conflict") || fieldsMap.has("dispersion") || fieldsMap.has("attribution_shift") || fieldsMap.has("trigger_article_ids") || fieldsMap.has("burst_factor") || fieldsMap.has("factor_attribution")
+	const logCols = [
+		"l.id", "l.event", "l.topic_id", "l.owner_id", "l.article_id",
+		"l.old_score", "l.new_score", "l.score_delta", "l.confidence", "l.created_at"
+	]
+	if (needReason) logCols.push("l.reason")
+	if (needEntities) logCols.push("l.entities")
+	if (needMeta) logCols.push("l.metadata_json")
+	let articleCols = ""
+	let articleJoin = ""
+	if (includeArticle) {
+		const subArt = fieldsMap ? fieldsMap.get("article") : true
+		const needArtContent = !subArt || subArt === true || (subArt instanceof Map && subArt.has("content"))
+		articleCols = needArtContent
+			? ", a.url AS article_url, a.title AS article_title, a.content AS article_content, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
+			: ", a.url AS article_url, a.title AS article_title, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
+		articleJoin = "LEFT JOIN articles a ON l.article_id = a.id"
+	}
 	const rows = db.prepare(`
-		SELECT ${selectCols}, a.title as article_title, a.source as article_source, a.published_at as article_published_at, a.ingested_at as article_ingested_at
+		SELECT ${logCols.join(", ")}${articleCols}
 		FROM logs l
 		${joinTopics ? "LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id" : ""}
-		LEFT JOIN articles a ON l.article_id = a.id
+		${articleJoin}
 		WHERE ${conditions.join(" AND ")}
 		${orderClause}
 		LIMIT ? OFFSET ?
 	`).all(...params)
-	return rows.map(hydrate)
+	return rows.map(function (row) {
+		const h = hydrate(row)
+		if (includeArticle && h.article_id && (h.article_title !== undefined || h.article_source !== undefined || h.article_published_at !== undefined)) {
+			h.article = {
+				id: h.article_id,
+				url: h.article_url || null,
+				title: h.article_title || "",
+				content: h.article_content !== undefined ? h.article_content : "",
+				source: h.article_source || "unknown",
+				author: h.article_author || null,
+				published_at: h.article_published_at !== undefined && h.article_published_at !== null ? Number(h.article_published_at) : null,
+				ingested_at: h.article_ingested_at !== undefined && h.article_ingested_at !== null ? Number(h.article_ingested_at) : null
+			}
+		}
+		return h
+	})
 }
 
 export function getBaselineScore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = 0) {
