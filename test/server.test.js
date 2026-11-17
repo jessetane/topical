@@ -228,7 +228,14 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const listData = await listRes.json()
 		const spyTopic = listData.find(function(t) { return t.id === "SPY" })
 		assert.ok(spyTopic)
-		assert.equal(spyTopic.state.score, 0.35)
+		assert.equal(spyTopic.state, undefined, "GET /api/topics omits runtime state unless include=state")
+		const listWithStateRes = await fetch(`${baseUrl}/api/topics?include=state`, {
+			headers: { "authorization": `Bearer ${authToken}` }
+		})
+		assert.equal(listWithStateRes.status, 200)
+		const listWithState = await listWithStateRes.json()
+		const spyWithState = listWithState.find(function(t) { return t.id === "SPY" })
+		assert.equal(spyWithState.state.score, 0.35)
 		const detailRes = await fetch(`${baseUrl}/api/topics/SPY`, {
 			headers: { "authorization": `Bearer ${authToken}` }
 		})
@@ -1098,7 +1105,7 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 	let secondShiftId = 0
 	await t.test("supports multi-topic GET /api/shifts?topics=...&after_id=... in chronological ASC order", async function () {
 		const now = Date.now()
-		db.articles.insert({ id: "art_sse_1", title: "NVDA beats datacenter guidance", source: "rss:https://nvidianews.nvidia.com/releases.xml", published_at: now - 5000 })
+		db.articles.insert({ id: "art_sse_1", title: "NVDA beats datacenter guidance", content: "Full Q3 release details.", url: "https://nvidianews.nvidia.com/q3", source: "rss:https://nvidianews.nvidia.com/releases.xml", published_at: now - 5000 })
 		db.articles.insert({ id: "art_sse_2", title: "Fed signals rate hold", source: "rss:https://www.federalreserve.gov/feeds/press_monetary.xml", published_at: now - 3000 })
 		firstShiftId = Number(db.logs.insert({
 			event: "analyzed",
@@ -1173,13 +1180,16 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.equal(catchup[0].id, firstShiftId)
 		assert.equal(catchup[0].topic, "NVDA")
 		assert.equal(catchup[0].type, "article")
+		assert.equal(catchup[0].article_id, "art_sse_1")
+		assert.equal(catchup[0].article, undefined, "Default /api/shifts skips LEFT JOIN articles unless include=article")
+		assert.equal(catchup[0].article_title, undefined, "Flat article_title is eliminated in favor of ?include=article")
 		assert.equal(catchup[0].topic_id, undefined, "REST /api/shifts must use canonical topic instead of raw topic_id")
 		assert.equal(catchup[0].owner_id, undefined, "REST /api/shifts must omit raw owner_id")
 		assert.equal(catchup[0].event, undefined, "REST /api/shifts must use type instead of raw event")
-		assert.equal(catchup[0].metadata_json, undefined, "REST /api/shifts must omit raw metadata_json")
+		assert.equal(catchup[0].metadata_json, undefined, "REST /api/shifts must omit internal metadata_json")
 		assert.equal(catchup[0].burst_factor, 0.85)
-		assert.equal(catchup[0].reason, undefined, "prose is omitted by default on REST /api/shifts")
-		assert.equal(catchup[0].entities, undefined, "prose omitted by default omits entities")
+		assert.equal(catchup[0].reason, "NVDA datacenter beat", "Default /api/shifts returns all base shift fields")
+		assert.deepEqual(catchup[0].entities, [{ name: "Rubin" }])
 		assert.equal(catchup[1].id, secondShiftId)
 		assert.equal(catchup[1].topic, "SEMI_COMP")
 		assert.equal(catchup[1].type, "rollup")
@@ -1189,17 +1199,35 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.equal(catchup[1].attribution_shift, 0.132)
 		assert.deepEqual(catchup[1].trigger_article_ids, ["art_sse_1"])
 		assert.equal(catchup[1].factor_attribution.NVDA.contribution, 0.132)
-		assert.equal(catchup[1].factor_attribution.NVDA.thesis, undefined, "compact default strips constituent factor thesis on REST /api/shifts")
-		const proseRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=0&include=prose`, {
+		assert.equal(catchup[1].factor_attribution.NVDA.thesis, undefined, "factor_attribution on shifts strips constituent factor thesis")
+		const joinedArtRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=0&include=article`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
-		assert.equal(proseRes.status, 200)
-		const proseShifts = await proseRes.json()
-		assert.equal(proseShifts.length, 2)
-		assert.equal(proseShifts[0].reason, "NVDA datacenter beat")
-		assert.deepEqual(proseShifts[0].entities, [{ name: "Rubin" }])
-		assert.equal(proseShifts[0].metadata_json, undefined, "include=prose still omits raw jev metadata_json")
-		assert.equal(proseShifts[1].factor_attribution.NVDA.thesis, "Long prose should be stripped in compact SSE")
+		assert.equal(joinedArtRes.status, 200)
+		const joinedArtShifts = await joinedArtRes.json()
+		assert.equal(joinedArtShifts.length, 2)
+		assert.ok(joinedArtShifts[0].article, "include=article must join and attach full canonical article resource")
+		assert.equal(joinedArtShifts[0].article.id, "art_sse_1")
+		assert.equal(joinedArtShifts[0].article.title, "NVDA beats datacenter guidance")
+		assert.equal(joinedArtShifts[0].article.content, "Full Q3 release details.")
+		assert.equal(joinedArtShifts[0].article.url, "https://nvidianews.nvidia.com/q3")
+		assert.equal(joinedArtShifts[0].article.raw, undefined, "Joined article must never leak internal raw blob")
+		assert.equal(joinedArtShifts[1].article, undefined, "Rollup shift has no single article join")
+		const sparseRes = await fetch(`${baseUrl}/api/shifts?topics=NVDA,SEMI_COMP&after_id=0&include=article&fields=id,topic,score_delta,article.title,article.url`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(sparseRes.status, 200)
+		const sparseShifts = await sparseRes.json()
+		assert.deepEqual(Object.keys(sparseShifts[0]).sort(), ["article", "id", "score_delta", "topic"])
+		assert.deepEqual(Object.keys(sparseShifts[0].article).sort(), ["title", "url"])
+		assert.equal(sparseShifts[0].reason, undefined, "fields= projection omits unselected base fields")
+		assert.equal(sparseShifts[0].article.content, undefined, "fields=article.title,article.url omits unselected article.content")
+		const topicSparseRes = await fetch(`${baseUrl}/api/topics/SEMI_COMP?include=state&fields=id,state.score,state.gross_score`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(topicSparseRes.status, 200)
+		const topicSparse = await topicSparseRes.json()
+		assert.deepEqual(topicSparse, { id: "SEMI_COMP", state: { score: 0.132, gross_score: 0.132 } }, "Generic fields= dot-path projection works across GET /api/topics/:topic?include=state")
 		const singleTopicShiftsRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
@@ -1253,20 +1281,22 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		let frames = await waitForFrames(function (list) {
 			return list.some(function (f) { return f.event === "snapshot" }) && list.some(function (f) { return f.event === "shift" && f.id === secondShiftId })
 		})
-		const snap = frames.find(function (f) { return f.event === "snapshot" })
-		assert.ok(snap, "Must emit initial snapshot event")
+		const replayIndex = frames.findIndex(function (f) { return f.event === "shift" && f.id === secondShiftId })
+		const snapIndex = frames.findIndex(function (f) { return f.event === "snapshot" })
+		assert.ok(replayIndex !== -1 && snapIndex !== -1, "Must emit both replayed shift and snapshot")
+		assert.ok(replayIndex < snapIndex, "Causality: historical Last-Event-ID catch-up shifts must be emitted BEFORE event: snapshot")
+		const snap = frames[snapIndex]
 		assert.equal(snap.data.topics.length, 2)
 		const compSnap = snap.data.topics.find(function (x) { return x.topic === "SEMI_COMP" })
 		assert.ok(typeof compSnap.score === "number")
 		assert.ok(typeof compSnap.gross_score === "number")
 		assert.ok(typeof compSnap.conflict === "number")
 		assert.ok(typeof compSnap.dispersion === "number")
-		assert.equal(compSnap.thesis, undefined, "Compact snapshot must omit prose thesis by default")
-		const replayedRollup = frames.find(function (f) { return f.event === "shift" && f.id === secondShiftId })
-		assert.ok(replayedRollup, "Must replay missed shift after Last-Event-ID")
+		assert.equal(compSnap.thesis, undefined, "Snapshot omits state narrative details unless include=state")
+		const replayedRollup = frames[replayIndex]
 		assert.equal(replayedRollup.data.topic, "SEMI_COMP")
 		assert.equal(replayedRollup.data.gross_score, 0.132)
-		assert.equal(replayedRollup.data.factor_attribution.NVDA.thesis, undefined, "Compact rollup shift must strip constituent prose")
+		assert.equal(replayedRollup.data.factor_attribution.NVDA.thesis, undefined, "Rollup shift strips constituent prose")
 		// Trigger a live article routing pass through Engine and verify immediate SSE push + log.id cursor
 		const liveArt = {
 			id: "art_sse_live_3",
@@ -1287,11 +1317,14 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			const heartbeats = list.filter(function (f) { return f.event === "state" })
 			return liveShifts.length >= 2 && heartbeats.length >= 1
 		})
-		const liveNvda = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "NVDA" })
+		const liveNvdaIdx = frames.findIndex(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "NVDA" })
+		assert.ok(liveNvdaIdx > snapIndex, "Causality: live shifts must arrive AFTER event: snapshot")
+		const liveNvda = frames[liveNvdaIdx]
 		const liveComp = frames.find(function (f) { return f.event === "shift" && f.id > secondShiftId && f.data.topic === "SEMI_COMP" })
 		assert.ok(liveNvda && liveNvda.id > secondShiftId, "Live leaf shift must stream immediately with monotonic log ID")
 		assert.equal(liveNvda.data.article_id, "art_sse_live_3")
-		assert.equal(liveNvda.data.reason, undefined, "Compact live shift omits prose reason unless include=prose")
+		assert.equal(liveNvda.data.article, undefined, "Live shift omits joined article unless include=article")
+		assert.ok(typeof liveNvda.data.reason === "string" && liveNvda.data.reason.length > 0, "Default live shift includes base reason unless filtered via fields=")
 		assert.ok(typeof liveNvda.data.burst_factor === "number" && liveNvda.data.burst_factor < 1.0, "Live SSE shift must preserve burst_factor to match REST /api/shifts")
 		assert.ok(liveComp && liveComp.id > liveNvda.id, "Live composite Rollup shift must stream immediately after leaf shift")
 		assert.ok(typeof liveComp.data.gross_score === "number")
@@ -1351,21 +1384,22 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		})
 		assert.equal(defaultLimitRes.status, 200)
 		assert.equal((await defaultLimitRes.json()).length, 20, "Default limit must remain 20")
-		const compactBulkRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&limit=5000`, {
+		const compactBulkRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&limit=5000&fields=id,topic,type,new_score,score_delta,created_at`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
 		assert.equal(compactBulkRes.status, 200)
 		const compactBulk = await compactBulkRes.json()
-		assert.ok(compactBulk.length >= 652, "Compact default must return >500 shifts (up to 5000)")
+		assert.ok(compactBulk.length >= 652, "No-join default must return >500 shifts (up to 5000)")
 		assert.equal(compactBulk[0].type, "rollup")
-		assert.equal(compactBulk[0].reason, undefined)
-		const proseCappedRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&include=prose&limit=5000`, {
+		assert.equal(compactBulk[0].reason, undefined, "fields= projection omits unselected reason")
+		assert.equal(compactBulk[0].factor_attribution, undefined, "fields= projection omits unselected factor_attribution")
+		const joinCappedRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&after_id=0&include=article&limit=5000`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
-		assert.equal(proseCappedRes.status, 200)
-		const proseCapped = await proseCappedRes.json()
-		assert.equal(proseCapped.length, 500, "include=prose must fall back to max limit 500")
-		assert.equal(proseCapped[0].reason, "Rollup")
+		assert.equal(joinCappedRes.status, 200)
+		const joinCapped = await joinCappedRes.json()
+		assert.equal(joinCapped.length, 500, "include=article join must fall back to max limit 500")
+		assert.equal(joinCapped[0].reason, "Rollup")
 		const durSinceRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&since=1h&limit=5`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})
@@ -1381,13 +1415,13 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		})
 		assert.equal(limitZeroRes.status, 200)
 		assert.equal((await limitZeroRes.json()).length, 1, "limit=0 must clamp to 1 instead of silently falling back to 20")
-		for (const badQuery of ["limit=abc", "limit=1.5", "offset=-1", "offset=abc", "min_delta=abc", "since=abc", "until=abc", "after_id=-1", "after_id=abc", "include=bogus", "include_prose=true", "topic=NVDA", "all=bogus", "topics=,,,"]) {
+		for (const badQuery of ["limit=abc", "limit=1.5", "offset=-1", "offset=abc", "min_delta=abc", "since=abc", "until=abc", "after_id=-1", "after_id=abc", "include=bogus", "include=prose", "include_prose=true", "fields=,,,", "fields=bad-field!", "topic=NVDA", "all=bogus", "topics=,,,"]) {
 			const badRes = await fetch(`${baseUrl}/api/shifts?${badQuery}`, {
 				headers: { "authorization": `Bearer ${daemonToken}` }
 			})
 			assert.equal(badRes.status, 400, `Malformed /api/shifts query '${badQuery}' must fail loud with 400`)
 		}
-		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include_prose=true", "after_id=abc", "heartbeat=-1", "topics=,,,"]) {
+		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include=prose", "include_prose=true", "fields=,,,", "fields=bad$field", "after_id=abc", "heartbeat=-1", "topics=,,,"]) {
 			const badEvRes = await fetch(`${baseUrl}/api/sse?${badSseQuery}`, {
 				headers: { "authorization": `Bearer ${daemonToken}` }
 			})
@@ -1452,8 +1486,8 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			confidence: 0.7,
 			reason: "Matched with neutral 0.0000 score_delta",
 			created_at: bulkNow + 960
-		}, true)
-		assert.equal(zeroDeltaLeaf, null, "Zero-delta leaf matches must return null from formatShift even when includeProse=true")
+		}, { includeArticle: true })
+		assert.equal(zeroDeltaLeaf, null, "Zero-delta leaf matches must return null from formatShift even when includeArticle=true")
 	})
 })
 
@@ -1512,9 +1546,10 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		assert.equal(specRes.status, 200)
 		const spec = await specRes.json()
 		const paramNames = spec.paths["/api/articles"].get.parameters.map(function (p) { return p.name })
-		for (const expected of ["q", "topics", "source", "since", "until", "sort", "include", "limit", "offset"]) {
+		for (const expected of ["q", "topics", "source", "since", "until", "sort", "fields", "limit", "offset"]) {
 			assert.ok(paramNames.includes(expected), `OpenAPI /api/articles must document ${expected}`)
 		}
+		assert.ok(!paramNames.includes("include"), "OpenAPI /api/articles must not expose internal include=raw")
 	})
 	await t.test("Authenticated users can search shared articles corpus with filters, pagination, and safe boundary handling", async function () {
 		const res = await fetch(`${baseUrl}/api/articles?q=TSMC&source=reuters&since=${baseTs}&until=${baseTs + 2500}`, {
@@ -1524,15 +1559,19 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		const hits = await res.json()
 		assert.equal(hits.length, 1)
 		assert.equal(hits[0].id, "http_art_1")
-		assert.equal(hits[0].raw, undefined, "Default REST response omits raw blob")
-		const rawRes = await fetch(`${baseUrl}/api/articles?q=TSMC&sort=recent&include=raw&since=${encodeURIComponent(new Date(baseTs).toISOString())}`, {
+		assert.equal(hits[0].content, "Advanced 4nm wafer manufacturing ramps ahead of schedule.")
+		assert.equal(hits[0].raw, undefined, "REST response must never leak internal raw blob")
+		assert.equal(hits[0].url_hash, undefined)
+		assert.equal(hits[0].fingerprint, undefined)
+		assert.equal(hits[0].seq, undefined)
+		const recentSparseRes = await fetch(`${baseUrl}/api/articles?q=TSMC&sort=recent&fields=id,title,published_at&since=${encodeURIComponent(new Date(baseTs).toISOString())}`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
-		assert.equal(rawRes.status, 200)
-		const rawHits = await rawRes.json()
-		assert.equal(rawHits.length, 2)
-		assert.equal(rawHits[0].id, "http_art_3", "sort=recent must return newest TSMC article first")
-		assert.ok(rawHits[0].raw && typeof rawHits[0].raw === "object", "include=raw must restore raw field")
+		assert.equal(recentSparseRes.status, 200)
+		const recentSparseHits = await recentSparseRes.json()
+		assert.equal(recentSparseHits.length, 2)
+		assert.equal(recentSparseHits[0].id, "http_art_3", "sort=recent must return newest TSMC article first")
+		assert.deepEqual(Object.keys(recentSparseHits[0]).sort(), ["id", "published_at", "title"], "fields=id,title,published_at must omit content and other unselected fields")
 		const recentDurRes = await fetch(`${baseUrl}/api/articles?q=TSMC&since=24h`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
@@ -1542,10 +1581,10 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
 		assert.equal(badSortRes.status, 400)
-		const badIncludeRes = await fetch(`${baseUrl}/api/articles?include=bogus`, {
+		const badIncludeRes = await fetch(`${baseUrl}/api/articles?include=raw`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})
-		assert.equal(badIncludeRes.status, 400)
+		assert.equal(badIncludeRes.status, 400, "include=raw on /api/articles must be rejected with 400")
 		const pagedRes = await fetch(`${baseUrl}/api/articles?q=TSMC&limit=1&offset=1`, {
 			headers: { authorization: `Bearer ${bobToken}` }
 		})

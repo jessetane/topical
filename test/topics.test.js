@@ -1276,7 +1276,9 @@ test("api.topics.get(include=state) and list: dynamically calculates tier-1 roll
 	assert.equal(state.factor_attribution[`${user.id}/LEAF_A`].contribution, 0.6)
 	assert.equal(state.factor_attribution[`${user.id}/LEAF_B`].contribution, 0.2)
 
-	const topicsList = list({ db, actor: user })
+	const topicsListNoState = list({ db, actor: user })
+	assert.equal(topicsListNoState.find(function(t) { return t.id === "MY_COMPOSITE" }).state, undefined)
+	const topicsList = list({ db, actor: user, include: "state" })
 	const compInList = topicsList.find(function(t) { return t.id === "MY_COMPOSITE" })
 	assert.ok(compInList)
 	assert.ok(compInList.state)
@@ -1494,7 +1496,7 @@ test("Multi-tenant owner-relative references: composite rollup in API and delete
 	const compUnprefixed = { id: "COMP_C", owner_id: user.id, dependencies: { "LEAF_A": 1.0 } }
 	const baselinesUnprefixed = computeCompositeBaselineScores(db, compUnprefixed, Date.now() - 50000)
 	assert.equal(baselinesUnprefixed.get(`${user.id}/LEAF_A`), 0.6, "computeCompositeBaselineScores must populate owner-qualified key for unprefixed dependencies")
-	const listRes = list({ db, actor: user, scope: "mine", include: "state" })
+	const listRes = list({ db, actor: user, include: "state" })
 	const compItem = listRes.find(function(t) { return t.id === "COMP_B" })
 	assert.ok(compItem, "Expected COMP_B in list")
 	assert.equal(compItem.state.score, 0.6, "list(include=state) composite rollup must resolve ~/LEAF_A")

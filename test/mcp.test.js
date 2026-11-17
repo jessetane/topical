@@ -97,7 +97,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.ok(initJson.result.instructions.includes("http_api"))
 		assert.ok(initJson.result.instructions.includes("/api/topics/:topic"))
 		assert.ok(initJson.result.instructions.includes("/api/users/:id"))
-		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&include=raw&limit=20&offset=0"))
+		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,published_at&limit=20&offset=0"))
 	})
 	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
 		const listRes = await handler.handleRpcMessage({

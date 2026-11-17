@@ -698,11 +698,11 @@ test("timestamp causality: clamping future published_at, migration 029, and getS
 	up029({ sqlite: testDb.sqlite })
 	const fixedLegacyArt = testDb.articles.get("art_legacy_future")
 	assert.equal(fixedLegacyArt.published_at, tIngest, "Migration 029 must clamp historical future published_at to ingested_at")
-	const fixedLogs = testDb.logs.list({ topicId: "CAUSAL_T", event: "analyzed", isAdmin: true })
+	const fixedLogs = testDb.logs.list({ topicId: "CAUSAL_T", event: "analyzed", isAdmin: true, includeArticle: true })
 	assert.equal(fixedLogs.length, 1)
 	assert.equal(fixedLogs[0].created_at, tIngest, "Migration 029 must lift lookahead created_at up to article ingested_at")
-	assert.equal(fixedLogs[0].article_published_at, tPub)
-	assert.equal(fixedLogs[0].article_ingested_at, tIngest)
+	assert.equal(fixedLogs[0].article.published_at, tPub)
+	assert.equal(fixedLogs[0].article.ingested_at, tIngest)
 	assert.equal(testDb.logs.list({ topicId: "CAUSAL_T", until: tPub + 60000, isAdmin: true }).length, 0, "Point-in-time query before ingested_at must not leak delayed scrape")
 	assert.equal(testDb.logs.list({ topicId: "CAUSAL_T", until: tIngest, isAdmin: true }).length, 1)
 	testDb.logs.insert({
@@ -729,11 +729,11 @@ test("timestamp causality: clamping future published_at, migration 029, and getS
 		reason: "Large shift",
 		created_at: tIngest + 60000
 	})
-	const windowedShifts = testDb.logs.getShifts("CAUSAL_T", "", 10, { since: tIngest + 1000, until: tIngest + 60000 })
+	const windowedShifts = testDb.logs.getShifts("CAUSAL_T", "", 10, { since: tIngest + 1000, until: tIngest + 60000, includeArticle: true })
 	assert.equal(windowedShifts.length, 2)
 	assert.equal(windowedShifts[0].score_delta, 0.35)
 	assert.equal(windowedShifts[1].score_delta, 0.05)
-	assert.equal(windowedShifts[1].article_ingested_at, clampedArt.ingested_at)
+	assert.equal(windowedShifts[1].article.ingested_at, clampedArt.ingested_at)
 	const pagedShifts = testDb.logs.getShifts("CAUSAL_T", "", 1, { offset: 1 })
 	assert.equal(pagedShifts.length, 1)
 	assert.equal(pagedShifts[0].score_delta, 0.05)
@@ -791,13 +791,10 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	// sort=recent overrides BM25 relevance to order chronologically by published_at DESC
 	const recentNvda = testDb.articles.list({ q: "nvidia", sort: "recent" })
 	assert.equal(recentNvda[0].id, "art_fts_2", "sort=recent must put newer body match ahead of older title match")
-	// Lean projection omits raw/url_hash/fingerprint by default, and include='raw' restores them
-	assert.equal(rankedNvda[0].raw, undefined, "Default list projection must omit raw payload")
+	// Lean projection always omits internal raw/url_hash/fingerprint columns
+	assert.equal(rankedNvda[0].raw, undefined, "Article list projection must never return internal raw payload")
 	assert.equal(rankedNvda[0].url_hash, undefined)
 	assert.equal(rankedNvda[0].fingerprint, undefined)
-	const withRaw = testDb.articles.list({ q: "nvidia", include: "raw" })
-	assert.ok(withRaw[0].raw && typeof withRaw[0].raw === "object")
-	assert.ok(withRaw[0].url_hash)
 	// ISO-8601 and relative duration support for since/until
 	const isoSince = new Date(t0 + 1500).toISOString()
 	const isoUntil = new Date(t0 + 2500).toISOString()
@@ -842,9 +839,6 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	assert.throws(function () { testDb.articles.list({ since: "2026-13-01" }) }, /timestamp|ISO|duration/)
 	assert.throws(function () { testDb.articles.list({ sort: "oldest" }) }, function (err) {
 		return err.status === 400 && /relevance.*recent/.test(err.message)
-	})
-	assert.throws(function () { testDb.articles.list({ include: "all" }) }, function (err) {
-		return err.status === 400 && /raw/.test(err.message)
 	})
 	assert.throws(function () { testDb.articles.list({ limit: "10px" }) }, /integer/)
 	assert.throws(function () { testDb.articles.list({ offset: "1e20" }) }, function (err) {
