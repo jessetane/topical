@@ -25,6 +25,7 @@ export function init (db) {
 		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_event_created ON logs(event, created_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_shifts_created ON logs(created_at DESC, owner_id, topic_id, article_id) WHERE event = 'analyzed' AND score_delta IS NOT NULL AND score_delta != 0;
+		CREATE INDEX IF NOT EXISTS idx_logs_leaf_shifts_topic ON logs(owner_id, topic_id, created_at DESC, id DESC, new_score, confidence, article_id) WHERE event = 'analyzed' AND article_id IS NOT NULL AND score_delta IS NOT NULL AND score_delta != 0;
 		CREATE INDEX IF NOT EXISTS idx_logs_created_at ON logs(created_at DESC, id DESC);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_unique_analyzed ON logs(article_id, owner_id, topic_id) WHERE event IN ('analyzed', 'duplicate') AND article_id IS NOT NULL;
 	`)
@@ -304,13 +305,18 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 	return rows.map(hydrate)
 }
 
+function hasIndex (db, name) {
+	return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(name))
+}
+
 export function getWindowShiftStats (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0, untilMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
+	const artHint = hasIndex(db, "idx_articles_id_pub") ? " INDEXED BY idx_articles_id_pub" : ""
 	const row = db.prepare(`
 		SELECT COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt,
 		       MAX(COALESCE(a.published_at, l.created_at)) AS last_shift_at
 		FROM logs l
-		LEFT JOIN articles a ON l.article_id = a.id
+		LEFT JOIN articles a${artHint} ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND l.created_at >= ?
@@ -322,12 +328,13 @@ export function getWindowShiftStats (db, topicId, ownerId = DEFAULT_OWNER, since
 }
 
 export function getAllWindowShiftStats (db, sinceMs = 0, untilMs = Date.now()) {
+	const artHint = hasIndex(db, "idx_articles_id_pub") ? " INDEXED BY idx_articles_id_pub" : ""
 	const rows = db.prepare(`
 		SELECT l.owner_id, l.topic_id,
 		       COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt,
 		       MAX(COALESCE(a.published_at, l.created_at)) AS last_shift_at
 		FROM logs l INDEXED BY idx_logs_shifts_created
-		LEFT JOIN articles a ON l.article_id = a.id
+		LEFT JOIN articles a${artHint} ON l.article_id = a.id
 		WHERE l.event = 'analyzed'
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND l.created_at >= ?

@@ -52,6 +52,7 @@ export function init (db) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_published_id ON articles(published_at DESC, id DESC);
+		CREATE INDEX IF NOT EXISTS idx_articles_id_pub ON articles(id, published_at);
 		CREATE INDEX IF NOT EXISTS idx_articles_source_lower_pub ON articles(LOWER(source), published_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_articles_url_hash ON articles(url_hash);
 		CREATE INDEX IF NOT EXISTS idx_articles_fingerprint ON articles(fingerprint);
@@ -361,6 +362,23 @@ export function list (db, limitOrOptions = 50, options = {}) {
 	const selectCols = needContent
 		? "a.rowid AS seq, a.id, a.url, a.title, a.content, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at"
 		: "a.rowid AS seq, a.id, a.url, a.title, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at"
+	if (ftsQuery !== null && !hasTopic && !source && since === null && until === null && sort === "relevance") {
+		const fastQuery = `
+			WITH matched AS (
+				SELECT rowid, bm25(articles_fts, 5.0, 1.0, 2.0) AS rank
+				FROM articles_fts
+				WHERE articles_fts MATCH ?
+				ORDER BY rank ASC
+				LIMIT ? OFFSET ?
+			)
+			SELECT ${selectCols}
+			FROM matched m
+			JOIN articles a ON a.rowid = m.rowid
+			ORDER BY m.rank ASC, a.published_at DESC, a.id DESC
+		`
+		const rows = db.prepare(fastQuery).all(ftsQuery, limit, offset)
+		return rows.map(hydrateArticleRow)
+	}
 	const query = `
 		SELECT ${selectCols}
 		${fromClause}

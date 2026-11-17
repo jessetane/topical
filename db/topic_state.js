@@ -318,36 +318,96 @@ function decayHistoricalLeaf (db, effective, leaf, validCutoff, statsMap = null)
 	}
 }
 
+const BACKFILL_REORDER_SLACK_MS = 6 * 86400000
+
+function getCoveringHints (db) {
+	const hasLeafShiftIdx = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_leaf_shifts_topic'").get())
+	const hasArtPubIdx = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_articles_id_pub'").get())
+	const hasShiftsCreatedIdx = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_shifts_created'").get())
+	return {
+		leafHint: hasLeafShiftIdx ? " INDEXED BY idx_logs_leaf_shifts_topic" : "",
+		artHint: hasArtPubIdx ? " INDEXED BY idx_articles_id_pub" : "",
+		shiftsCreatedHint: hasShiftsCreatedIdx ? " INDEXED BY idx_logs_shifts_created" : ""
+	}
+}
+
+function lookupLeafShiftAtCutoff (db, ownerId, topicId, validCutoff, seekTopStmt, windowStmt) {
+	const top = seekTopStmt.get(ownerId, topicId, validCutoff)
+	if (!top) return null
+	let best = top
+	const windowFloor = Number(top.created_at || validCutoff) - BACKFILL_REORDER_SLACK_MS
+	const candidates = windowStmt.all(ownerId, topicId, validCutoff, windowFloor)
+	for (const r of candidates) {
+		if (r.effective_at > best.effective_at || (r.effective_at === best.effective_at && r.id > best.id)) {
+			best = r
+		}
+	}
+	return best
+}
+
 export function getStatesAt (db, cutoffMs = Date.now(), bundle = null) {
 	const validCutoff = typeof cutoffMs === "number" && Number.isFinite(cutoffMs) ? cutoffMs : Date.now()
 	const { topicMap, cachedBundle } = createTopicLookupBundle(db, bundle)
-	const shiftRows = db.prepare(`
-		SELECT owner_id, topic_id, new_score, confidence, effective_at
-		FROM (
-			SELECT l.owner_id, l.topic_id, l.new_score, l.confidence,
-			       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY l.owner_id, l.topic_id
-			           ORDER BY MIN(COALESCE(a.published_at, l.created_at), l.created_at) DESC, l.id DESC
-			       ) AS rn
-			FROM logs l
-			LEFT JOIN articles a ON l.article_id = a.id
-			WHERE l.event = 'analyzed'
-			  AND l.article_id IS NOT NULL
-			  AND l.score_delta IS NOT NULL
-			  AND l.score_delta != 0
-			  AND MIN(COALESCE(a.published_at, l.created_at), l.created_at) <= ?
-		)
-		WHERE rn = 1
-	`).all(validCutoff)
+	const { leafHint, artHint, shiftsCreatedHint } = getCoveringHints(db)
+	const seekTopStmt = db.prepare(`
+		SELECT l.id, l.created_at, l.new_score, l.confidence,
+		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
+		FROM logs l${leafHint}
+		LEFT JOIN articles a${artHint} ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ?
+		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at <= ?
+		ORDER BY l.created_at DESC, l.id DESC
+		LIMIT 1
+	`)
+	const windowStmt = db.prepare(`
+		SELECT l.id, l.created_at, l.new_score, l.confidence,
+		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
+		FROM logs l${leafHint}
+		LEFT JOIN articles a${artHint} ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ?
+		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at <= ? AND l.created_at >= ?
+	`)
 	const rawLeafMap = new Map()
-	for (const row of shiftRows) {
+	for (const [qk, rawTopic] of topicMap.entries()) {
+		if (rawTopic.is_template || isCompositeTopic(rawTopic)) continue
+		const hit = lookupLeafShiftAtCutoff(db, rawTopic.owner_id, rawTopic.id, validCutoff, seekTopStmt, windowStmt)
+		if (hit) {
+			rawLeafMap.set(qk, {
+				id: Number(hit.id || 0),
+				score: Number(hit.new_score || 0),
+				confidence: Number(hit.confidence || 0),
+				effective_at: Number(hit.effective_at || validCutoff)
+			})
+		}
+	}
+	const backfilledAfterRows = db.prepare(`
+		SELECT l.id, l.owner_id, l.topic_id, l.new_score, l.confidence,
+		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
+		FROM logs l${shiftsCreatedHint}
+		JOIN articles a${artHint} ON l.article_id = a.id
+		WHERE l.event = 'analyzed'
+		  AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL
+		  AND l.score_delta != 0
+		  AND l.created_at > ? AND a.published_at <= ?
+	`).all(validCutoff, validCutoff)
+	for (const row of backfilledAfterRows) {
 		const qk = toQualifiedTopicId({ id: row.topic_id, owner_id: row.owner_id })
-		rawLeafMap.set(qk, {
-			score: Number(row.new_score || 0),
-			confidence: Number(row.confidence || 0),
-			effective_at: Number(row.effective_at || validCutoff)
-		})
+		const eff = Number(row.effective_at || validCutoff)
+		const id = Number(row.id || 0)
+		const cur = rawLeafMap.get(qk)
+		if (!cur || eff > cur.effective_at || (eff === cur.effective_at && id > cur.id)) {
+			rawLeafMap.set(qk, {
+				id,
+				score: Number(row.new_score || 0),
+				confidence: Number(row.confidence || 0),
+				effective_at: eff
+			})
+		}
 	}
 	const statsMap = getAllWindowShiftStats(db, validCutoff - DECAY_LOOKBACK_WINDOW_MS, validCutoff)
 	const resolvedMap = new Map()
@@ -403,17 +463,45 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		const allAt = getStatesAt(db, validCutoff, bundle)
 		return allAt.get(toQualifiedTopicId(parsed)) || { score: 0.0, confidence: 0.0 }
 	}
-	const row = db.prepare(`
-		SELECT l.new_score AS score, l.confidence,
+	const { leafHint, artHint } = getCoveringHints(db)
+	const seekTopStmt = db.prepare(`
+		SELECT l.id, l.created_at, l.new_score, l.confidence,
 		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
-		FROM logs l
-		LEFT JOIN articles a ON l.article_id = a.id
+		FROM logs l${leafHint}
+		LEFT JOIN articles a${artHint} ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ?
 		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
-		  AND MIN(COALESCE(a.published_at, l.created_at), l.created_at) <= ?
-		ORDER BY MIN(COALESCE(a.published_at, l.created_at), l.created_at) DESC, l.id DESC
+		  AND l.created_at <= ?
+		ORDER BY l.created_at DESC, l.id DESC
 		LIMIT 1
-	`).get(parsed.owner_id, parsed.id, validCutoff)
-	return decayHistoricalLeaf(db, effective, row, validCutoff)
+	`)
+	const windowStmt = db.prepare(`
+		SELECT l.id, l.created_at, l.new_score, l.confidence,
+		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
+		FROM logs l${leafHint}
+		LEFT JOIN articles a${artHint} ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ?
+		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at <= ? AND l.created_at >= ?
+	`)
+	let best = lookupLeafShiftAtCutoff(db, parsed.owner_id, parsed.id, validCutoff, seekTopStmt, windowStmt)
+	const backfilledAfter = db.prepare(`
+		SELECT l.id, l.new_score, l.confidence,
+		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
+		FROM logs l${leafHint}
+		JOIN articles a${artHint} ON l.article_id = a.id
+		WHERE l.owner_id = ? AND l.topic_id = ?
+		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.created_at > ? AND a.published_at <= ?
+	`).all(parsed.owner_id, parsed.id, validCutoff, validCutoff)
+	for (const r of backfilledAfter) {
+		if (!best || r.effective_at > best.effective_at || (r.effective_at === best.effective_at && r.id > best.id)) {
+			best = r
+		}
+	}
+	const leafRow = best ? { score: best.new_score, confidence: best.confidence, effective_at: best.effective_at } : null
+	return decayHistoricalLeaf(db, effective, leafRow, validCutoff)
 }
