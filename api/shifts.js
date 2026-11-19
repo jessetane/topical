@@ -34,6 +34,7 @@ function formatShift (src, options = {}) {
 	if (meta.attribution_shift !== undefined && meta.attribution_shift !== null) out.attribution_shift = meta.attribution_shift
 	if (Array.isArray(meta.trigger_article_ids)) out.trigger_article_ids = meta.trigger_article_ids
 	if (meta.burst_factor !== undefined && meta.burst_factor !== null) out.burst_factor = meta.burst_factor
+	if (meta.age_factor !== undefined && meta.age_factor !== null) out.age_factor = meta.age_factor
 	const art = src.article
 	const articleId = !isRollup ? (src.article_id || (art && art.id)) : null
 	if (articleId) {

@@ -457,6 +457,7 @@ export class Engine extends EventTarget {
 						old_score: oldScoreVal,
 						new_score: newScoreVal,
 						burst_factor: res.burst_factor,
+						age_factor: res.age_factor,
 						reason: res.analyzed.reason,
 						entities: res.analyzed.entities,
 						confidence: res.analyzed.confidence,

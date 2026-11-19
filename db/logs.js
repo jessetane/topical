@@ -427,7 +427,7 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	const fieldsMap = options?.fields instanceof Map ? options.fields : null
 	const needReason = !fieldsMap || fieldsMap.has("reason")
 	const needEntities = !fieldsMap || fieldsMap.has("entities")
-	const needMeta = !fieldsMap || fieldsMap.has("gross_score") || fieldsMap.has("conflict") || fieldsMap.has("dispersion") || fieldsMap.has("attribution_shift") || fieldsMap.has("trigger_article_ids") || fieldsMap.has("burst_factor") || fieldsMap.has("factor_attribution")
+	const needMeta = !fieldsMap || fieldsMap.has("gross_score") || fieldsMap.has("conflict") || fieldsMap.has("dispersion") || fieldsMap.has("attribution_shift") || fieldsMap.has("trigger_article_ids") || fieldsMap.has("burst_factor") || fieldsMap.has("age_factor") || fieldsMap.has("factor_attribution")
 	const logCols = [
 		"l.id", "l.event", "l.topic_id", "l.owner_id", "l.article_id",
 		"l.old_score", "l.new_score", "l.score_delta", "l.confidence", "l.created_at"

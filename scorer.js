@@ -180,6 +180,7 @@ export class Scorer {
 			isShift: isShift,
 			score_delta: hasScoring ? appliedDelta : null,
 			burst_factor: appliedBurstFactor,
+			age_factor: appliedAgeFactor,
 			match: true
 		}
 	}

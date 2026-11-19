@@ -1514,6 +1514,21 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			created_at: bulkNow + 960
 		}, { includeArticle: true })
 		assert.equal(zeroDeltaLeaf, null, "Zero-delta leaf matches must return null from formatShift even when includeArticle=true")
+		const lateLeafShift = formatShift({
+			id: 9993,
+			event: "analyzed",
+			article_id: "art_sse_1",
+			topic_id: "NVDA",
+			owner_id: "",
+			old_score: 0.4,
+			new_score: 0.45,
+			score_delta: 0.05,
+			confidence: 0.8,
+			metadata_json: { age_factor: 0.5, burst_factor: 0.8 },
+			created_at: bulkNow + 970
+		})
+		assert.equal(lateLeafShift.age_factor, 0.5, "formatShift must surface out-of-order age_factor")
+		assert.equal(lateLeafShift.burst_factor, 0.8)
 	})
 })
 
