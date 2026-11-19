@@ -274,7 +274,7 @@ test("db.logs.reconstructStateBefore and db.logs.getScoreAt ignore zero-delta an
 	db.close()
 })
 
-test("Scorer enforces monotonic topic_state.updated_at when out-of-order older articles arrive after newer ones", async function() {
+test("Scorer enforces monotonic topic_state.updated_at and attenuates out-of-order older deltas without rewinding state", async function() {
 	const db = createDb(":memory:")
 	db.topics.upsert({
 		id: "NVDA",
@@ -301,7 +301,9 @@ test("Scorer enforces monotonic topic_state.updated_at when out-of-order older a
 	assert.equal(state1.updated_at, tNewer)
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
 	const state2 = db.topicState.get("NVDA", "", { raw: true })
-	assert.equal(state2.score, 0.6044, "Out-of-order 24h-older article applies delta without decaying, rewinding updated_at, or false burst dampening")
+	const oooLog = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true }).find(function(l) { return l.article_id === "art_older_ooo" })
+	assert.ok(oooLog.metadata_json.age_factor < 1.0 && oooLog.metadata_json.age_factor > 0.9, `Expected 23h out-of-order age_factor ~0.9537, got ${oooLog.metadata_json.age_factor}`)
+	assert.ok(state2.score > state1.score && state2.score < 0.6044, `Out-of-order 23h-older article must apply age-attenuated delta (< 0.6044 undecayed), got ${state2.score}`)
 	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
 	const state3 = db.topicState.get("NVDA", "", { raw: true })

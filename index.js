@@ -4,7 +4,7 @@ import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
 import { DAGResolver } from "./dag.js"
 import { RssSource } from "./sources/rss.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, decayLeafState, applyScoreDelta, applyConfidenceUpdate, computeBurstDampedDelta, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
@@ -998,26 +998,6 @@ export class Engine extends EventTarget {
 				const rawCommitAt = (typeof row.created_at === "number" && !isNaN(row.created_at) && row.created_at > 0) ? row.created_at : now
 				const rawPubAt = (typeof rawRow.article_published_at === "number" && !isNaN(rawRow.article_published_at) && rawRow.article_published_at > 0) ? rawRow.article_published_at : rawCommitAt
 				const t = Math.min(rawPubAt, rawCommitAt)
-				let baseScore = score
-				let baseConfidence = confidence
-				if (score !== 0 && updatedAt !== null && t > updatedAt) {
-					const winStart = t - DECAY_LOOKBACK_WINDOW_MS
-					const shiftKeys = new Set()
-					let lastShiftAt = null
-					for (let i = replayedShifts.length - 1; i >= 0; i--) {
-						const s = replayedShifts[i]
-						if (s.commitAt < winStart) break
-						if (s.time >= winStart && s.time <= t) {
-							shiftKeys.add(s.key)
-							if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
-						}
-					}
-					const silenceMs = lastShiftAt ? Math.max(0, t - lastShiftAt) : 0
-					const halfLifeMs = computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
-					const decayed = decayLeafState(score, confidence, t - updatedAt, halfLifeMs)
-					baseScore = decayed.score
-					baseConfidence = decayed.confidence
-				}
 				let rawDelta = typeof row.score_delta === "number" ? row.score_delta : 0.0
 				let nextConfidence = typeof row.confidence === "number" ? row.confidence : 0.8
 				let nextReason = row.reason || null
@@ -1033,25 +1013,58 @@ export class Engine extends EventTarget {
 						nextReason = null
 					}
 				}
-				const dampRes = rawDelta !== 0 ? computeBurstDampedDelta(rawDelta, t, burstShifts) : { effectiveDelta: 0.0, factor: 1.0 }
-				const effectiveDelta = dampRes.effectiveDelta
-				const burstFactor = dampRes.factor
-				const newScore = applyScoreDelta(baseScore, effectiveDelta)
-				const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
-				if (appliedDelta !== 0) {
+				const step = applyLeafShift({
+					oldScore: score,
+					oldConfidence: confidence,
+					lastUpdatedMs: updatedAt,
+					hasPriorState: updatedAt !== null,
+					rawDelta,
+					articleConfidence: nextConfidence,
+					eventTimeMs: t,
+					resolveHalfLifeMs: function(refTime) {
+						const winStart = refTime - DECAY_LOOKBACK_WINDOW_MS
+						const shiftKeys = new Set()
+						let lastShiftAt = null
+						for (let i = replayedShifts.length - 1; i >= 0; i--) {
+							const s = replayedShifts[i]
+							if (s.commitAt < winStart) break
+							if (s.time >= winStart && s.time <= refTime) {
+								shiftKeys.add(s.key)
+								if (lastShiftAt === null || s.time > lastShiftAt) lastShiftAt = s.time
+							}
+						}
+						const silenceMs = lastShiftAt ? Math.max(0, refTime - lastShiftAt) : 0
+						return computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
+					},
+					recentBurstShifts: burstShifts
+				})
+				const baseScore = step.baseScore
+				const newScore = step.newScore
+				const effectiveDelta = step.effectiveDelta
+				const burstFactor = step.burstFactor
+				const ageFactor = step.ageFactor
+				const appliedDelta = step.appliedDelta
+				if (step.isShift) {
 					score = newScore
-					confidence = applyConfidenceUpdate(baseScore, baseConfidence, effectiveDelta, nextConfidence)
+					confidence = step.newConfidence
 					scoreAtLastShift = newScore
 					lastArticleId = row.article_id || lastArticleId
-					updatedAt = updatedAt !== null ? Math.max(updatedAt, t) : t
+					updatedAt = step.anchorMs
 					replayedShifts.push({ key: row.article_id || `log_${row.id}`, time: t, commitAt: rawCommitAt })
 					burstShifts.push({ time: t, created_at: rawCommitAt, score_delta: appliedDelta })
 				}
+				const hasBurstMeta = effectiveDelta !== 0 && burstFactor < 1.0
+				const hasAgeMeta = rawDelta !== 0 && ageFactor < 1.0
 				let nextMetaObj = row.metadata_json ? { ...row.metadata_json } : null
-				if (effectiveDelta !== 0 && burstFactor < 1.0) {
-					nextMetaObj = { ...(nextMetaObj || {}), burst_factor: burstFactor, effective_delta: effectiveDelta }
-				} else if (nextMetaObj && (nextMetaObj.burst_factor !== undefined || nextMetaObj.effective_delta !== undefined)) {
+				if (hasBurstMeta || hasAgeMeta) {
+					nextMetaObj = { ...(nextMetaObj || {}), effective_delta: effectiveDelta }
+					if (hasBurstMeta) nextMetaObj.burst_factor = burstFactor
+					else delete nextMetaObj.burst_factor
+					if (hasAgeMeta) nextMetaObj.age_factor = ageFactor
+					else delete nextMetaObj.age_factor
+				} else if (nextMetaObj && (nextMetaObj.burst_factor !== undefined || nextMetaObj.age_factor !== undefined || nextMetaObj.effective_delta !== undefined)) {
 					delete nextMetaObj.burst_factor
+					delete nextMetaObj.age_factor
 					delete nextMetaObj.effective_delta
 					if (Object.keys(nextMetaObj).length === 0) nextMetaObj = null
 				}

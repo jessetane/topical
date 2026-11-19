@@ -2,7 +2,7 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, normalizeEntities } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayLeafState, applyScoreDelta, applyConfidenceUpdate, computeBurstDampedDelta, BURST_LOOKBACK_MS } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, BURST_LOOKBACK_MS } from "./topic.js"
 import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
@@ -64,6 +64,7 @@ export class Scorer {
 		let delta = null
 		let effectiveDelta = null
 		let burstFactor = 1.0
+		let ageFactor = 1.0
 		let appliedDelta = null
 		let isShift = false
 		if (hasScoring) {
@@ -73,36 +74,51 @@ export class Scorer {
 			const oldConf = currentState && typeof currentState.confidence === "number" ? currentState.confidence : 0.0
 			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
 			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
-			const effectiveUpdatedAt = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
-			baseScore = oldScore
-			let baseConfidence = oldConf
-			if (isLeaf && oldScore !== 0) {
-				const elapsedMs = Math.max(0, validArticleTime - validLastUpdated)
-				if (elapsedMs > 0) {
-					const halfLifeMs = typeof db.topicState.resolveHalfLifeMs === "function"
-						? db.topicState.resolveHalfLifeMs(effectiveTopic, validArticleTime)
-						: computeDynamicHalfLifeMs(0)
-					const decayed = decayLeafState(oldScore, oldConf, elapsedMs, halfLifeMs)
-					baseScore = decayed.score
-					baseConfidence = decayed.confidence
+			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
+			let effectiveUpdatedAt = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
+			let blendedConf = oldConf
+			if (isLeaf) {
+				const recentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
+					? db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
+					: []
+				const step = applyLeafShift({
+					oldScore,
+					oldConfidence: oldConf,
+					lastUpdatedMs: validLastUpdated,
+					hasPriorState: Boolean(currentState),
+					rawDelta: delta,
+					articleConfidence,
+					eventTimeMs: validArticleTime,
+					resolveHalfLifeMs: function(refTime) {
+						return typeof db.topicState.resolveHalfLifeMs === "function"
+							? db.topicState.resolveHalfLifeMs(effectiveTopic, refTime)
+							: computeDynamicHalfLifeMs(0)
+					},
+					recentBurstShifts: recentBurst
+				})
+				baseScore = step.baseScore
+				newScore = step.newScore
+				effectiveDelta = step.effectiveDelta
+				appliedDelta = step.appliedDelta
+				burstFactor = step.burstFactor
+				ageFactor = step.ageFactor
+				effectiveUpdatedAt = step.anchorMs
+				isShift = step.isShift
+				blendedConf = step.newConfidence
+			} else {
+				baseScore = oldScore
+				effectiveDelta = delta
+				newScore = applyScoreDelta(baseScore, effectiveDelta)
+				appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
+				isShift = appliedDelta !== 0
+				if (isShift) {
+					blendedConf = applyConfidenceUpdate(baseScore, oldConf, effectiveDelta, articleConfidence)
 				}
 			}
-			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			effectiveDelta = delta
-			if (isLeaf && delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function") {
-				const recentBurst = db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
-				const dampRes = computeBurstDampedDelta(delta, validArticleTime, recentBurst)
-				effectiveDelta = dampRes.effectiveDelta
-				burstFactor = dampRes.factor
-			}
-			newScore = applyScoreDelta(baseScore, effectiveDelta)
-			appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
-			isShift = appliedDelta !== 0
 			state = currentState
 			if (isShift) {
 				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
 				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
-				const blendedConf = applyConfidenceUpdate(baseScore, baseConfidence, effectiveDelta, articleConfidence)
 				state = {
 					topic_id: parsed.id,
 					owner_id: parsed.owner_id,
@@ -121,13 +137,16 @@ export class Scorer {
 			}
 		}
 		const appliedBurstFactor = (hasScoring && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) ? burstFactor : undefined
+		const appliedAgeFactor = (hasScoring && delta !== null && delta !== 0 && ageFactor < 1.0) ? ageFactor : undefined
 		let logId = null
 		let committedAt = null
 		if (article.id) {
 			committedAt = commitNow
 			let logMetadata = normalizedAnalysis?.metadata_json ? { ...normalizedAnalysis.metadata_json } : null
-			if (appliedBurstFactor !== undefined) {
-				logMetadata = { ...(logMetadata || {}), burst_factor: appliedBurstFactor, effective_delta: effectiveDelta }
+			if (appliedBurstFactor !== undefined || appliedAgeFactor !== undefined) {
+				logMetadata = { ...(logMetadata || {}), effective_delta: effectiveDelta }
+				if (appliedBurstFactor !== undefined) logMetadata.burst_factor = appliedBurstFactor
+				if (appliedAgeFactor !== undefined) logMetadata.age_factor = appliedAgeFactor
 			}
 			logId = Number(db.logs.insert({
 				event: "analyzed",

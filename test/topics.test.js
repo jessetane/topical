@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
-import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, MAX_SCORE_MAG, scoreToLatent, decayScore, applyScoreDelta, applyConfidenceUpdate, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
+import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, MAX_SCORE_MAG, scoreToLatent, decayScore, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
 import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
@@ -2116,6 +2116,97 @@ test("applyConfidenceUpdate reinforces same-sign authority, erodes on contradict
 	const minorLog = logs.find(function(l) { return l.article_id === "c_art_3" })
 	assert.equal(minorLog.confidence, 0.35, "Per-article log must still preserve the individual article confidence")
 	db.close()
+})
+
+test("applyLeafShift attenuates out-of-order late arrivals and preserves exact Scorer === Engine.recompute() parity", async function() {
+	const { Engine } = await import("../index.js")
+	const { mapJevScoreToDelta } = await import("../scorers/jev.js")
+	const hl = 24 * 3600000
+	const tAnchor = 1795000000000
+	const step1hl = applyLeafShift({
+		oldScore: 0.60,
+		oldConfidence: 0.85,
+		lastUpdatedMs: tAnchor,
+		hasPriorState: true,
+		rawDelta: 0.20,
+		articleConfidence: 0.80,
+		eventTimeMs: tAnchor - hl,
+		resolveHalfLifeMs: function() { return hl }
+	})
+	assert.equal(step1hl.anchorMs, tAnchor)
+	assert.equal(step1hl.ageFactor, 0.5)
+	assert.equal(step1hl.effectiveDelta, 0.10, "1 half-life late arrival must halve effectiveDelta")
+	assert.equal(step1hl.newScore, applyScoreDelta(0.60, 0.10))
+	const step3hl = applyLeafShift({
+		oldScore: 0.60,
+		oldConfidence: 0.85,
+		lastUpdatedMs: tAnchor,
+		hasPriorState: true,
+		rawDelta: 0.20,
+		articleConfidence: 0.80,
+		eventTimeMs: tAnchor - 3 * hl,
+		resolveHalfLifeMs: function() { return hl }
+	})
+	assert.equal(step3hl.ageFactor, 0.125)
+	assert.equal(step3hl.effectiveDelta, 0.025, "3 half-lives late arrival must attenuate effectiveDelta to 1/8th")
+	const rawScores = {
+		live_fresh: 3.40,
+		late_18h: 3.25,
+		live_followup: 2.85
+	}
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(art, entries) {
+			const rs = rawScores[art.id]
+			const d = mapJevScoreToDelta(rs)
+			const out = new Map()
+			for (const e of entries) {
+				out.set(e.qualifiedTopic, {
+					match: true,
+					score_delta: d,
+					confidence: 0.82,
+					metadata_json: {
+						jev: {
+							noul: 0.90,
+							raw_score: rs,
+							score: { score: rs, confidence: 0.82 }
+						}
+					}
+				})
+			}
+			return out
+		}
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		scorer: new Scorer(mockProvider, null),
+		engineConfig: { lazy_synthesis: true }
+	})
+	engine.db.topics.seedStandardTopics()
+	const now = Date.now()
+	const seq = [
+		{ id: "live_fresh", title: "Fresh Fed hawkish speech", content: "Rates higher", published_at: now - 30 * 60000 },
+		{ id: "late_18h", title: "Stale 18h recap arriving late", content: "Prior day recap", published_at: now - 18 * 3600000 },
+		{ id: "live_followup", title: "Fresh follow-up print", content: "Yields climb", published_at: now - 5 * 60000 }
+	]
+	for (const art of seq) {
+		engine.db.articles.insert(art)
+		await engine.scorer.evaluateArticle(engine.db, "monetary_policy", art)
+	}
+	const liveState = engine.db.topicState.get("monetary_policy", "", { raw: true })
+	const liveLogs = engine.db.logs.list({ topicId: "monetary_policy", event: "analyzed", isAdmin: true })
+	const lateLog = liveLogs.find(function(l) { return l.article_id === "late_18h" })
+	assert.ok(lateLog.metadata_json.age_factor < 1.0, "Late out-of-order log must record age_factor < 1.0")
+	assert.ok(lateLog.score_delta < mapJevScoreToDelta(rawScores.late_18h), "Late out-of-order applied score_delta must be attenuated")
+	engine.db.sqlite.prepare("UPDATE logs SET score_delta = 0.99, new_score = 0.99 WHERE topic_id = 'monetary_policy'").run()
+	engine.db.topicState.upsert({ topic_id: "monetary_policy", owner_id: "", score: 0.99, confidence: 0.5, updated_at: now })
+	await engine.recompute({ topics: ["monetary_policy"], synthesize: false })
+	const recomputedState = engine.db.topicState.get("monetary_policy", "", { raw: true })
+	assert.equal(recomputedState.score, liveState.score, "Engine.recompute() must match live Scorer score to 4 decimal places on out-of-order arrivals")
+	assert.equal(recomputedState.confidence, liveState.confidence, "Engine.recompute() must match live Scorer confidence to 4 decimal places")
+	const recomputedLateLog = engine.db.logs.list({ topicId: "monetary_policy", event: "analyzed", isAdmin: true }).find(function(l) { return l.article_id === "late_18h" })
+	assert.equal(recomputedLateLog.score_delta, lateLog.score_delta)
+	assert.equal(recomputedLateLog.metadata_json.age_factor, lateLog.metadata_json.age_factor)
+	engine.stop()
 })
 
 

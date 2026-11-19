@@ -241,6 +241,71 @@ export function applyConfidenceUpdate(baseScore, oldConfidence, rawDelta, newCon
 	return Math.round((prevC * (1 - erosion)) * 10000) / 10000
 }
 
+export function applyLeafShift(options = {}) {
+	const {
+		oldScore = 0.0,
+		oldConfidence = 0.0,
+		lastUpdatedMs = null,
+		hasPriorState = false,
+		rawDelta = 0.0,
+		articleConfidence = 0.8,
+		eventTimeMs = Date.now(),
+		resolveHalfLifeMs = null,
+		recentBurstShifts = []
+	} = options
+	const validEventTime = typeof eventTimeMs === "number" && !isNaN(eventTimeMs) && eventTimeMs > 0 ? eventTimeMs : Date.now()
+	const validLastUpdated = hasPriorState && typeof lastUpdatedMs === "number" && !isNaN(lastUpdatedMs) && lastUpdatedMs > 0
+		? lastUpdatedMs
+		: validEventTime
+	const anchorMs = hasPriorState ? Math.max(validLastUpdated, validEventTime) : validEventTime
+	let baseScore = typeof oldScore === "number" && !isNaN(oldScore) ? oldScore : 0.0
+	let baseConfidence = typeof oldConfidence === "number" && !isNaN(oldConfidence) ? oldConfidence : 0.0
+	const forwardElapsedMs = Math.max(0, anchorMs - validLastUpdated)
+	const lateElapsedMs = Math.max(0, anchorMs - validEventTime)
+	let cachedHalfLifeMs = null
+	const getHalfLife = function() {
+		if (cachedHalfLifeMs !== null) return cachedHalfLifeMs
+		const h = typeof resolveHalfLifeMs === "function" ? resolveHalfLifeMs(anchorMs) : computeDynamicHalfLifeMs(0)
+		cachedHalfLifeMs = typeof h === "number" && !isNaN(h) && h > 0 ? h : computeDynamicHalfLifeMs(0)
+		return cachedHalfLifeMs
+	}
+	if (baseScore !== 0 && forwardElapsedMs > 0) {
+		const decayed = decayLeafState(baseScore, baseConfidence, forwardElapsedMs, getHalfLife())
+		baseScore = decayed.score
+		baseConfidence = decayed.confidence
+	}
+	const d = typeof rawDelta === "number" && !isNaN(rawDelta) ? rawDelta : 0.0
+	const dampRes = d !== 0
+		? computeBurstDampedDelta(d, validEventTime, recentBurstShifts)
+		: { effectiveDelta: 0.0, factor: 1.0 }
+	let effectiveDelta = dampRes.effectiveDelta
+	const burstFactor = dampRes.factor
+	let ageFactor = 1.0
+	if (effectiveDelta !== 0 && lateElapsedMs > 0) {
+		const hl = getHalfLife()
+		ageFactor = Math.round(Math.pow(0.5, lateElapsedMs / hl) * 10000) / 10000
+		effectiveDelta = decayScore(effectiveDelta, lateElapsedMs, hl)
+	}
+	const newScore = applyScoreDelta(baseScore, effectiveDelta)
+	const appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
+	const isShift = appliedDelta !== 0
+	const newConfidence = isShift
+		? applyConfidenceUpdate(baseScore, baseConfidence, effectiveDelta, articleConfidence)
+		: baseConfidence
+	return {
+		baseScore,
+		baseConfidence,
+		newScore,
+		newConfidence,
+		effectiveDelta,
+		appliedDelta,
+		burstFactor,
+		ageFactor,
+		anchorMs,
+		isShift
+	}
+}
+
 function parseJsonValue(val, fallback) {
 	if (val && typeof val === "object") return Array.isArray(val) ? [...val] : { ...val }
 	if (typeof val === "string") {
