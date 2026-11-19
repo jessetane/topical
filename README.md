@@ -1,8 +1,8 @@
 # Topical
 
-Topical turns messy, continuous information streams—RSS feeds, news wires, regulatory filings, and webhooks—into structured, stateful topics you can query, combine, and alert on.
+Topical is a **general-purpose, domain-agnostic intelligence engine** that turns messy, continuous information streams—RSS feeds, news wires, research dispatches, regulatory filings, and webhooks—into structured, stateful topics you can query, combine, and alert on.
 
-Instead of reading raw feeds or writing one-off scrapers, you define **Topics** in plain JSON: what sources to watch, what counts as relevant, what structured fields to extract, or how new events should shift a running score and narrative summary.
+Instead of reading raw feeds or writing one-off scrapers, you define **Topics** in plain JSON: what sources to watch, what counts as relevant, what structured fields to extract, or how new events should shift a running score and narrative summary. Core scoring, synthesis, global prompts, and base templates (`theme`) stay strictly domain-neutral across arts, culture, architecture/urbanism, politics, climate, science, marketing, macroeconomics, and equities—domain-specific terminology lives exclusively in leaf or domain-blueprint configs (see [`AGENTS.md`](./AGENTS.md) and [`ARCHITECTURE.md`](./ARCHITECTURE.md)).
 
 ---
 
