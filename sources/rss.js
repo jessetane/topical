@@ -24,9 +24,14 @@ export function decodeHtmlEntities(raw) {
 		})
 }
 
+export function stripCdata(raw) {
+	if (!raw || typeof raw !== "string") return ""
+	return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim()
+}
+
 export function cleanHtmlText(raw) {
 	if (!raw || typeof raw !== "string") return ""
-	let text = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1")
+	let text = stripCdata(raw)
 	text = decodeHtmlEntities(text)
 	text = text.replace(/https?:\/\/[^\s"'>]+/g, " ")
 	text = text.replace(/<[^>]+>/g, " ")
@@ -112,15 +117,15 @@ export class RssSource extends BaseSource {
 			const block = match[1]
 			const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block)
 			const linkMatch = /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block)
-			const pubDateMatch = /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block)
+			const pubDateMatch = /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block) || /<dc:date[^>]*>([\s\S]*?)<\/dc:date>/i.exec(block)
 			const descMatch = /<description[^>]*>([\s\S]*?)<\/description>/i.exec(block)
 			const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block)
 			const title = titleMatch ? cleanHtmlText(titleMatch[1]) : ""
-			const url = linkMatch ? linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
-			const pubDateStr = pubDateMatch ? pubDateMatch[1].trim() : ""
+			const url = linkMatch ? stripCdata(linkMatch[1]) : ""
+			const pubDateStr = pubDateMatch ? stripCdata(pubDateMatch[1]) : ""
 			const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
 			const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : ""
-			const publishedAt = pubDateStr ? new Date(pubDateStr).getTime() : Date.now()
+			const publishedAt = pubDateStr ? Date.parse(pubDateStr) : Date.now()
 			if (title || url) {
 				items.push({
 					title: title,
@@ -138,16 +143,15 @@ export class RssSource extends BaseSource {
 				const block = match[1]
 				const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block)
 				const linkMatch = /<link[^>]+href=["']([^"']+)["']/i.exec(block) || /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block)
-				const updatedMatch = /<updated[^>]*>([\s\S]*?)<\/updated>/i.exec(block) || /<published[^>]*>([\s\S]*?)<\/published>/i.exec(block) || /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block)
+				const updatedMatch = /<updated[^>]*>([\s\S]*?)<\/updated>/i.exec(block) || /<published[^>]*>([\s\S]*?)<\/published>/i.exec(block) || /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block) || /<dc:date[^>]*>([\s\S]*?)<\/dc:date>/i.exec(block)
 				const descMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(block) || /<content[^>]*>([\s\S]*?)<\/content>/i.exec(block) || /<description[^>]*>([\s\S]*?)<\/description>/i.exec(block)
 				const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block)
-				const rawTitle = titleMatch ? titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
-				const title = rawTitle ? cleanHtmlText(rawTitle) : ""
-				const url = linkMatch ? linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim() : ""
-				const updatedStr = updatedMatch ? updatedMatch[1].trim() : ""
+				const title = titleMatch ? cleanHtmlText(titleMatch[1]) : ""
+				const url = linkMatch ? stripCdata(linkMatch[1]) : ""
+				const updatedStr = updatedMatch ? stripCdata(updatedMatch[1]) : ""
 				const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
 				const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : ""
-				const publishedAt = updatedStr ? new Date(updatedStr).getTime() : Date.now()
+				const publishedAt = updatedStr ? Date.parse(updatedStr) : Date.now()
 				if (title || url) {
 					items.push({
 						title: title,

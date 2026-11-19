@@ -25,7 +25,32 @@ test("RssSource parses XML items correctly", function() {
 	assert.equal(parsed[0].title, "Albertsons Companies Pushes for Fall Free Flu Immunizations")
 	assert.equal(parsed[0].url, "https://example.com/article/123")
 	assert.equal(parsed[0].source, "Business Wire")
-	assert.equal(typeof parsed[0].publishedAt, "number")
+	assert.equal(parsed[0].publishedAt, Date.parse("Wed, 12 Aug 2026 12:00:00 GMT"))
+})
+
+test("RssSource parses CDATA-wrapped pubDate and dc:date fallback timestamps", function() {
+	const source = new RssSource()
+	const xml = `
+		<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+			<channel>
+				<title>FRB &amp; RDF Feeds</title>
+				<item>
+					<title>Minutes of the Federal Open Market Committee</title>
+					<link><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/monetary20261118a.htm]]></link>
+					<pubDate><![CDATA[Wed, 18 Nov 2026 19:00:00 GMT]]></pubDate>
+				</item>
+				<item>
+					<title>Global Trade Ministers Meet</title>
+					<link>https://example.org/world/2026/nov/17/trade</link>
+					<dc:date>2026-11-17T14:30:00Z</dc:date>
+				</item>
+			</channel>
+		</rss>
+	`
+	const parsed = source.parseXml(xml)
+	assert.equal(parsed.length, 2)
+	assert.equal(parsed[0].publishedAt, Date.parse("Wed, 18 Nov 2026 19:00:00 GMT"))
+	assert.equal(parsed[1].publishedAt, Date.parse("2026-11-17T14:30:00Z"))
 })
 
 test("RssSource strips HTML tags and Google News URL links from descriptions", function() {
