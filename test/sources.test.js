@@ -1223,8 +1223,9 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 })
 
 test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and rewrites legacy SEC topic and article URLs", async function () {
-	const { up: up039 } = await import("../db/migrations/039_sec_submissions_api.js")
 	const db = createDb(":memory:")
+	db.runMigrations()
+	const { up: up039 } = await import("../db/migrations/039_sec_submissions_api.js")
 	db.topics.seedStandardTopics()
 	db.sqlite.prepare("UPDATE sources SET url = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom' WHERE owner_id = '' AND id = 'sec'").run()
 	db.feeds.recordFetchResult("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom", { source_id: "SEC", status: 0, error: "Timeout" })
@@ -1249,6 +1250,7 @@ test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and r
 	db.sqlite.prepare("UPDATE topics SET sources = ? WHERE owner_id = '' AND id = 'SNDK'").run(
 		JSON.stringify([{ url: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom", primary: true }])
 	)
+	assert.ok(db.sqlite.prepare("SELECT 1 FROM migrations WHERE id = '039_sec_submissions_api.js'").get(), "039 must be registered in BUILTIN_MIGRATIONS")
 	up039({ sqlite: db.sqlite })
 	assert.equal(db.sources.get("sec", "").url, "https://data.sec.gov/submissions/CIK{tickers}.json")
 	assert.equal(db.topics.get("SNDK", "").sources, null, "SNDK custom CIK override must be cleared so it inherits equity template")
