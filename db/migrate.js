@@ -38,6 +38,7 @@ import * as m034 from "./migrations/034_strip_jev_rubric_legends.js"
 import * as m035 from "./migrations/035_clean_synthetic_log_reasons.js"
 import * as m036 from "./migrations/036_strip_watchlist_trigger_events.js"
 import * as m037 from "./migrations/037_remove_finnhub.js"
+import * as m038 from "./migrations/038_tier_platform_feed_intervals.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -79,7 +80,8 @@ const BUILTIN_MIGRATIONS = [
 	["034_strip_jev_rubric_legends.js", m034],
 	["035_clean_synthetic_log_reasons.js", m035],
 	["036_strip_watchlist_trigger_events.js", m036],
-	["037_remove_finnhub.js", m037]
+	["037_remove_finnhub.js", m037],
+	["038_tier_platform_feed_intervals.js", m038]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

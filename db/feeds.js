@@ -2,18 +2,37 @@ import { extractDomainDescriptors } from "../resolver.js"
 
 export const MIN_INTERVAL_MS = 60000
 export const PRIMARY_MAX_INTERVAL_MS = 60000
+export const PLATFORM_MAX_INTERVAL_MS = 300000
 export const DEFAULT_MAX_INTERVAL_MS = 900000
 export const ERROR_MAX_BACKOFF_MS = 3600000
 export const DEFAULT_INTERVAL_MS = 300000
 
 export function resolveMaxIntervalMs (entry = {}) {
 	if (entry && typeof entry === "object") {
+		const isPlatform = Boolean(entry.isPlatform ?? entry.is_platform)
+		const trustedPrimary = Boolean(entry.trustedPrimary ?? entry.trusted_primary)
 		const rawMax = entry.maxIntervalMs ?? entry.max_interval_ms
-		if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
-			return Math.max(MIN_INTERVAL_MS, Math.round(Number(rawMax)))
-		}
-		if (entry.primary === true) {
-			return PRIMARY_MAX_INTERVAL_MS
+		if (isPlatform || trustedPrimary) {
+			if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+				return Math.max(MIN_INTERVAL_MS, Math.round(Number(rawMax)))
+			}
+			if (entry.primary === true) {
+				return PRIMARY_MAX_INTERVAL_MS
+			}
+			if (isPlatform) {
+				return PLATFORM_MAX_INTERVAL_MS
+			}
+		} else {
+			if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+				const num = Math.round(Number(rawMax))
+				if (entry.ownerId !== undefined || entry.owner_id !== undefined) {
+					return Math.max(DEFAULT_MAX_INTERVAL_MS, num)
+				}
+				return Math.max(MIN_INTERVAL_MS, num)
+			}
+			if (entry.primary === true && entry.ownerId === undefined && entry.owner_id === undefined) {
+				return PRIMARY_MAX_INTERVAL_MS
+			}
 		}
 	}
 	return DEFAULT_MAX_INTERVAL_MS

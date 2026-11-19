@@ -1202,24 +1202,41 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	rss.fetchWithConditionalCache = async function() {
 		return { notModified: true, status: 304, response: null }
 	}
-	await rss.fetchArticles({ db, leafTopics: [inflation, nvda], respectSchedule: true })
+	const userCustom = db.topics.upsert({
+		id: "USER_CUSTOM",
+		owner_id: "u_alice",
+		name: "User Custom",
+		sources: [
+			"https://example.com/user-blog.xml",
+			{ url: "https://example.com/user-sneaky-primary.xml", primary: true, max_interval_ms: 60000 }
+		],
+		match: "Match user blog"
+	})
+	await rss.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true })
 	const ppiFeed = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
 	const wsjFeed = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
 	const secNvdaFeed = db.feeds.get("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom")
+	const userBlogFeed = db.feeds.get("https://example.com/user-blog.xml")
+	const userSneakyFeed = db.feeds.get("https://example.com/user-sneaky-primary.xml")
 	assert.equal(ppiFeed.max_interval_ms, 60000, "Primary theme feed (BLS PPI) must cap max_interval_ms at 60s")
 	assert.equal(ppiFeed.avg_interval_ms, 60000, "Primary theme feed must stay pinned at 60s across 304 Not Modified responses")
 	assert.equal(secNvdaFeed.max_interval_ms, 120000, "Equity 'sec' source must inherit primary max_interval_ms=120000 from sec.json")
-	assert.equal(wsjFeed.max_interval_ms, 900000, "Secondary RSS feed must cap max_interval_ms at 15m (900000ms)")
+	assert.equal(wsjFeed.max_interval_ms, 300000, "Platform-owned secondary RSS feed must cap max_interval_ms at 5m (300000ms)")
+	assert.equal(userBlogFeed.max_interval_ms, 900000, "User-owned RSS feed must cap max_interval_ms at 15m (900000ms)")
+	assert.equal(userSneakyFeed.max_interval_ms, 900000, "User-owned topic must not self-escalate max_interval_ms below 15m")
 	let t = 1700000000000
 	let ppiRow = ppiFeed
 	let wsjRow = wsjFeed
+	let userRow = userBlogFeed
 	for (let i = 0; i < 12; i++) {
 		t += 60000
 		ppiRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t, status: 304, newItems: 0 })
 		wsjRow = db.feeds.recordFetchResult(wsjFeed.url, { now: t, status: 304, newItems: 0 })
+		userRow = db.feeds.recordFetchResult(userBlogFeed.url, { now: t, status: 304, newItems: 0 })
 	}
 	assert.equal(ppiRow.avg_interval_ms, 60000, "Primary feed must never back off past 60s on weeks of 304 responses")
-	assert.equal(wsjRow.avg_interval_ms, 900000, "Secondary feed must cap 304 backoff at 15m instead of 60m")
+	assert.equal(wsjRow.avg_interval_ms, 300000, "Platform secondary feed must cap 304 backoff at 5m")
+	assert.equal(userRow.avg_interval_ms, 900000, "User secondary feed must cap 304 backoff at 15m")
 	let errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + 60000, status: 503, error: "HTTP 503" })
 	for (let i = 0; i < 5; i++) {
 		errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + (i + 2) * 60000, status: 503, error: "HTTP 503" })

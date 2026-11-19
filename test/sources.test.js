@@ -1003,4 +1003,16 @@ test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references
 	db.close()
 })
 
+test("Migration 038 tightens platform-owned secondary feed max_interval_ms to 5m while keeping user feeds at 15m", async function () {
+	const { up: up038 } = await import("../db/migrations/038_tier_platform_feed_intervals.js")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.feeds.upsert({ url: "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness", source_id: "RSS", max_interval_ms: 900000, avg_interval_ms: 900000 })
+	db.feeds.upsert({ url: "https://user-custom.example.com/feed.xml", source_id: "RSS", max_interval_ms: 900000, avg_interval_ms: 900000 })
+	up038({ sqlite: db.sqlite, db })
+	assert.equal(db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness").max_interval_ms, 300000, "Platform feed max_interval_ms must tighten to 5m")
+	assert.equal(db.feeds.get("https://user-custom.example.com/feed.xml").max_interval_ms, 900000, "User feed max_interval_ms must remain at 15m")
+	db.close()
+})
+
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
+import { resolveMaxIntervalMs } from "../db/feeds.js"
 import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
@@ -285,6 +286,7 @@ export class RssSource extends BaseSource {
 					console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
 					continue
 				}
+				const entryMaxMs = resolveMaxIntervalMs(entry)
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
 				if (expanded.length === 0) {
 					console.warn(`[RssSource] Template interpolation produced no URLs for template "${rawUrl}" on topic "${topic.id || topic}".`)
@@ -294,12 +296,9 @@ export class RssSource extends BaseSource {
 					uniqueFeeds.add(u)
 					const prevSpec = feedSyncSpecs.get(u)
 					if (!prevSpec) {
-						feedSyncSpecs.set(u, { url: u, primary: Boolean(entry.primary), maxIntervalMs: entry.maxIntervalMs || null })
-					} else {
-						if (entry.primary) prevSpec.primary = true
-						if (entry.maxIntervalMs && (!prevSpec.maxIntervalMs || entry.maxIntervalMs < prevSpec.maxIntervalMs)) {
-							prevSpec.maxIntervalMs = entry.maxIntervalMs
-						}
+						feedSyncSpecs.set(u, { url: u, maxIntervalMs: entryMaxMs })
+					} else if (entryMaxMs < prevSpec.maxIntervalMs) {
+						prevSpec.maxIntervalMs = entryMaxMs
 					}
 					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
 					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
