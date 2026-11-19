@@ -2358,6 +2358,14 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 		assert.ok(theme, `Missing SPX theme ${themeId}`)
 		assert.ok(theme.score.includes("0.0"), `SPX theme ${themeId} must include explicit 0.0 systemic-scale weighting`)
 	}
+	const themeTpl = topics.find(function(t) { return t.id === "theme" && t.is_template })
+	assert.ok(themeTpl.match.includes("isolated single-stock mover/earnings recaps"), "Theme template match must filter isolated single-stock mover/earnings recaps at Stage 1")
+	assert.ok(themeTpl.match.includes("quantitative market-structure/positioning data"), "Theme template match must admit quantitative market-structure data")
+	const wmtThemes = ["consumer", "economic_growth", "inflation", "supply_chain"]
+	for (const thId of wmtThemes) {
+		const th = topics.find(function(t) { return t.id === thId })
+		assert.ok(th.score.includes("Bucket 2 / 0.0"), `WMT co-evaluated theme ${thId} must anchor isolated single-company recaps to Bucket 2 / 0.0`)
+	}
 	const consumer = topics.find(function(t) { return t.id === "consumer" })
 	assert.ok(consumer.score.includes("single-company earnings") && consumer.score.includes("Bucket 2 / 0.0"), "consumer theme must damp single-retailer earnings syndication via Bucket 2 / 0.0 systemic scale")
 	const ant = topics.find(function(t) { return t.id === "ANT" })

@@ -14,7 +14,7 @@
 		"https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"
 	],
-	"score": "Score intrinsically for global/systemic inflation pressure (US/G7/Eurozone/China CPI, PPI, PCE, or global commodity shocks; score localized small-economy inflation prints as 0.0): +1.0 indicates hotter-than-expected inflation prints, accelerating price pressures, sticky core inflation, or rising wage/cost push; -1.0 indicates disinflation, cooler-than-expected CPI/PPI/PCE prints, or easing price pressures.",
+	"score": "Score intrinsically for global/systemic inflation pressure weighted by macroeconomic scale (US/G7/Eurozone/China CPI, PPI, PCE, or global commodity shocks command weight; isolated single-company earnings/pricing recaps or localized small-economy inflation prints must be scored as neutral Bucket 2 / 0.0): +1.0 indicates hotter-than-expected inflation prints, accelerating price pressures, sticky core inflation, or rising wage/cost push; -1.0 indicates disinflation, cooler-than-expected CPI/PPI/PCE prints, or easing price pressures.",
 	"meta": {
 		"keywords": [
 			"consumer price index CPI",

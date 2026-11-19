@@ -10,7 +10,7 @@
 		"https://techcrunch.com/category/artificial-intelligence/feed/",
 		"https://feeds.arstechnica.com/arstechnica/technology-lab"
 	],
-	"score": "Score intrinsically for global technology and compute sector momentum weighted by sector-wide systemic scale (hyperscaler capex shifts, major platform/foundry breakthroughs, or industry-wide demand data command weight; single-startup funding PRs, minor commercial partnerships, or localized single-vendor releases must be scored as neutral Bucket 2 / 0.0): +1.0 indicates transformative sector-wide breakthroughs, surging hyperscaler AI/cloud capex, or structural infrastructure expansion; -1.0 indicates broad capex pullbacks, sector-wide demand contractions, foundry/hardware cyclical downturns, or systemic platform disruption.",
+	"score": "Score intrinsically for global technology and compute sector momentum weighted by sector-wide systemic scale (hyperscaler capex shifts, major platform/foundry breakthroughs, or industry-wide demand data command weight; single-startup funding PRs, minor commercial partnerships, isolated single-company stock-mover/earnings recaps, or localized single-vendor releases must be scored as neutral Bucket 2 / 0.0): +1.0 indicates transformative sector-wide breakthroughs, surging hyperscaler AI/cloud capex, or structural infrastructure expansion; -1.0 indicates broad capex pullbacks, sector-wide demand contractions, foundry/hardware cyclical downturns, or systemic platform disruption.",
 	"meta": {
 		"keywords": [
 			"artificial intelligence compute",

@@ -7,7 +7,7 @@
 	"sources": [
 		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
 	],
-	"match": "Focus on primary thematic, sector, policy, and macroeconomic developments, official data releases, institutional actions, regulatory/legislative changes, and structural supply/demand shifts directly advancing the theme. Reject secondary stock-pick listicles, valuation opinion pieces, and ex-post stock, index, or FX market-reaction wraps ('Stocks/Markets Fall/Climb on...').",
+	"match": "Focus on primary thematic, sector, policy, and macroeconomic developments, official data releases, institutional actions, quantitative market-structure/positioning data, regulatory/legislative changes, and structural supply/demand shifts directly advancing the theme. Reject secondary stock-pick listicles, valuation opinion pieces, isolated single-stock mover/earnings recaps lacking sector-wide or macro data, and ex-post stock, index, or FX market-reaction wraps ('Stocks/Markets Fall/Climb on...').",
 	"score": "Score intrinsically for the underlying thematic, sector, or macroeconomic trajectory per the topic's rubric and scale: +1.0 indicates strong expansion, favorable momentum, or rising metric pressure; -1.0 indicates sharp contraction, severe disruption, or falling metric pressure.",
 	"synthesize": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
 	"meta": {

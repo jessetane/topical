@@ -1,7 +1,7 @@
 {
 	"id": "finance",
 	"name": "Banking, Credit Markets, Payments & Fintech",
-	"description": "Banking system stability, commercial and consumer credit, payment networks, cross-border remittance, insurance underwriting, capital markets, and digital assets/fintech.",
+	"description": "Banking system stability, commercial and consumer credit, payment networks, cross-border remittance, insurance underwriting, capital markets, derivatives and options market structure, and digital assets/fintech.",
 	"is_public": true,
 	"extends": "theme",
 	"sources": [
@@ -13,7 +13,7 @@
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"
 	],
-	"score": "Score intrinsically for global financial sector health and credit expansion weighted by systemic banking and capital-market scale (systemic credit conditions, major bank underwriting/default data, or global payment/liquidity flows command weight; single-fintech product launches, isolated small-cap raises, or minor partnership PRs must be scored as neutral Bucket 2 / 0.0): +1.0 indicates expanding systemic credit availability, surging global payment/transaction volumes, strong industry underwriting, or broad capital market inflows; -1.0 indicates systemic credit crunches, rising industry-wide loan defaults/delinquencies, banking liquidity stress, or broad capital outflows.",
+	"score": "Score intrinsically for global financial sector health and credit expansion weighted by systemic banking and capital-market scale (systemic credit conditions, major bank underwriting/default data, or global payment/liquidity flows command weight; single-fintech product launches, isolated small-cap raises, isolated single-company stock-mover/earnings recaps, or minor partnership PRs must be scored as neutral Bucket 2 / 0.0): +1.0 indicates expanding systemic credit availability, surging global payment/transaction volumes, strong industry underwriting, or broad capital market inflows; -1.0 indicates systemic credit crunches, rising industry-wide loan defaults/delinquencies, banking liquidity stress, or broad capital outflows.",
 	"meta": {
 		"keywords": [
 			"banking credit markets",
