@@ -2295,5 +2295,33 @@ test("Live routeArticles attenuates late-arriving articles against commitNow eve
 	engine.stop()
 })
 
+test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and ANT public equity configuration", async function() {
+	const { resolveTopicSources, interpolateTopicTemplate } = await import("../resolver.js")
+	const topics = loadTopicsFromDir()
+	const equityTpl = topics.find(function(t) { return t.id === "equity" && t.is_template })
+	assert.ok(equityTpl.match.includes("Stocks Rise/Fall X% as"), "Equity template match must filter stock-mover explainers")
+	assert.ok(equityTpl.match.includes("premarket tape recaps"), "Equity template match must retain premarket tape recap filter")
+	assert.ok(equityTpl.score.includes("Bucket 2 / 0.0"), "Equity template score rubric must anchor pre-existing S-1/IPO/earnings mover recaps to Bucket 2 / 0.0")
+	assert.ok(equityTpl.score.includes("investigative short/forensic reports"), "Equity template score rubric must weight investigative short reports")
+	const spxSectorThemes = ["technology", "finance", "consumer", "healthcare", "real_estate", "energy", "supply_chain", "geopolitics", "regulation"]
+	for (const themeId of spxSectorThemes) {
+		const theme = topics.find(function(t) { return t.id === themeId })
+		assert.ok(theme, `Missing SPX theme ${themeId}`)
+		assert.ok(theme.score.includes("0.0"), `SPX theme ${themeId} must include explicit 0.0 systemic-scale weighting`)
+	}
+	const consumer = topics.find(function(t) { return t.id === "consumer" })
+	assert.ok(consumer.score.includes("single-company earnings") && consumer.score.includes("Bucket 2 / 0.0"), "consumer theme must damp single-retailer earnings syndication via Bucket 2 / 0.0 systemic scale")
+	const ant = topics.find(function(t) { return t.id === "ANT" })
+	assert.ok(ant, "ANT (Anthropic, PBC) must exist in standard equities")
+	assert.equal(ant.extends, "equity")
+	assert.deepEqual(ant.meta.tickers, ["ANT"])
+	assert.ok(ant.themes.includes("technology"))
+	const effectiveAnt = resolveEffectiveTopic(ant)
+	const antSources = resolveTopicSources(effectiveAnt).flatMap(function(u) { return interpolateTopicTemplate(u, effectiveAnt) })
+	assert.ok(antSources.some(function(u) { return u.includes("CIKANT.json") }), "ANT must expand SEC submissions URL")
+	assert.ok(antSources.some(function(u) { return u.includes("s=ANT&region=US") }), "ANT must expand Yahoo Finance ticker RSS URL")
+})
+
+
 
 

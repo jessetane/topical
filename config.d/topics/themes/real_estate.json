@@ -9,7 +9,7 @@
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000115",
 		"https://www.housingwire.com/feed/"
 	],
-	"score": "Score intrinsically for real estate market expansion and construction activity: +1.0 indicates rising property values, strong development/construction activity, tight vacancy rates, or housing demand growth; -1.0 indicates rising commercial/office vacancies, construction freezes, falling property valuations, or distressed debt.",
+	"score": "Score intrinsically for real estate market expansion and construction activity weighted by sector-wide systemic scale (national housing starts/sales prints, mortgage rate/delinquency data, or broad commercial/REIT vacancy trends command weight; isolated single-property leases, routine single-company earnings recaps, or minor local zoning updates must be scored as neutral Bucket 2 / 0.0): +1.0 indicates rising national property values, strong development/construction prints, tightening sector-wide vacancy rates, or broad housing demand growth; -1.0 indicates rising industry-wide commercial/office vacancies, construction freezes, falling property valuations, or systemic CRE/mortgage distress.",
 	"meta": {
 		"keywords": [
 			"commercial real estate",

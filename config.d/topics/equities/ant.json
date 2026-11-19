@@ -1,0 +1,18 @@
+{
+	"id": "ANT",
+	"name": "Anthropic, PBC",
+	"description": "Frontier artificial intelligence company developing Claude foundation models, enterprise AI APIs, agentic coding and workflow platforms, and safety-aligned large language model infrastructure.",
+	"is_public": true,
+	"extends": "equity",
+	"meta": {
+		"tickers": [
+			"ANT"
+		]
+	},
+	"themes": [
+		"technology",
+		"cybersecurity",
+		"regulation",
+		"energy"
+	]
+}

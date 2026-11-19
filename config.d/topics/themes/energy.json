@@ -10,7 +10,7 @@
 		"https://oilprice.com/rss/main",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19836768"
 	],
-	"score": "Score intrinsically for global energy and power price/supply pressure: +1.0 indicates rising energy/fuel prices, OPEC+ production cuts, power grid deficits, or supply disruptions; -1.0 indicates falling energy prices, OPEC+ output increases, oversupply, or inventory builds.",
+	"score": "Score intrinsically for global energy and power price/supply pressure weighted by global commodity or grid scale (EIA inventory prints, OPEC+ output policy, benchmark crude/gas/LNG shocks, or regional power-grid deficits command weight; isolated single-well updates, minor single-company contract PRs, or routine single-producer earnings recaps must be scored as neutral Bucket 2 / 0.0): +1.0 indicates rising benchmark energy/fuel prices, OPEC+ production cuts, power grid deficits, or major supply disruptions; -1.0 indicates falling benchmark energy prices, OPEC+ output increases, oversupply, or major inventory builds.",
 	"meta": {
 		"keywords": [
 			"crude oil OPEC",
