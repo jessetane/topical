@@ -1450,3 +1450,59 @@ test("Migration 034 strips echoed Jev rubric legends/instructions and rollup pre
 	assert.equal(rollupRow.metadata_json.previous_factor_attribution.NVDA.contribution, 0.15)
 	db.close()
 })
+
+test("VIX Stage-2 finance cross-pollination, index/options RSS routing, and market-structure JEV guidance", async function() {
+	const capturedQuestions = []
+	const mockFetch = async function(_url, opts) {
+		const body = JSON.parse(opts.body)
+		capturedQuestions.push(body.questions)
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") {
+				if (q.instructions.startsWith("JPM") || q.instructions.startsWith("finance") || q.instructions.startsWith("VIX")) {
+					answers[k] = { noul: 0.88 }
+				} else {
+					answers[k] = { noul: 0.10 }
+				}
+			} else if (q.type === "score") {
+				if (q.instructions.startsWith("finance")) answers[k] = { score: 1.1, confidence: 0.86 }
+				else if (q.instructions.startsWith("VIX")) answers[k] = { score: 3.5, confidence: 0.91 }
+				else answers[k] = { score: 2.0, confidence: 0.80 }
+			}
+		}
+		return { ok: true, json: async function() { return { answers } } }
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		engineConfig: { lazy_synthesis: true },
+		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+	})
+	engine.db.topics.seedStandardTopics()
+	engine.addWatchedTopic("SPX")
+	const vixTopic = engine.db.topics.get("VIX", "")
+	assert.deepEqual(vixTopic.themes, ["finance"], "VIX must subscribe to finance theme for Stage-2 cross-pollination")
+	assert.ok(vixTopic.sources.some(function(s) { return s.includes("s=SPY") }), "VIX must include SPY options/index Yahoo RSS feed")
+	assert.ok(vixTopic.sources.some(function(s) { return s.includes("s=%5EGSPC") }), "VIX must include ^GSPC S&P 500 Yahoo RSS feed")
+	assert.ok(vixTopic.sources.some(function(s) { return s.includes("cftc.gov") }), "VIX must include CFTC derivatives RSS feed")
+	const now = Date.now()
+	await engine.ingestArticles([{
+		id: "art_jpm_vol_desk",
+		url: "https://example.com/dealer-gamma",
+		title: "Record-negative dealer gamma and what it means for the S&P 500",
+		content: "Institutional options desks warn S&P 500 dealer gamma has flipped deeply negative as 0DTE put hedging surges and VIX1D hits 28.",
+		source: "RSS (Yahoo Finance: JPM)",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=JPM&region=US&lang=en-US",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		published_at: now
+	}])
+	assert.equal(engine.db.logs.has("art_jpm_vol_desk", "VIX", "", "analyzed"), true, "Options/dealer-gamma article arriving on JPM equity feed must cross-pollinate via finance to VIX in Stage 2")
+	const vixState = engine.db.topicState.get("VIX", "")
+	assert.ok(vixState && vixState.score > 0.45, `Expected positive VIX volatility spike score, got ${vixState?.score}`)
+	const allQs = Object.values(Object.assign({}, ...capturedQuestions))
+	const vixMatchQ = allQs.find(function(q) { return q.type === "noul" && q.instructions.startsWith("VIX (") })
+	const vixScoreQ = allQs.find(function(q) { return q.type === "score" && q.instructions.startsWith("VIX (") })
+	assert.ok(vixMatchQ.instructions.includes("dealer gamma"), "VIX match prompt must include dealer gamma market-structure criteria")
+	assert.ok(!vixMatchQ.instructions.includes("'What Does X Mean'"), "VIX match prompt must not reject market-structure explainers titled 'what it means for the S&P 500'")
+	assert.ok(vixScoreQ.instructions.includes("quantitative market-structure"), "VIX score prompt must give full weight to quantitative market-structure data")
+	engine.stop()
+})
