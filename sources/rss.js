@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
-import { loadSourceConfig } from "../config.js"
+import { isSecSubmissionsSourceUrl } from "./sec.js"
 import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import { resolveMaxIntervalMs } from "../db/feeds.js"
 import Queue from "queue"
 
-const secConfig = loadSourceConfig("sec")
-
-function decodeHtmlEntities(raw) {
+export function decodeHtmlEntities(raw) {
 	if (!raw || typeof raw !== "string") return ""
 	return raw
 		.replace(/&amp;/gi, "&")
@@ -35,25 +33,6 @@ export function cleanHtmlText(raw) {
 	return text.replace(/\s+/g, " ").trim()
 }
 
-export function extractSecDocumentText(rawHtml, skipToItem = false, maxChars = 2000) {
-	if (!rawHtml || typeof rawHtml !== "string") return ""
-	const stripped = rawHtml
-		.replace(/<ix:header[\s\S]*?<\/ix:header>/gi, " ")
-		.replace(/<head[\s\S]*?<\/head>/gi, " ")
-		.replace(/<style[\s\S]*?<\/style>/gi, " ")
-		.replace(/<script[\s\S]*?<\/script>/gi, " ")
-		.replace(/<[^>]+>/g, " ")
-	const text = decodeHtmlEntities(stripped).replace(/\s+/g, " ").trim()
-	if (!text) return ""
-	if (skipToItem) {
-		const itemIdx = text.search(/\bItem\s+[1-9]\.\d{2}\b/i)
-		if (itemIdx >= 0 && itemIdx < 12000) {
-			return text.slice(itemIdx, itemIdx + maxChars).trim()
-		}
-	}
-	return text.slice(0, maxChars).trim()
-}
-
 export function expandTopicRssFeeds(topic, db = null) {
 	const sources = resolveTopicSources(topic, db)
 	const feedUrls = []
@@ -61,6 +40,7 @@ export function expandTopicRssFeeds(topic, db = null) {
 		if (typeof src !== "string") continue
 		const rawUrl = src.trim()
 		if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
+		if (isSecSubmissionsSourceUrl(rawUrl)) continue
 		const expanded = interpolateTopicTemplate(rawUrl, topic)
 		for (const u of expanded) {
 			if (u && !feedUrls.includes(u)) feedUrls.push(u)
@@ -74,8 +54,8 @@ export class RssSource extends BaseSource {
 		super("RSS_News")
 		this.maxAgeMs = 24 * 60 * 60 * 1000
 		this.userAgent = userAgent || process.env.RSS_USER_AGENT || "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
-		const currentAppName = process.env.APP_NAME || "App"
-		this.secUserAgent = process.env.SEC_USER_AGENT || secConfig.user_agent || `${currentAppName}Bot admin@localhost`
+		const currentAppName = process.env.APP_NAME || "Topical"
+		this.govUserAgent = process.env.SEC_USER_AGENT || `${currentAppName}/1.0 (admin@example.com)`
 		this.concurrency = 20
 		this.maxPerDomain = 2
 		this.minWords = 4
@@ -188,7 +168,6 @@ export class RssSource extends BaseSource {
 		const desc = (item.description || "").trim()
 		const title = (item.title || "").trim()
 		if (!desc && !title) return true
-		if (/8-K|10-Q|10-K|SC 13D|6-K/i.test(title)) return false
 		const words = (title || desc).split(/\s+/).filter(Boolean).length
 		if (words < this.minWords) return true
 		const combined = `${title} ${desc}`
@@ -197,71 +176,6 @@ export class RssSource extends BaseSource {
 		if (/\b(?:shares|stock)\s+(?:bought|sold|acquired|purchased)\s+by\b/i.test(combined)) return true
 		if (/\b(?:options?\s+chain|quotes\s*&\s*news)\b/i.test(combined) || /\b\d{6}[CP]\d{6,8}\b/i.test(combined)) return true
 		return false
-	}
-
-	async fetchSecFilingSnippet(indexUrl, secUserAgent) {
-		if (!indexUrl) return ""
-		const headers = { "User-Agent": secUserAgent, "Accept": "text/html,application/xhtml+xml,text/plain" }
-		try {
-			const idxRes = await fetch(indexUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
-			if (!idxRes || !idxRes.ok) return ""
-			const idxHtml = await idxRes.text()
-			if (!idxHtml || !/<table/i.test(idxHtml)) return ""
-			let primaryDocUrl = null
-			let exhibitDocUrl = null
-			const rowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi
-			let rowMatch
-			while ((rowMatch = rowRegex.exec(idxHtml)) !== null) {
-				const rowHtml = rowMatch[1]
-				const cells = []
-				const cellRegex = /<td[^>]*>([\s\S]*?)<\/td>/gi
-				let cellMatch
-				while ((cellMatch = cellRegex.exec(rowHtml)) !== null) {
-					cells.push(cleanHtmlText(cellMatch[1]))
-				}
-				if (cells.length < 4) continue
-				const hrefMatch = /<a[^>]+href=["']([^"']+)["']/i.exec(rowHtml)
-				if (!hrefMatch) continue
-				const cleanHref = hrefMatch[1].replace(/^\/ix\?doc=/i, "").trim()
-				if (!/\.(?:htm|html|txt)$/i.test(cleanHref)) continue
-				const docType = (cells[3] || cells[1] || "").trim().toUpperCase()
-				const sizeBytes = cells[4] ? parseInt(cells[4].replace(/[^0-9]/g, ""), 10) : 0
-				if (sizeBytes > 1500000) continue
-				let fullUrl
-				try {
-					fullUrl = new URL(cleanHref, indexUrl).toString()
-				} catch {
-					continue
-				}
-				if (!primaryDocUrl && /^(?:8-K|6-K|SC 13D)/i.test(docType)) {
-					primaryDocUrl = fullUrl
-				} else if (!exhibitDocUrl && /^EX-99\.1\b/i.test(docType) && sizeBytes <= 1000000) {
-					exhibitDocUrl = fullUrl
-				}
-			}
-			const snippets = []
-			if (primaryDocUrl) {
-				const docRes = await fetch(primaryDocUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
-				if (docRes && docRes.ok) {
-					const docHtml = await docRes.text()
-					const primaryText = extractSecDocumentText(docHtml, true, 2000)
-					if (primaryText) snippets.push(primaryText)
-				}
-			}
-			const needExhibit = exhibitDocUrl && (snippets.length === 0 || snippets[0].length < 900 || /exhibit\s+99\.1/i.test(snippets[0]))
-			if (needExhibit) {
-				const exRes = await fetch(exhibitDocUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
-				if (exRes && exRes.ok) {
-					const exHtml = await exRes.text()
-					const exText = extractSecDocumentText(exHtml, false, 1500)
-					if (exText) snippets.push(`Exhibit 99.1: ${exText}`)
-				}
-			}
-			return snippets.join("\n\n")
-		} catch (err) {
-			console.warn(`[RssSource] SEC filing body fetch skipped for [${indexUrl}]: ${err.message}`)
-			return ""
-		}
 	}
 
 	extractPrimaryReleaseText(rawHtml, maxChars = 3500, isFomcMinutes = false) {
@@ -352,6 +266,7 @@ export class RssSource extends BaseSource {
 					console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
 					continue
 				}
+				if (isSecSubmissionsSourceUrl(rawUrl)) continue
 				const entryMaxMs = resolveMaxIntervalMs(entry)
 				const isTrustedPrimary = Boolean(entry.primary && entry.trustedPrimary)
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
@@ -375,16 +290,16 @@ export class RssSource extends BaseSource {
 			}
 		}
 		const userAgent = this.userAgent
-		const secUserAgent = this.secUserAgent
+		const govUserAgent = this.govUserAgent
 		const parseXml = this.parseXml.bind(this)
 		const forceFetch = Boolean(options.forceFetch)
 		const respectSchedule = Boolean(options.respectSchedule)
 		const allFeedUrls = Array.from(uniqueFeeds)
 		if (db?.feeds && typeof db.feeds.syncUrls === "function" && allFeedUrls.length > 0) {
-			db.feeds.syncUrls(Array.from(feedSyncSpecs.values()))
+			db.feeds.syncUrls(Array.from(feedSyncSpecs.values()), "RSS")
 		}
 		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
-			db.feeds.pruneOrphans(allFeedUrls, ["RSS", "SEC"])
+			db.feeds.pruneOrphans(allFeedUrls, ["RSS"])
 		}
 		const feedsToFetch = []
 		const feedRowMap = new Map()
@@ -429,16 +344,14 @@ export class RssSource extends BaseSource {
 				}
 				dq.active++
 				try {
-					const isSec = /sec\.gov/i.test(feedUrl)
 					const isGovFeed = /\.gov\//i.test(feedUrl)
-					const sourceTag = isSec ? "SEC" : "RSS"
-					const headers = (isSec || isGovFeed)
-						? { "User-Agent": secUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
+					const headers = isGovFeed
+						? { "User-Agent": govUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
 						: { "User-Agent": userAgent }
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
 						if (notModified) {
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: sourceTag, status: 304, newItems: 0 })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: 304, newItems: 0 })
 							return
 						}
 						if (!res || !res.ok) {
@@ -447,18 +360,16 @@ export class RssSource extends BaseSource {
 							const errBody = res ? await res.text().catch(function() { return "" }) : ""
 							const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
-							console.error(`[RssSource] Error fetching ${sourceTag} feed [${feedUrl}]: ${fullErrMsg}`)
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: sourceTag, status: httpStatus, error: recordErrMsg })
+							console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]: ${fullErrMsg}`)
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: httpStatus, error: recordErrMsg })
 							return
 						}
 						const rawText = await res.text()
 						const xmlText = (rawText && rawText.length > maxResponseBytes) ? rawText.slice(0, maxResponseBytes) : rawText
 						const parsed = parseXml(xmlText)
 						if (!Array.isArray(parsed) || parsed.length === 0) {
-							console.warn(`[RssSource] ${sourceTag} feed [${feedUrl}] returned 0 parseable items (response size: ${xmlText ? xmlText.length : 0} bytes).`)
+							console.warn(`[RssSource] RSS feed [${feedUrl}] returned 0 parseable items (response size: ${xmlText ? xmlText.length : 0} bytes).`)
 						}
-						const cikMatch = /[?&]CIK=([^&]+)/i.exec(feedUrl)
-						const feedTicker = cikMatch ? decodeURIComponent(cikMatch[1]).toUpperCase() : null
 						let newItemCount = 0
 						for (const item of parsed) {
 							if (item.publishedAt < cutoff) continue
@@ -480,9 +391,7 @@ export class RssSource extends BaseSource {
 							}
 							const isGoogleNews = /news\.google\.com/i.test(feedUrl) || /google\.com\/rss/i.test(feedUrl)
 							let sourceName = "RSS News"
-							if (isSec) {
-								sourceName = "SEC EDGAR"
-							} else if (isGoogleNews) {
+							if (isGoogleNews) {
 								sourceName = item.source ? `Google News RSS (${item.source})` : "Google News RSS"
 							} else if (item.source) {
 								sourceName = `RSS (${item.source})`
@@ -492,14 +401,11 @@ export class RssSource extends BaseSource {
 								const desc = this.formatFeedDescriptor(feedUrl) || (domainDescs.length > 0 ? domainDescs[0] : "News")
 								sourceName = `RSS (${desc})`
 							}
-							const finalTitle = isSec && feedTicker && !item.title.toUpperCase().includes(feedTicker)
-								? `[SEC: ${feedTicker}] ${item.title}`
-								: item.title
 							const art = {
-								id: this.hashId(normalizedUrl || finalTitle),
+								id: this.hashId(normalizedUrl || item.title),
 								url: normalizedUrl || item.url,
-								title: finalTitle,
-								content: item.description || finalTitle,
+								title: item.title,
+								content: item.description || item.title,
 								source: sourceName,
 								published_at: item.publishedAt,
 								sources: originSources,
@@ -508,16 +414,11 @@ export class RssSource extends BaseSource {
 								raw: item
 							}
 							if (this.isDuplicate(art, db, batch)) continue
-							if (isSec && normalizedUrl && /-index\.htm(?:l)?$/i.test(normalizedUrl) && /\b(?:8-K|6-K|SC 13D)\b/i.test(item.title)) {
-								const snippet = await this.fetchSecFilingSnippet(normalizedUrl, secUserAgent)
-								if (snippet) {
-									art.content = `${art.content}\n\n${snippet}`
-								}
-							} else if (!isSec && primaryFeeds.has(feedUrl) && normalizedUrl) {
+							if (primaryFeeds.has(feedUrl) && normalizedUrl) {
 								const descTrim = (item.description || "").trim()
 								const titleTrim = (item.title || "").trim()
 								if (!descTrim || descTrim === titleTrim || descTrim.length < 280) {
-									const snippet = await this.fetchPrimaryReleaseSnippet(normalizedUrl, isGovFeed ? secUserAgent : userAgent)
+									const snippet = await this.fetchPrimaryReleaseSnippet(normalizedUrl, isGovFeed ? govUserAgent : userAgent)
 									if (snippet && snippet !== descTrim) {
 										art.content = (!descTrim || descTrim === titleTrim) ? snippet : `${descTrim}\n\n${snippet}`
 									}
@@ -530,7 +431,7 @@ export class RssSource extends BaseSource {
 							const cachedEntry = this.httpCache.get(feedUrl)
 							db.feeds.recordFetchResult(feedUrl, {
 								now,
-								source_id: sourceTag,
+								source_id: "RSS",
 								status: 200,
 								newItems: newItemCount,
 								etag: cachedEntry?.etag || res.headers?.get?.("etag") || null,
@@ -538,8 +439,8 @@ export class RssSource extends BaseSource {
 							})
 						}
 					} catch (err) {
-						console.error(`[RssSource] Exception fetching ${sourceTag} feed [${feedUrl}]:`, err.stack || err.message)
-						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: sourceTag, status: 0, error: err.message })
+						console.error(`[RssSource] Exception fetching RSS feed [${feedUrl}]:`, err.stack || err.message)
+						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: 0, error: err.message })
 					}
 				} finally {
 					dq.active--

@@ -8,6 +8,7 @@ import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer } from "../synthesizer.js"
 import { RssSource } from "../sources/rss.js"
+import { SecSource } from "../sources/sec.js"
 import { get as getTopic } from "../api/topics.js"
 
 test("Database Migration 020: backfills last_routed_seq and seeds persistent feeds table", async function() {
@@ -1202,6 +1203,12 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	rss.fetchWithConditionalCache = async function() {
 		return { notModified: true, status: 304, response: null }
 	}
+	const sec = new SecSource()
+	sec.tickerToCik.set("NVDA", "0001045810")
+	sec.cikMapLoadedAt = Date.now()
+	sec.fetchWithConditionalCache = async function() {
+		return { notModified: true, status: 304, response: null }
+	}
 	const userCustom = db.topics.upsert({
 		id: "USER_CUSTOM",
 		owner_id: "u_alice",
@@ -1213,9 +1220,10 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 		match: "Match user blog"
 	})
 	await rss.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true })
+	await sec.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true })
 	const ppiFeed = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
 	const wsjFeed = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
-	const secNvdaFeed = db.feeds.get("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom")
+	const secNvdaFeed = db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json")
 	const userBlogFeed = db.feeds.get("https://example.com/user-blog.xml")
 	const userSneakyFeed = db.feeds.get("https://example.com/user-sneaky-primary.xml")
 	assert.equal(ppiFeed.max_interval_ms, 60000, "Primary theme feed (BLS PPI) must cap max_interval_ms at 60s")

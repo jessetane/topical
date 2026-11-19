@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, extractSourceSpec, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
+import { isSecSubmissionsSourceUrl } from "./sources/sec.js"
 import { isAdmin } from "./db/users.js"
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
@@ -434,7 +435,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		if (s.startsWith("http://") || s.startsWith("https://")) {
 			try {
 				const u = new URL(s)
-				if (!u.search && !s.includes("{")) {
+				if (!u.search && !s.includes("{") && !isSecSubmissionsSourceUrl(s)) {
 					const domains = extractDomainDescriptors(s)
 					for (const d of domains) {
 						const dLower = d.toLowerCase().trim()
@@ -518,7 +519,7 @@ export class SubscriptionIndex {
 					concreteRssUrls.add(s)
 					try {
 						const u = new URL(s)
-						if (!u.search) {
+						if (!u.search && !isSecSubmissionsSourceUrl(s)) {
 							const domains = extractDomainDescriptors(s)
 							for (const d of domains) {
 								this._addMapEntry(this.byDomain, d, qId)

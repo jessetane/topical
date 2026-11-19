@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { RssSource } from "../sources/rss.js"
+import { SecSource } from "../sources/sec.js"
 
 test("RssSource parses XML items correctly", function() {
 	const source = new RssSource()
@@ -332,42 +333,65 @@ test("RssSource parses Atom entry feeds and extracts entries correctly", functio
 	assert.equal(typeof parsed[0].publishedAt, "number")
 })
 
-test("RssSource resolves registered pull source sec from database and pulls company 8-K feed", async function() {
+test("SecSource resolves registered pull source sec from database and pulls company 8-K submissions", async function() {
 	const { createDb } = await import("../db/index.js")
 	const db = createDb(":memory:")
-	const source = new RssSource()
+	const source = new SecSource()
 	const originalFetch = globalThis.fetch
 	const fetchedUrls = []
+	const nowIso = new Date().toISOString()
 
 	globalThis.fetch = async function(url) {
-		fetchedUrls.push(url)
-		const nowIso = new Date().toISOString()
+		fetchedUrls.push(String(url))
+		if (String(url).includes("company_tickers.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } }
+				}
+			}
+		}
+		if (String(url).includes("submissions/CIK0000320193.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						cik: "0000320193",
+						tickers: ["AAPL"],
+						filings: {
+							recent: {
+								accessionNumber: ["0000320193-26-000100"],
+								acceptanceDateTime: [nowIso],
+								filingDate: [nowIso.slice(0, 10)],
+								form: ["8-K"],
+								primaryDocument: ["aapl-8k.htm"],
+								primaryDocDescription: ["8-K"],
+								items: ["2.02"]
+							}
+						}
+					}
+				}
+			}
+		}
 		return {
 			status: 200,
 			ok: true,
 			headers: { get: function() { return null } },
-			text: async function() {
-				return `<?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <title>SEC Filings</title>
-  <entry>
-    <title>8-K - Current report</title>
-    <link href="https://www.sec.gov/Archives/edgar/data/320193/000032019326000100/aapl-8k.htm" />
-    <summary type="html">&lt;b&gt;Item 2.02 Results of Operations&lt;/b&gt;</summary>
-    <updated>${nowIso}</updated>
-  </entry>
-</feed>`
-			}
+			text: async function() { return "<html><body>Item 2.02 Results of Operations</body></html>" }
 		}
 	}
 
 	try {
 		const articles = await source.fetchArticles({
-			db: { sqlite: db },
+			db,
 			leafTopics: [{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
 		})
 
-		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=AAPL") }))
+		assert.ok(fetchedUrls.some(function(u) { return u.includes("submissions/CIK0000320193.json") }))
 		assert.equal(articles.length, 1)
 		assert.equal(articles[0].source, "SEC EDGAR")
 		assert.ok(articles[0].title.includes("AAPL"))
@@ -378,8 +402,8 @@ test("RssSource resolves registered pull source sec from database and pulls comp
 	}
 })
 
-test("RssSource resolves sec source from store and fetches filings for ACI and ABNB", async function() {
-	const source = new RssSource()
+test("SecSource resolves sec source from store and fetches filings for ACI and ABNB", async function() {
+	const source = new SecSource()
 	const { createDb } = await import("../db/index.js")
 	const bundle = createDb(":memory:")
 	const originalFetch = globalThis.fetch
@@ -387,22 +411,71 @@ test("RssSource resolves sec source from store and fetches filings for ACI and A
 	const nowIso = new Date().toISOString()
 
 	globalThis.fetch = async function(url) {
-		fetchedUrls.push(url)
+		fetchedUrls.push(String(url))
+		if (String(url).includes("company_tickers.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						"0": { cik_str: 1646972, ticker: "ACI", title: "Albertsons Companies" },
+						"1": { cik_str: 1559720, ticker: "ABNB", title: "Airbnb Inc" }
+					}
+				}
+			}
+		}
+		if (String(url).includes("CIK0001646972.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						cik: "0001646972",
+						tickers: ["ACI"],
+						filings: {
+							recent: {
+								accessionNumber: ["0001646972-26-000011"],
+								acceptanceDateTime: [nowIso],
+								form: ["8-K"],
+								primaryDocument: ["aci-8k.htm"],
+								primaryDocDescription: ["8-K"],
+								items: ["2.02"]
+							}
+						}
+					}
+				}
+			}
+		}
+		if (String(url).includes("CIK0001559720.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						cik: "0001559720",
+						tickers: ["ABNB"],
+						filings: {
+							recent: {
+								accessionNumber: ["0001559720-26-000022"],
+								acceptanceDateTime: [nowIso],
+								form: ["8-K"],
+								primaryDocument: ["abnb-8k.htm"],
+								primaryDocDescription: ["8-K"],
+								items: ["2.02"]
+							}
+						}
+					}
+				}
+			}
+		}
 		return {
 			status: 200,
 			ok: true,
 			headers: { get: function() { return null } },
-			text: async function() {
-				return `<?xml version="1.0" encoding="ISO-8859-1" ?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <entry>
-    <title>8-K - Current report</title>
-    <link href="${url}/filing-8k.htm" />
-    <summary type="html">&lt;b&gt;Item 2.02 Results of Operations&lt;/b&gt;</summary>
-    <updated>${nowIso}</updated>
-  </entry>
-</feed>`
-			}
+			text: async function() { return "<html><body>Item 2.02 Results of Operations</body></html>" }
 		}
 	}
 
@@ -415,12 +488,11 @@ test("RssSource resolves sec source from store and fetches filings for ACI and A
 			]
 		})
 
-		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=ACI") }))
-		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK=ABNB") }))
-		const secArticles = articles.filter(function(a) { return a.source === "SEC EDGAR" })
-		assert.equal(secArticles.length, 2)
-		assert.ok(secArticles.some(function(a) { return a.title.includes("[SEC: ACI]") }))
-		assert.ok(secArticles.some(function(a) { return a.title.includes("[SEC: ABNB]") }))
+		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK0001646972.json") }))
+		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK0001559720.json") }))
+		assert.equal(articles.length, 2)
+		assert.ok(articles.some(function(a) { return a.title.includes("[SEC: ACI]") }))
+		assert.ok(articles.some(function(a) { return a.title.includes("[SEC: ABNB]") }))
 	} finally {
 		globalThis.fetch = originalFetch
 		bundle.sqlite.close()

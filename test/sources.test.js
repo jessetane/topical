@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { BaseSource } from "../sources/base.js"
 import { RssSource } from "../sources/rss.js"
+import { SecSource } from "../sources/sec.js"
 import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
 import { SemanticDeduplicator } from "../dedup.js"
@@ -18,8 +19,9 @@ function validateArticleShape(art) {
 	assert.ok(typeof art.published_at === "number", "published_at must be a timestamp number")
 }
 
-test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", async function() {
-	const source = new RssSource()
+test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dynamically", async function() {
+	const rssSource = new RssSource()
+	const secSource = new SecSource()
 	const originalFetch = globalThis.fetch
 
 	globalThis.fetch = async function() {
@@ -30,9 +32,9 @@ test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", asyn
 		}
 	}
 
-	const leafTopics = [{ id: "AAPL", extends: "equity", sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"], meta: { tickers: ["AAPL"] } }]
+	const leafTopics = [{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
 	try {
-		const errArticles = await source.fetchArticles({ leafTopics })
+		const errArticles = await secSource.fetchArticles({ leafTopics })
 		assert.ok(Array.isArray(errArticles))
 		assert.equal(errArticles.length, 0)
 	} finally {
@@ -42,16 +44,55 @@ test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", asyn
 	const nowIso = new Date().toISOString()
 	const atomXml = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <title>SEC Filings</title>
+  <title>Industry Releases</title>
   <entry>
-    <title>8-K - Current report</title>
-    <link href="https://www.sec.gov/Archives/edgar/data/320193/000032019326000100/aapl-8k.htm" />
-    <summary type="html">&lt;b&gt;Item 2.02 Results of Operations&lt;/b&gt;</summary>
+    <title>New Semiconductor Node Announced</title>
+    <link href="https://example.org/releases/node-2nm" />
+    <summary type="html">&lt;b&gt;Production slated for Q4&lt;/b&gt;</summary>
     <updated>${nowIso}</updated>
   </entry>
 </feed>`
 
-	globalThis.fetch = async function() {
+	globalThis.fetch = async function(url) {
+		if (String(url).includes("company_tickers.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() { return { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } } }
+			}
+		}
+		if (String(url).includes("CIK0000320193.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						cik: "0000320193",
+						tickers: ["AAPL"],
+						filings: {
+							recent: {
+								accessionNumber: ["0000320193-26-000100"],
+								acceptanceDateTime: [nowIso],
+								form: ["8-K"],
+								primaryDocument: ["aapl-8k.htm"],
+								primaryDocDescription: ["8-K"],
+								items: ["2.02"]
+							}
+						}
+					}
+				}
+			}
+		}
+		if (String(url).includes("sec.gov/Archives")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				text: async function() { return "<html><body>Item 2.02 Results of Operations</body></html>" }
+			}
+		}
 		return {
 			status: 200,
 			ok: true,
@@ -61,12 +102,17 @@ test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", asyn
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics })
-		assert.equal(articles.length, 1)
-		validateArticleShape(articles[0])
-		assert.equal(articles[0].source, "SEC EDGAR")
-		assert.ok(articles[0].title.includes("AAPL"))
-		assert.ok(articles[0].sources.includes("sec.gov"))
+		const atomArticles = await rssSource.fetchArticles({ leafTopics: [{ id: "SEMI", sources: ["https://example.org/atom.xml"] }] })
+		assert.equal(atomArticles.length, 1)
+		validateArticleShape(atomArticles[0])
+		assert.equal(atomArticles[0].source, "RSS (Industry Releases)")
+
+		const secArticles = await secSource.fetchArticles({ leafTopics })
+		assert.equal(secArticles.length, 1)
+		validateArticleShape(secArticles[0])
+		assert.equal(secArticles[0].source, "SEC EDGAR")
+		assert.ok(secArticles[0].title.includes("AAPL"))
+		assert.ok(secArticles[0].sources.includes("sec.gov"))
 	} finally {
 		globalThis.fetch = originalFetch
 	}
@@ -160,8 +206,8 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	const secArt = {
 		id: "sec_789",
 		source: "SEC_EDGAR",
-		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
-		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
+		source_template: "https://data.sec.gov/submissions/CIK{tickers}.json",
+		source_instance: "https://data.sec.gov/submissions/CIKNVDA.json",
 		title: "8-K Filing",
 		is_sec_filing: true
 	}
@@ -265,8 +311,8 @@ test("Domain and provider sources isolate when configured", function() {
 	const secFiling = {
 		id: "sec_nvda_123",
 		source: "SEC_EDGAR",
-		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
-		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
+		source_template: "https://data.sec.gov/submissions/CIK{tickers}.json",
+		source_instance: "https://data.sec.gov/submissions/CIKNVDA.json",
 		title: "Current report filing (8-K)"
 	}
 	const yimbyArticle = {
@@ -520,7 +566,7 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 		id: "SNDK",
 		meta: { tickers: ["SNDK"] },
 		sources: [
-			"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
+			"https://data.sec.gov/submissions/CIK0002023554.json",
 			"finnhub_general",
 			"finnhub_company",
 			"stocktwits",
@@ -555,10 +601,11 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	const sndkSecArt = {
 		id: "rss_sndk_sec",
 		source: "SEC EDGAR",
-		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
-		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom",
+		source_template: "https://data.sec.gov/submissions/CIK0002023554.json",
+		source_instance: "https://data.sec.gov/submissions/CIK0002023554.json",
+		sources: ["https://data.sec.gov/submissions/cik0002023554.json", "data.sec.gov", "sec.gov"],
 		title: "8-K Filing",
-		url: "https://www.sec.gov/Archives/edgar/data/0002023554/0001/sndk.htm"
+		url: "https://www.sec.gov/Archives/edgar/data/2023554/0001/sndk.htm"
 	}
 
 	// S&P 500 Google News article should NOT match NYC_REPRESENTATIONAL_ART despite both using news.google.com
@@ -830,8 +877,8 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 		title: "[SEC: NVDA] 8-K - Current report",
 		content: "Semiconductor export restrictions update",
 		source: "SEC EDGAR",
-		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
-		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
+		source_template: "https://data.sec.gov/submissions/CIK{tickers}.json",
+		source_instance: "https://data.sec.gov/submissions/CIKNVDA.json",
 		published_at: Date.now()
 	}
 	const vixOwnArt = {
@@ -856,7 +903,7 @@ test("Stage-1 theme scoping: unsubscribed themes only match their own sources wh
 	db.close()
 })
 
-test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout and RssSource enriches SEC 8-K filings", async function () {
+test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout and SecSource enriches SEC 8-K filings", async function () {
 	const originalFetch = globalThis.fetch
 	let capturedSignal = null
 	try {
@@ -866,22 +913,34 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 				return { ok: true, status: 200, headers: { get: function () { return null } }, text: async function () { return "" } }
 			}
 			const nowIso = new Date().toISOString()
-			if (String(url).includes("browse-edgar")) {
+			if (String(url).includes("company_tickers.json")) {
 				return {
 					ok: true,
 					status: 200,
 					headers: { get: function () { return null } },
-					text: async function () {
-						return `<?xml version="1.0" encoding="utf-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-	<title>SEC Filings</title>
-	<entry>
-		<title>8-K - Current report</title>
-		<link href="https://www.sec.gov/Archives/edgar/data/1045810/000104581026000082/0001045810-26-000082-index.htm" />
-		<summary type="html">Item 5.02: Departure of Directors or Certain Officers</summary>
-		<updated>${nowIso}</updated>
-	</entry>
-</feed>`
+					json: async function () { return { "0": { cik_str: 1045810, ticker: "NVDA", title: "NVIDIA CORP" } } }
+				}
+			}
+			if (String(url).includes("CIK0001045810.json")) {
+				return {
+					ok: true,
+					status: 200,
+					headers: { get: function () { return null } },
+					json: async function () {
+						return {
+							cik: "0001045810",
+							tickers: ["NVDA"],
+							filings: {
+								recent: {
+									accessionNumber: ["0001045810-26-000082"],
+									acceptanceDateTime: [nowIso],
+									form: ["8-K"],
+									primaryDocument: ["nvda-8k.htm"],
+									primaryDocDescription: ["8-K"],
+									items: ["5.02"]
+								}
+							}
+						}
 					}
 				}
 			}
@@ -920,12 +979,12 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 		const base = new BaseSource("TestBase")
 		await base.fetchWithConditionalCache("https://example.com/timeout-check")
 		assert.ok(capturedSignal instanceof AbortSignal, "fetchWithConditionalCache must pass an AbortSignal by default")
-		const rss = new RssSource()
-		const articles = await rss.fetchArticles({
+		const sec = new SecSource()
+		const articles = await sec.fetchArticles({
 			leafTopics: [{
 				id: "NVDA",
 				extends: "equity",
-				sources: ["https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom"],
+				sources: ["sec"],
 				meta: { tickers: ["NVDA"] }
 			}]
 		})
@@ -1161,6 +1220,48 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 	} finally {
 		globalThis.fetch = originalFetch
 	}
+})
+
+test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and rewrites legacy SEC topic and article URLs", async function () {
+	const { up: up039 } = await import("../db/migrations/039_sec_submissions_api.js")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.sqlite.prepare("UPDATE sources SET url = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom' WHERE owner_id = '' AND id = 'sec'").run()
+	db.feeds.recordFetchResult("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom", { source_id: "SEC", status: 0, error: "Timeout" })
+	db.feeds.recordFetchResult("https://www.sec.gov/news/pressreleases.rss", { source_id: "RSS", status: 200, newItems: 1 })
+	db.topics.upsert({
+		id: "USER_CIK_EQ",
+		owner_id: "u_1",
+		name: "User CIK Eq",
+		sources: [{ url: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000104169&type=8-K&output=atom", primary: true }]
+	})
+	db.articles.insert({
+		id: "rss_legacy_sec_nvda",
+		url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/0001045810-26-000088-index.htm",
+		title: "[SEC: NVDA] 8-K - Current report",
+		content: "Item 2.02",
+		source: "SEC EDGAR",
+		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
+		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
+		sources: ["sec.gov"],
+		published_at: Date.now()
+	})
+	db.sqlite.prepare("UPDATE topics SET sources = ? WHERE owner_id = '' AND id = 'SNDK'").run(
+		JSON.stringify([{ url: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom", primary: true }])
+	)
+	up039({ sqlite: db.sqlite })
+	assert.equal(db.sources.get("sec", "").url, "https://data.sec.gov/submissions/CIK{tickers}.json")
+	assert.equal(db.topics.get("SNDK", "").sources, null, "SNDK custom CIK override must be cleared so it inherits equity template")
+	assert.equal(db.feeds.get("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom"), null)
+	assert.ok(db.feeds.get("https://www.sec.gov/news/pressreleases.rss"), "SEC press releases RSS feed must not be deleted")
+	assert.equal(db.topics.get("USER_CIK_EQ", "u_1").sources[0].url, "https://data.sec.gov/submissions/CIK0000104169.json")
+	const migratedArt = db.articles.get("rss_legacy_sec_nvda")
+	assert.equal(migratedArt.source_instance, "https://data.sec.gov/submissions/CIKNVDA.json")
+	assert.equal(migratedArt.source_template, "https://data.sec.gov/submissions/CIK{tickers}.json")
+	const nvdaTopic = db.topics.get("NVDA", "")
+	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, migratedArt, db), true, "Migrated legacy SEC article must still match NVDA")
+	assert.equal(isArticleSourceAllowedForTopic(db.topics.get("AAPL", ""), migratedArt, db), false, "Migrated NVDA SEC article must not leak into AAPL")
+	db.close()
 })
 
 
