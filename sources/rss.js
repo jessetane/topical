@@ -218,10 +218,24 @@ export class RssSource extends BaseSource {
 
 	async fetchPrimaryReleaseSnippet(articleUrl, userAgent) {
 		if (!articleUrl) return ""
+		try {
+			const parsedUrl = new URL(articleUrl)
+			const pathLower = parsedUrl.pathname.toLowerCase()
+			if (pathLower.endsWith(".pdf") || pathLower.endsWith(".zip") || pathLower.endsWith(".xlsx") || pathLower.endsWith(".xls") || pathLower.endsWith(".csv")) {
+				return ""
+			}
+		} catch {
+			return ""
+		}
 		const headers = { "User-Agent": userAgent, "Accept": "text/html,application/xhtml+xml,text/plain" }
 		try {
 			const res = await fetch(articleUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
 			if (!res || !res.ok) return ""
+			const contentType = (res.headers?.get?.("content-type") || "").toLowerCase()
+			if (contentType.includes("application/pdf") || contentType.includes("application/octet-stream")) {
+				if (res.body) await res.arrayBuffer().catch(function() {})
+				return ""
+			}
 			const html = await res.text()
 			if (!html) return ""
 			const isFed = /federalreserve\.gov/i.test(articleUrl)

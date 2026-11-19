@@ -1217,6 +1217,9 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 		assert.ok(!fedArt.content.includes("Staff Review of the Financial Situation"), "FOMC minutes slicer must skip boilerplate staff review prelude")
 		assert.equal(secArt.content, "Secondary headline repeating description stub")
 		assert.ok(!fetchedUrls.includes("https://secondary.example.com/story-1"), "Non-primary feeds must not trigger linked HTML fetches")
+		const pdfSkip = await rss.fetchPrimaryReleaseSnippet("https://www.ecb.europa.eu/press/key/date/2026/html/ecb.sp261118.en.pdf", rss.userAgent)
+		assert.equal(pdfSkip, "", "Binary PDF URLs on primary feeds must be skipped without fetching")
+		assert.ok(!fetchedUrls.some(function (u) { return u.endsWith(".pdf") }))
 	} finally {
 		globalThis.fetch = originalFetch
 	}
