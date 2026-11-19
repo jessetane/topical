@@ -50,6 +50,7 @@ export function createTopicState (db, bundleRef = null) {
 		hydrate: hydrate,
 		resolveHalfLifeMs: function(topic, refTime) { return resolveTopicHalfLifeMs(db, topic, refTime) },
 		upsert: function(state) { return upsert(db, state) },
+		updateSynthesis: function(topicId, ownerId, fields) { return updateSynthesis(db, topicId, ownerId, fields) },
 		updateScoreAtLastSynthesis: function(topicId, ownerId, score) { return updateScoreAtLastSynthesis(db, topicId, ownerId, score) },
 		updateScoreAtLastShift: function(topicId, ownerId, score) { return updateScoreAtLastShift(db, topicId, ownerId, score) },
 		updateLastRoutedSeq: function(topicId, ownerId, seq) { return updateLastRoutedSeq(db, topicId, ownerId, seq) },
@@ -132,6 +133,21 @@ export function setLastRoutedSeq (db, topicId, ownerId = DEFAULT_OWNER, seq = 0)
 		ON CONFLICT(owner_id, topic_id) DO UPDATE SET
 			last_routed_seq = excluded.last_routed_seq
 	`).run(parsed.id, parsed.owner_id, numSeq, now)
+}
+
+export function updateSynthesis (db, topicId, ownerId = DEFAULT_OWNER, fields = {}) {
+	const parsed = parseTopicRef(topicId, ownerId)
+	const topDriversStr = Array.isArray(fields.top_drivers) ? JSON.stringify(fields.top_drivers) : (fields.top_drivers || "[]")
+	const synthScore = fields.score_at_last_synthesis !== undefined ? fields.score_at_last_synthesis : null
+	const synthAt = fields.synthesized_at !== undefined ? fields.synthesized_at : Date.now()
+	return db.prepare(`
+		UPDATE topic_state
+		SET thesis = ?,
+			top_drivers = ?,
+			score_at_last_synthesis = ?,
+			synthesized_at = ?
+		WHERE owner_id = ? AND topic_id = ?
+	`).run(fields.thesis || "", topDriversStr, synthScore, synthAt, parsed.owner_id, parsed.id)
 }
 
 export function updateScoreAtLastSynthesis (db, topicId, ownerId = DEFAULT_OWNER, score) {

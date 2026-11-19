@@ -174,7 +174,12 @@ export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafS
 		leafState.top_drivers = synthRes.top_drivers
 		leafState.score_at_last_synthesis = leafState.score
 		leafState.synthesized_at = synthNow
-		db.topicState.upsert(leafState)
+		db.topicState.updateSynthesis(parsed.id, parsed.owner_id, {
+			thesis: synthRes.thesis,
+			top_drivers: synthRes.top_drivers,
+			score_at_last_synthesis: leafState.score,
+			synthesized_at: synthNow
+		})
 		db.logs.insert({
 			event: "synthesized",
 			topic_id: parsed.id,

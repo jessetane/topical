@@ -933,4 +933,103 @@ test("Concentration-scaled composite shift & synthesis thresholds (Herfindahl sq
 	db.close()
 })
 
+test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on cascade or lazy synthesis and Migration 041 repairs corrupted states", async function(t) {
+	const { up: up041 } = await import("../db/migrations/041_repair_synthesized_leaf_decay.js")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	let leafSynthCalls = 0
+	const engine = new Engine({
+		db,
+		engineConfig: { lazy_synthesis: false, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } },
+		synthesizer: {
+			synthesizeLeafTopic: async function() {
+				leafSynthCalls++
+				return { thesis: `Fed hawkish thesis #${leafSynthCalls}`, top_drivers: ["Hawkish Fed speech"] }
+			},
+			synthesizeComposite: async function() {
+				return { thesis: "Macro composite thesis", top_drivers: ["Monetary policy"] }
+			}
+		}
+	})
+	t.after(function() {
+		engine.stop()
+	})
+	db.topics.upsert({
+		id: "MACRO_INDEX",
+		owner_id: "",
+		name: "Macro Index",
+		dependencies: { "monetary_policy": -1.0 }
+	})
+	engine.addWatchedTopic("monetary_policy")
+	engine.addWatchedTopic("MACRO_INDEX")
+	const now = Date.now()
+	const eighteenHoursAgo = Math.round(now - 18.8 * 3600000)
+	for (let i = 0; i < 20; i++) {
+		const artId = `mp_hist_${i}`
+		const ts = now - (i + 2) * 3600000
+		db.articles.insert({ id: artId, title: `Fed print ${i}`, published_at: ts })
+		db.logs.insert({ event: "analyzed", article_id: artId, topic_id: "monetary_policy", owner_id: "", old_score: 0.5, new_score: 0.6, score_delta: 0.1, created_at: ts })
+	}
+	db.topicState.upsert({
+		topic_id: "monetary_policy",
+		owner_id: "",
+		score: 0.7040,
+		confidence: 0.88,
+		score_at_last_shift: 0.7040,
+		score_at_last_synthesis: null,
+		synthesized_at: null,
+		thesis: "",
+		top_drivers: [],
+		updated_at: eighteenHoursAgo
+	})
+	const singleDecayedBefore = db.topicState.get("monetary_policy", "").score
+	assert.ok(singleDecayedBefore < 0.65 && singleDecayedBefore > 0.05, `Expected noticeable 18.8h decay on active leaf, got ${singleDecayedBefore}`)
+	await engine.executeCascadeRollupAndSynthesis(["monetary_policy"], [])
+	assert.equal(leafSynthCalls, 1)
+	const rawAfterCascade = db.topicState.get("monetary_policy", "", { raw: true })
+	assert.equal(rawAfterCascade.score, 0.7040, "Raw stored leaf score must remain at un-decayed 0.7040 after synthesizeAndPersistLeaf")
+	assert.equal(rawAfterCascade.confidence, 0.88, "Raw stored leaf confidence must remain untouched after synthesizeAndPersistLeaf")
+	assert.equal(rawAfterCascade.updated_at, eighteenHoursAgo, "Raw updated_at must remain anchored at last shift")
+	assert.equal(rawAfterCascade.thesis, "Fed hawkish thesis #1")
+	const liveAfterCascade = db.topicState.get("monetary_policy", "")
+	assert.ok(Math.abs(liveAfterCascade.score - singleDecayedBefore) <= 0.0005, `Subsequent read must decay ONCE (${liveAfterCascade.score} vs ${singleDecayedBefore}), never twice`)
+	assert.equal(needsSynthesis(liveAfterCascade, { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }), false, "Freshly synthesized leaf must not immediately re-trigger synthesis")
+	const compState = db.topicState.get("MACRO_INDEX", "", { raw: true })
+	assert.ok(Math.abs(compState.score - (-liveAfterCascade.score)) <= 0.0005, `Composite rollup (${compState.score}) must reflect single-decayed leaf score (${-liveAfterCascade.score})`)
+	db.topicState.updateSynthesis("monetary_policy", "", { thesis: "", top_drivers: [], score_at_last_synthesis: null, synthesized_at: null })
+	const lazyState = await engine.ensureTopicSynthesized("monetary_policy")
+	assert.equal(leafSynthCalls, 2)
+	assert.equal(db.topicState.get("monetary_policy", "", { raw: true }).score, 0.7040, "Lazy ensureTopicSynthesized must also preserve raw un-decayed leaf score")
+	assert.ok(Math.abs(lazyState.score - singleDecayedBefore) <= 0.0005)
+	db.topicState.upsert({
+		topic_id: "monetary_policy",
+		owner_id: "",
+		score: 0.4446,
+		confidence: 0.8468,
+		score_at_last_shift: 0.7040,
+		score_at_last_synthesis: 0.4446,
+		synthesized_at: now,
+		thesis: "Corrupted double-decayed state",
+		top_drivers: ["Hawkish Fed speech"],
+		updated_at: eighteenHoursAgo
+	})
+	db.topicState.upsert({
+		topic_id: "MACRO_INDEX",
+		owner_id: "",
+		score: -0.2808,
+		confidence: 0.84,
+		score_at_last_shift: -0.40,
+		factor_attribution: { "monetary_policy": { norm_weight: -1.0, score: 0.2808, contribution: -0.2808, evaluated: true } },
+		updated_at: now
+	})
+	up041({ sqlite: db.sqlite, db })
+	const repairedRaw = db.topicState.get("monetary_policy", "", { raw: true })
+	assert.equal(repairedRaw.score, 0.7040, "Migration 041 must restore leaf score from score_at_last_shift")
+	assert.ok(repairedRaw.confidence > 0.87, `Migration 041 must restore pre-decay leaf confidence (${repairedRaw.confidence})`)
+	const repairedComp = db.topicState.get("MACRO_INDEX", "", { raw: true })
+	assert.ok(Math.abs(repairedComp.score - (-singleDecayedBefore)) <= 0.001, `Migration 041 must re-hydrate composite score (${repairedComp.score}) from repaired leaf`)
+	assert.equal(repairedComp.score_at_last_shift, -0.40, "Migration 041 must preserve composite score_at_last_shift")
+})
+
+
 
