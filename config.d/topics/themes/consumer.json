@@ -5,6 +5,7 @@
 	"is_public": true,
 	"extends": "theme",
 	"sources": [
+		{ "url": "https://www.census.gov/economic-indicators/indicator.xml", "primary": true },
 		"https://www.retaildive.com/feeds/news/",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000116",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"

@@ -6,6 +6,8 @@
 	"extends": "theme",
 	"sources": [
 		{ "url": "https://www.federalreserve.gov/feeds/press_all.xml", "primary": true },
+		{ "url": "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml", "primary": true },
+		{ "url": "https://www.ecb.europa.eu/rss/press.html", "primary": true },
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"

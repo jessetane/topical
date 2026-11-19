@@ -6,7 +6,8 @@
 	"extends": "theme",
 	"sources": [
 		{ "url": "https://www.bls.gov/feed/empsit.rss", "primary": true },
-		{ "url": "https://www.bea.gov/rss/rss.xml", "primary": true },
+		{ "url": "https://apps.bea.gov/rss/rss.xml", "primary": true },
+		{ "url": "https://www.census.gov/economic-indicators/indicator.xml", "primary": true },
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"

@@ -7,6 +7,8 @@
 	"sources": [
 		{ "url": "https://www.sec.gov/news/pressreleases.rss", "primary": true },
 		{ "url": "https://www.ftc.gov/feeds/press-release.xml", "primary": true },
+		{ "url": "https://www.justice.gov/news/rss?type=press_release&m=1", "primary": true },
+		{ "url": "https://www.whitehouse.gov/presidential-actions/feed/", "primary": true },
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000113",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"

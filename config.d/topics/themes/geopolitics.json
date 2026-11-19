@@ -5,6 +5,7 @@
 	"is_public": true,
 	"extends": "theme",
 	"sources": [
+		{ "url": "https://www.whitehouse.gov/presidential-actions/feed/", "primary": true },
 		"https://feeds.content.dowjones.io/public/rss/RSSWorldNews",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362",
 		"https://feeds.bbci.co.uk/news/world/rss.xml",
