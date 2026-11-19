@@ -2381,3 +2381,68 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	assert.ok(antSources.some(function(u) { return u.includes("CIKANT.json") }), "ANT must expand SEC submissions URL")
 	assert.ok(antSources.some(function(u) { return u.includes("s=ANT&region=US") }), "ANT must expand Yahoo Finance ticker RSS URL")
 })
+
+test("Domain-agnosticism mandate: AGENTS.md, ARCHITECTURE.md, global prompts, JEV guidance, and base theme.json stay free of financial jargon", async function() {
+	const { readFileSync, existsSync } = await import("node:fs")
+	const { dirname, join } = await import("node:path")
+	const { fileURLToPath } = await import("node:url")
+	const { JEV_MATCH_GUIDANCE, JEV_CREDIBILITY_GUIDANCE, JEV_SCORE_CRITERIA } = await import("../scorers/jev.js")
+	const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
+	const agentsPath = join(repoRoot, "AGENTS.md")
+	const archPath = join(repoRoot, "ARCHITECTURE.md")
+	const readmePath = join(repoRoot, "README.md")
+	const themeTplPath = join(repoRoot, "config.d", "topics", "templates", "theme.json")
+	assert.equal(existsSync(agentsPath), true, "AGENTS.md must exist at workspace root")
+	const agentsMd = readFileSync(agentsPath, "utf8")
+	const archMd = readFileSync(archPath, "utf8")
+	const readmeMd = readFileSync(readmePath, "utf8")
+	assert.ok(agentsMd.includes("general-purpose, domain-agnostic intelligence engine"), "AGENTS.md must state the domain-agnostic intelligence engine mandate")
+	for (const requiredRef of ["topic.js", "scorer.js", "scorers/*", "composite.js", "synthesizer.js", "resolver.js", "sources/*", "config.d/prompts/*", "config.d/topics/templates/theme.json", "equity.json", "sec.js", "vix.json", "finance.json"]) {
+		assert.ok(agentsMd.includes(requiredRef), `AGENTS.md must explicitly reference "${requiredRef}"`)
+		assert.ok(archMd.includes(requiredRef), `ARCHITECTURE.md must explicitly reference "${requiredRef}"`)
+	}
+	assert.ok(archMd.includes("Domain-Agnostic Core & Strict Domain Isolation"), "ARCHITECTURE.md must include Domain-Agnostic Core pillar")
+	assert.ok(readmeMd.includes("general-purpose, domain-agnostic intelligence engine"), "README.md must state domain-agnostic scope")
+	assert.ok(readmeMd.includes("AGENTS.md"), "README.md must link to AGENTS.md")
+	const forbiddenFinanceTerms = [
+		"stock",
+		"equity",
+		"equities",
+		"ticker",
+		"bullish",
+		"bearish",
+		"earnings",
+		"valuation",
+		"investor",
+		"dividend",
+		"share-price",
+		"share price",
+		"market-structure",
+		"dealer gamma",
+		"vix",
+		"spx",
+		"s&p",
+		"sec filing",
+		"10-k",
+		"8-k",
+		"ipo",
+		"fx"
+	]
+	const domainNeutralSurfaces = {
+		"scorers/jev.js JEV_MATCH_GUIDANCE": JEV_MATCH_GUIDANCE,
+		"scorers/jev.js JEV_CREDIBILITY_GUIDANCE": JEV_CREDIBILITY_GUIDANCE,
+		"scorers/jev.js JEV_SCORE_CRITERIA": JEV_SCORE_CRITERIA.join(" "),
+		"config.d/prompts/scorer.md": loadPromptTemplate("scorer"),
+		"config.d/prompts/leaf_synthesizer.md": loadPromptTemplate("leaf_synthesizer"),
+		"config.d/prompts/synthesizer.md": loadPromptTemplate("synthesizer"),
+		"config.d/topics/templates/theme.json": readFileSync(themeTplPath, "utf8")
+	}
+	for (const [surfaceName, content] of Object.entries(domainNeutralSurfaces)) {
+		assert.ok(content && content.length > 0, `Missing content for ${surfaceName}`)
+		for (const term of forbiddenFinanceTerms) {
+			const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+			const pattern = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i")
+			assert.equal(pattern.test(content), false, `${surfaceName} must remain strictly domain-agnostic without financial term "${term}"`)
+		}
+	}
+})
