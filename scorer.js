@@ -50,9 +50,9 @@ export class Scorer {
 
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList, options = {}) {
 		const commitNow = Date.now()
-		const liveCommitTimeMs = options.liveScoring ? commitNow : null
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : commitNow
 		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? Math.min(articleTime, commitNow) : commitNow
+		const liveCommitTimeMs = (options.liveScoring && (commitNow - validArticleTime) >= 1000) ? commitNow : null
 		const normalizedEntities = analysisResult?.entities ? normalizeEntities(analysisResult.entities) : null
 		const normalizedAnalysis = analysisResult
 			? (analysisResult.entities !== undefined ? { ...analysisResult, entities: normalizedEntities } : analysisResult)
@@ -109,7 +109,7 @@ export class Scorer {
 				effectiveUpdatedAt = step.anchorMs
 				isShift = step.isShift
 				blendedConf = step.newConfidence
-				if (liveCommitTimeMs && step.anchorMs > eventAnchorMs && ((delta !== 0 && ageFactor < 1.0) || baseScore !== oldScore || (step.isShift && (step.anchorMs - eventAnchorMs) >= 60000))) {
+				if (liveCommitTimeMs && step.anchorMs > eventAnchorMs && (step.isShift || baseScore !== oldScore || (delta !== 0 && ageFactor < 1.0))) {
 					commitAnchoredAt = step.anchorMs
 				}
 			} else {

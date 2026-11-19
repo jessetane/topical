@@ -351,7 +351,7 @@ function resolveCandidateEffectiveAt (row, validCutoff, anchorStmt) {
 	if (!row || !anchorStmt) return row
 	const createdAt = Number(row.created_at || 0)
 	const effAt = Number(row.effective_at || 0)
-	if (createdAt - effAt >= 60000) {
+	if (createdAt > effAt) {
 		const metaRow = anchorStmt.get(row.id)
 		const anchorAt = Number(metaRow?.anchor_at || 0)
 		if (anchorAt > effAt) {
@@ -364,12 +364,21 @@ function resolveCandidateEffectiveAt (row, validCutoff, anchorStmt) {
 function lookupLeafShiftAtCutoff (db, ownerId, topicId, validCutoff, seekTopStmt, windowStmt, anchorStmt = null) {
 	const rawTop = seekTopStmt.get(ownerId, topicId, validCutoff)
 	if (!rawTop) return null
-	let best = resolveCandidateEffectiveAt(rawTop, validCutoff, anchorStmt)
 	const windowFloor = Number(rawTop.created_at || validCutoff) - BACKFILL_REORDER_SLACK_MS
 	const candidates = windowStmt.all(ownerId, topicId, validCutoff, windowFloor)
+	if (candidates.length === 0) return resolveCandidateEffectiveAt(rawTop, validCutoff, anchorStmt)
+	candidates.sort(function(a, b) {
+		const cDiff = Number(a.created_at || 0) - Number(b.created_at || 0)
+		return cDiff !== 0 ? cDiff : (Number(a.id || 0) - Number(b.id || 0))
+	})
+	let best = null
+	let runningAnchor = 0
 	for (const rawCand of candidates) {
-		const r = resolveCandidateEffectiveAt(rawCand, validCutoff, anchorStmt)
-		if (r.effective_at > best.effective_at || (r.effective_at === best.effective_at && r.id > best.id)) {
+		const resolved = resolveCandidateEffectiveAt(rawCand, validCutoff, anchorStmt)
+		const eff = Math.max(runningAnchor, Number(resolved.effective_at || 0))
+		runningAnchor = eff
+		const r = eff !== resolved.effective_at ? { ...resolved, effective_at: eff } : resolved
+		if (!best || r.effective_at > best.effective_at || (r.effective_at === best.effective_at && r.id > best.id)) {
 			best = r
 		}
 	}

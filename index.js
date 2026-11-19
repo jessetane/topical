@@ -1131,7 +1131,7 @@ export class Engine extends EventTarget {
 				logs_updated: logUpdates.length
 			})
 			const lastSynthScore = currentState?.score_at_last_synthesis
-			const invalidateSynth = materialChanged || (lastSynthScore !== null && lastSynthScore !== undefined && Math.abs(score - lastSynthScore) >= driftThresh)
+			const invalidateSynth = materialChanged || (lastSynthScore !== null && lastSynthScore !== undefined && Math.abs(nextLiveScore - lastSynthScore) >= driftThresh)
 			pendingDbWrites.push({
 				logUpdates,
 				state: {

@@ -2292,6 +2292,55 @@ test("Live routeArticles attenuates late-arriving articles against commitNow eve
 	const stateB = engine.db.topicState.get("BF_ORDER_B", "", { raw: true })
 	assert.equal(stateA.score, stateB.score, "Backfill chronological replay must remain order-invariant")
 	assert.equal(stateA.updated_at, bfMid.published_at, "Backfill must continue anchoring updated_at to historical published_at")
+	engine.db.topics.upsert({ id: "SUB60_LAG", owner_id: "", name: "Sub 60s Lag", sources: ["https://example.com/sub60.xml"], match: "m", score: "s" })
+	engine.addWatchedTopic("SUB60_LAG")
+	await engine.ingestArticles([{
+		id: "sub60_art",
+		title: "30s publisher lag catalyst",
+		content: "Fast wire",
+		source_instance: "https://example.com/sub60.xml",
+		source_template: "https://example.com/sub60.xml",
+		published_at: Date.now() - 30000
+	}])
+	const sub60RawBefore = engine.db.topicState.get("SUB60_LAG", "", { raw: true })
+	await engine.recompute({ topics: ["SUB60_LAG"], synthesize: false })
+	const sub60RawAfter = engine.db.topicState.get("SUB60_LAG", "", { raw: true })
+	assert.equal(sub60RawAfter.updated_at, sub60RawBefore.updated_at, "Sub-60s live shift updated_at must preserve exact Scorer === Engine.recompute() parity")
+	assert.equal(sub60RawAfter.score, sub60RawBefore.score)
+	engine.db.topics.upsert({ id: "INTERLEAVE_TEST", owner_id: "", name: "Interleaved Anchor Test", sources: ["https://example.com/inter.xml"], match: "m", score: "s" })
+	engine.addWatchedTopic("INTERLEAVE_TEST")
+	const baseNow = Date.now()
+	await engine.ingestArticles([{
+		id: "inter_live_1",
+		title: "2h-old live arrival",
+		content: "Stale live catalyst",
+		source_instance: "https://example.com/inter.xml",
+		source_template: "https://example.com/inter.xml",
+		published_at: baseNow - 2 * 3600000
+	}])
+	const afterLive1 = engine.db.topicState.get("INTERLEAVE_TEST", "", { raw: true })
+	assert.ok(afterLive1.score > 0)
+	engine.db.articles.insert({
+		id: "inter_bf_2",
+		title: "1h-old backfilled arrival",
+		content: "Backfilled mid catalyst",
+		source_instance: "https://example.com/inter.xml",
+		source_template: "https://example.com/inter.xml",
+		published_at: baseNow - 3600000
+	})
+	await engine.backfillTopic("INTERLEAVE_TEST", { fetchFeeds: false, duration: "90m" })
+	const afterBf = engine.db.topicState.get("INTERLEAVE_TEST", "", { raw: true })
+	assert.ok(afterBf.score > afterLive1.score, "backfillTopic after a live commit-anchored shift must preserve the earlier live shift rather than zeroing baseline")
+	const checkTime = Date.now() + 1000
+	const liveCheck = engine.db.topicState.get("INTERLEAVE_TEST", "", { now: checkTime })
+	const stateAtCheck = engine.db.topicState.getStateAt("INTERLEAVE_TEST", "", checkTime)
+	const statesAtCheck = engine.db.topicState.getStatesAt(checkTime).get("INTERLEAVE_TEST")
+	assert.equal(stateAtCheck.score, liveCheck.score, "getStateAt must select cumulative post-live shift rather than reverting to earlier anchor_at shift")
+	assert.equal(statesAtCheck.score, liveCheck.score, "getStatesAt must match topicState.get() on interleaved live + backfill shifts")
+	await engine.recompute({ topics: ["INTERLEAVE_TEST"], synthesize: false })
+	const afterRecompute = engine.db.topicState.get("INTERLEAVE_TEST", "", { raw: true })
+	assert.equal(afterRecompute.score, afterBf.score, "Engine.recompute() must match backfillTopic on interleaved live + backfill shifts")
+	assert.equal(afterRecompute.updated_at, afterBf.updated_at)
 	engine.stop()
 })
 
@@ -2321,7 +2370,3 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	assert.ok(antSources.some(function(u) { return u.includes("CIKANT.json") }), "ANT must expand SEC submissions URL")
 	assert.ok(antSources.some(function(u) { return u.includes("s=ANT&region=US") }), "ANT must expand Yahoo Finance ticker RSS URL")
 })
-
-
-
-
