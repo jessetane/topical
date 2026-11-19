@@ -1200,23 +1200,27 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 	try {
 		const rss = new RssSource()
 		const articles = await rss.fetchArticles({
-			leafTopics: [{
-				id: "monetary_policy",
-				owner_id: "",
-				sources: [
-					{ url: "https://www.federalreserve.gov/feeds/press_all.xml", primary: true },
-					"https://secondary.example.com/rss.xml"
-				]
-			}]
+			leafTopics: [
+				{
+					id: "monetary_policy",
+					owner_id: "",
+					sources: ["https://www.federalreserve.gov/feeds/press_all.xml"]
+				},
+				{
+					id: "USER_TOPIC",
+					owner_id: "u_bob",
+					sources: ["https://secondary.example.com/rss.xml"]
+				}
+			]
 		})
 		assert.equal(articles.length, 2)
 		const fedArt = articles.find(function (a) { return a.url.includes("federalreserve.gov") })
 		const secArt = articles.find(function (a) { return a.url.includes("secondary.example.com") })
-		assert.ok(fedArt.content.includes("Policymakers\u2019 Discussion of Current Conditions"), "Primary Fed release must hydrate FOMC minutes discussion text")
+		assert.ok(fedArt.content.includes("Policymakers\u2019 Discussion of Current Conditions"), "Platform Fed release must hydrate FOMC minutes discussion text")
 		assert.ok(fedArt.content.includes("further action to raise the target range"), "Hydrated FOMC content must include monetary policy outlook")
 		assert.ok(!fedArt.content.includes("Staff Review of the Financial Situation"), "FOMC minutes slicer must skip boilerplate staff review prelude")
 		assert.equal(secArt.content, "Secondary headline repeating description stub")
-		assert.ok(!fetchedUrls.includes("https://secondary.example.com/story-1"), "Non-primary feeds must not trigger linked HTML fetches")
+		assert.ok(!fetchedUrls.includes("https://secondary.example.com/story-1"), "User-owned feeds must not trigger linked HTML fetches")
 		const pdfSkip = await rss.fetchPrimaryReleaseSnippet("https://www.ecb.europa.eu/press/key/date/2026/html/ecb.sp261118.en.pdf", rss.userAgent)
 		assert.equal(pdfSkip, "", "Binary PDF URLs on primary feeds must be skipped without fetching")
 		assert.ok(!fetchedUrls.some(function (u) { return u.endsWith(".pdf") }))

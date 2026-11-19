@@ -82,7 +82,6 @@ function create ({ db, actor, data = {}, owner_id } = {}) {
 		mode: data.mode || "pull",
 		url: data.url || null,
 		parameters: data.parameters || null,
-		primary: data.primary,
 		max_interval_ms: data.max_interval_ms,
 		is_public: data.is_public ? 1 : 0
 	})
@@ -112,7 +111,6 @@ function update ({ db, actor, id, data = {}, owner_id } = {}) {
 	if (data.mode !== undefined) updateData.mode = data.mode
 	if (data.url !== undefined) updateData.url = data.url
 	if (data.parameters !== undefined) updateData.parameters = data.parameters
-	if (data.primary !== undefined) updateData.primary = data.primary
 	if (data.max_interval_ms !== undefined) updateData.max_interval_ms = data.max_interval_ms
 	if (data.is_public !== undefined) updateData.is_public = data.is_public ? 1 : 0
 	const updated = db.sources.update(id, targetOwner, updateData)

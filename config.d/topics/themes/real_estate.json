@@ -5,7 +5,7 @@
 	"is_public": true,
 	"extends": "theme",
 	"sources": [
-		{ "url": "https://www.census.gov/economic-indicators/indicator.xml", "primary": true },
+		{ "url": "https://www.census.gov/economic-indicators/indicator.xml", "max_interval_ms": 60000 },
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000115",
 		"https://www.housingwire.com/feed/"
 	],

@@ -40,6 +40,7 @@ import * as m036 from "./migrations/036_strip_watchlist_trigger_events.js"
 import * as m037 from "./migrations/037_remove_finnhub.js"
 import * as m038 from "./migrations/038_tier_platform_feed_intervals.js"
 import * as m039 from "./migrations/039_sec_submissions_api.js"
+import * as m040 from "./migrations/040_remove_primary_flag.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -83,7 +84,8 @@ const BUILTIN_MIGRATIONS = [
 	["036_strip_watchlist_trigger_events.js", m036],
 	["037_remove_finnhub.js", m037],
 	["038_tier_platform_feed_intervals.js", m038],
-	["039_sec_submissions_api.js", m039]
+	["039_sec_submissions_api.js", m039],
+	["040_remove_primary_flag.js", m040]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

@@ -271,7 +271,7 @@ export class RssSource extends BaseSource {
 		const batch = this.createBatchContext()
 		const articles = []
 		const uniqueFeeds = new Set()
-		const primaryFeeds = new Set()
+		const platformFeeds = new Set()
 		const feedSyncSpecs = new Map()
 		const feedToOriginTemplates = new Map()
 		for (const topic of topicsToSearch) {
@@ -286,7 +286,7 @@ export class RssSource extends BaseSource {
 				}
 				if (isSecSubmissionsSourceUrl(rawUrl)) continue
 				const entryMaxMs = resolveMaxIntervalMs(entry)
-				const isTrustedPrimary = Boolean(entry.primary && entry.trustedPrimary)
+				const isPlatformFeed = Boolean(entry.isPlatform)
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
 				if (expanded.length === 0) {
 					console.warn(`[RssSource] Template interpolation produced no URLs for template "${rawUrl}" on topic "${topic.id || topic}".`)
@@ -294,7 +294,7 @@ export class RssSource extends BaseSource {
 				for (const u of expanded) {
 					if (!u) continue
 					uniqueFeeds.add(u)
-					if (isTrustedPrimary) primaryFeeds.add(u)
+					if (isPlatformFeed) platformFeeds.add(u)
 					const prevSpec = feedSyncSpecs.get(u)
 					if (!prevSpec) {
 						feedSyncSpecs.set(u, { url: u, maxIntervalMs: entryMaxMs })
@@ -440,10 +440,11 @@ export class RssSource extends BaseSource {
 								raw: item
 							}
 							if (this.isDuplicate(art, db, batch)) continue
-							if (primaryFeeds.has(feedUrl) && normalizedUrl) {
+							if (platformFeeds.has(feedUrl) && !isGoogleNews && normalizedUrl) {
 								const descTrim = (item.description || "").trim()
 								const titleTrim = (item.title || "").trim()
-								if (!descTrim || descTrim === titleTrim || descTrim.length < 280) {
+								const isOfficialHost = isGovFeed || hostKey.endsWith(".eu") || hostKey.endsWith(".int")
+								if (!descTrim || descTrim === titleTrim || (isOfficialHost && descTrim.length < 240)) {
 									const snippet = await this.fetchPrimaryReleaseSnippet(normalizedUrl, isGovFeed ? govUserAgent : userAgent)
 									if (snippet && snippet !== descTrim) {
 										art.content = (!descTrim || descTrim === titleTrim) ? snippet : `${descTrim}\n\n${snippet}`

@@ -227,22 +227,20 @@ export function resolveTopicSourceEntries(topic, db = null) {
 	const byUrl = new Map()
 	const ownerId = effective?.owner_id || ""
 	const isPlatformTopic = !ownerId
-	const addEntry = function(url, primary, maxIntervalMs, trustedPrimary = false) {
+	const addEntry = function(url, maxIntervalMs, allowPlatformInterval = false) {
 		if (!url || typeof url !== "string") return
 		const prev = byUrl.get(url)
 		if (!prev) {
 			byUrl.set(url, {
 				url,
-				primary: Boolean(primary),
 				maxIntervalMs: maxIntervalMs || null,
 				isPlatform: isPlatformTopic,
-				trustedPrimary: Boolean(trustedPrimary),
+				allowPlatformInterval: Boolean(allowPlatformInterval),
 				ownerId
 			})
 			return
 		}
-		prev.primary = prev.primary || Boolean(primary)
-		prev.trustedPrimary = prev.trustedPrimary || Boolean(trustedPrimary)
+		prev.allowPlatformInterval = prev.allowPlatformInterval || Boolean(allowPlatformInterval)
 		if (maxIntervalMs) {
 			prev.maxIntervalMs = prev.maxIntervalMs ? Math.min(prev.maxIntervalMs, maxIntervalMs) : maxIntervalMs
 		}
@@ -252,11 +250,10 @@ export function resolveTopicSourceEntries(topic, db = null) {
 		if (!spec) continue
 		const s = spec.ref
 		if (s.startsWith("http://") || s.startsWith("https://")) {
-			addEntry(s, spec.primary, spec.maxIntervalMs, isPlatformTopic && (spec.primary || Boolean(spec.maxIntervalMs)))
+			addEntry(s, spec.maxIntervalMs, isPlatformTopic)
 			continue
 		}
 		let resolvedUrl = null
-		let sourcePrimary = false
 		let sourceMaxIntervalMs = null
 		let fromPlatformSource = false
 		if (db && db.sources && typeof db.sources.get === "function") {
@@ -268,7 +265,6 @@ export function resolveTopicSourceEntries(topic, db = null) {
 				fromPlatformSource = !sourceRow.owner_id
 				if (sourceRow.url) resolvedUrl = sourceRow.url
 				const p = sourceRow.parameters && typeof sourceRow.parameters === "object" ? sourceRow.parameters : null
-				if (sourceRow.primary === true || p?.primary === true) sourcePrimary = true
 				const rawMax = sourceRow.max_interval_ms ?? p?.max_interval_ms
 				if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
 					sourceMaxIntervalMs = Math.round(Number(rawMax))
@@ -281,7 +277,6 @@ export function resolveTopicSourceEntries(topic, db = null) {
 				if (cfg) {
 					fromPlatformSource = !cfg.owner_id
 					if (cfg.url) resolvedUrl = cfg.url
-					if (cfg.primary === true || cfg.parameters?.primary === true) sourcePrimary = true
 					const rawMax = cfg.max_interval_ms ?? cfg.parameters?.max_interval_ms
 					if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
 						sourceMaxIntervalMs = Math.round(Number(rawMax))
@@ -289,18 +284,17 @@ export function resolveTopicSourceEntries(topic, db = null) {
 				}
 			}
 		}
-		const mergedPrimary = isPlatformTopic ? (spec.primary || sourcePrimary) : (fromPlatformSource ? sourcePrimary : false)
 		const mergedMax = isPlatformTopic
 			? ((spec.maxIntervalMs && sourceMaxIntervalMs) ? Math.min(spec.maxIntervalMs, sourceMaxIntervalMs) : (spec.maxIntervalMs || sourceMaxIntervalMs))
 			: (fromPlatformSource ? sourceMaxIntervalMs : spec.maxIntervalMs)
-		const trustedPrimary = isPlatformTopic || (fromPlatformSource && (sourcePrimary || Boolean(sourceMaxIntervalMs)))
+		const allowPlatformInterval = isPlatformTopic || (fromPlatformSource && Boolean(sourceMaxIntervalMs))
 		if (resolvedUrl) {
-			addEntry(resolvedUrl, mergedPrimary, mergedMax, trustedPrimary)
+			addEntry(resolvedUrl, mergedMax, allowPlatformInterval)
 			if (!resolvedUrl.includes("{")) {
-				addEntry(s, mergedPrimary, mergedMax, trustedPrimary)
+				addEntry(s, mergedMax, allowPlatformInterval)
 			}
 		} else {
-			addEntry(s, mergedPrimary, mergedMax, trustedPrimary)
+			addEntry(s, mergedMax, allowPlatformInterval)
 		}
 	}
 	return Array.from(byUrl.values())

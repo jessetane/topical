@@ -9,10 +9,7 @@ function mergeSourceParameters (rawParams, extra = {}) {
 	} else if (typeof rawParams === "string") {
 		try { obj = JSON.parse(rawParams) || {} } catch { obj = {} }
 	}
-	if (extra.primary !== undefined) {
-		if (extra.primary === null) delete obj.primary
-		else obj.primary = Boolean(extra.primary)
-	}
+	delete obj.primary
 	if (extra.max_interval_ms !== undefined) {
 		if (extra.max_interval_ms === null) delete obj.max_interval_ms
 		else obj.max_interval_ms = Number(extra.max_interval_ms)
@@ -36,7 +33,6 @@ if (existsSync(sourcesDir)) {
 					mode: content.mode || "pull",
 					url: content.url || null,
 					parameters: mergeSourceParameters(content.parameters, {
-						primary: content.primary === true ? true : undefined,
 						max_interval_ms: content.max_interval_ms
 					}),
 					is_public: content.is_public !== undefined ? (content.is_public ? 1 : 0) : 1
@@ -110,7 +106,6 @@ export function create (db, data) {
 	const mode = (data.mode || "pull").toLowerCase()
 	const isPublic = data.is_public !== undefined ? (data.is_public ? 1 : 0) : 0
 	const paramsStr = mergeSourceParameters(data.parameters, {
-		primary: data.primary,
 		max_interval_ms: data.max_interval_ms
 	})
 	const now = Date.now()
@@ -146,7 +141,6 @@ export function update (db, id, ownerId = "", data = {}) {
 	const url = data.url !== undefined ? data.url : existing.url
 	const baseParams = data.parameters !== undefined ? data.parameters : existing.parameters
 	const parameters = mergeSourceParameters(baseParams, {
-		primary: data.primary,
 		max_interval_ms: data.max_interval_ms
 	})
 	const isPublic = data.is_public !== undefined ? (data.is_public ? 1 : 0) : (existing.is_public ? 1 : 0)

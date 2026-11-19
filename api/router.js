@@ -643,7 +643,7 @@ addRoute("POST", "/api/topics", {
 			extends: { type: "string" },
 			is_template: { type: "boolean" },
 			is_public: { type: "boolean" },
-			sources: { type: "array", description: "Array of source URL/ID strings or { url, primary, max_interval_ms } objects" },
+			sources: { type: "array", description: "Array of source URL/ID strings or { url, max_interval_ms } objects" },
 			themes: { type: "array", items: { type: "string" } },
 			meta: { type: "object" },
 			dependencies: { type: "object" },
@@ -709,7 +709,7 @@ const TOPIC_UPDATE_ROUTE = {
 			description: { type: "string" },
 			extends: { type: "string" },
 			is_public: { type: "boolean" },
-			sources: { type: "array", description: "Array of source URL/ID strings or { url, primary, max_interval_ms } objects" },
+			sources: { type: "array", description: "Array of source URL/ID strings or { url, max_interval_ms } objects" },
 			themes: { type: "array", items: { type: "string" } },
 			meta: { type: "object" },
 			dependencies: { type: "object" },
@@ -864,7 +864,6 @@ addRoute("POST", "/api/sources", {
 			description: { type: "string" },
 			mode: { type: "string", enum: ["pull", "push"] },
 			url: { type: "string" },
-			primary: { type: "boolean", description: "Mark pull feed as an official primary source for fast polling" },
 			max_interval_ms: { type: "number", description: "Maximum adaptive poll interval in milliseconds" },
 			parameters: { type: "object" },
 			is_public: { type: "boolean" }
@@ -905,7 +904,6 @@ const SOURCE_UPDATE_ROUTE = {
 			description: { type: "string" },
 			mode: { type: "string", enum: ["pull", "push"] },
 			url: { type: ["string", "null"] },
-			primary: { type: ["boolean", "null"] },
 			max_interval_ms: { type: ["number", "null"] },
 			parameters: { type: "object" },
 			is_public: { type: "boolean" }

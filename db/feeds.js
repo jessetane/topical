@@ -1,8 +1,7 @@
 import { extractDomainDescriptors } from "../resolver.js"
 
 export const MIN_INTERVAL_MS = 60000
-export const PRIMARY_MAX_INTERVAL_MS = 60000
-export const CONDITIONAL_PLATFORM_MAX_INTERVAL_MS = 180000
+export const CONDITIONAL_PLATFORM_MAX_INTERVAL_MS = 120000
 export const PLATFORM_MAX_INTERVAL_MS = 300000
 export const DEFAULT_MAX_INTERVAL_MS = 900000
 export const ERROR_MAX_BACKOFF_MS = 3600000
@@ -28,29 +27,21 @@ export function parseCacheControlMaxAgeMs (headerValue) {
 export function resolveMaxIntervalMs (entry = {}) {
 	if (entry && typeof entry === "object") {
 		const isPlatform = Boolean(entry.isPlatform ?? entry.is_platform)
-		const trustedPrimary = Boolean(entry.trustedPrimary ?? entry.trusted_primary)
+		const allowPlatformInterval = Boolean(entry.allowPlatformInterval ?? entry.allow_platform_interval)
 		const rawMax = entry.maxIntervalMs ?? entry.max_interval_ms
-		if (isPlatform || trustedPrimary) {
+		if (isPlatform || allowPlatformInterval) {
 			if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
 				return Math.max(MIN_INTERVAL_MS, Math.round(Number(rawMax)))
-			}
-			if (entry.primary === true) {
-				return PRIMARY_MAX_INTERVAL_MS
 			}
 			if (isPlatform) {
 				return PLATFORM_MAX_INTERVAL_MS
 			}
-		} else {
-			if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
-				const num = Math.round(Number(rawMax))
-				if (entry.ownerId !== undefined || entry.owner_id !== undefined) {
-					return Math.max(DEFAULT_MAX_INTERVAL_MS, num)
-				}
-				return Math.max(MIN_INTERVAL_MS, num)
+		} else if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+			const num = Math.round(Number(rawMax))
+			if (entry.ownerId !== undefined || entry.owner_id !== undefined) {
+				return Math.max(DEFAULT_MAX_INTERVAL_MS, num)
 			}
-			if (entry.primary === true && entry.ownerId === undefined && entry.owner_id === undefined) {
-				return PRIMARY_MAX_INTERVAL_MS
-			}
+			return Math.max(MIN_INTERVAL_MS, num)
 		}
 	}
 	return DEFAULT_MAX_INTERVAL_MS
@@ -107,7 +98,7 @@ export function upsert (db, feed) {
 	const sourceId = feed.source_id || (/sec\.gov/i.test(url) ? "SEC" : "RSS")
 	const domain = feed.domain || extractPrimaryDomain(url)
 	const existing = get(db, url)
-	const maxIntervalMs = (feed.max_interval_ms !== undefined || feed.maxIntervalMs !== undefined || feed.primary !== undefined)
+	const maxIntervalMs = (feed.max_interval_ms !== undefined || feed.maxIntervalMs !== undefined)
 		? resolveMaxIntervalMs(feed)
 		: (existing && Number(existing.max_interval_ms) > 0 ? Number(existing.max_interval_ms) : DEFAULT_MAX_INTERVAL_MS)
 	const rawAvg = feed.avg_interval_ms !== undefined ? Number(feed.avg_interval_ms) : Math.min(DEFAULT_INTERVAL_MS, maxIntervalMs)
@@ -216,7 +207,7 @@ export function recordFetchResult (db, url, result = {}) {
 	const domain = existing?.domain || extractPrimaryDomain(url)
 	const status = result.status !== undefined ? Number(result.status) : 200
 	const isError = Boolean(result.error) || (status !== 200 && status !== 304)
-	const maxIntervalMs = result.max_interval_ms !== undefined || result.primary !== undefined
+	const maxIntervalMs = result.max_interval_ms !== undefined || result.maxIntervalMs !== undefined
 		? resolveMaxIntervalMs(result)
 		: (existing && Number(existing.max_interval_ms) > 0 ? Number(existing.max_interval_ms) : DEFAULT_MAX_INTERVAL_MS)
 	const etag = result.etag !== undefined ? (result.etag || existing?.etag || null) : (existing?.etag || null)

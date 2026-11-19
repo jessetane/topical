@@ -5,7 +5,6 @@
 	"mode": "pull",
 	"url": "https://data.sec.gov/submissions/CIK{tickers}.json",
 	"company_tickers_url": "https://www.sec.gov/files/company_tickers.json",
-	"primary": true,
 	"max_interval_ms": 120000,
 	"is_public": true,
 	"user_agent": "Topical/1.0 (admin@example.com)",

@@ -1150,10 +1150,10 @@ test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawi
 	engine.stop()
 })
 
-test("Declarative primary source fast-polling: config validation, RssSource sync, 304 caps, error backoff, and Migration 030", async function() {
+test("Adaptive feed polling: max_interval_ms overrides, 304 conditional caps, Cache-Control floors, and error backoff", async function() {
 	const { validateTopicDefinition } = await import("../topic.js")
 	const { isArticleSourceAllowedForTopic, SubscriptionIndex } = await import("../resolver.js")
-	const { up: up030 } = await import("../db/migrations/030_primary_source_polling.js")
+	const { up: up040 } = await import("../db/migrations/040_remove_primary_flag.js")
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
 	assert.doesNotThrow(function() {
@@ -1161,7 +1161,7 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 			id: "CUSTOM_MACRO",
 			name: "Custom Macro",
 			sources: [
-				{ url: "https://www.bls.gov/feed/ppi.rss", primary: true },
+				{ url: "https://www.bls.gov/feed/ppi.rss", max_interval_ms: 60000 },
 				{ url: "https://example.com/custom.xml", max_interval_ms: 180000 },
 				"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"
 			],
@@ -1169,14 +1169,6 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 			score: "Score macro prints"
 		}, db)
 	})
-	assert.throws(function() {
-		validateTopicDefinition({
-			id: "BAD_PRIMARY",
-			name: "Bad Primary",
-			sources: [{ url: "https://www.bls.gov/feed/ppi.rss", primary: "yes" }],
-			match: "m"
-		}, db)
-	}, /primary/)
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "BAD_MAX",
@@ -1215,7 +1207,7 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 		name: "User Custom",
 		sources: [
 			"https://example.com/user-blog.xml",
-			{ url: "https://example.com/user-sneaky-primary.xml", primary: true, max_interval_ms: 60000 }
+			{ url: "https://example.com/user-sneaky-fast.xml", max_interval_ms: 60000 }
 		],
 		match: "Match user blog"
 	})
@@ -1225,11 +1217,11 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	const wsjFeed = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
 	const secNvdaFeed = db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json")
 	const userBlogFeed = db.feeds.get("https://example.com/user-blog.xml")
-	const userSneakyFeed = db.feeds.get("https://example.com/user-sneaky-primary.xml")
-	assert.equal(ppiFeed.max_interval_ms, 60000, "Primary theme feed (BLS PPI) must cap max_interval_ms at 60s")
-	assert.equal(ppiFeed.avg_interval_ms, 60000, "Primary theme feed must stay pinned at 60s across 304 Not Modified responses")
-	assert.equal(secNvdaFeed.max_interval_ms, 120000, "Equity 'sec' source must inherit primary max_interval_ms=120000 from sec.json")
-	assert.equal(wsjFeed.max_interval_ms, 300000, "Platform-owned secondary RSS feed must cap max_interval_ms at 5m (300000ms)")
+	const userSneakyFeed = db.feeds.get("https://example.com/user-sneaky-fast.xml")
+	assert.equal(ppiFeed.max_interval_ms, 60000, "Explicit max_interval_ms=60000 feed (BLS PPI) must cap at 60s")
+	assert.equal(ppiFeed.avg_interval_ms, 60000, "60s feed must stay pinned at 60s across 304 Not Modified responses")
+	assert.equal(secNvdaFeed.max_interval_ms, 120000, "Equity 'sec' source must inherit max_interval_ms=120000 from sec.json")
+	assert.equal(wsjFeed.max_interval_ms, 300000, "Platform-owned RSS feed base max_interval_ms starts at 5m (300000ms)")
 	assert.equal(userBlogFeed.max_interval_ms, 900000, "User-owned RSS feed must cap max_interval_ms at 15m (900000ms)")
 	assert.equal(userSneakyFeed.max_interval_ms, 900000, "User-owned topic must not self-escalate max_interval_ms below 15m")
 	let t = 1700000000000
@@ -1245,8 +1237,8 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 		uncachedRow = db.feeds.recordFetchResult(uncachedPlatformFeed.url, { now: t, status: 200, newItems: 0 })
 		userRow = db.feeds.recordFetchResult(userBlogFeed.url, { now: t, status: 304, newItems: 0, etag: "\"user-etag\"" })
 	}
-	assert.equal(ppiRow.avg_interval_ms, 60000, "Primary feed must never back off past 60s on weeks of 304 responses")
-	assert.equal(wsjRow.avg_interval_ms, 180000, "Validator-backed (ETag/304) platform feed dynamically tightens cap to 3m (180000ms)")
+	assert.equal(ppiRow.avg_interval_ms, 60000, "60s feed must never back off past 60s on weeks of 304 responses")
+	assert.equal(wsjRow.avg_interval_ms, 120000, "Validator-backed (ETag/304) platform feed dynamically tightens cap to 2m (120000ms)")
 	assert.equal(uncachedRow.avg_interval_ms, 300000, "Uncached platform feed (no ETag/Last-Modified) stays capped at 5m (300000ms)")
 	assert.equal(userRow.avg_interval_ms, 900000, "User secondary feed must cap 304 backoff at 15m")
 	const ccBurstRow = db.feeds.recordFetchResult(uncachedPlatformFeed.url, {
@@ -1260,22 +1252,15 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	for (let i = 0; i < 5; i++) {
 		errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + (i + 2) * 60000, status: 503, error: "HTTP 503" })
 	}
-	assert.equal(errRow.next_fetch_at - errRow.last_fetched_at, 60000 * 32, "HTTP 5xx/429 errors on primary feeds must still apply full exponential backoff")
-	// Simulate pre-030 legacy state with 60-minute avg_interval_ms and stale next_fetch_at
-	const legacyNow = Date.now()
-	db.sqlite.prepare("UPDATE sources SET parameters = NULL WHERE owner_id = '' AND id = 'sec'").run()
-	db.sqlite.prepare("UPDATE feeds SET max_interval_ms = 3600000, avg_interval_ms = 3600000, last_fetched_at = ?, next_fetch_at = ?, error_count = 0").run(legacyNow - 180000, legacyNow + 3420000)
-	up030({ sqlite: db.sqlite })
-	const migratedSec = db.sources.get("sec", "")
-	assert.equal(migratedSec.parameters.primary, true, "Migration 030 must mark sec source as primary")
-	assert.equal(migratedSec.parameters.max_interval_ms, 120000, "Migration 030 must set sec max_interval_ms=120000")
-	const migratedPpi = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
-	assert.equal(migratedPpi.max_interval_ms, 60000)
-	assert.equal(migratedPpi.avg_interval_ms, 60000)
-	assert.ok(migratedPpi.next_fetch_at <= legacyNow, "Migration 030 must clamp stale 60m next_fetch_at timers so primary feeds become due immediately")
-	const migratedWsj = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
-	assert.equal(migratedWsj.max_interval_ms, 900000)
-	assert.equal(migratedWsj.avg_interval_ms, 900000)
+	assert.equal(errRow.next_fetch_at - errRow.last_fetched_at, 60000 * 32, "HTTP 5xx/429 errors on 60s feeds must still apply full exponential backoff")
+	db.sqlite.prepare("UPDATE sources SET parameters = ? WHERE owner_id = '' AND id = 'sec'").run(JSON.stringify({ primary: true, max_interval_ms: 120000 }))
+	db.topics.upsert({ id: "LEGACY_PRIM", owner_id: "u_alice", name: "Legacy Prim", sources: [{ url: "https://example.com/a.xml", primary: true }, { url: "https://example.com/b.xml", primary: true, max_interval_ms: 900000 }] })
+	db.feeds.recordFetchResult("https://www.cisa.gov/cybersecurity-advisories/all.xml", { source_id: "RSS", status: 200, newItems: 1 })
+	up040({ sqlite: db.sqlite, db })
+	assert.equal(db.sources.get("sec", "").parameters.primary, undefined, "Migration 040 must strip primary from sources.parameters")
+	assert.equal(db.sources.get("sec", "").parameters.max_interval_ms, 120000)
+	assert.deepEqual(db.topics.get("LEGACY_PRIM", "u_alice").sources, ["https://example.com/a.xml", { url: "https://example.com/b.xml", max_interval_ms: 900000 }])
+	assert.equal(db.feeds.get("https://www.cisa.gov/cybersecurity-advisories/all.xml"), null, "Migration 040 must delete legacy CISA feed row")
 	const geo = db.topics.get("geopolitics", "")
 	const reg = db.topics.get("regulation", "")
 	assert.match(geo.score, /consensus\/agreement to impose or extend restrictions/, "geopolitics rubric must explicitly anchor legislative/allied consensus on restrictions to -1.0")

@@ -392,18 +392,17 @@ export function formatTopic(t, db = null) {
 export function extractSourceSpec(entry) {
 	if (typeof entry === "string") {
 		const ref = entry.trim()
-		return ref ? { ref, primary: false, maxIntervalMs: null } : null
+		return ref ? { ref, maxIntervalMs: null } : null
 	}
 	if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null
 	const rawRef = entry.url !== undefined ? entry.url : (entry.source !== undefined ? entry.source : entry.id)
 	if (typeof rawRef !== "string" || !rawRef.trim()) return null
-	const primary = entry.primary === true
 	let maxIntervalMs = null
 	if (entry.max_interval_ms !== undefined && entry.max_interval_ms !== null) {
 		const num = Number(entry.max_interval_ms)
 		if (Number.isFinite(num) && num > 0) maxIntervalMs = Math.round(num)
 	}
-	return { ref: rawRef.trim(), primary, maxIntervalMs }
+	return { ref: rawRef.trim(), maxIntervalMs }
 }
 
 export function validateTopicSource(src) {
@@ -411,9 +410,6 @@ export function validateTopicSource(src) {
 		const spec = extractSourceSpec(src)
 		if (!spec) {
 			throw new Error(`Invalid source object: ${JSON.stringify(src)}. Expected non-empty string 'url' or 'source'.`)
-		}
-		if (src.primary !== undefined && typeof src.primary !== "boolean") {
-			throw new Error(`Invalid source 'primary' flag on "${spec.ref}": must be a boolean.`)
 		}
 		if (src.max_interval_ms !== undefined && src.max_interval_ms !== null) {
 			const num = Number(src.max_interval_ms)
@@ -424,7 +420,7 @@ export function validateTopicSource(src) {
 		return validateTopicSource(spec.ref)
 	}
 	if (typeof src !== "string" || !src.trim()) {
-		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string or { url, primary } object.`)
+		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string or { url, max_interval_ms } object.`)
 	}
 	const s = src.trim()
 	if (s.startsWith("http://") || s.startsWith("https://")) {
