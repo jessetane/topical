@@ -186,9 +186,11 @@ export class RssSource extends BaseSource {
 		if (!rawHtml || typeof rawHtml !== "string") return ""
 		const containerMatch = /<div[^>]+id=["']article["'][^>]*>([\s\S]*?)(?:<div[^>]+class=["'][^"']*lastUpdate|<\/main>|<footer)/i.exec(rawHtml) ||
 			/<div[^>]+class=["'][^"']*normalnews[^"']*["'][^>]*>([\s\S]*?)(?:<table|<\/div>)/i.exec(rawHtml) ||
+			/<div[^>]+class=["'][^"']*main_col[^"']*["'][^>]*>([\s\S]*?)(?:<div[^>]+class=["'][^"']*footer|<footer|<\/body>)/i.exec(rawHtml) ||
 			/<article[^>]*>([\s\S]*?)<\/article>/i.exec(rawHtml) ||
 			/<main[^>]*>([\s\S]*?)<\/main>/i.exec(rawHtml)
-		const scoped = (containerMatch ? containerMatch[1] : rawHtml)
+		if (!containerMatch) return ""
+		const scoped = containerMatch[1]
 			.replace(/<head[\s\S]*?<\/head>/gi, " ")
 			.replace(/<style[\s\S]*?<\/style>/gi, " ")
 			.replace(/<script[\s\S]*?<\/script>/gi, " ")

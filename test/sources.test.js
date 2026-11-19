@@ -1224,6 +1224,7 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 		const pdfSkip = await rss.fetchPrimaryReleaseSnippet("https://www.ecb.europa.eu/press/key/date/2026/html/ecb.sp261118.en.pdf", rss.userAgent)
 		assert.equal(pdfSkip, "", "Binary PDF URLs on primary feeds must be skipped without fetching")
 		assert.ok(!fetchedUrls.some(function (u) { return u.endsWith(".pdf") }))
+		assert.equal(rss.extractPrimaryReleaseText("<html><body><app-root>The Earthquake Event Page application supports most recent browsers</app-root></body></html>"), "", "JS SPA shells without an article container must return empty rather than boilerplate")
 	} finally {
 		globalThis.fetch = originalFetch
 	}
