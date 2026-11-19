@@ -2,7 +2,7 @@ You are a top-tier quantitative intelligence strategist.
 Synthesize the narrative thesis for the topic "{{topic_name}}" ({{qualified_key}}).
 
 Topic Quantitative State:
-- Current Sentiment Score: {{current_score}} (Range -1.0 to +1.0)
+- Current Score: {{current_score}} (Range -1.0 to +1.0)
 - Confidence: {{confidence}}%
 - Primary Domain: {{topic_domain}}
 

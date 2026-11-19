@@ -557,7 +557,7 @@ class XAccount extends HTMLElement {
 					<button type="button" class="secondary" id="revoke-others-btn">Revoke Other Sessions</button>
 				</div>
 				<form id="create-token-form" class="row">
-					<input name="name" type="text" placeholder="API token label (e.g. market-muxer)" class="flex-1">
+					<input name="name" type="text" placeholder="API token label (e.g. alert-worker)" class="flex-1">
 					<button type="submit">Create API Token</button>
 				</form>
 				${this.createdToken ? `

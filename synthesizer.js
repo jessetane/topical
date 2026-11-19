@@ -168,7 +168,7 @@ export class Synthesizer {
 		const domainStr = description || "General intelligence topic"
 		let eventLines = []
 		if (materialLogs.length === 0) {
-			eventLines.push("  (No verified sentiment shift events recorded in the lookback window)")
+			eventLines.push("  (No verified shift events recorded in the lookback window)")
 		} else {
 			for (const log of materialLogs) {
 				const ts = log.created_at ? new Date(log.created_at) : null

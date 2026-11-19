@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, extractSourceSpec, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
+import { loadSourceConfig } from "./config.js"
 import { isSecSubmissionsSourceUrl } from "./sources/sec.js"
 import { isAdmin } from "./db/users.js"
 
@@ -271,16 +271,13 @@ export function resolveTopicSourceEntries(topic, db = null) {
 				}
 			}
 		} else {
-			const diskPath = `config.d/sources/${s}.json`
-			if (existsSync(diskPath)) {
-				const cfg = JSON.parse(readFileSync(diskPath, "utf8"))
-				if (cfg) {
-					fromPlatformSource = !cfg.owner_id
-					if (cfg.url) resolvedUrl = cfg.url
-					const rawMax = cfg.max_interval_ms ?? cfg.parameters?.max_interval_ms
-					if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
-						sourceMaxIntervalMs = Math.round(Number(rawMax))
-					}
+			const cfg = loadSourceConfig(s)
+			if (cfg && Object.keys(cfg).length > 0) {
+				fromPlatformSource = !cfg.owner_id
+				if (cfg.url) resolvedUrl = cfg.url
+				const rawMax = cfg.max_interval_ms ?? cfg.parameters?.max_interval_ms
+				if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+					sourceMaxIntervalMs = Math.round(Number(rawMax))
 				}
 			}
 		}

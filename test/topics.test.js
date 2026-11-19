@@ -1367,7 +1367,11 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 	db.close()
 
 	// 4. Verify bin/cli --topics and bin/cli --topic XOM --config
+	const { fileURLToPath: cliFileURLToPath } = await import("node:url")
+	const { dirname: cliDirname } = await import("node:path")
+	const repoRootDir = join(cliDirname(cliFileURLToPath(import.meta.url)), "..")
 	const topicsOut = execFileSync(process.execPath, ["bin/cli", "--topics"], {
+		cwd: repoRootDir,
 		env: { ...process.env, DB_PATH: ":memory:" },
 		encoding: "utf8"
 	})
@@ -1375,6 +1379,7 @@ test("Partial/string topic source resolution, SubscriptionIndex candidate matchi
 	assert.ok(topicsOut.includes("XOM") && topicsOut.includes("equity"), "bin/cli --topics must display topic and template type")
 
 	const configOut = execFileSync(process.execPath, ["bin/cli", "--topic", "XOM", "--config"], {
+		cwd: repoRootDir,
 		env: { ...process.env, DB_PATH: ":memory:" },
 		encoding: "utf8"
 	})
@@ -2382,22 +2387,44 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	assert.ok(antSources.some(function(u) { return u.includes("s=ANT&region=US") }), "ANT must expand Yahoo Finance ticker RSS URL")
 })
 
-test("Domain-agnosticism mandate: AGENTS.md, ARCHITECTURE.md, global prompts, JEV guidance, and base theme.json stay free of financial jargon", async function() {
-	const { readFileSync, existsSync } = await import("node:fs")
+test("Domain-agnosticism mandate: AGENTS.md, CLAUDE.md, ARCHITECTURE.md, OpenAPI/MCP instructions, global prompts, JEV guidance, and base theme.json stay free of financial jargon", async function() {
+	const { readFileSync, existsSync, lstatSync, readlinkSync } = await import("node:fs")
 	const { dirname, join } = await import("node:path")
 	const { fileURLToPath } = await import("node:url")
-	const { JEV_MATCH_GUIDANCE, JEV_CREDIBILITY_GUIDANCE, JEV_SCORE_CRITERIA } = await import("../scorers/jev.js")
+	const { JEV_MATCH_GUIDANCE, JEV_CREDIBILITY_GUIDANCE, JEV_SCORE_CRITERIA, JevScorer } = await import("../scorers/jev.js")
+	const { STANDARD_TOPICS } = await import("../topic.js")
+	const { BaseScorer } = await import("../scorers/base.js")
+	const { Synthesizer } = await import("../synthesizer.js")
+	const { buildMcpInstructions, getToolDefinitions } = await import("../mcp.js")
+	const { getApiSpec } = await import("../api/router.js")
 	const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
 	const agentsPath = join(repoRoot, "AGENTS.md")
+	const claudePath = join(repoRoot, "CLAUDE.md")
 	const archPath = join(repoRoot, "ARCHITECTURE.md")
 	const readmePath = join(repoRoot, "README.md")
 	const themeTplPath = join(repoRoot, "config.d", "topics", "templates", "theme.json")
 	assert.equal(existsSync(agentsPath), true, "AGENTS.md must exist at workspace root")
+	assert.equal(existsSync(claudePath), true, "CLAUDE.md must exist at workspace root")
+	assert.equal(lstatSync(claudePath).isSymbolicLink(), true, "CLAUDE.md must be a symlink to AGENTS.md for single source of truth")
+	assert.equal(readlinkSync(claudePath), "AGENTS.md")
 	const agentsMd = readFileSync(agentsPath, "utf8")
+	const claudeMd = readFileSync(claudePath, "utf8")
 	const archMd = readFileSync(archPath, "utf8")
 	const readmeMd = readFileSync(readmePath, "utf8")
+	const mcpInstructions = buildMcpInstructions("Topical")
+	const mcpToolDefs = JSON.stringify(getToolDefinitions())
+	const openApiJson = JSON.stringify(getApiSpec({ appName: "Topical" }))
+	assert.equal(claudeMd, agentsMd, "CLAUDE.md must resolve to identical content as AGENTS.md")
 	assert.ok(agentsMd.includes("general-purpose, domain-agnostic intelligence engine"), "AGENTS.md must state the domain-agnostic intelligence engine mandate")
-	for (const requiredRef of ["topic.js", "scorer.js", "scorers/*", "composite.js", "synthesizer.js", "resolver.js", "sources/*", "config.d/prompts/*", "config.d/topics/templates/theme.json", "equity.json", "sec.js", "vix.json", "finance.json"]) {
+	assert.ok(mcpInstructions.includes("general-purpose, domain-agnostic intelligence engine"), "MCP instructions must state the domain-agnostic intelligence engine mandate")
+	assert.ok(!mcpInstructions.includes("primary,"), "MCP instructions must not document removed source 'primary' flag")
+	assert.ok(!archMd.includes("\"primary\": true"), "ARCHITECTURE.md must not document removed source 'primary' flag")
+	assert.ok(!archMd.includes("`primary: true`"), "ARCHITECTURE.md must not document removed source 'primary' flag")
+	assert.ok(!openApiJson.includes("top bears"), "OpenAPI schema descriptions must remain domain-neutral without trading jargon like 'top bears'")
+	assert.ok(!openApiJson.includes("sentiment shifts"), "OpenAPI schema descriptions must use domain-neutral 'score shifts' rather than 'sentiment shifts'")
+	assert.ok(!openApiJson.includes("market-muxer") && !mcpInstructions.includes("market-muxer"), "OpenAPI and MCP session token examples must stay domain-neutral")
+	assert.ok(mcpToolDefs.includes("fine_art"), "MCP http_api tool description should illustrate non-financial topic examples")
+	for (const requiredRef of ["index.js", "topic.js", "scorer.js", "scorers/*", "composite.js", "synthesizer.js", "resolver.js", "dedup.js", "dag.js", "mcp.js", "api/*", "sources/*", "config.d/prompts/*", "config.d/topics/templates/theme.json", "equity.json", "sec.js", "vix.json", "finance.json"]) {
 		assert.ok(agentsMd.includes(requiredRef), `AGENTS.md must explicitly reference "${requiredRef}"`)
 		assert.ok(archMd.includes(requiredRef), `ARCHITECTURE.md must explicitly reference "${requiredRef}"`)
 	}
@@ -2426,8 +2453,49 @@ test("Domain-agnosticism mandate: AGENTS.md, ARCHITECTURE.md, global prompts, JE
 		"10-k",
 		"8-k",
 		"ipo",
-		"fx"
+		"fx",
+		"yield curve",
+		"basis points",
+		"short squeeze",
+		"sentiment score",
+		"sentiment shift",
+		"sentiment trajectory"
 	]
+	let capturedJevQuestions = null
+	const jevProbe = new JevScorer("test-key", "jev-latest", {
+		fetch: async function (_url, opts) {
+			capturedJevQuestions = JSON.parse(opts.body).questions
+			return { ok: true, json: async function () { return { answers: { t_0_match: { noul: 0.9 }, t_0_score: { score: 2.5, confidence: 0.8 } } } } }
+		}
+	})
+	const fineArtTopic = STANDARD_TOPICS.find(function (t) { return t.id === "fine_art" })
+	assert.ok(fineArtTopic, "fine_art theme must exist in STANDARD_TOPICS")
+	await jevProbe.evaluateArticleMultiTopic(
+		{ id: "art_probe", title: "Museum Exhibition Opens", content: "Major retrospective opens at the museum.", source: "ARTnews", published_at: Date.now() },
+		[{ topicRef: "fine_art", topic: fineArtTopic }]
+	)
+	const baseProbe = new BaseScorer("Probe")
+	const builtStage2 = baseProbe.buildAnalysisPrompt("fine_art", null, {
+		id: "art_probe",
+		title: "Museum Exhibition Opens",
+		content: "Major retrospective opens at the museum.",
+		source: "ARTnews",
+		published_at: Date.now()
+	}, { topic: fineArtTopic })
+	let capturedLeafSynthPrompt = ""
+	let capturedCompSynthPrompt = ""
+	const synthProbe = new Synthesizer({ provider: "mock" })
+	synthProbe._executeInference = async function (prompt) {
+		if (prompt.includes("COMPOSITE topic")) capturedCompSynthPrompt = prompt
+		else capturedLeafSynthPrompt = prompt
+		return { thesis: "Synthesized.", top_drivers: ["Driver A"] }
+	}
+	await synthProbe.synthesizeLeafTopic(fineArtTopic, { score: 0.25, confidence: 0.8 }, [])
+	await synthProbe.synthesizeComposite(
+		{ id: "CULTURAL_INDEX", owner_id: "", name: "Cultural Index", dependencies: { fine_art: 1.0 } },
+		{ score: 0.25, confidence: 0.8, factor_attribution: { fine_art: { score: 0.25, confidence: 0.8, norm_weight: 1.0, contribution: 0.25, evaluated: true } } },
+		new Map([["fine_art", 0.1]])
+	)
 	const domainNeutralSurfaces = {
 		"scorers/jev.js JEV_MATCH_GUIDANCE": JEV_MATCH_GUIDANCE,
 		"scorers/jev.js JEV_CREDIBILITY_GUIDANCE": JEV_CREDIBILITY_GUIDANCE,
@@ -2435,14 +2503,18 @@ test("Domain-agnosticism mandate: AGENTS.md, ARCHITECTURE.md, global prompts, JE
 		"config.d/prompts/scorer.md": loadPromptTemplate("scorer"),
 		"config.d/prompts/leaf_synthesizer.md": loadPromptTemplate("leaf_synthesizer"),
 		"config.d/prompts/synthesizer.md": loadPromptTemplate("synthesizer"),
-		"config.d/topics/templates/theme.json": readFileSync(themeTplPath, "utf8")
+		"config.d/topics/templates/theme.json": readFileSync(themeTplPath, "utf8"),
+		"JevScorer assembled fine_art questions": JSON.stringify(capturedJevQuestions),
+		"BaseScorer assembled fine_art Stage-2 prompt": builtStage2.prompt,
+		"Synthesizer assembled fine_art leaf prompt": capturedLeafSynthPrompt,
+		"Synthesizer assembled composite prompt": capturedCompSynthPrompt
 	}
 	for (const [surfaceName, content] of Object.entries(domainNeutralSurfaces)) {
 		assert.ok(content && content.length > 0, `Missing content for ${surfaceName}`)
 		for (const term of forbiddenFinanceTerms) {
 			const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 			const pattern = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i")
-			assert.equal(pattern.test(content), false, `${surfaceName} must remain strictly domain-agnostic without financial term "${term}"`)
+			assert.equal(pattern.test(content), false, `${surfaceName} must remain strictly domain-agnostic without financial/sentiment term "${term}"`)
 		}
 	}
 })

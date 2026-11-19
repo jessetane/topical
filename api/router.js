@@ -498,7 +498,7 @@ addRoute("POST", "/api/sessions", {
 	schema: {
 		type: "object",
 		properties: {
-			name: { type: "string", description: "Human-readable token label (e.g. 'market-muxer')" },
+			name: { type: "string", description: "Human-readable token label (e.g. 'alert-worker')" },
 			ttl_days: { type: "number", description: "Optional lifetime in days (0 or omitted = non-expiring)" },
 			owner_id: { type: "string", description: "Admin only: target user ID, username, or email" }
 		}
@@ -619,7 +619,7 @@ addRoute("GET", "/api/topics", {
 			min_delta: { type: "number", description: "Requires include=state and since. Minimum absolute `state.score_delta` filter" },
 			min_confidence: { type: "number", description: "Requires include=state. Minimum `state.confidence` filter (0.0-1.0)" },
 			sort: { type: "string", enum: ["id", "score", "delta", "confidence", "updated_at"], description: "Sort field ('id' default; 'score' signed +1.0..-1.0; 'delta' by |state.score_delta|; 'confidence'; 'updated_at')" },
-			order: { type: "string", enum: ["asc", "desc", "abs"], description: "Sort direction ('desc' default for score/confidence/updated_at; 'abs' default for delta; 'asc' default for id; use sort=score&order=asc for top bears or sort=score&order=abs for |score|)" },
+			order: { type: "string", enum: ["asc", "desc", "abs"], description: "Sort direction ('desc' default for score/confidence/updated_at; 'abs' default for delta; 'asc' default for id; use sort=score&order=asc for most negative scores or sort=score&order=abs for |score|)" },
 			limit: { type: "integer", default: 500, minimum: 1, maximum: 500, description: "Maximum topics to return (1-500, default 500)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: list topics across all users" },
@@ -687,7 +687,7 @@ addRoute("GET", "/api/topics/:topic", {
 	schema: {
 		type: "object",
 		properties: {
-			topic: { type: "string", description: "Topic identifier (e.g. 'SPX', 'NVDA', '~/MY_TOPIC')" },
+			topic: { type: "string", description: "Topic identifier (e.g. 'fine_art', 'climate', 'SPX', '~/MY_TOPIC')" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('state')" },
 			since: { type: ["number", "string"], description: "Requires include=state. Cutoff timestamp/duration (epoch ms, ISO-8601, or e.g. '16h', '24h') to attach decay-accurate `state.old_score` and `state.score_delta`" }
 		},
@@ -941,7 +941,7 @@ addRoute("GET", "/api/articles", {
 		type: "object",
 		properties: {
 			q: { type: "string", description: "Full-text search query across article title, content, and author" },
-			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'NVDA', '~/MY_TOPIC', 'SPX,VIX')" },
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'fine_art,climate', '~/MY_TOPIC', 'SPX,NVDA')" },
 			source: { type: "string", description: "Optional source name filter (case-insensitive exact match)" },
 			since: { type: ["number", "string"], description: "Lower-bound published_at: epoch ms, ISO-8601 date (e.g. '2026-11-12'), or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound published_at: epoch ms, ISO-8601 date, or relative duration" },
@@ -978,11 +978,11 @@ addRoute("POST", "/api/articles", {
 // 11. Shifts, Execution Logs & Live SSE Stream
 addRoute("GET", "/api/shifts", {
 	public: false,
-	description: "Query non-zero sentiment shifts and composite rollup events (`id`, `topic`, `type: \"article\" | \"rollup\"`, `score`, `old_score`, `score_delta`, `confidence`, `created_at`, leaf `article_id`/`burst_factor`/`age_factor`, optional Stage-2 `reason`/`entities`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Multiple shifts sharing the same `article_id` indicate a single breaking story moving multiple topics simultaneously. Pass `min_delta=` (e.g. `0.05`) to filter out micro-ticks, `include=article` to join `article` metadata (e.g. `include=article&fields=id,topic,score,score_delta,created_at,article.published_at` up to `limit=5000`), and `fields=...` for sparse fieldsets.",
+	description: "Query non-zero score shifts and composite rollup events (`id`, `topic`, `type: \"article\" | \"rollup\"`, `score`, `old_score`, `score_delta`, `confidence`, `created_at`, leaf `article_id`/`burst_factor`/`age_factor`, optional Stage-2 `reason`/`entities`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Multiple shifts sharing the same `article_id` indicate a single breaking story moving multiple topics simultaneously. Pass `min_delta=` (e.g. `0.05`) to filter out micro-ticks, `include=article` to join `article` metadata (e.g. `include=article&fields=id,topic,score,score_delta,created_at,article.published_at` up to `limit=5000`), and `fields=...` for sparse fieldsets.",
 	schema: {
 		type: "object",
 		properties: {
-			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible topics" },
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'fine_art,climate,monetary_policy,SPX'); omit for all accessible topics" },
 			after_id: { type: "integer", description: "Monotonic log ID cursor (`id > after_id`, returns chronological ASC order for gapless catch-up)" },
 			min_delta: { type: "number", description: "Optional minimum absolute `score_delta` filter (e.g. 0.05 to filter micro-ticks)" },
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
@@ -1005,7 +1005,7 @@ addRoute("GET", "/api/logs", {
 	schema: {
 		type: "object",
 		properties: {
-			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'NVDA', 'SPX,VIX')" },
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'fine_art,climate', 'SPX,VIX')" },
 			event: { type: "string", enum: ["all", "analyzed", "synthesized", "duplicate", "error"], description: "Filter by pipeline event type (default 'all')" },
 			article_id: { type: "string", description: "Filter by article ID" },
 			has_entities: { type: "boolean", description: "Filter to evaluations with extracted structured entities" },
@@ -1030,7 +1030,7 @@ addRoute("GET", "/api/sse", {
 	schema: {
 		type: "object",
 		properties: {
-			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible scored topics" },
+			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'fine_art,climate,monetary_policy,SPX'); omit for all accessible scored topics" },
 			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts before live streaming (also accepts `Last-Event-ID` HTTP header)" },
 			min_delta: { type: "number", description: "Optional minimum absolute `score_delta` filter for `shift` events" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach `article` object on `shift` events; pair with `fields=...,article.published_at` for compact projections)" },

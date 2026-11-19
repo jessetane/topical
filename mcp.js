@@ -10,7 +10,7 @@ const HTTP_API_TOOL = {
 		properties: {
 			url: {
 				type: "string",
-				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/NVDA?include=state', '/api/watchlists', '/api/shifts?topics=NVDA&limit=20')."
+				description: "API path and optional query string (e.g. '/api/topics', '/api/topics/fine_art?include=state', '/api/watchlists', '/api/shifts?topics=fine_art,climate&limit=20')."
 			},
 			method: {
 				type: "string",
@@ -34,7 +34,7 @@ export function buildMcpInstructions (appName = "Topical") {
 	return [
 		`## ${appName} Overview & REST API Reference`,
 		"",
-		`${appName} ingests continuous feeds/webhooks and evaluates them against stateful **Topics** via two-stage routing (direct source subscribers + active \`themes\`), continuous scoring (\`-1.0\` to \`+1.0\` with dynamic decay and burst damping), opt-in structured entity extraction (\`extract\`), narrative synthesis (\`thesis\` / \`top_drivers\`), and weighted **Composite** rollups (\`dependencies\`).`,
+		`${appName} is a **general-purpose, domain-agnostic intelligence engine** (powering cultural radars, fine art, architecture/urbanism, politics, climate, science, marketing, and custom user topics alongside macroeconomics and equities). It ingests continuous feeds/webhooks and evaluates them against stateful **Topics** via two-stage routing (direct source subscribers + active \`themes\`), continuous scoring (\`-1.0\` to \`+1.0\` with dynamic decay and burst damping), opt-in structured entity extraction (\`extract\`), narrative synthesis (\`thesis\` / \`top_drivers\`), and weighted **Composite** rollups (\`dependencies\`).`,
 		"",
 		"### Architecture & Query Conventions",
 		"- **System-1 Scoring vs. System-2 Synthesis**:",
@@ -48,11 +48,11 @@ export function buildMcpInstructions (appName = "Topical") {
 		"  - **`GET /api/logs`** is the raw pipeline execution ledger across `analyzed` (including `score_delta: 0` neutral matches that passed relevance gating without moving the score), `synthesized`, `duplicate`, and `error` events.",
 		"",
 		"### Canonical Resource Shapes",
-		"- **Topic**: `id`, `owner_id`, `owner_username`, `name`, `description`, `is_template`, `extends` (`equity`, `theme`, ...), `is_public`, `meta` (`{ tickers: [\"NVDA\"] }`), `sources`, `themes`, `dependencies` (`{ \"NVDA\": 0.08, \"VIX\": -0.08 }`), `match`, `score`, `score_formula`, `extract`, `synthesize`, `created_at`, `updated_at`, plus optional `state` when `include=state`.",
+		"- **Topic**: `id`, `owner_id`, `owner_username`, `name`, `description`, `is_template`, `extends` (`equity`, `theme`, ...), `is_public`, `meta` (`{ keywords: [\"gallery exhibition\"] }`, `{ tickers: [\"NVDA\"] }`), `sources`, `themes`, `dependencies` (`{ \"GRID_RELIABILITY\": 0.5, \"PORT_CONGESTION\": -0.3 }` or `{ \"NVDA\": 0.08, \"VIX\": -0.08 }`), `match`, `score`, `score_formula`, `extract`, `synthesize`, `created_at`, `updated_at`, plus optional `state` when `include=state`.",
 		"- **Topic `state`** (`include=state`): `score`, optional `old_score` & `score_delta` (when `since=` is passed, accounting for both discrete shifts and continuous time-decay since cutoff), `confidence`, `thesis`, `top_drivers` (qualitative bullets), `last_article_id`, `synthesized_at`, `updated_at`, plus composite-only `gross_score`, `conflict`, `dispersion`, and `factor_attribution` (`{ [constituent]: { score, confidence, norm_weight, contribution, evaluated } }`).",
 		"- **Shift** (`/api/shifts` & SSE `event: shift`): `id`, `topic`, `type` (`\"article\"` | `\"rollup\"`), `score`, `old_score`, `score_delta`, `confidence`, `created_at`; leaf fields `article_id`, optional `burst_factor` & `age_factor`, optional Stage-2 `reason` & `entities`, optional joined `article` (`include=article`); rollup fields `gross_score`, `conflict`, `dispersion`, `attribution_shift`, `trigger_article_ids`, `factor_attribution`.",
 		"- **Article**: `id`, `url`, `title`, `content`, `source`, `author`, `published_at`, `ingested_at`.",
-		"- **Scoping & Watchlists**: Platform topics use bare IDs (`SPX`, `NVDA`, `monetary_policy`); user topics resolve via `MY_TOPIC`, `~/MY_TOPIC`, or `<username>/<id>`. Watchlists bind `topics` to `triggers` (`{ min_delta, min_confidence }`), `destinations` (`{ emails, webhooks }`), and `delivery` (`{ cadence, debounce_ms }`). Always inspect `GET /api/watchlists` before creating or updating.",
+		"- **Scoping & Watchlists**: Platform topics use bare IDs (`fine_art`, `climate`, `monetary_policy`, `SPX`); user topics resolve via `MY_TOPIC`, `~/MY_TOPIC`, or `<username>/<id>`. Watchlists bind `topics` to `triggers` (`{ min_delta, min_confidence }`), `destinations` (`{ emails, webhooks }`), and `delivery` (`{ cadence, debounce_ms }`). Always inspect `GET /api/watchlists` before creating or updating.",
 		"",
 		"### Endpoints (use via `http_api`)",
 		"- **Topics & Templates**:",
@@ -63,15 +63,15 @@ export function buildMcpInstructions (appName = "Topical") {
 		"- **Watchlists**:",
 		"  - `GET /api/watchlists` (admin: `?all=true&owner_id=`) | `POST /api/watchlists` | `GET|PUT|PATCH|DELETE /api/watchlists/:id`.",
 		"- **Sources & Articles**:",
-		"  - `GET /api/sources` (`?mode=push|pull`) | `POST /api/sources` (`{ id, name, mode: \"push\"|\"pull\", url, primary, max_interval_ms, is_public }`) | `GET|PUT|PATCH|DELETE /api/sources/:id`.",
+		"  - `GET /api/sources` (`?mode=push|pull`) | `POST /api/sources` (`{ id, name, mode: \"push\"|\"pull\", url, max_interval_ms, is_public }`) | `GET|PUT|PATCH|DELETE /api/sources/:id`.",
 		"  - `GET /api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,source,published_at&limit=20&offset=0`) | `POST /api/articles` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
 		"- **Shifts, Execution Logs & Live SSE**:",
-		"  - `GET /api/shifts` (`?topics=SPX,VIX&after_id=&min_delta=0.05&since=16h&until=&include=article&fields=id,topic,type,score,old_score,score_delta,confidence,article_id,article.published_at,article.title,created_at&limit=20&offset=0`, admin: `&all=true&owner_id=`) — Up to `limit=5000` (`500` when `include=article` includes `article.content`).",
-		"  - `GET /api/logs` (`?topics=SPX,VIX&event=all|analyzed|synthesized|duplicate|error&article_id=&has_entities=true&min_delta=&since=7d&until=&include=article&fields=...&limit=50&offset=0`, admin: `&all=true&owner_id=`).",
-		"  - `GET /api/sse` (`?topics=SPX,VIX&after_id=&min_delta=&include=article&fields=id,topic,score,score_delta,created_at,article.published_at`; omit `topics` for all accessible scored topics) — Outbound HTTP `text/event-stream` SSE stream of `event: shift` frames (replays missed shifts after `after_id` / `Last-Event-ID` in `id ASC` order first, then streams live `event: shift` frames with empty `: keepalive` comments).",
+		"  - `GET /api/shifts` (`?topics=fine_art,climate,SPX&after_id=&min_delta=0.05&since=16h&until=&include=article&fields=id,topic,type,score,old_score,score_delta,confidence,article_id,article.published_at,article.title,created_at&limit=20&offset=0`, admin: `&all=true&owner_id=`) — Up to `limit=5000` (`500` when `include=article` includes `article.content`).",
+		"  - `GET /api/logs` (`?topics=fine_art,climate,SPX&event=all|analyzed|synthesized|duplicate|error&article_id=&has_entities=true&min_delta=&since=7d&until=&include=article&fields=...&limit=50&offset=0`, admin: `&all=true&owner_id=`).",
+		"  - `GET /api/sse` (`?topics=fine_art,climate,SPX&after_id=&min_delta=&include=article&fields=id,topic,score,score_delta,created_at,article.published_at`; omit `topics` for all accessible scored topics) — Outbound HTTP `text/event-stream` SSE stream of `event: shift` frames (replays missed shifts after `after_id` / `Last-Event-ID` in `id ASC` order first, then streams live `event: shift` frames with empty `: keepalive` comments).",
 		"- **Account, Sessions & Users (IAM)**:",
 		"  - `GET|PATCH /api/account` (`{ username, required_factors }`) | `GET|POST|PATCH /api/account/identities` | `PATCH|DELETE /api/account/identities/:identityId`.",
-		"  - `POST /api/sessions` (`{ name: \"market-muxer\", ttl_days }`) — Mint a long-lived headless `Bearer` API token (`top_...`, returned once on creation). `GET /api/sessions` (admin: `?all=true&owner_id=`) | `DELETE /api/sessions/:id` | `DELETE /api/sessions` (`?others=true&include_tokens=false`).",
+		"  - `POST /api/sessions` (`{ name: \"alert-worker\", ttl_days }`) — Mint a long-lived headless `Bearer` API token (`top_...`, returned once on creation). `GET /api/sessions` (admin: `?all=true&owner_id=`) | `DELETE /api/sessions/:id` | `DELETE /api/sessions` (`?others=true&include_tokens=false`).",
 		"  - `GET /api/users` (admin) | `GET|PATCH /api/users/:id` (`{ username, capabilities: [\"admin\", \"paid\"] }`).",
 		"- **System & OpenAPI**: `GET /api/health` | `GET /api/openapi.json` (full OpenAPI 3.0 parameter schemas)."
 	].join("\n")
