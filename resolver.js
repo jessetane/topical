@@ -494,7 +494,7 @@ export class SubscriptionIndex {
 					const interpolated = interpolateTopicTemplate(s, effective)
 					for (const inter of interpolated) {
 						this._addMapEntry(this.byInstance, inter, qId)
-						if ((inter.startsWith("http://") || inter.startsWith("https://")) && !inter.includes("finnhub.io")) {
+						if (inter.startsWith("http://") || inter.startsWith("https://")) {
 							concreteRssUrls.add(inter)
 						}
 					}
@@ -502,9 +502,7 @@ export class SubscriptionIndex {
 				}
 				this._addMapEntry(this.byInstance, sLower, qId)
 				if (sLower.startsWith("http://") || sLower.startsWith("https://")) {
-					if (!sLower.includes("finnhub.io")) {
-						concreteRssUrls.add(s)
-					}
+					concreteRssUrls.add(s)
 					try {
 						const u = new URL(s)
 						if (!u.search) {

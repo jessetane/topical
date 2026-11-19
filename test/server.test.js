@@ -1325,10 +1325,10 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			title: "NVDA announces next-gen Rubin Ultra rack shipments",
 			content: "Official release confirming volume rack shipments.",
 			url: "https://nvidianews.nvidia.com/rubin-ultra",
-			source: "finnhub_company",
-			source_template: "finnhub_company",
-			source_instance: "https://finnhub.io/api/v1/company-news?symbol=NVDA",
-			sources: ["https://finnhub.io/api/v1/company-news?symbol=NVDA"],
+			source: "Yahoo Finance RSS",
+			source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+			source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
+			sources: ["https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US"],
 			published_at: Date.now()
 		}
 		db.articles.insert(liveArt)

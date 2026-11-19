@@ -193,7 +193,7 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
 	const { resolveTopicSources } = await import("../resolver.js")
 	// Template inheritance
-	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("finnhub") }))
+	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("cnbc.com") }))
 	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("sec.gov") }))
 	assert.ok(resolveTopicSources({ extends: "theme" }).some(function(s) { return s.includes("google.com") }))
 	assert.equal(resolveTopicSources({ id: "CUSTOM" }).length, 0)

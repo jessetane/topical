@@ -2,7 +2,6 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { BaseSource } from "../sources/base.js"
-import { FinnhubSource } from "../sources/finnhub.js"
 import { RssSource } from "../sources/rss.js"
 import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
@@ -18,150 +17,6 @@ function validateArticleShape(art) {
 	assert.ok(art.source, "Article must have a source name")
 	assert.ok(typeof art.published_at === "number", "published_at must be a timestamp number")
 }
-
-test("FinnhubSource: gracefully handles 503 Service Unavailable without throwing", async function() {
-	const source = new FinnhubSource("test_api_key")
-	const originalFetch = globalThis.fetch
-	globalThis.fetch = async function() {
-		return {
-			status: 503,
-			ok: false,
-			statusText: "Service Unavailable",
-			headers: { get: function() { return null } },
-			json: async function() { return { error: "Service Unavailable" } },
-			text: async function() { return "Service Unavailable" }
-		}
-	}
-
-	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }] })
-		assert.ok(Array.isArray(articles))
-		assert.equal(articles.length, 0)
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("FinnhubSource: parses general and company news correctly", async function() {
-	const source = new FinnhubSource("test_api_key")
-	const originalFetch = globalThis.fetch
-	globalThis.fetch = async function(url) {
-		if (url.includes("/api/v1/news?")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return [
-						{
-							id: 1001,
-							headline: "Fed cuts interest rates",
-							summary: "Federal Reserve announced rate reduction today.",
-							url: "https://example.com/news/1001",
-							source: "Reuters",
-							datetime: Math.floor(Date.now() / 1000)
-						}
-					]
-				}
-			}
-		}
-		if (url.includes("/api/v1/company-news?")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return [
-						{
-							id: 2001,
-							headline: "Apple announces quarterly dividend",
-							summary: "Apple Inc declared a cash dividend.",
-							url: "https://example.com/news/2001",
-							source: "Bloomberg",
-							datetime: Math.floor(Date.now() / 1000)
-						}
-					]
-				}
-			}
-		}
-		return { status: 404, ok: false, headers: { get: function() { return null } } }
-	}
-
-	try {
-		const articles = await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }],
-			lookbackMs: 86400000
-		})
-		assert.equal(articles.length, 2)
-		for (const art of articles) {
-			validateArticleShape(art)
-		}
-		assert.equal(articles[0].id, "finnhub_1001")
-		assert.equal(articles[0].source, "Finnhub News (Reuters)")
-		assert.equal(articles[1].id, "finnhub_company_2001")
-		assert.equal(articles[1].source, "Finnhub Company News (Bloomberg)")
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("FinnhubSource: routine polling advances lastMinId and fetches newer articles", async function() {
-	const source = new FinnhubSource("test_api_key")
-	const originalFetch = globalThis.fetch
-	let requestedMinId = null
-	globalThis.fetch = async function(url) {
-		if (url.includes("/api/v1/news?")) {
-			const u = new URL(url)
-			requestedMinId = u.searchParams.get("minId")
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return [
-						{
-							id: 5500,
-							headline: "Tech earnings surge",
-							summary: "Tech earnings beat estimates.",
-							url: "https://example.com/news/5500",
-							source: "Dow Jones",
-							datetime: Math.floor((Date.now() - 300000) / 1000) // 5 mins ago
-						}
-					]
-				}
-			}
-		}
-		return { status: 404, ok: false, headers: { get: function() { return null } } }
-	}
-
-	try {
-		// Routine poll cycle with 20s lookbackMs
-		const articles = await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }],
-			lookbackMs: 20000
-		})
-		assert.equal(requestedMinId, "0")
-		assert.equal(articles.length, 1)
-		assert.equal(articles[0].id, "finnhub_5500")
-		assert.equal(source.lastMinId, 5500)
-
-		// Subsequent routine poll cycle uses advanced minId cursor
-		await source.fetchArticles({
-			leafTopics: [{ id: "AAPL", extends: "equity", meta: { tickers: ["AAPL"] } }],
-			lookbackMs: 20000
-		})
-		assert.equal(requestedMinId, "5500")
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("FinnhubSource: returns empty array when API key is not configured", async function() {
-	const source = new FinnhubSource("")
-	const articles = await source.fetchArticles()
-	assert.ok(Array.isArray(articles))
-	assert.equal(articles.length, 0)
-})
 
 test("RssSource: handles Atom entry feeds and pulls SEC feeds dynamically", async function() {
 	const source = new RssSource()
@@ -272,26 +127,12 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 })
 
-test("TokenBucket: enforces minimum spacing between requests to prevent micro-bursts", async function() {
-	const { TokenBucket } = await import("../sources/finnhub.js")
-	const bucket = new TokenBucket(10, 60000, 50)
-	const start = Date.now()
-
-	await bucket.consume()
-	await bucket.consume()
-	await bucket.consume()
-
-	const elapsed = Date.now() - start
-	// 3 consumes with 50ms spacing should take at least ~100ms
-	assert.ok(elapsed >= 90, `Expected elapsed time >= 90ms, got ${elapsed}ms`)
-})
-
 test("isArticleSourceAllowedForTopic: filters sources by topic configuration", function() {
 	const equityTopic = {
 		id: "NVDA",
 		extends: "equity",
 		meta: { tickers: ["NVDA"] },
-		sources: ["finnhub_general", "finnhub_company", "sec", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"]
+		sources: ["sec", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"]
 	}
 	const customRssTopic = {
 		id: "NYC_RE_PROJECTS",
@@ -309,11 +150,11 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA&region=US&lang=en-US",
 		title: "NVDA looking strong"
 	}
-	const finnhubArt = {
-		id: "finnhub_456",
-		source: "Finnhub",
-		source_template: "https://finnhub.io/api/v1/news?category=general",
-		source_instance: "https://finnhub.io/api/v1/news?category=general",
+	const cnbcArt = {
+		id: "cnbc_456",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		title: "Market wrap"
 	}
 	const secArt = {
@@ -334,18 +175,18 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 	}
 
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, yahooTickerArt), true)
-	assert.equal(isArticleSourceAllowedForTopic(equityTopic, finnhubArt), true)
+	assert.equal(isArticleSourceAllowedForTopic(equityTopic, cnbcArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, secArt), true)
 	assert.equal(isArticleSourceAllowedForTopic(equityTopic, rssArt), false)
 
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, yahooTickerArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, finnhubArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, cnbcArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, secArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customRssTopic, rssArt), true)
 
 	// Topic with empty sources rejects all sources
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, yahooTickerArt), false)
-	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, finnhubArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, cnbcArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, secArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(customEmptyTopic, rssArt), false)
 })
@@ -376,19 +217,6 @@ test("SubscriptionIndex.matchStage1: prevents non-subscribing topics from being 
 	index.rebuild([equityTopic, customTopic], null)
 	const stage1 = index.matchStage1(yahooArt).map(function(t) { return t.id })
 	assert.deepEqual(stage1, ["NVDA"])
-})
-
-test("Harvesters skip fetching when no active leaf topics declare their source", async function() {
-	const customOnlyTopics = [
-		{
-			id: "NYC_RE_PROJECTS",
-			type: "CUSTOM",
-			sources: ["https://newyorkyimby.com/feed/"]
-		}
-	]
-	const finnhubSource = new FinnhubSource("fake_key")
-	const finnhubArticles = await finnhubSource.fetchArticles({ leafTopics: customOnlyTopics })
-	assert.equal(finnhubArticles.length, 0)
 })
 
 test("Domain-level RSS matching enables competitor cross-routing across shared providers while isolating niche domains", function() {
@@ -497,201 +325,6 @@ test("db.articles.get returns hydrated article with sources", function() {
 	assert.equal(updated.sources.length, 3)
 	assert.ok(updated.sources.includes("stocktwits"))
 	db.close()
-})
-
-test("FinnhubSource: only fetches general news and skips company-news for macro topics without tickers", async function() {
-	const source = new FinnhubSource("fake_token")
-	const originalFetch = globalThis.fetch
-	const queriedUrls = []
-
-	globalThis.fetch = async function(url) {
-		queriedUrls.push(url.toString())
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() { return [] }
-		}
-	}
-
-	try {
-		const macroLeaf = [
-			{
-				id: "inflation",
-				extends: "theme",
-				sources: ["finnhub"],
-				meta: { queries: ["inflation"] }
-			}
-		]
-		await source.fetchArticles({ leafTopics: macroLeaf })
-		assert.equal(queriedUrls.length, 1)
-		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
-		assert.ok(!queriedUrls.some(function(u) { return u.includes("/api/v1/company-news") }))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("FinnhubSource: hydrates and uses lastMinId from KV store when options.minId is omitted", async function() {
-	const source = new FinnhubSource("fake_token")
-	const originalFetch = globalThis.fetch
-	const queriedUrls = []
-
-	globalThis.fetch = async function(url) {
-		queriedUrls.push(url.toString())
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() { return [] }
-		}
-	}
-
-	const mockDb = {
-		kv: {
-			get: function(key, defaultVal) {
-				if (key === "finnhub_lastMinId") return 987654
-				return defaultVal
-			},
-			set: function() {}
-		}
-	}
-
-	try {
-		await source.fetchArticles({ db: mockDb, leafTopics: [{ id: "INFLATION", type: "MACRO", sources: ["finnhub"] }] })
-		assert.equal(queriedUrls.length, 1)
-		assert.ok(queriedUrls[0].includes("minId=987654"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("FinnhubSource: polls company-news during live polling with round-robin cooldown and continues when general returns 304", async function() {
-	const source = new FinnhubSource("fake_token", { maxLiveTickersPerCycle: 2, companyCooldownMs: 180000 })
-	const originalFetch = globalThis.fetch
-	const queriedUrls = []
-
-	globalThis.fetch = async function(url) {
-		const u = url.toString()
-		queriedUrls.push(u)
-		if (u.includes("/api/v1/news?category=general")) {
-			return {
-				status: 304,
-				ok: false,
-				headers: { get: function() { return null } }
-			}
-		}
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				return [
-					{
-						id: u.includes("NVDA") ? 101 : 102,
-						headline: "Company earnings beat consensus expectations in Q3",
-						summary: "Revenue grew 22% year over year.",
-						url: `https://example.com/${u.includes("NVDA") ? "nvda" : "other"}`,
-						source: "Reuters",
-						datetime: Math.floor(Date.now() / 1000)
-					}
-				]
-			}
-		}
-	}
-
-	const leafTopics = [
-		{ id: "NVDA", extends: "equity", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["NVDA"] } },
-		{ id: "AAPL", extends: "equity", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["AAPL"] } },
-		{ id: "MSFT", extends: "equity", sources: ["finnhub_general", "finnhub_company"], meta: { tickers: ["MSFT"] } }
-	]
-
-	try {
-		// 1. Live poll cycle 1: 304 on general does NOT abort; round-robin polls up to maxLiveTickersPerCycle=2 tickers (NVDA, AAPL)
-		queriedUrls.length = 0
-		const liveArts1 = await source.fetchArticles({ leafTopics: leafTopics })
-		assert.equal(queriedUrls.length, 3)
-		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
-		assert.ok(queriedUrls[1].includes("symbol=NVDA"))
-		assert.ok(queriedUrls[2].includes("symbol=AAPL"))
-		assert.equal(liveArts1.length, 2)
-
-		// 2. Live poll cycle 2 immediately after: NVDA and AAPL are on cooldown, so only MSFT is polled
-		queriedUrls.length = 0
-		await source.fetchArticles({ leafTopics: leafTopics })
-		assert.equal(queriedUrls.length, 2)
-		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
-		assert.ok(queriedUrls[1].includes("symbol=MSFT"))
-
-		// 3. Lookback backfill (lookbackMs > 0): bypasses live cooldown and polls all 3 tickers
-		queriedUrls.length = 0
-		await source.fetchArticles({ leafTopics: leafTopics, lookbackMs: 86400000 })
-		assert.equal(queriedUrls.length, 4)
-		assert.ok(queriedUrls[0].includes("/api/v1/news?category=general"))
-		assert.ok(queriedUrls.some(function(u) { return u.includes("symbol=NVDA") }))
-		assert.ok(queriedUrls.some(function(u) { return u.includes("symbol=AAPL") }))
-		assert.ok(queriedUrls.some(function(u) { return u.includes("symbol=MSFT") }))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
-test("FinnhubSource: persists company-news watermark via KV and does not ratchet on empty live polls", async function() {
-	const kvMap = new Map()
-	const mockDb = {
-		kv: {
-			get: function(k, def) { return kvMap.has(k) ? kvMap.get(k) : def },
-			set: function(k, v) { kvMap.set(k, v) }
-		}
-	}
-	const originalFetch = globalThis.fetch
-	const tPub = (Math.floor(Date.now() / 1000) - 3600) * 1000
-	let returnEmpty = false
-	globalThis.fetch = async function(url) {
-		const u = url.toString()
-		if (u.includes("/api/v1/news?category=general")) {
-			return { status: 304, ok: false, headers: { get: function() { return null } } }
-		}
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			json: async function() {
-				if (returnEmpty) return []
-				return [{
-					id: 777,
-					headline: "NVDA datacenter revenue surges",
-					summary: "Strong Q4 results.",
-					url: "https://example.com/nvda-777",
-					source: "Reuters",
-					datetime: Math.floor(tPub / 1000)
-				}]
-			}
-		}
-	}
-	const leafTopics = [{ id: "NVDA", extends: "equity", sources: ["finnhub_company"], meta: { tickers: ["NVDA"] } }]
-	try {
-		const src1 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
-		// Empty poll before any articles: watermark must remain unset (0) and not ratchet to cutoff
-		returnEmpty = true
-		const emptyArts = await src1.fetchArticles({ db: mockDb, leafTopics: leafTopics, lookbackMs: 20000 })
-		assert.equal(emptyArts.length, 0)
-		assert.equal(src1.lastCompanyPublishedAt.has("NVDA"), false)
-		assert.equal(kvMap.has("finnhub_company_lastPub_NVDA"), false)
-		// Poll with 1h-old article (with 20s lookbackMs): initial 24h cutoff admits it and persists watermark
-		returnEmpty = false
-		const arts1 = await src1.fetchArticles({ db: mockDb, leafTopics: leafTopics, lookbackMs: 20000 })
-		assert.equal(arts1.length, 1)
-		assert.equal(src1.lastCompanyPublishedAt.get("NVDA"), tPub)
-		assert.equal(kvMap.get("finnhub_company_lastPub_NVDA"), tPub)
-		// New source instance hydrates watermark from KV and skips already-seen article
-		const src2 = new FinnhubSource("fake_token", { companyCooldownMs: 0 })
-		const arts2 = await src2.fetchArticles({ db: mockDb, leafTopics: leafTopics, lookbackMs: 20000 })
-		assert.equal(arts2.length, 0)
-		assert.equal(src2.lastCompanyPublishedAt.get("NVDA"), tPub)
-	} finally {
-		globalThis.fetch = originalFetch
-	}
 })
 
 test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", function() {
@@ -1173,37 +806,6 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 	}
 })
 
-test("FinnhubSource: tracks minId across polling cycles", async function () {
-	const source = new FinnhubSource("fake_key")
-	const originalFetch = globalThis.fetch
-	const queriedUrls = []
-	globalThis.fetch = async function (url) {
-		queriedUrls.push(url)
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function () { return null } },
-			json: async function () {
-				return [
-					{ id: 101, headline: "News 1", summary: "Summary 1", datetime: 1700000000 },
-					{ id: 105, headline: "News 2", summary: "Summary 2", datetime: 1700000005 }
-				]
-			}
-		}
-	}
-	try {
-		const leafTopics = [{ id: "SPX", type: "INDEX", sources: ["finnhub"] }]
-		assert.equal(source.lastMinId, 0)
-		await source.fetchArticles({ leafTopics })
-		assert.equal(source.lastMinId, 105)
-		assert.ok(queriedUrls[0].includes("minId=0"))
-		await source.fetchArticles({ leafTopics })
-		assert.ok(queriedUrls[1].includes("minId=105"))
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-})
-
 test("Stage-1 theme scoping: unsubscribed themes only match their own sources while subscribed themes cross-pollinate", function () {
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
@@ -1374,6 +976,30 @@ test("feeds.pruneOrphans removes stale feed rows during scheduled RssSource poll
 	assert.equal(db.feeds.get("https://orphan.example.com/rss"), null, "Orphan RSS feed row must be pruned")
 	assert.ok(db.feeds.get("https://active.example.com/rss"), "Active RSS feed row must be retained")
 	assert.ok(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), "Finnhub feed row must not be touched by RSS prune")
+	db.close()
+})
+
+test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references, and legacy finnhub articles", async function () {
+	const { up: up037 } = await import("../db/migrations/037_remove_finnhub.js")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.sources.create({ id: "finnhub_general", name: "Finnhub General", mode: "push", url: "https://finnhub.io/api/v1/news?category=general", is_public: 1 })
+	db.feeds.recordFetchResult("https://finnhub.io/api/v1/news?category=general", { source_id: "Finnhub", status: 200, newItems: 3 })
+	db.kv.set("finnhub_lastMinId", 8776000)
+	db.kv.set("finnhub_company_lastPub_NVDA", 1795000000000)
+	db.topics.upsert({ id: "USER_EQ", owner_id: "u_1", name: "User Eq", sources: ["finnhub_company", "https://user-custom.example.com/feed.xml"] })
+	db.articles.insert({ id: "finnhub_8776078", url: "https://news.google.com/rss/articles/stub", title: "Stale Reuters stub", content: "Stub", source: "Finnhub News (Reuters)", published_at: Date.now() - 60000000 })
+	db.articles.insert({ id: "rss_keep_1", url: "https://wsj.com/1", title: "Real WSJ story", content: "Body", source: "RSS (WSJ)", published_at: Date.now() })
+	db.logs.insert({ event: "analyzed", article_id: "finnhub_8776078", topic_id: "monetary_policy", owner_id: "", score_delta: 0.08 })
+	up037({ sqlite: db.sqlite })
+	assert.equal(db.sources.get("finnhub_general", ""), null)
+	assert.equal(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), null)
+	assert.equal(db.kv.get("finnhub_lastMinId", null), null)
+	assert.equal(db.kv.get("finnhub_company_lastPub_NVDA", null), null)
+	assert.deepEqual(db.topics.get("USER_EQ", "u_1").sources, ["https://user-custom.example.com/feed.xml"])
+	assert.equal(db.articles.get("finnhub_8776078"), null)
+	assert.ok(db.articles.get("rss_keep_1"))
+	assert.equal(db.logs.list({ articleId: "finnhub_8776078", isAdmin: true }).length, 0)
 	db.close()
 })
 

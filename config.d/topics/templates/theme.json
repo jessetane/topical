@@ -5,7 +5,6 @@
 	"is_template": true,
 	"is_public": true,
 	"sources": [
-		"finnhub_general",
 		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
 	],
 	"match": "Focus on primary thematic, sector, policy, and macroeconomic developments, official data releases, institutional actions, regulatory/legislative changes, and structural supply/demand shifts directly advancing the theme. Reject secondary stock-pick listicles, valuation opinion pieces, and ex-post stock, index, or FX market-reaction wraps ('Stocks/Markets Fall/Climb on...').",

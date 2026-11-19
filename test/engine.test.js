@@ -54,9 +54,9 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		url: "https://example.com/jasper-wu",
 		title: "Jasper Wu Seeks Rezoning For 214-Unit Astoria Project",
 		content: "Jasper Wu announced plans...",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=WU",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=WU&region=US&lang=en-US",
 		published_at: Date.now() - 1000
 	})
 
@@ -65,9 +65,9 @@ test("Engine backfillUnevaluatedArticles filters out false positives before scor
 		url: "https://example.com/western-union",
 		title: "Western Union Reports Strong Earnings",
 		content: "The Western Union Company published earnings report.",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=WU",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=WU&region=US&lang=en-US",
 		published_at: Date.now()
 	})
 
@@ -471,9 +471,9 @@ test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite
 		id: "art_apple_1",
 		title: "Apple launches new product line",
 		content: "Apple Inc. announced updates",
-		source: "finnhub_general",
-		source_template: "https://finnhub.io/api/v1/news?category=general",
-		source_instance: "https://finnhub.io/api/v1/news?category=general",
+		source: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: Date.now()
 	})
 	const artRow = db.articles.get("art_apple_1")
@@ -596,9 +596,9 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 			url: `https://example.com/remote-tsla-${i}`,
 			title: `Tesla ${distinctKeywords[i - 1]} ${i}`,
 			content: `Announcement regarding ${distinctKeywords[i - 1]} milestone ${i}.`,
-			source: "finnhub_company",
-			source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-			source_instance: "https://finnhub.io/api/v1/company-news?symbol=TSLA",
+			source: "Yahoo Finance RSS",
+			source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+			source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=TSLA&region=US&lang=en-US",
 			published_at: Date.now() - (15 - i) * 60000
 		})
 	}
@@ -1025,9 +1025,9 @@ test("Watermark clamping & Poison Pill Quarantine: persistent evaluation errors 
 		id: "poison_art",
 		title: "Corrupted Article Payload",
 		content: "Giant text...",
-		source: "Finnhub News",
-		source_template: "finnhub_general",
-		source_instance: "finnhub_general",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: Date.now() - 1000
 	})
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
@@ -1074,27 +1074,27 @@ test("Watermark safety: target_topic_ids and per-topic maxArticles caps never sk
 		id: "art_seq_1",
 		title: "Shared News 1",
 		content: "Catalyst 1",
-		source: "Finnhub News",
-		source_template: "finnhub_general",
-		source_instance: "finnhub_general",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: now - 3000
 	})
 	db.articles.insert({
 		id: "art_seq_2",
 		title: "Shared News 2",
 		content: "Catalyst 2",
-		source: "Finnhub News",
-		source_template: "finnhub_general",
-		source_instance: "finnhub_general",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: now - 1000
 	})
 	db.articles.insert({
 		id: "art_seq_3",
 		title: "Shared News 3",
 		content: "Catalyst 3",
-		source: "Finnhub News",
-		source_template: "finnhub_general",
-		source_instance: "finnhub_general",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: now - 2000
 	})
 	const engine = new Engine({
@@ -1137,9 +1137,9 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 		id: "art_hist_1",
 		title: "Apple Historical Catalyst",
 		content: "Historical news",
-		source: "Finnhub News",
-		source_template: "finnhub_general",
-		source_instance: "finnhub_general",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: now - 3600000
 	})
 	const executionOrder = []
@@ -1155,9 +1155,9 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 					id: "art_poll_3",
 					title: "Apple Poll Catalyst",
 					content: "Polled news",
-					source: "Finnhub News",
-					source_template: "finnhub_general",
-					source_instance: "finnhub_general",
+					source: "RSS (CNBC)",
+					source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+					source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 					published_at: now - 500
 				}]
 			}
@@ -1188,9 +1188,9 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 		id: "art_live_2",
 		title: "Apple Live Ingest Catalyst",
 		content: "Live news",
-		source: "Finnhub News",
-		source_template: "finnhub_general",
-		source_instance: "finnhub_general",
+		source: "RSS (CNBC)",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: now - 1000
 	}])
 	const pPoll = engine.runPollCycle()

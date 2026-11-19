@@ -104,9 +104,9 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		url: "https://example.com/ancient-aci",
 		title: "Albertsons Historic Announcement",
 		content: "Old Albertsons news",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: Date.now() - (60 * 24 * 3600000) // 60 days old
 	}
 	const newArt = {
@@ -114,9 +114,9 @@ test("Engine.backfillUnevaluatedArticles routes and scores unrouted articles whe
 		url: "https://example.com/recent-aci",
 		title: "Albertsons Recent Update",
 		content: "Recent Albertsons news",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: Date.now() - (2 * 3600000) // 2 hours old
 	}
 
@@ -182,27 +182,27 @@ test("Engine.backfillTopic processes articles in chronological order (oldest to 
 	const now = Date.now()
 	const artOldest = {
 		id: "art_t_minus_3d",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		title: "Albertsons 3 Days Ago",
 		content: "Older event",
 		published_at: now - (3 * 86400000 - 1000)
 	}
 	const artMiddle = {
 		id: "art_t_minus_2d",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		title: "Albertsons 2 Days Ago",
 		content: "Middle event",
 		published_at: now - (2 * 86400000)
 	}
 	const artNewest = {
 		id: "art_t_minus_1h",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		title: "Albertsons 1 Hour Ago",
 		content: "Newest event",
 		published_at: now - (3600000)
@@ -279,9 +279,9 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "art_ancient_30d",
 		title: "Albertsons 30 Days Ago",
 		content: "Ancient news",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - (30 * 86400000)
 	}
 	db.articles.insert(artAncient)
@@ -302,9 +302,9 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "art_recent_1h",
 		title: "Albertsons 1 Hour Ago",
 		content: "Recent news",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 3600000
 	}
 	db.articles.insert(artRecent)
@@ -334,9 +334,9 @@ test("Engine.backfillTopic preserves historical evaluations older than window an
 		id: "art_discovered_2d",
 		title: "Albertsons 2 Days Ago Discovered",
 		content: "Mid-window news",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - (2 * 86400000)
 	}
 	db.articles.insert(artDiscovered)
@@ -538,9 +538,9 @@ test("Engine.backfillTopic rewinds full thesis, top_drivers, and score before re
 		id: "art_backfill_2d",
 		title: "Albertsons Discovered News",
 		content: "Important news 2 days ago",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - (2 * 86400000)
 	}
 	db.articles.insert(artDiscovered)
@@ -593,7 +593,7 @@ test("Scorer stamps wall-clock commit created_at while preserving article_publis
 		owner_id: "",
 		name: "Monetary Policy",
 		extends: "theme",
-		sources: ["https://finnhub.io/api/v1/news?category=general"]
+		sources: ["https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"]
 	})
 	db.topics.upsert({
 		id: "NVDA",
@@ -609,9 +609,9 @@ test("Scorer stamps wall-clock commit created_at while preserving article_publis
 		url: "https://example.com/macro-fed-1",
 		title: "Federal Reserve Signals Rate Cut Supporting Tech Valuations",
 		content: "Fed Chair Jerome Powell indicated lower interest rates ahead, boosting semiconductor and AI infrastructure investment.",
-		source: "finnhub_general",
-		source_template: "https://finnhub.io/api/v1/news?category=general",
-		source_instance: "https://finnhub.io/api/v1/news?category=general",
+		source: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: pastTime
 	})
 	const engine = new Engine({ db: db })
@@ -664,9 +664,9 @@ test("Engine.backfillTopic preserves existing matched logs when unanalyzed is em
 			id: `art_matched_${i}`,
 			title: `Albertsons Matched ${i}`,
 			content: `Matched content ${i}`,
-			source: "finnhub_company",
-			source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-			source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+			source: "Yahoo Finance RSS",
+			source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+			source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 			published_at: pubAt
 		})
 		db.logs.insert({
@@ -729,9 +729,9 @@ test("Engine.backfillTopic preserves existing matched logs when unanalyzed is em
 		id: "art_unanalyzed_old",
 		title: "Albertsons Unanalyzed Older",
 		content: "Older unanalyzed event",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 5 * 3600000
 	})
 	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", maxArticles: 1 })
@@ -744,9 +744,9 @@ test("Engine.backfillTopic preserves existing matched logs when unanalyzed is em
 		id: "art_unanalyzed_older_2",
 		title: "Albertsons Unanalyzed Older 2",
 		content: "Older unanalyzed event 2",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 6 * 3600000
 	})
 	engine.scorer.evaluateArticleAcrossTopics = async function(d, article) {
@@ -889,9 +889,9 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		id: "art_silent_1",
 		title: "Albertsons Silent Backfill Article",
 		content: "Silent backfill test",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 3600000
 	})
 	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d" })
@@ -902,9 +902,9 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		id: "art_silent_2",
 		title: "Albertsons Silent Evaluate Article",
 		content: "Silent evaluate test",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 1800000
 	})
 	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000 })
@@ -915,9 +915,9 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		id: "art_notify_1",
 		title: "Albertsons Notify Backfill Article",
 		content: "Notify backfill test",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 900000
 	})
 	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", notify: true })
@@ -931,9 +931,9 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		id: "art_notify_2",
 		title: "Albertsons Notify Unevaluated Article",
 		content: "Notify unevaluated test",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 600000
 	})
 	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000, notify: true })
@@ -947,9 +947,9 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		id: "art_notify_api",
 		title: "Albertsons API Backfill Notify Article",
 		content: "API backfill notify test",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 300000
 	})
 	await topicsApi.backfill({
@@ -1078,18 +1078,18 @@ test("backfillTopic with notify: true notifies only newly matched missed article
 		id: "aci_missed_older",
 		title: "ACI Earlier Filing",
 		content: "Earlier filing.",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 7200000
 	})
 	db.articles.insert({
 		id: "aci_already_matched",
 		title: "ACI Later Earnings",
 		content: "Later earnings.",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: now - 3600000
 	})
 	db.logs.insert({
@@ -1180,9 +1180,9 @@ test("notifier.flush() immediately dispatches pending debounced watchlist notifi
 		id: "art_flush_1",
 		title: "Albertsons Immediate Flush Test",
 		content: "Immediate flush test",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=ACI",
+		source: "Yahoo Finance RSS",
+		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
+		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=ACI&region=US&lang=en-US",
 		published_at: Date.now() - 1000
 	})
 	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000, notify: true })

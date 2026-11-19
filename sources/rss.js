@@ -282,12 +282,7 @@ export class RssSource extends BaseSource {
 				if (typeof src !== "string") continue
 				let rawUrl = src.trim()
 				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-					if (src !== "finnhub" && src !== "finnhub_general" && src !== "finnhub_company" && !src.startsWith("finnhub:") && !src.startsWith("finnhub_")) {
-						console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
-					}
-					continue
-				}
-				if (rawUrl.includes("finnhub.io")) {
+					console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
 					continue
 				}
 				const expanded = interpolateTopicTemplate(rawUrl, topic)

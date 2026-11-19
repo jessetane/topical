@@ -329,9 +329,9 @@ test("Sparse analyzed logs & lazy on-read synthesis in Engine", async function()
 		url: "https://example.com/sparse1",
 		title: "Apple record services revenue",
 		content: "App Store revenue grew 14%",
-		source: "finnhub_general",
-		source_instance: "https://finnhub.io/api/v1/news?category=general",
-		source_template: "https://finnhub.io/api/v1/news?category=general",
+		source: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: Date.now()
 	}])
 	const analyzedLogs = engine.db.logs.list({ event: "analyzed", isAdmin: true })
@@ -380,9 +380,9 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 		url: "https://example.com/unified1",
 		title: "NVIDIA Blackwell shipments accelerate",
 		content: "Hyperscaler deployments of Blackwell racks beat expectations.",
-		source: "finnhub_general",
-		source_instance: "https://finnhub.io/api/v1/news?category=general",
-		source_template: "https://finnhub.io/api/v1/news?category=general",
+		source: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
 		published_at: Date.now()
 	}])
 	assert.equal(systemOneCalls, 1, "Unified Jev path must make exactly 1 HTTP request for both routing and scoring across all K candidate topics")
@@ -1162,7 +1162,7 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 			sources: [
 				{ url: "https://www.bls.gov/feed/ppi.rss", primary: true },
 				{ url: "https://example.com/custom.xml", max_interval_ms: 180000 },
-				"finnhub_general"
+				"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114"
 			],
 			match: "Match macro prints",
 			score: "Score macro prints"
