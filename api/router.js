@@ -980,7 +980,7 @@ addRoute("POST", "/api/articles", {
 // 11. Shifts, Execution Logs & Live SSE Stream
 addRoute("GET", "/api/shifts", {
 	public: false,
-	description: "Query non-zero sentiment shifts and composite rollup events (`id`, `topic`, `type: \"article\" | \"rollup\"`, `score`, `old_score`, `score_delta`, `confidence`, `created_at`, leaf `article_id`/`burst_factor`, optional Stage-2 `reason`/`entities`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Multiple shifts sharing the same `article_id` indicate a single breaking story moving multiple topics simultaneously. Pass `min_delta=` (e.g. `0.05`) to filter out micro-ticks, `include=article` to join the full `article` resource, and `fields=...` for sparse fieldsets.",
+	description: "Query non-zero sentiment shifts and composite rollup events (`id`, `topic`, `type: \"article\" | \"rollup\"`, `score`, `old_score`, `score_delta`, `confidence`, `created_at`, leaf `article_id`/`burst_factor`/`age_factor`, optional Stage-2 `reason`/`entities`, or rollup `gross_score`/`conflict`/`dispersion`/`attribution_shift`/`trigger_article_ids`/`factor_attribution`). Multiple shifts sharing the same `article_id` indicate a single breaking story moving multiple topics simultaneously. Pass `min_delta=` (e.g. `0.05`) to filter out micro-ticks, `include=article` to join `article` metadata (e.g. `include=article&fields=id,topic,score,score_delta,created_at,article.published_at` up to `limit=5000`), and `fields=...` for sparse fieldsets.",
 	schema: {
 		type: "object",
 		properties: {
@@ -990,7 +990,7 @@ addRoute("GET", "/api/shifts", {
 			since: { type: ["number", "string"], description: "Lower-bound `created_at`: epoch ms, ISO-8601 date, or relative duration (e.g. '24h', '7d')" },
 			until: { type: ["number", "string"], description: "Upper-bound `created_at`: epoch ms, ISO-8601 date, or relative duration" },
 			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object; omitted by default)" },
-			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000 by default, 500 when include=article)" },
+			limit: { type: "integer", default: 20, minimum: 1, maximum: 5000, description: "Maximum shifts to return (default 20; max 5000, or 500 when include=article includes article.content)" },
 			offset: { type: "integer", default: 0, minimum: 0, description: "Pagination offset (default 0)" },
 			all: { type: "boolean", description: "Admin only: include private shifts across all users" },
 			owner_id: { type: "string", description: "Admin only: filter shifts by owner user ID or username" }

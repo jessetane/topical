@@ -1423,9 +1423,18 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		})
 		assert.equal(joinCappedRes.status, 200)
 		const joinCapped = await joinCappedRes.json()
-		assert.equal(joinCapped.length, 500, "include=article join must fall back to max limit 500")
+		assert.equal(joinCapped.length, 500, "include=article join must fall back to max limit 500 when article.content is included")
 		assert.equal(joinCapped[0].type, "rollup")
 		assert.equal(joinCapped[0].reason, undefined, "Rollup shifts omit synthetic reason strings")
+		const sparseJoinBulkRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP,NVDA&after_id=0&include=article&fields=id,topic,type,score_delta,created_at,article.published_at&limit=5000`, {
+			headers: { "authorization": `Bearer ${daemonToken}` }
+		})
+		assert.equal(sparseJoinBulkRes.status, 200)
+		const sparseJoinBulk = await sparseJoinBulkRes.json()
+		assert.ok(sparseJoinBulk.length >= 654, "include=article with sparse fields omitting article.content must allow up to 5000 shifts")
+		const sparseLeaf = sparseJoinBulk.find(function (s) { return s.topic === "NVDA" && s.type === "article" })
+		assert.ok(sparseLeaf && typeof sparseLeaf.article?.published_at === "number", "Sparse article.published_at projection must populate published_at without content")
+		assert.equal(sparseLeaf.article.content, undefined)
 		const durSinceRes = await fetch(`${baseUrl}/api/shifts?topics=SEMI_COMP&since=1h&limit=5`, {
 			headers: { "authorization": `Bearer ${daemonToken}` }
 		})

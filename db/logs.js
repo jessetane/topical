@@ -367,7 +367,10 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	const sinceVal = parseTimeOption(options?.since, "since")
 	const untilVal = parseTimeOption(options?.until, "until")
 	const includeArticle = Boolean(options?.includeArticle)
-	const defaultMaxLimit = includeArticle ? 500 : 5000
+	const fieldsMap = options?.fields instanceof Map ? options.fields : null
+	const subArt = fieldsMap ? fieldsMap.get("article") : true
+	const needArtContent = includeArticle && Boolean(subArt && (subArt === true || (subArt instanceof Map && subArt.has("content"))))
+	const defaultMaxLimit = needArtContent ? 500 : 5000
 	const maxLimit = Number.isInteger(options?.maxLimit) && options.maxLimit > 0 ? options.maxLimit : defaultMaxLimit
 	const rawLimit = parseIntOption(limit, 20, "limit")
 	const parsedLimit = Math.min(maxLimit, Math.max(1, rawLimit))
@@ -424,7 +427,6 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	}
 	params.push(parsedLimit, offset)
 	const orderClause = hasAfterId ? "ORDER BY l.id ASC" : "ORDER BY l.created_at DESC, l.id DESC"
-	const fieldsMap = options?.fields instanceof Map ? options.fields : null
 	const needReason = !fieldsMap || fieldsMap.has("reason")
 	const needEntities = !fieldsMap || fieldsMap.has("entities")
 	const needMeta = !fieldsMap || fieldsMap.has("gross_score") || fieldsMap.has("conflict") || fieldsMap.has("dispersion") || fieldsMap.has("attribution_shift") || fieldsMap.has("trigger_article_ids") || fieldsMap.has("burst_factor") || fieldsMap.has("age_factor") || fieldsMap.has("factor_attribution")
@@ -437,12 +439,18 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	if (needMeta) logCols.push("l.metadata_json")
 	let articleCols = ""
 	let articleJoin = ""
-	if (includeArticle) {
-		const subArt = fieldsMap ? fieldsMap.get("article") : true
-		const needArtContent = !subArt || subArt === true || (subArt instanceof Map && subArt.has("content"))
-		articleCols = needArtContent
-			? ", a.url AS article_url, a.title AS article_title, a.content AS article_content, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
-			: ", a.url AS article_url, a.title AS article_title, a.source AS article_source, a.author AS article_author, a.published_at AS article_published_at, a.ingested_at AS article_ingested_at"
+	if (includeArticle && subArt) {
+		const artColList = []
+		const wantAllArt = subArt === true
+		if (wantAllArt || subArt.has("url")) artColList.push("a.url AS article_url")
+		if (wantAllArt || subArt.has("title")) artColList.push("a.title AS article_title")
+		if (needArtContent) artColList.push("a.content AS article_content")
+		if (wantAllArt || subArt.has("source")) artColList.push("a.source AS article_source")
+		if (wantAllArt || subArt.has("author")) artColList.push("a.author AS article_author")
+		if (wantAllArt || subArt.has("published_at")) artColList.push("a.published_at AS article_published_at")
+		if (wantAllArt || subArt.has("ingested_at")) artColList.push("a.ingested_at AS article_ingested_at")
+		if (artColList.length === 0) artColList.push("a.published_at AS article_published_at")
+		articleCols = `, ${artColList.join(", ")}`
 		articleJoin = "LEFT JOIN articles a ON l.article_id = a.id"
 	}
 	const rows = db.prepare(`
@@ -456,7 +464,7 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	`).all(...params)
 	return rows.map(function (row) {
 		const h = hydrate(row)
-		if (includeArticle && h.article_id && (h.article_title !== undefined || h.article_source !== undefined || h.article_published_at !== undefined)) {
+		if (includeArticle && subArt && h.article_id) {
 			h.article = {
 				id: h.article_id,
 				url: h.article_url || null,

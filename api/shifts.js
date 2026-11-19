@@ -55,6 +55,8 @@ function list ({ db, actor, topics, after_id, min_delta, since, until, include, 
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	const includeArticle = parseIncludeOption(include, ["article"]).has("article")
 	const fieldsTree = ctxFieldsTree !== undefined ? ctxFieldsTree : parseFieldsOption(fields)
+	const subArt = fieldsTree instanceof Map ? fieldsTree.get("article") : true
+	const includesArticleContent = includeArticle && Boolean(subArt && (subArt === true || (subArt instanceof Map && subArt.has("content"))))
 	const queryOpts = {
 		offset,
 		afterId: after_id,
@@ -63,7 +65,7 @@ function list ({ db, actor, topics, after_id, min_delta, since, until, include, 
 		until,
 		includeArticle,
 		fields: fieldsTree,
-		maxLimit: includeArticle ? 500 : 5000
+		maxLimit: includesArticleContent ? 500 : 5000
 	}
 	const resolvedEntries = resolveAccessibleTopics(topics, actor, db)
 	let rows = []
