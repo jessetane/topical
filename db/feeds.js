@@ -65,6 +65,7 @@ export function init (db) {
 			max_interval_ms INTEGER NOT NULL DEFAULT 900000,
 			next_fetch_at INTEGER NOT NULL DEFAULT 0,
 			last_fetched_at INTEGER,
+			watermark_at INTEGER,
 			last_status INTEGER NOT NULL DEFAULT 0,
 			last_error TEXT,
 			error_count INTEGER NOT NULL DEFAULT 0
@@ -75,6 +76,9 @@ export function init (db) {
 	const cols = db.prepare("PRAGMA table_info(feeds)").all().map(function(c) { return c.name })
 	if (!cols.includes("max_interval_ms")) {
 		db.exec("ALTER TABLE feeds ADD COLUMN max_interval_ms INTEGER NOT NULL DEFAULT 900000;")
+	}
+	if (!cols.includes("watermark_at")) {
+		db.exec("ALTER TABLE feeds ADD COLUMN watermark_at INTEGER;")
 	}
 }
 
@@ -105,12 +109,13 @@ export function upsert (db, feed) {
 	const avgIntervalMs = Math.min(rawAvg, maxIntervalMs)
 	const nextFetchAt = feed.next_fetch_at !== undefined ? Number(feed.next_fetch_at) : 0
 	const lastFetchedAt = feed.last_fetched_at !== undefined ? feed.last_fetched_at : null
+	const watermarkAt = feed.watermark_at !== undefined ? feed.watermark_at : null
 	const lastStatus = feed.last_status !== undefined ? Number(feed.last_status) : 0
 	const lastError = feed.last_error !== undefined ? feed.last_error : null
 	const errorCount = feed.error_count !== undefined ? Number(feed.error_count) : 0
 	db.prepare(`
-		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, max_interval_ms, next_fetch_at, last_fetched_at, last_status, last_error, error_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, max_interval_ms, next_fetch_at, last_fetched_at, watermark_at, last_status, last_error, error_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(url) DO UPDATE SET
 			source_id = coalesce(excluded.source_id, feeds.source_id),
 			domain = coalesce(NULLIF(excluded.domain, ''), feeds.domain),
@@ -120,6 +125,7 @@ export function upsert (db, feed) {
 			max_interval_ms = excluded.max_interval_ms,
 			next_fetch_at = coalesce(excluded.next_fetch_at, feeds.next_fetch_at),
 			last_fetched_at = coalesce(excluded.last_fetched_at, feeds.last_fetched_at),
+			watermark_at = coalesce(feeds.watermark_at, excluded.watermark_at),
 			last_status = CASE WHEN excluded.last_status != 0 THEN excluded.last_status ELSE feeds.last_status END,
 			last_error = coalesce(excluded.last_error, feeds.last_error),
 			error_count = CASE WHEN excluded.error_count != 0 THEN excluded.error_count ELSE feeds.error_count END
@@ -133,6 +139,7 @@ export function upsert (db, feed) {
 		maxIntervalMs,
 		nextFetchAt,
 		lastFetchedAt,
+		watermarkAt,
 		lastStatus,
 		lastError,
 		errorCount
@@ -242,9 +249,10 @@ export function recordFetchResult (db, url, result = {}) {
 		}
 		nextFetchAt = now + nextAvg
 	}
+	const watermarkAt = result.watermark_at !== undefined ? result.watermark_at : (existing?.watermark_at ?? null)
 	db.prepare(`
-		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, max_interval_ms, next_fetch_at, last_fetched_at, last_status, last_error, error_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, max_interval_ms, next_fetch_at, last_fetched_at, watermark_at, last_status, last_error, error_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(url) DO UPDATE SET
 			source_id = excluded.source_id,
 			domain = excluded.domain,
@@ -254,6 +262,7 @@ export function recordFetchResult (db, url, result = {}) {
 			max_interval_ms = excluded.max_interval_ms,
 			next_fetch_at = excluded.next_fetch_at,
 			last_fetched_at = excluded.last_fetched_at,
+			watermark_at = coalesce(feeds.watermark_at, excluded.watermark_at),
 			last_status = excluded.last_status,
 			last_error = excluded.last_error,
 			error_count = excluded.error_count
@@ -267,6 +276,7 @@ export function recordFetchResult (db, url, result = {}) {
 		maxIntervalMs,
 		now + (nextFetchAt - now),
 		now,
+		watermarkAt,
 		status,
 		lastError,
 		errorCount

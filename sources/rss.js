@@ -368,6 +368,13 @@ export class RssSource extends BaseSource {
 					const headers = isGovFeed
 						? { "User-Agent": govUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
 						: { "User-Agent": userAgent }
+					const feedRow = feedRowMap.get(feedUrl)
+					const feedMaxIntervalMs = Number(feedRow?.max_interval_ms || feedSyncSpecs.get(feedUrl)?.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
+					const isLiveScheduledPoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds)
+					const effectiveWatermarkAt = isLiveScheduledPoll
+						? (Number(feedRow?.watermark_at) || ((!feedRow || !feedRow.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * feedMaxIntervalMs)) : 0))
+						: 0
+					const watermarkOpt = effectiveWatermarkAt > 0 ? effectiveWatermarkAt : undefined
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers, bypassCache: forceFetch })
 						if (notModified) {
@@ -377,6 +384,7 @@ export class RssSource extends BaseSource {
 									source_id: "RSS",
 									status: 304,
 									newItems: 0,
+									watermark_at: watermarkOpt,
 									cache_control: res?.headers?.get?.("cache-control") || null
 								})
 							}
@@ -389,7 +397,7 @@ export class RssSource extends BaseSource {
 							const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
 							console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]: ${fullErrMsg}`)
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: httpStatus, error: recordErrMsg })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: httpStatus, watermark_at: watermarkOpt, error: recordErrMsg })
 							return
 						}
 						const rawText = await res.text()
@@ -399,10 +407,7 @@ export class RssSource extends BaseSource {
 							console.warn(`[RssSource] RSS feed [${feedUrl}] returned 0 parseable items (response size: ${xmlText ? xmlText.length : 0} bytes).`)
 						}
 						let newItemCount = 0
-						const feedRow = feedRowMap.get(feedUrl)
-						const isColdStartLivePoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds && (!feedRow || !feedRow.last_fetched_at))
-						const feedMaxIntervalMs = Number(feedRow?.max_interval_ms || feedSyncSpecs.get(feedUrl)?.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
-						const feedCutoff = isColdStartLivePoll ? (now - Math.min(effectiveMaxAge, 2 * feedMaxIntervalMs)) : cutoff
+						const feedCutoff = effectiveWatermarkAt > 0 ? Math.max(cutoff, effectiveWatermarkAt) : cutoff
 						for (const item of parsed) {
 							if (item.publishedAt < feedCutoff) continue
 							if (this.isLowContent(item)) continue
@@ -467,6 +472,7 @@ export class RssSource extends BaseSource {
 								source_id: "RSS",
 								status: 200,
 								newItems: newItemCount,
+								watermark_at: watermarkOpt,
 								etag: cachedEntry?.etag || res.headers?.get?.("etag") || null,
 								last_modified: cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null,
 								cache_control: res.headers?.get?.("cache-control") || null
@@ -474,7 +480,7 @@ export class RssSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[RssSource] Exception fetching RSS feed [${feedUrl}]:`, err.stack || err.message)
-						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: 0, error: err.message })
+						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: 0, watermark_at: watermarkOpt, error: err.message })
 					}
 				} finally {
 					dq.active--

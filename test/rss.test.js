@@ -566,7 +566,7 @@ test("RssSource live scheduled polling retains articles within maxAgeMs even if 
 	}
 })
 
-test("Cold-start feed watermarking caps first-time scheduled RSS & SEC polls to 2 * max_interval_ms while preserving backfill lookback and refreshing new IPO tickers", async function() {
+test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 200 polls and Poll #1 errors while preserving backfill lookback and refreshing new IPO tickers", async function() {
 	const { createDb } = await import("../db/index.js")
 	const db = createDb(":memory:")
 	const rss = new RssSource()
@@ -574,12 +574,33 @@ test("Cold-start feed watermarking caps first-time scheduled RSS & SEC polls to 
 	const originalFetch = globalThis.fetch
 	const now = Date.now()
 	const fiveMinAgoIso = new Date(now - 5 * 60000).toUTCString()
+	const threeMinAgoIso = new Date(now - 3 * 60000).toUTCString()
 	const eighteenHoursAgoIso = new Date(now - 18 * 3600000).toUTCString()
 	let tickerFetches = 0
+	let fedPollVersion = 1
+	let flakyRssCalls = 0
 	db.kv.set("sec_ticker_cik_map", { updatedAt: now - 120000, map: { AAPL: "0000320193" } })
 	globalThis.fetch = async function(url, opts) {
 		const u = String(url)
-		if (opts?.headers?.["If-None-Match"] === "\"fed-etag-1\"") {
+		if (u.includes("flaky-feed.example.com")) {
+			flakyRssCalls++
+			if (flakyRssCalls === 1) {
+				return { status: 503, statusText: "Service Unavailable", ok: false, headers: { get: function() { return null } }, text: async function() { return "overload" } }
+			}
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				text: async function() {
+					return `<rss version="2.0"><channel><title>Flaky Feed</title>
+						<item><title>Fresh Post Outage Feed Item</title><link>https://example.com/flaky-fresh</link><description>Published within watermark window</description><pubDate>${threeMinAgoIso}</pubDate></item>
+						<item><title>Old Pre-Deploy Flaky Item</title><link>https://example.com/flaky-old</link><description>Published 18h ago</description><pubDate>${eighteenHoursAgoIso}</pubDate></item>
+					</channel></rss>`
+				}
+			}
+		}
+		const currentFedEtag = `"fed-etag-${fedPollVersion}"`
+		if (opts?.headers?.["If-None-Match"] === currentFedEtag) {
 			return { status: 304, ok: false, headers: { get: function() { return null } } }
 		}
 		if (u.includes("company_tickers.json")) {
@@ -622,12 +643,16 @@ test("Cold-start feed watermarking caps first-time scheduled RSS & SEC polls to 
 		if (u.includes("sec.gov/Archives")) {
 			return { status: 200, ok: true, headers: { get: function() { return null } }, text: async function() { return "<html><body>Item 8.01 IPO closing</body></html>" } }
 		}
+		const delayedSyndicationItem = fedPollVersion >= 2
+			? `<item><title>Delayed Syndication Speech Post Watermark</title><link>https://example.com/fed-delayed</link><description>Published 3m before cold-start, syndicated on Poll 2</description><pubDate>${threeMinAgoIso}</pubDate></item>`
+			: ""
 		return {
 			status: 200,
 			ok: true,
-			headers: { get: function(h) { return h.toLowerCase() === "etag" ? "\"fed-etag-1\"" : null } },
+			headers: { get: function(h) { return h.toLowerCase() === "etag" ? currentFedEtag : null } },
 			text: async function() {
 				return `<rss version="2.0"><channel><title>Fed Speeches</title>
+					${delayedSyndicationItem}
 					<item><title>Fresh Fed Speech Today</title><link>https://example.com/fed-fresh</link><description>Fresh remarks delivered minutes ago</description><pubDate>${fiveMinAgoIso}</pubDate></item>
 					<item><title>Yesterday Afternoon Fed Speech</title><link>https://example.com/fed-yesterday</link><description>Yesterday afternoon remarks</description><pubDate>${eighteenHoursAgoIso}</pubDate></item>
 				</channel></rss>`
@@ -635,25 +660,43 @@ test("Cold-start feed watermarking caps first-time scheduled RSS & SEC polls to 
 		}
 	}
 	try {
-		const newPlatformTopic = { id: "NEW_PLATFORM_FEED", owner_id: "", sources: ["https://www.federalreserve.gov/feeds/speeches_and_testimony.xml"] }
+		const feedUrl = "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml"
+		const newPlatformTopic = { id: "NEW_PLATFORM_FEED", owner_id: "", sources: [feedUrl] }
 		const coldRssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], respectSchedule: true })
-		assert.equal(coldRssRes.length, 1, "Cold-start scheduled RSS poll (last_fetched_at === null, max_interval_ms = 5m -> 10m cap) must skip 18h-old yesterday items")
+		assert.equal(coldRssRes.length, 1, "Cold-start scheduled RSS poll (max_interval_ms = 5m -> 10m cap) must skip 18h-old yesterday items")
 		assert.equal(coldRssRes[0].title, "Fresh Fed Speech Today")
 		db.articles.insert(coldRssRes[0])
-		const feedAfterCold = db.feeds.get("https://www.federalreserve.gov/feeds/speeches_and_testimony.xml")
-		assert.ok(feedAfterCold.last_fetched_at > 0, "Cold-start poll must watermark last_fetched_at")
+		const feedAfterCold = db.feeds.get(feedUrl)
+		assert.ok(feedAfterCold.last_fetched_at > 0 && feedAfterCold.watermark_at > 0, "Cold-start poll must persist both last_fetched_at and watermark_at")
+		fedPollVersion = 2
+		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE url = ?").run(feedUrl)
+		const poll2RssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], respectSchedule: true })
+		assert.equal(poll2RssRes.length, 1, "Poll #2 returning HTTP 200 MUST still block 18h-old pre-watermark items while ingesting post-watermark delayed syndication")
+		assert.equal(poll2RssRes[0].title, "Delayed Syndication Speech Post Watermark")
+		db.articles.insert(poll2RssRes[0])
+		const flakyUrl = "https://flaky-feed.example.com/rss.xml"
+		const flakyTopic = { id: "FLAKY_FEED", owner_id: "", sources: [flakyUrl] }
+		const flakyPoll1 = await rss.fetchArticles({ db, leafTopics: [flakyTopic], respectSchedule: true })
+		assert.equal(flakyPoll1.length, 0)
+		assert.ok(db.feeds.get(flakyUrl).watermark_at > 0, "Cold-start watermark_at must be persisted even if Poll #1 fails with HTTP 503")
+		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE url = ?").run(flakyUrl)
+		const flakyPoll2 = await rss.fetchArticles({ db, leafTopics: [flakyTopic], respectSchedule: true })
+		assert.equal(flakyPoll2.length, 1, "Poll #2 after Poll #1 HTTP 503 must still block 18h-old items")
+		assert.equal(flakyPoll2[0].title, "Fresh Post Outage Feed Item")
 		const backfillRssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], lookbackMs: 3 * 86400000, forceFetch: true })
-		assert.equal(backfillRssRes.length, 1, "Backfill (forceFetch: true, respectSchedule: false) must bypass ETag cache and fetch the previously skipped 18h-old item")
+		assert.equal(backfillRssRes.length, 1, "Backfill (forceFetch: true, respectSchedule: false) must bypass ETag and watermark_at to fetch 18h-old item")
 		assert.equal(backfillRssRes[0].title, "Yesterday Afternoon Fed Speech")
 		const antTopic = { id: "ANT", owner_id: "", extends: "equity", sources: ["sec"], meta: { tickers: ["ANT"] } }
 		const coldSecRes = await sec.fetchArticles({ db, leafTopics: [antTopic], respectSchedule: true })
 		assert.equal(tickerFetches, 1, "SecSource must refresh cached company_tickers.json on cache miss for newly listed IPO ticker ANT")
 		assert.equal(coldSecRes.length, 1, "Cold-start scheduled SEC poll must ingest 2m-old 8-K and skip 18h-old filing")
 		assert.ok(coldSecRes[0].title.includes("[SEC: ANT]"))
+		db.articles.insert(coldSecRes[0])
+		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE source_id = 'SEC'").run()
+		const poll2SecRes = await sec.fetchArticles({ db, leafTopics: [antTopic], respectSchedule: true })
+		assert.equal(poll2SecRes.length, 0, "SEC Poll #2 returning HTTP 200 without ETag must still block 18h-old pre-watermark filing")
 	} finally {
 		globalThis.fetch = originalFetch
 		db.close()
 	}
 })
-
-

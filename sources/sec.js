@@ -343,11 +343,15 @@ export class SecSource extends BaseSource {
 		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
 			db.feeds.pruneOrphans(allInstanceUrls, ["SEC"])
 		}
+		const isLiveScheduledPoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds)
 		const specsToFetch = []
 		for (const spec of instanceMap.values()) {
 			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(spec.instanceUrl) : null
 			spec.lastFetchedAt = row?.last_fetched_at || null
 			spec.maxIntervalMs = Number(row?.max_interval_ms || spec.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
+			spec.watermarkAt = isLiveScheduledPoll
+				? (Number(row?.watermark_at) || ((!row || !row.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * spec.maxIntervalMs)) : 0))
+				: 0
 			if (row && !this.httpCache.has(spec.instanceUrl) && (row.etag || row.last_modified)) {
 				this.httpCache.set(spec.instanceUrl, {
 					etag: row.etag || null,
@@ -377,7 +381,7 @@ export class SecSource extends BaseSource {
 			if (!cik10) {
 				const errMsg = `Unresolved SEC ticker/CIK: ${spec.symbol || spec.instanceUrl}`
 				console.warn(`[SecSource] ${errMsg}`)
-				if (db?.feeds) db.feeds.recordFetchResult(spec.instanceUrl, { now, source_id: "SEC", status: 404, error: errMsg })
+				if (db?.feeds) db.feeds.recordFetchResult(spec.instanceUrl, { now, source_id: "SEC", status: 404, watermark_at: spec.watermarkAt || undefined, error: errMsg })
 				continue
 			}
 			const submissionsUrl = `https://data.sec.gov/submissions/CIK${cik10}.json`
@@ -399,7 +403,7 @@ export class SecSource extends BaseSource {
 					if (notModified) {
 						const cc = res?.headers?.get?.("cache-control") || null
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 304, newItems: 0, cache_control: cc })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 304, newItems: 0, watermark_at: sp.watermarkAt || undefined, cache_control: cc })
 						}
 						return
 					}
@@ -408,7 +412,7 @@ export class SecSource extends BaseSource {
 						const recordErrMsg = `HTTP ${httpStatus} (${res?.statusText || "Unknown"})`
 						console.error(`[SecSource] Error fetching [${submissionsUrl}]: ${recordErrMsg}`)
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: httpStatus, error: recordErrMsg })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: httpStatus, watermark_at: sp.watermarkAt || undefined, error: recordErrMsg })
 						}
 						return
 					}
@@ -434,10 +438,11 @@ export class SecSource extends BaseSource {
 						...allTemplates
 					]))
 					let newItemCount = 0
-					const hasEstablishedSpec = specs.some(function(s) { return Boolean(s.lastFetchedAt) })
-					const isColdStartLivePoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds && !hasEstablishedSpec)
-					const minMaxIntervalMs = Math.min(...specs.map(function(s) { return s.maxIntervalMs }))
-					const specCutoff = isColdStartLivePoll ? (now - Math.min(effectiveMaxAge, 2 * minMaxIntervalMs)) : cutoff
+					const hasUnwatermarkedEstablishedSpec = specs.some(function(s) { return !s.watermarkAt && Boolean(s.lastFetchedAt) })
+					const minWatermarkAt = (!isLiveScheduledPoll || hasUnwatermarkedEstablishedSpec)
+						? 0
+						: Math.min(...specs.map(function(s) { return s.watermarkAt || 0 }))
+					const specCutoff = minWatermarkAt > 0 ? Math.max(cutoff, minWatermarkAt) : cutoff
 					for (const item of parsedFilings) {
 						if (item.publishedAt < specCutoff) continue
 						const art = {
@@ -476,6 +481,7 @@ export class SecSource extends BaseSource {
 								source_id: "SEC",
 								status: 200,
 								newItems: newItemCount,
+								watermark_at: sp.watermarkAt || undefined,
 								etag,
 								last_modified: lastModified,
 								cache_control: cacheControl
@@ -485,7 +491,7 @@ export class SecSource extends BaseSource {
 				} catch (err) {
 					console.error(`[SecSource] Exception fetching [${submissionsUrl}]:`, err.stack || err.message)
 					for (const sp of specs) {
-						if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 0, error: err.message })
+						if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 0, watermark_at: sp.watermarkAt || undefined, error: err.message })
 					}
 				}
 			}.bind(this))
