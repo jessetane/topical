@@ -40,16 +40,17 @@ export class Scorer {
 		}
 	}
 
-	async evaluateArticle(db, topicRef, article, inMemoryArticles = []) {
+	async evaluateArticle(db, topicRef, article, inMemoryArticles = [], options = {}) {
 		if (!article || !topicRef) return null
 		const qTopic = toQualifiedTopicId(parseTopicId(topicRef))
 		const inMemoryByTopic = new Map([[qTopic, inMemoryArticles]])
-		const results = await this.evaluateArticleAcrossTopics(db, article, [topicRef], inMemoryByTopic)
+		const results = await this.evaluateArticleAcrossTopics(db, article, [topicRef], inMemoryByTopic, options)
 		return results.length > 0 ? results[0] : null
 	}
 
-	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList) {
+	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList, options = {}) {
 		const commitNow = Date.now()
+		const liveCommitTimeMs = options.liveScoring ? commitNow : null
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : commitNow
 		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? Math.min(articleTime, commitNow) : commitNow
 		const normalizedEntities = analysisResult?.entities ? normalizeEntities(analysisResult.entities) : null
@@ -67,6 +68,7 @@ export class Scorer {
 		let ageFactor = 1.0
 		let appliedDelta = null
 		let isShift = false
+		let commitAnchoredAt = null
 		if (hasScoring) {
 			const isLeaf = !isCompositeTopic(effectiveTopic)
 			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
@@ -75,7 +77,8 @@ export class Scorer {
 			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
 			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
 			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			let effectiveUpdatedAt = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
+			const eventAnchorMs = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
+			let effectiveUpdatedAt = eventAnchorMs
 			let blendedConf = oldConf
 			if (isLeaf) {
 				const recentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
@@ -89,6 +92,7 @@ export class Scorer {
 					rawDelta: delta,
 					articleConfidence,
 					eventTimeMs: validArticleTime,
+					commitTimeMs: liveCommitTimeMs,
 					resolveHalfLifeMs: function(refTime) {
 						return typeof db.topicState.resolveHalfLifeMs === "function"
 							? db.topicState.resolveHalfLifeMs(effectiveTopic, refTime)
@@ -105,6 +109,9 @@ export class Scorer {
 				effectiveUpdatedAt = step.anchorMs
 				isShift = step.isShift
 				blendedConf = step.newConfidence
+				if (liveCommitTimeMs && step.anchorMs > eventAnchorMs && ((delta !== 0 && ageFactor < 1.0) || baseScore !== oldScore || (step.isShift && (step.anchorMs - eventAnchorMs) >= 60000))) {
+					commitAnchoredAt = step.anchorMs
+				}
 			} else {
 				baseScore = oldScore
 				effectiveDelta = delta
@@ -147,6 +154,9 @@ export class Scorer {
 				logMetadata = { ...(logMetadata || {}), effective_delta: effectiveDelta }
 				if (appliedBurstFactor !== undefined) logMetadata.burst_factor = appliedBurstFactor
 				if (appliedAgeFactor !== undefined) logMetadata.age_factor = appliedAgeFactor
+			}
+			if (commitAnchoredAt !== null) {
+				logMetadata = { ...(logMetadata || {}), anchor_at: commitAnchoredAt }
 			}
 			logId = Number(db.logs.insert({
 				event: "analyzed",
@@ -322,7 +332,7 @@ export class Scorer {
 				})
 				continue
 			}
-			results.push(this._applyEvaluationResult(db, parsed, qTopic, effective, article, analysisResult, topicInMemory))
+			results.push(this._applyEvaluationResult(db, parsed, qTopic, effective, article, analysisResult, topicInMemory, options))
 		}
 		return results
 	}

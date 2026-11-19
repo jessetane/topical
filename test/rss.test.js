@@ -551,6 +551,7 @@ test("RssSource live scheduled polling retains articles within maxAgeMs even if 
 		}
 	}
 	try {
+		bundle.feeds.recordFetchResult("https://example.com/rss.xml", { now: Date.now() - 360000, status: 200, newItems: 0 })
 		const articles = await source.fetchArticles({
 			db: bundle,
 			leafTopics: [{ id: "CUSTOM_FEED", sources: ["https://example.com/rss.xml"] }],
@@ -564,4 +565,95 @@ test("RssSource live scheduled polling retains articles within maxAgeMs even if 
 		bundle.sqlite.close()
 	}
 })
+
+test("Cold-start feed watermarking caps first-time scheduled RSS & SEC polls to 2 * max_interval_ms while preserving backfill lookback and refreshing new IPO tickers", async function() {
+	const { createDb } = await import("../db/index.js")
+	const db = createDb(":memory:")
+	const rss = new RssSource()
+	const sec = new SecSource()
+	const originalFetch = globalThis.fetch
+	const now = Date.now()
+	const fiveMinAgoIso = new Date(now - 5 * 60000).toUTCString()
+	const eighteenHoursAgoIso = new Date(now - 18 * 3600000).toUTCString()
+	let tickerFetches = 0
+	db.kv.set("sec_ticker_cik_map", { updatedAt: now - 120000, map: { AAPL: "0000320193" } })
+	globalThis.fetch = async function(url, opts) {
+		const u = String(url)
+		if (opts?.headers?.["If-None-Match"] === "\"fed-etag-1\"") {
+			return { status: 304, ok: false, headers: { get: function() { return null } } }
+		}
+		if (u.includes("company_tickers.json")) {
+			tickerFetches++
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						"0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." },
+						"1": { cik_str: 2130357, ticker: "ANT", title: "Anthropic, PBC" }
+					}
+				}
+			}
+		}
+		if (u.includes("CIK0002130357.json")) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				json: async function() {
+					return {
+						cik: "0002130357",
+						tickers: ["ANT"],
+						filings: {
+							recent: {
+								accessionNumber: ["0002130357-26-000002", "0002130357-26-000001"],
+								acceptanceDateTime: [new Date(now - 2 * 60000).toISOString(), new Date(now - 18 * 3600000).toISOString()],
+								form: ["8-K", "8-K"],
+								primaryDocument: ["ant-fresh.htm", "ant-old.htm"],
+								primaryDocDescription: ["8-K", "8-K"],
+								items: ["8.01", "1.01"]
+							}
+						}
+					}
+				}
+			}
+		}
+		if (u.includes("sec.gov/Archives")) {
+			return { status: 200, ok: true, headers: { get: function() { return null } }, text: async function() { return "<html><body>Item 8.01 IPO closing</body></html>" } }
+		}
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function(h) { return h.toLowerCase() === "etag" ? "\"fed-etag-1\"" : null } },
+			text: async function() {
+				return `<rss version="2.0"><channel><title>Fed Speeches</title>
+					<item><title>Fresh Fed Speech Today</title><link>https://example.com/fed-fresh</link><description>Fresh remarks delivered minutes ago</description><pubDate>${fiveMinAgoIso}</pubDate></item>
+					<item><title>Yesterday Afternoon Fed Speech</title><link>https://example.com/fed-yesterday</link><description>Yesterday afternoon remarks</description><pubDate>${eighteenHoursAgoIso}</pubDate></item>
+				</channel></rss>`
+			}
+		}
+	}
+	try {
+		const newPlatformTopic = { id: "NEW_PLATFORM_FEED", owner_id: "", sources: ["https://www.federalreserve.gov/feeds/speeches_and_testimony.xml"] }
+		const coldRssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], respectSchedule: true })
+		assert.equal(coldRssRes.length, 1, "Cold-start scheduled RSS poll (last_fetched_at === null, max_interval_ms = 5m -> 10m cap) must skip 18h-old yesterday items")
+		assert.equal(coldRssRes[0].title, "Fresh Fed Speech Today")
+		db.articles.insert(coldRssRes[0])
+		const feedAfterCold = db.feeds.get("https://www.federalreserve.gov/feeds/speeches_and_testimony.xml")
+		assert.ok(feedAfterCold.last_fetched_at > 0, "Cold-start poll must watermark last_fetched_at")
+		const backfillRssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], lookbackMs: 3 * 86400000, forceFetch: true })
+		assert.equal(backfillRssRes.length, 1, "Backfill (forceFetch: true, respectSchedule: false) must bypass ETag cache and fetch the previously skipped 18h-old item")
+		assert.equal(backfillRssRes[0].title, "Yesterday Afternoon Fed Speech")
+		const antTopic = { id: "ANT", owner_id: "", extends: "equity", sources: ["sec"], meta: { tickers: ["ANT"] } }
+		const coldSecRes = await sec.fetchArticles({ db, leafTopics: [antTopic], respectSchedule: true })
+		assert.equal(tickerFetches, 1, "SecSource must refresh cached company_tickers.json on cache miss for newly listed IPO ticker ANT")
+		assert.equal(coldSecRes.length, 1, "Cold-start scheduled SEC poll must ingest 2m-old 8-K and skip 18h-old filing")
+		assert.ok(coldSecRes[0].title.includes("[SEC: ANT]"))
+	} finally {
+		globalThis.fetch = originalFetch
+		db.close()
+	}
+})
+
 

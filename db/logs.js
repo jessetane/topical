@@ -538,12 +538,13 @@ export function updateMetadata (db, logId, metadata) {
 export function reconstructStateBefore (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Date.now()) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const scoreRow = db.prepare(`
-		SELECT l.new_score, l.confidence, l.article_id, COALESCE(a.published_at, l.created_at) AS effective_at
+		SELECT l.new_score, l.confidence, l.article_id,
+		       COALESCE(CAST(json_extract(l.metadata_json, '$.anchor_at') AS INTEGER), a.published_at, l.created_at) AS effective_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.score_delta IS NOT NULL AND l.score_delta != 0
-		  AND COALESCE(a.published_at, l.created_at) < ?
-		ORDER BY COALESCE(a.published_at, l.created_at) DESC, l.id DESC
+		  AND COALESCE(CAST(json_extract(l.metadata_json, '$.anchor_at') AS INTEGER), a.published_at, l.created_at) < ?
+		ORDER BY COALESCE(CAST(json_extract(l.metadata_json, '$.anchor_at') AS INTEGER), a.published_at, l.created_at) DESC, l.id DESC
 		LIMIT 1
 	`).get(parsed.owner_id, parsed.id, cutoffMs)
 	const artRow = db.prepare(`

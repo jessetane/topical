@@ -3,7 +3,7 @@ import { BaseSource } from "./base.js"
 import { loadSourceConfig } from "../config.js"
 import { decodeHtmlEntities, cleanHtmlText } from "./rss.js"
 import { resolveTopicSourceEntries, interpolateTopicTemplate } from "../resolver.js"
-import { resolveMaxIntervalMs } from "../db/feeds.js"
+import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
@@ -115,12 +115,12 @@ export class SecSource extends BaseSource {
 		return "rss_" + createHash("sha256").update(input).digest("hex").slice(0, 16)
 	}
 
-	async ensureTickerMap(db = null) {
+	async ensureTickerMap(db = null, force = false) {
 		const now = Date.now()
-		if (this.tickerToCik.size > 0 && (now - this.cikMapLoadedAt) < CIK_MAP_TTL_MS) {
+		if (!force && this.tickerToCik.size > 0 && (now - this.cikMapLoadedAt) < CIK_MAP_TTL_MS) {
 			return this.tickerToCik
 		}
-		const cached = (db?.kv && typeof db.kv.get === "function") ? db.kv.get("sec_ticker_cik_map", null) : null
+		const cached = (!force && db?.kv && typeof db.kv.get === "function") ? db.kv.get("sec_ticker_cik_map", null) : null
 		if (cached && typeof cached === "object" && cached.map) {
 			if (this.tickerToCik.size === 0) {
 				for (const [k, v] of Object.entries(cached.map)) {
@@ -346,6 +346,8 @@ export class SecSource extends BaseSource {
 		const specsToFetch = []
 		for (const spec of instanceMap.values()) {
 			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(spec.instanceUrl) : null
+			spec.lastFetchedAt = row?.last_fetched_at || null
+			spec.maxIntervalMs = Number(row?.max_interval_ms || spec.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
 			if (row && !this.httpCache.has(spec.instanceUrl) && (row.etag || row.last_modified)) {
 				this.httpCache.set(spec.instanceUrl, {
 					etag: row.etag || null,
@@ -364,8 +366,14 @@ export class SecSource extends BaseSource {
 			await this.ensureTickerMap(db)
 		}
 		const fetchByCikUrl = new Map()
+		let refreshedTickerMap = false
 		for (const spec of specsToFetch) {
-			const cik10 = this.resolveCik10(spec.symbol)
+			let cik10 = this.resolveCik10(spec.symbol)
+			if (!cik10 && !refreshedTickerMap && spec.symbol && !isDigitsOnly(spec.symbol) && (now - this.cikMapLoadedAt) > 60000) {
+				refreshedTickerMap = true
+				await this.ensureTickerMap(db, true)
+				cik10 = this.resolveCik10(spec.symbol)
+			}
 			if (!cik10) {
 				const errMsg = `Unresolved SEC ticker/CIK: ${spec.symbol || spec.instanceUrl}`
 				console.warn(`[SecSource] ${errMsg}`)
@@ -387,7 +395,7 @@ export class SecSource extends BaseSource {
 				}
 				const headers = { "User-Agent": this.userAgent, "Accept": "application/json" }
 				try {
-					const { notModified, status, response: res } = await this.fetchWithConditionalCache(submissionsUrl, { headers })
+					const { notModified, status, response: res } = await this.fetchWithConditionalCache(submissionsUrl, { headers, bypassCache: forceFetch })
 					if (notModified) {
 						const cc = res?.headers?.get?.("cache-control") || null
 						for (const sp of specs) {
@@ -426,8 +434,12 @@ export class SecSource extends BaseSource {
 						...allTemplates
 					]))
 					let newItemCount = 0
+					const hasEstablishedSpec = specs.some(function(s) { return Boolean(s.lastFetchedAt) })
+					const isColdStartLivePoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds && !hasEstablishedSpec)
+					const minMaxIntervalMs = Math.min(...specs.map(function(s) { return s.maxIntervalMs }))
+					const specCutoff = isColdStartLivePoll ? (now - Math.min(effectiveMaxAge, 2 * minMaxIntervalMs)) : cutoff
 					for (const item of parsedFilings) {
-						if (item.publishedAt < cutoff) continue
+						if (item.publishedAt < specCutoff) continue
 						const art = {
 							id: this.hashId(item.url),
 							url: item.url,

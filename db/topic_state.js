@@ -347,13 +347,28 @@ function getCoveringHints (db) {
 	}
 }
 
-function lookupLeafShiftAtCutoff (db, ownerId, topicId, validCutoff, seekTopStmt, windowStmt) {
-	const top = seekTopStmt.get(ownerId, topicId, validCutoff)
-	if (!top) return null
-	let best = top
-	const windowFloor = Number(top.created_at || validCutoff) - BACKFILL_REORDER_SLACK_MS
+function resolveCandidateEffectiveAt (row, validCutoff, anchorStmt) {
+	if (!row || !anchorStmt) return row
+	const createdAt = Number(row.created_at || 0)
+	const effAt = Number(row.effective_at || 0)
+	if (createdAt - effAt >= 60000) {
+		const metaRow = anchorStmt.get(row.id)
+		const anchorAt = Number(metaRow?.anchor_at || 0)
+		if (anchorAt > effAt) {
+			return { ...row, effective_at: Math.min(anchorAt, validCutoff) }
+		}
+	}
+	return row
+}
+
+function lookupLeafShiftAtCutoff (db, ownerId, topicId, validCutoff, seekTopStmt, windowStmt, anchorStmt = null) {
+	const rawTop = seekTopStmt.get(ownerId, topicId, validCutoff)
+	if (!rawTop) return null
+	let best = resolveCandidateEffectiveAt(rawTop, validCutoff, anchorStmt)
+	const windowFloor = Number(rawTop.created_at || validCutoff) - BACKFILL_REORDER_SLACK_MS
 	const candidates = windowStmt.all(ownerId, topicId, validCutoff, windowFloor)
-	for (const r of candidates) {
+	for (const rawCand of candidates) {
+		const r = resolveCandidateEffectiveAt(rawCand, validCutoff, anchorStmt)
 		if (r.effective_at > best.effective_at || (r.effective_at === best.effective_at && r.id > best.id)) {
 			best = r
 		}
@@ -387,10 +402,11 @@ export function getStatesAt (db, cutoffMs = Date.now(), bundle = null) {
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND l.created_at <= ? AND l.created_at >= ?
 	`)
+	const anchorStmt = db.prepare("SELECT CAST(json_extract(metadata_json, '$.anchor_at') AS INTEGER) AS anchor_at FROM logs WHERE id = ?")
 	const rawLeafMap = new Map()
 	for (const [qk, rawTopic] of topicMap.entries()) {
 		if (rawTopic.is_template || isCompositeTopic(rawTopic)) continue
-		const hit = lookupLeafShiftAtCutoff(db, rawTopic.owner_id, rawTopic.id, validCutoff, seekTopStmt, windowStmt)
+		const hit = lookupLeafShiftAtCutoff(db, rawTopic.owner_id, rawTopic.id, validCutoff, seekTopStmt, windowStmt, anchorStmt)
 		if (hit) {
 			rawLeafMap.set(qk, {
 				id: Number(hit.id || 0),
@@ -410,7 +426,8 @@ export function getStatesAt (db, cutoffMs = Date.now(), bundle = null) {
 		  AND l.score_delta IS NOT NULL
 		  AND l.score_delta != 0
 		  AND l.created_at > ? AND a.published_at <= ?
-	`).all(validCutoff, validCutoff)
+		  AND COALESCE(CAST(json_extract(l.metadata_json, '$.anchor_at') AS INTEGER), a.published_at) <= ?
+	`).all(validCutoff, validCutoff, validCutoff)
 	for (const row of backfilledAfterRows) {
 		const qk = toQualifiedTopicId({ id: row.topic_id, owner_id: row.owner_id })
 		const eff = Number(row.effective_at || validCutoff)
@@ -502,7 +519,8 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND l.created_at <= ? AND l.created_at >= ?
 	`)
-	let best = lookupLeafShiftAtCutoff(db, parsed.owner_id, parsed.id, validCutoff, seekTopStmt, windowStmt)
+	const anchorStmt = db.prepare("SELECT CAST(json_extract(metadata_json, '$.anchor_at') AS INTEGER) AS anchor_at FROM logs WHERE id = ?")
+	let best = lookupLeafShiftAtCutoff(db, parsed.owner_id, parsed.id, validCutoff, seekTopStmt, windowStmt, anchorStmt)
 	const backfilledAfter = db.prepare(`
 		SELECT l.id, l.new_score, l.confidence,
 		       MIN(COALESCE(a.published_at, l.created_at), l.created_at) AS effective_at
@@ -512,7 +530,8 @@ export function getStateAt (db, topicId, ownerId = DEFAULT_OWNER, cutoffMs = Dat
 		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND l.created_at > ? AND a.published_at <= ?
-	`).all(parsed.owner_id, parsed.id, validCutoff, validCutoff)
+		  AND COALESCE(CAST(json_extract(l.metadata_json, '$.anchor_at') AS INTEGER), a.published_at) <= ?
+	`).all(parsed.owner_id, parsed.id, validCutoff, validCutoff, validCutoff)
 	for (const r of backfilledAfter) {
 		if (!best || r.effective_at > best.effective_at || (r.effective_at === best.effective_at && r.id > best.id)) {
 			best = r

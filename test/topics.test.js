@@ -2209,4 +2209,91 @@ test("applyLeafShift attenuates out-of-order late arrivals and preserves exact S
 	engine.stop()
 })
 
+test("Live routeArticles attenuates late-arriving articles against commitNow even on quiet/cold topics without double-decay or breaking backfill order invariance", async function() {
+	const { Engine } = await import("../index.js")
+	const { mapJevScoreToDelta } = await import("../scorers/jev.js")
+	const rawScore = 3.40
+	const rawDelta = mapJevScoreToDelta(rawScore)
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function(_art, entries) {
+			const out = new Map()
+			for (const e of entries) {
+				out.set(e.qualifiedTopic, {
+					match: true,
+					score_delta: rawDelta,
+					confidence: 0.85,
+					metadata_json: {
+						jev: { noul: 0.92, raw_score: rawScore, score: { score: rawScore, confidence: 0.85 } }
+					}
+				})
+			}
+			return out
+		}
+	}
+	const engine = new Engine({
+		dbPath: ":memory:",
+		scorer: new Scorer(mockProvider, null),
+		engineConfig: { lazy_synthesis: true }
+	})
+	engine.db.topics.seedStandardTopics()
+	engine.addWatchedTopic("monetary_policy")
+	engine.addWatchedTopic("inflation")
+	const now = Date.now()
+	const yesterday1425 = Math.round(now - 11.6 * 3600000)
+	const yesterday1441 = Math.round(now - 11.3 * 3600000)
+	const priorShiftArt = {
+		id: "mp_prior_shift",
+		title: "Yesterday 14:25 Fed statement",
+		content: "FOMC statement",
+		published_at: yesterday1425
+	}
+	engine.db.articles.insert(priorShiftArt)
+	await engine.scorer.evaluateArticle(engine.db, "monetary_policy", priorShiftArt)
+	const preHalfLife = engine.db.topicState.resolveHalfLifeMs(engine.db.topics.get("monetary_policy", ""), now)
+	await engine.ingestArticles([
+		{
+			id: "live_late_quiet",
+			title: "11.3h-old speech ingested after quiet topic window",
+			content: "Hawkish remarks from yesterday afternoon",
+			source: "RSS (WSJ)",
+			source_instance: "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
+			source_template: "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
+			published_at: yesterday1441
+		}
+	])
+	const mpLogs = engine.db.logs.list({ topicId: "monetary_policy", event: "analyzed", isAdmin: true })
+	const quietLateLog = mpLogs.find(function(l) { return l.article_id === "live_late_quiet" })
+	const mpRaw = engine.db.topicState.get("monetary_policy", "", { raw: true })
+	const expectedAgeFactor = Math.round(Math.pow(0.5, (mpRaw.updated_at - yesterday1441) / preHalfLife) * 10000) / 10000
+	assert.ok(quietLateLog.metadata_json.age_factor < 1.0, "11.3h-old live arrival on quiet topic must attenuate age_factor < 1.0 against commitNow")
+	assert.equal(quietLateLog.metadata_json.age_factor, expectedAgeFactor, "age_factor must equal 0.5^((commitNow - published_at) / halfLifeMs)")
+	const mpLive = engine.db.topicState.get("monetary_policy", "", { now: mpRaw.updated_at })
+	const mpHistAtNow = engine.db.topicState.getStateAt("monetary_policy", "", mpRaw.updated_at)
+	assert.equal(mpLive.score, mpRaw.score, "Live commit-anchored shift must not decay a second time on immediate read")
+	assert.equal(mpHistAtNow.score, mpRaw.score, "getStateAt at commitNow must match live score without double-decaying")
+	const infLogs = engine.db.logs.list({ topicId: "inflation", event: "analyzed", isAdmin: true })
+	assert.ok(infLogs[0].metadata_json.age_factor < 1.0, "Cold topic receiving 11.3h-old live article must also attenuate age_factor < 1.0")
+	const infBeforeRecompute = engine.db.topicState.get("inflation", "", { raw: true })
+	engine.db.sqlite.prepare("UPDATE logs SET score_delta = 0.99, new_score = 0.99 WHERE article_id = 'live_late_quiet'").run()
+	await engine.recompute({ topics: ["monetary_policy", "inflation"], synthesize: false })
+	assert.equal(engine.db.topicState.get("monetary_policy", "", { raw: true }).score, mpRaw.score, "Engine.recompute() must preserve exact parity on commitNow-anchored quiet topic")
+	assert.equal(engine.db.topicState.get("inflation", "", { raw: true }).score, infBeforeRecompute.score, "Engine.recompute() must preserve exact parity on commitNow-anchored cold topic")
+	engine.db.topics.upsert({ id: "BF_ORDER_A", owner_id: "", name: "BF A", sources: ["https://example.com/bf.xml"], match: "m", score: "s" })
+	engine.db.topics.upsert({ id: "BF_ORDER_B", owner_id: "", name: "BF B", sources: ["https://example.com/bf.xml"], match: "m", score: "s" })
+	const bfOld = { id: "bf_old", title: "2d ago catalyst", content: "Old", source_instance: "https://example.com/bf.xml", source_template: "https://example.com/bf.xml", published_at: now - 2 * 86400000 }
+	const bfMid = { id: "bf_mid", title: "1d ago catalyst", content: "Mid", source_instance: "https://example.com/bf.xml", source_template: "https://example.com/bf.xml", published_at: now - 86400000 }
+	engine.db.articles.insert({ ...bfOld, id: "bf_a_1" })
+	engine.db.articles.insert({ ...bfMid, id: "bf_a_2" })
+	await engine.backfillTopic("BF_ORDER_A", { fetchFeeds: false, duration: "3d" })
+	engine.db.articles.insert({ ...bfMid, id: "bf_b_2" })
+	engine.db.articles.insert({ ...bfOld, id: "bf_b_1" })
+	await engine.backfillTopic("BF_ORDER_B", { fetchFeeds: false, duration: "3d" })
+	const stateA = engine.db.topicState.get("BF_ORDER_A", "", { raw: true })
+	const stateB = engine.db.topicState.get("BF_ORDER_B", "", { raw: true })
+	assert.equal(stateA.score, stateB.score, "Backfill chronological replay must remain order-invariant")
+	assert.equal(stateA.updated_at, bfMid.published_at, "Backfill must continue anchoring updated_at to historical published_at")
+	engine.stop()
+})
+
+
 

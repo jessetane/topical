@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { isSecSubmissionsSourceUrl } from "./sec.js"
 import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
-import { resolveMaxIntervalMs } from "../db/feeds.js"
+import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 import Queue from "queue"
 
 export function decodeHtmlEntities(raw) {
@@ -369,7 +369,7 @@ export class RssSource extends BaseSource {
 						? { "User-Agent": govUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
 						: { "User-Agent": userAgent }
 					try {
-						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
+						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers, bypassCache: forceFetch })
 						if (notModified) {
 							if (db?.feeds) {
 								db.feeds.recordFetchResult(feedUrl, {
@@ -399,8 +399,12 @@ export class RssSource extends BaseSource {
 							console.warn(`[RssSource] RSS feed [${feedUrl}] returned 0 parseable items (response size: ${xmlText ? xmlText.length : 0} bytes).`)
 						}
 						let newItemCount = 0
+						const feedRow = feedRowMap.get(feedUrl)
+						const isColdStartLivePoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds && (!feedRow || !feedRow.last_fetched_at))
+						const feedMaxIntervalMs = Number(feedRow?.max_interval_ms || feedSyncSpecs.get(feedUrl)?.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
+						const feedCutoff = isColdStartLivePoll ? (now - Math.min(effectiveMaxAge, 2 * feedMaxIntervalMs)) : cutoff
 						for (const item of parsed) {
-							if (item.publishedAt < cutoff) continue
+							if (item.publishedAt < feedCutoff) continue
 							if (this.isLowContent(item)) continue
 							const normalizedUrl = this.normalizeUrl(item.url, feedUrl)
 							const domainDescs = extractDomainDescriptors(feedUrl)

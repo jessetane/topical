@@ -250,14 +250,20 @@ export function applyLeafShift(options = {}) {
 		rawDelta = 0.0,
 		articleConfidence = 0.8,
 		eventTimeMs = Date.now(),
+		commitTimeMs = null,
 		resolveHalfLifeMs = null,
 		recentBurstShifts = []
 	} = options
 	const validEventTime = typeof eventTimeMs === "number" && !isNaN(eventTimeMs) && eventTimeMs > 0 ? eventTimeMs : Date.now()
+	const validCommitTime = typeof commitTimeMs === "number" && !isNaN(commitTimeMs) && commitTimeMs > 0
+		? Math.max(commitTimeMs, validEventTime)
+		: validEventTime
 	const validLastUpdated = hasPriorState && typeof lastUpdatedMs === "number" && !isNaN(lastUpdatedMs) && lastUpdatedMs > 0
 		? lastUpdatedMs
 		: validEventTime
-	const anchorMs = hasPriorState ? Math.max(validLastUpdated, validEventTime) : validEventTime
+	const anchorMs = hasPriorState
+		? Math.max(validLastUpdated, validEventTime, validCommitTime)
+		: Math.max(validEventTime, validCommitTime)
 	let baseScore = typeof oldScore === "number" && !isNaN(oldScore) ? oldScore : 0.0
 	let baseConfidence = typeof oldConfidence === "number" && !isNaN(oldConfidence) ? oldConfidence : 0.0
 	const forwardElapsedMs = Math.max(0, anchorMs - validLastUpdated)

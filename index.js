@@ -339,7 +339,8 @@ export class Engine extends EventTarget {
 				maxRoutedSeq: maxInitialRoutedSeq,
 				inMemoryGlobal,
 				routedTopicsByArticle,
-				wasCandidateForArticle
+				wasCandidateForArticle,
+				liveScoring: !options.isBackfill
 			}
 			let stage1Candidates = []
 			const hasTargetIds = Array.isArray(art.target_topic_ids) && art.target_topic_ids.length > 0
@@ -1016,6 +1017,9 @@ export class Engine extends EventTarget {
 						nextReason = null
 					}
 				}
+				const rawAnchorAt = typeof row.metadata_json?.anchor_at === "number" && !isNaN(row.metadata_json.anchor_at) && row.metadata_json.anchor_at > t
+					? row.metadata_json.anchor_at
+					: null
 				const step = applyLeafShift({
 					oldScore: score,
 					oldConfidence: confidence,
@@ -1024,6 +1028,7 @@ export class Engine extends EventTarget {
 					rawDelta,
 					articleConfidence: nextConfidence,
 					eventTimeMs: t,
+					commitTimeMs: rawAnchorAt,
 					resolveHalfLifeMs: function(refTime) {
 						const winStart = refTime - DECAY_LOOKBACK_WINDOW_MS
 						const shiftKeys = new Set()

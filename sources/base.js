@@ -45,7 +45,7 @@ export class BaseSource {
 	async fetchWithConditionalCache (url, options = {}) {
 		const cached = this.httpCache.get(url)
 		const headers = { ...(options.headers || {}) }
-		if (cached) {
+		if (cached && !options.bypassCache) {
 			if (cached.etag && !headers["If-None-Match"] && !headers["if-none-match"]) {
 				headers["If-None-Match"] = cached.etag
 			}
@@ -53,8 +53,9 @@ export class BaseSource {
 				headers["If-Modified-Since"] = cached.lastModified
 			}
 		}
-		const signal = options.signal || AbortSignal.timeout(this.fetchTimeoutMs || 15000)
-		const res = await fetch(url, { ...options, headers, signal })
+		const { bypassCache: _bypassCache, ...fetchOpts } = options
+		const signal = fetchOpts.signal || AbortSignal.timeout(this.fetchTimeoutMs || 15000)
+		const res = await fetch(url, { ...fetchOpts, headers, signal })
 		if (res.status === 304) {
 			if (res.body) await res.arrayBuffer().catch(function () {})
 			return { notModified: true, status: 304, response: res }
