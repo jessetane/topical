@@ -264,6 +264,70 @@ export class RssSource extends BaseSource {
 		}
 	}
 
+	extractPrimaryReleaseText(rawHtml, maxChars = 3500, isFomcMinutes = false) {
+		if (!rawHtml || typeof rawHtml !== "string") return ""
+		const containerMatch = /<div[^>]+id=["']article["'][^>]*>([\s\S]*?)(?:<div[^>]+class=["'][^"']*lastUpdate|<\/main>|<footer)/i.exec(rawHtml) ||
+			/<div[^>]+class=["'][^"']*normalnews[^"']*["'][^>]*>([\s\S]*?)(?:<table|<\/div>)/i.exec(rawHtml) ||
+			/<article[^>]*>([\s\S]*?)<\/article>/i.exec(rawHtml) ||
+			/<main[^>]*>([\s\S]*?)<\/main>/i.exec(rawHtml)
+		const scoped = (containerMatch ? containerMatch[1] : rawHtml)
+			.replace(/<head[\s\S]*?<\/head>/gi, " ")
+			.replace(/<style[\s\S]*?<\/style>/gi, " ")
+			.replace(/<script[\s\S]*?<\/script>/gi, " ")
+			.replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+			.replace(/<header[\s\S]*?<\/header>/gi, " ")
+			.replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+			.replace(/<!--[\s\S]*?-->/g, " ")
+			.replace(/<[^>]+>/g, " ")
+		const text = decodeHtmlEntities(scoped).replace(/\s+/g, " ").trim()
+		if (!text) return ""
+		if (isFomcMinutes) {
+			const policyIdx = text.search(/(?:Policymakers(?:'|\u2019)?\s+Discussion\s+of\s+Current\s+Conditions|Participants(?:'|\u2019)?\s+Views\s+on\s+Current\s+Conditions|Committee\s+Policy\s+Action)/i)
+			if (policyIdx >= 0) {
+				const tail = text.slice(policyIdx).trim()
+				if (tail.length <= maxChars) return tail
+				const actionIdx = tail.search(/Committee\s+Policy\s+Actions?/i)
+				if (actionIdx > 0 && actionIdx > maxChars - 1800) {
+					const tailBudget = 1900
+					const leadBudget = Math.max(1000, maxChars - tailBudget - 4)
+					return `${tail.slice(0, leadBudget).trim()}\n\n${tail.slice(Math.max(leadBudget, actionIdx - 1100), actionIdx + 800).trim()}`.slice(0, maxChars).trim()
+				}
+				return tail.slice(0, maxChars).trim()
+			}
+		}
+		return text.slice(0, maxChars).trim()
+	}
+
+	async fetchPrimaryReleaseSnippet(articleUrl, userAgent) {
+		if (!articleUrl) return ""
+		const headers = { "User-Agent": userAgent, "Accept": "text/html,application/xhtml+xml,text/plain" }
+		try {
+			const res = await fetch(articleUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
+			if (!res || !res.ok) return ""
+			const html = await res.text()
+			if (!html) return ""
+			const isFed = /federalreserve\.gov/i.test(articleUrl)
+			if (isFed) {
+				const minutesHrefMatch = /href=["']([^"']*\/monetarypolicy\/fomcminutes\d{8}\.htm)["']/i.exec(html)
+				if (minutesHrefMatch) {
+					const minutesUrl = this.normalizeUrl(minutesHrefMatch[1], articleUrl)
+					if (minutesUrl && new URL(minutesUrl).origin === new URL(articleUrl).origin) {
+						const minRes = await fetch(minutesUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
+						if (minRes && minRes.ok) {
+							const minHtml = await minRes.text()
+							const minText = this.extractPrimaryReleaseText(minHtml, 3500, true)
+							if (minText) return minText
+						}
+					}
+				}
+			}
+			return this.extractPrimaryReleaseText(html, 3000, /fomcminutes/i.test(articleUrl))
+		} catch (err) {
+			console.warn(`[RssSource] Primary release body fetch skipped for [${articleUrl}]: ${err.message}`)
+			return ""
+		}
+	}
+
 	async fetchArticles(options = {}) {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
@@ -275,6 +339,7 @@ export class RssSource extends BaseSource {
 		const batch = this.createBatchContext()
 		const articles = []
 		const uniqueFeeds = new Set()
+		const primaryFeeds = new Set()
 		const feedSyncSpecs = new Map()
 		const feedToOriginTemplates = new Map()
 		for (const topic of topicsToSearch) {
@@ -288,6 +353,7 @@ export class RssSource extends BaseSource {
 					continue
 				}
 				const entryMaxMs = resolveMaxIntervalMs(entry)
+				const isTrustedPrimary = Boolean(entry.primary && entry.trustedPrimary)
 				const expanded = interpolateTopicTemplate(rawUrl, topic)
 				if (expanded.length === 0) {
 					console.warn(`[RssSource] Template interpolation produced no URLs for template "${rawUrl}" on topic "${topic.id || topic}".`)
@@ -295,6 +361,7 @@ export class RssSource extends BaseSource {
 				for (const u of expanded) {
 					if (!u) continue
 					uniqueFeeds.add(u)
+					if (isTrustedPrimary) primaryFeeds.add(u)
 					const prevSpec = feedSyncSpecs.get(u)
 					if (!prevSpec) {
 						feedSyncSpecs.set(u, { url: u, maxIntervalMs: entryMaxMs })
@@ -445,6 +512,15 @@ export class RssSource extends BaseSource {
 								const snippet = await this.fetchSecFilingSnippet(normalizedUrl, secUserAgent)
 								if (snippet) {
 									art.content = `${art.content}\n\n${snippet}`
+								}
+							} else if (!isSec && primaryFeeds.has(feedUrl) && normalizedUrl) {
+								const descTrim = (item.description || "").trim()
+								const titleTrim = (item.title || "").trim()
+								if (!descTrim || descTrim === titleTrim || descTrim.length < 280) {
+									const snippet = await this.fetchPrimaryReleaseSnippet(normalizedUrl, isGovFeed ? secUserAgent : userAgent)
+									if (snippet && snippet !== descTrim) {
+										art.content = (!descTrim || descTrim === titleTrim) ? snippet : `${descTrim}\n\n${snippet}`
+									}
 								}
 							}
 							newItemCount++

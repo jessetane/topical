@@ -1048,4 +1048,94 @@ test("RssSource resolves relative item links against feedUrl", async function ()
 	}
 })
 
+test("RssSource hydrates linked release body text and FOMC minutes hop for stub primary feeds without fetching secondary feeds", async function () {
+	const originalFetch = globalThis.fetch
+	const nowUtc = new Date().toUTCString()
+	const fetchedUrls = []
+	globalThis.fetch = async function (url) {
+		const u = String(url)
+		fetchedUrls.push(u)
+		if (u === "https://www.federalreserve.gov/feeds/press_all.xml") {
+			return {
+				ok: true,
+				status: 200,
+				headers: { get: function () { return null } },
+				text: async function () {
+					return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>FRB: Press Release - All Releases</title>
+	<item>
+		<title>Minutes of the Federal Open Market Committee, October 27-28, 2026</title>
+		<link>https://www.federalreserve.gov/newsevents/pressreleases/monetary20261118a.htm</link>
+		<description>Minutes of the Federal Open Market Committee, October 27-28, 2026</description>
+		<pubDate>${nowUtc}</pubDate>
+	</item>
+</channel></rss>`
+				}
+			}
+		}
+		if (u === "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261118a.htm") {
+			return {
+				ok: true,
+				status: 200,
+				headers: { get: function () { return null } },
+				text: async function () {
+					return `<html><body><div id="article"><p>The Federal Reserve on Wednesday released the minutes of the FOMC meeting.</p><p><a href="/monetarypolicy/fomcminutes20261028.htm">HTML</a></p></div><div class="lastUpdate">Last Update</div></body></html>`
+				}
+			}
+		}
+		if (u === "https://www.federalreserve.gov/monetarypolicy/fomcminutes20261028.htm") {
+			return {
+				ok: true,
+				status: 200,
+				headers: { get: function () { return null } },
+				text: async function () {
+					return `<html><head><style>.nav{display:none}</style></head><body><nav>Skip nav</nav><div id="article"><p>Staff Review of the Financial Situation: yields unchanged.</p><p>Policymakers&#8217; Discussion of Current Conditions, the Economic Outlook, and Monetary Policy Considerations Participants acknowledged that inflation remained elevated and almost all participants judged that further action to raise the target range for the federal funds rate would likely be appropriate. Committee Policy Actions 10 members agreed to maintain the target range at 3-3/4 to 4 percent.</p></div><div class="lastUpdate">Last Update</div></body></html>`
+				}
+			}
+		}
+		if (u === "https://secondary.example.com/rss.xml") {
+			return {
+				ok: true,
+				status: 200,
+				headers: { get: function () { return null } },
+				text: async function () {
+					return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Secondary Wire</title>
+	<item>
+		<title>Secondary headline repeating description stub</title>
+		<link>https://secondary.example.com/story-1</link>
+		<description>Secondary headline repeating description stub</description>
+		<pubDate>${nowUtc}</pubDate>
+	</item>
+</channel></rss>`
+				}
+			}
+		}
+		return { ok: false, status: 404, headers: { get: function () { return null } } }
+	}
+	try {
+		const rss = new RssSource()
+		const articles = await rss.fetchArticles({
+			leafTopics: [{
+				id: "monetary_policy",
+				owner_id: "",
+				sources: [
+					{ url: "https://www.federalreserve.gov/feeds/press_all.xml", primary: true },
+					"https://secondary.example.com/rss.xml"
+				]
+			}]
+		})
+		assert.equal(articles.length, 2)
+		const fedArt = articles.find(function (a) { return a.url.includes("federalreserve.gov") })
+		const secArt = articles.find(function (a) { return a.url.includes("secondary.example.com") })
+		assert.ok(fedArt.content.includes("Policymakers\u2019 Discussion of Current Conditions"), "Primary Fed release must hydrate FOMC minutes discussion text")
+		assert.ok(fedArt.content.includes("further action to raise the target range"), "Hydrated FOMC content must include monetary policy outlook")
+		assert.ok(!fedArt.content.includes("Staff Review of the Financial Situation"), "FOMC minutes slicer must skip boilerplate staff review prelude")
+		assert.equal(secArt.content, "Secondary headline repeating description stub")
+		assert.ok(!fetchedUrls.includes("https://secondary.example.com/story-1"), "Non-primary feeds must not trigger linked HTML fetches")
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
 
