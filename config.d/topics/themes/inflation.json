@@ -7,6 +7,8 @@
 	"sources": [
 		{ "url": "https://www.bls.gov/feed/cpi.rss", "max_interval_ms": 60000 },
 		{ "url": "https://www.bls.gov/feed/ppi.rss", "max_interval_ms": 60000 },
+		{ "url": "https://www.bls.gov/feed/eci.rss", "max_interval_ms": 60000 },
+		{ "url": "https://www.bls.gov/feed/ximpim.rss", "max_interval_ms": 60000 },
 		{ "url": "https://apps.bea.gov/rss/rss.xml", "max_interval_ms": 60000 },
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",

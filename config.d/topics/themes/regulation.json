@@ -6,6 +6,7 @@
 	"extends": "theme",
 	"sources": [
 		"https://www.sec.gov/news/pressreleases.rss",
+		"https://www.cftc.gov/RSS/RSSGP/rssgp.xml",
 		"https://www.ftc.gov/feeds/press-release.xml",
 		"https://www.justice.gov/news/rss?type=press_release&m=1",
 		"https://www.whitehouse.gov/presidential-actions/feed/",

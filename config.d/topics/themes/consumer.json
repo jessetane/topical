@@ -6,6 +6,7 @@
 	"extends": "theme",
 	"sources": [
 		{ "url": "https://www.census.gov/economic-indicators/indicator.xml", "max_interval_ms": 60000 },
+		"https://www.consumerfinance.gov/about-us/newsroom/feed/",
 		"https://www.retaildive.com/feeds/news/",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000116",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"

@@ -6,6 +6,7 @@
 	"extends": "theme",
 	"sources": [
 		"https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+		"https://www.ema.europa.eu/en/news.xml",
 		"https://www.statnews.com/feed/",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000108"
 	],

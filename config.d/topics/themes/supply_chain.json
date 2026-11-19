@@ -5,6 +5,7 @@
 	"is_public": true,
 	"extends": "theme",
 	"sources": [
+		{ "url": "https://www.bls.gov/feed/ximpim.rss", "max_interval_ms": 60000 },
 		"https://www.supplychaindive.com/feeds/news/",
 		"https://gcaptain.com/feed/",
 		"https://feeds.bbci.co.uk/news/business/rss.xml"

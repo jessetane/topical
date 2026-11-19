@@ -6,6 +6,8 @@
 	"extends": "theme",
 	"sources": [
 		{ "url": "https://www.bls.gov/feed/empsit.rss", "max_interval_ms": 60000 },
+		{ "url": "https://www.bls.gov/feed/jolts.rss", "max_interval_ms": 60000 },
+		{ "url": "https://www.bls.gov/feed/prod2.rss", "max_interval_ms": 60000 },
 		{ "url": "https://apps.bea.gov/rss/rss.xml", "max_interval_ms": 60000 },
 		{ "url": "https://www.census.gov/economic-indicators/indicator.xml", "max_interval_ms": 60000 },
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
