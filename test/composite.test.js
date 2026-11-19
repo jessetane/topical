@@ -1029,7 +1029,70 @@ test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on c
 	const repairedComp = db.topicState.get("MACRO_INDEX", "", { raw: true })
 	assert.ok(Math.abs(repairedComp.score - (-singleDecayedBefore)) <= 0.001, `Migration 041 must re-hydrate composite score (${repairedComp.score}) from repaired leaf`)
 	assert.equal(repairedComp.score_at_last_shift, -0.40, "Migration 041 must preserve composite score_at_last_shift")
+	db.topics.upsert({ id: "SHIFT_AFTER_SYNTH", owner_id: "", name: "Shift After Synth", extends: "theme", score: "s" })
+	const tShift1 = now - 20 * 3600000
+	const tCorruptSynth = now - 4 * 3600000
+	const tShift2 = now - 2 * 3600000
+	db.articles.insert({ id: "sas_art_1", title: "Catalyst 1", published_at: tShift1 })
+	db.articles.insert({ id: "sas_art_2", title: "Catalyst 2", published_at: tShift2 })
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "sas_art_1",
+		topic_id: "SHIFT_AFTER_SYNTH",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.4542,
+		score_delta: 0.4542,
+		confidence: 0.90,
+		metadata_json: { jev: { noul: 0.90, raw_score: 3.3479, score: { score: 3.3479, confidence: 0.90 } } },
+		created_at: tShift1
+	})
+	db.logs.insert({
+		event: "synthesized",
+		topic_id: "SHIFT_AFTER_SYNTH",
+		owner_id: "",
+		old_score: 0.25,
+		new_score: 0.25,
+		score_delta: 0,
+		confidence: 0.85,
+		created_at: tCorruptSynth
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "sas_art_2",
+		topic_id: "SHIFT_AFTER_SYNTH",
+		owner_id: "",
+		old_score: 0.15,
+		new_score: 0.24,
+		score_delta: 0.09,
+		confidence: 0.88,
+		metadata_json: { jev: { noul: 0.88, raw_score: 2.60, score: { score: 2.60, confidence: 0.88 } } },
+		created_at: tShift2
+	})
+	db.topicState.upsert({
+		topic_id: "SHIFT_AFTER_SYNTH",
+		owner_id: "",
+		score: 0.24,
+		confidence: 0.88,
+		score_at_last_shift: 0.24,
+		score_at_last_synthesis: 0.25,
+		synthesized_at: tCorruptSynth,
+		thesis: "Synth before second shift",
+		top_drivers: ["Catalyst 1"],
+		updated_at: tShift2
+	})
+	up041({ sqlite: db.sqlite, db })
+	const sasRepaired = db.topicState.get("SHIFT_AFTER_SYNTH", "", { raw: true })
+	assert.ok(sasRepaired.score > 0.45, `Migration 041 must replay post-synthesis shifts even when score === score_at_last_shift (got ${sasRepaired.score})`)
+	assert.equal(sasRepaired.score, sasRepaired.score_at_last_shift)
+	const liveSas = db.topicState.get("SHIFT_AFTER_SYNTH", "")
+	db.topicState.updateSynthesis("SHIFT_AFTER_SYNTH", "", {
+		thesis: "Fresh thesis",
+		top_drivers: ["Catalyst 2"],
+		score_at_last_synthesis: liveSas.score,
+		synthesized_at: now
+	})
+	await engine.recompute({ topics: ["SHIFT_AFTER_SYNTH"], synthesize: false })
+	const sasAfterRecompute = db.topicState.get("SHIFT_AFTER_SYNTH", "", { raw: true })
+	assert.equal(sasAfterRecompute.synthesized_at, now, "Engine.recompute() must compare live decayed score against score_at_last_synthesis rather than invalidating valid decayed leaf syntheses")
 })
-
-
-
