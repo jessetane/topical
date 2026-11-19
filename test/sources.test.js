@@ -991,6 +991,26 @@ test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references
 	db.articles.insert({ id: "finnhub_8776078", url: "https://news.google.com/rss/articles/stub", title: "Stale Reuters stub", content: "Stub", source: "Finnhub News (Reuters)", published_at: Date.now() - 60000000 })
 	db.articles.insert({ id: "rss_keep_1", url: "https://wsj.com/1", title: "Real WSJ story", content: "Body", source: "RSS (WSJ)", published_at: Date.now() })
 	db.logs.insert({ event: "analyzed", article_id: "finnhub_8776078", topic_id: "monetary_policy", owner_id: "", score_delta: 0.08 })
+	const orphanRollupId = Number(db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.02,
+		new_score: 0.05,
+		score_delta: 0.03,
+		metadata_json: { trigger_article_ids: ["finnhub_8776078"], gross_score: 0.25 }
+	}))
+	const mixedRollupId = Number(db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.05,
+		new_score: 0.09,
+		score_delta: 0.04,
+		metadata_json: { trigger_article_ids: ["finnhub_8776078", "rss_keep_1"], gross_score: 0.30 }
+	}))
 	up037({ sqlite: db.sqlite })
 	assert.equal(db.sources.get("finnhub_general", ""), null)
 	assert.equal(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), null)
@@ -1000,6 +1020,11 @@ test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references
 	assert.equal(db.articles.get("finnhub_8776078"), null)
 	assert.ok(db.articles.get("rss_keep_1"))
 	assert.equal(db.logs.list({ articleId: "finnhub_8776078", isAdmin: true }).length, 0)
+	const spxShifts = db.logs.getShifts("SPX", "", 10)
+	assert.equal(spxShifts.find(function (s) { return s.id === orphanRollupId }), undefined, "Composite rollup triggered solely by Finnhub must be pruned")
+	const mixedShift = spxShifts.find(function (s) { return s.id === mixedRollupId })
+	assert.ok(mixedShift, "Mixed-trigger composite rollup must be retained")
+	assert.deepEqual(mixedShift.metadata_json.trigger_article_ids, ["rss_keep_1"], "Finnhub article IDs must be stripped from mixed-trigger rollups")
 	db.close()
 })
 

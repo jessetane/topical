@@ -49,6 +49,9 @@ export function up ({ sqlite }) {
 		}
 	}
 	if (tables.includes("articles")) {
+		const finnhubIds = new Set(
+			sqlite.prepare("SELECT id FROM articles WHERE id LIKE 'finnhub_%' OR LOWER(source) LIKE 'finnhub%'").all().map(function(r) { return r.id })
+		)
 		if (tables.includes("logs")) {
 			sqlite.exec(`
 				DELETE FROM logs
@@ -57,6 +60,29 @@ export function up ({ sqlite }) {
 				)
 				OR (event = 'duplicate' AND LOWER(reason) LIKE '%finnhub%');
 			`)
+			const rollupRows = sqlite.prepare(`
+				SELECT id, metadata_json
+				FROM logs
+				WHERE article_id IS NULL
+				  AND metadata_json IS NOT NULL
+				  AND metadata_json LIKE '%finnhub_%'
+			`).all()
+			const deleteLogStmt = sqlite.prepare("DELETE FROM logs WHERE id = ?")
+			const updateLogMetaStmt = sqlite.prepare("UPDATE logs SET metadata_json = ? WHERE id = ?")
+			for (const r of rollupRows) {
+				let meta = null
+				try { meta = JSON.parse(r.metadata_json) } catch { meta = null }
+				if (!meta || !Array.isArray(meta.trigger_article_ids) || meta.trigger_article_ids.length === 0) continue
+				const remaining = meta.trigger_article_ids.filter(function(aid) {
+					return typeof aid === "string" && !aid.startsWith("finnhub_") && !finnhubIds.has(aid)
+				})
+				if (remaining.length === 0) {
+					deleteLogStmt.run(r.id)
+				} else if (remaining.length !== meta.trigger_article_ids.length) {
+					meta.trigger_article_ids = remaining
+					updateLogMetaStmt.run(JSON.stringify(meta), r.id)
+				}
+			}
 		}
 		sqlite.exec("DELETE FROM articles WHERE id LIKE 'finnhub_%' OR LOWER(source) LIKE 'finnhub%';")
 	}
