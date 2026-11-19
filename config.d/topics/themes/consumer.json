@@ -11,6 +11,7 @@
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000116",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml"
 	],
+	"match": "Focus on national/regional retail sales prints, consumer confidence surveys, household credit and delinquency trends, industry-wide e-commerce/hospitality demand, and structural consumer spending shifts. Reject stock-pick listicles, isolated single-retailer stock-mover or earnings recaps lacking sector-wide consumer spending data, and ex-post market-reaction wraps.",
 	"score": "Score intrinsically for global/major-market consumer spending and retail sector strength weighted by sector-wide macroeconomic scale (US/G7/Eurozone/China Census retail sales prints, consumer confidence surveys, industry-wide credit delinquency or holiday spending data, and broad macro consumer shifts command weight; isolated single-company earnings beats/misses, syndicated single-retailer recaps, store-level promotions, or localized small-economy prints must be scored as neutral Bucket 2 / 0.0): +1.0 indicates strong national retail sales, rising consumer confidence, broad industry-wide travel/discretionary spending expansion, and healthy household balance sheets; -1.0 indicates broad consumer spending pullbacks, falling confidence, rising industry-wide household credit delinquencies, or sector-wide retail demand contraction.",
 	"meta": {
 		"keywords": [

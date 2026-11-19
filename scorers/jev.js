@@ -7,9 +7,9 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, quantitative market-structure/positioning data, or authoritative institutional assessments introducing net-new events or data; reject pure opinion/commentary without new data ('Case For', 'Should You Buy'), generic listicles or periodic digests ('This Week In', 'In Brief'), and ex-post recaps rehashing prior events without net-new regime or positioning data."
+export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, quantitative/empirical data or structural analysis, or authoritative institutional assessments introducing net-new events or data; reject pure opinion/commentary without new data ('Case For'), generic listicles or periodic digests ('This Week In', 'In Brief'), and ex-post recaps rehashing prior events without net-new empirical or structural data."
 
-export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, materiality, and primary reporting: official disclosures/releases, investigative scoops, quantitative market-structure/positioning data, authoritative institutional assessments, and primary reporting of net-new hard data command full weight; follow-on opinion/commentary, retrospective recaps of prior events without net-new data, periodic digests/listicles, and immaterial items outside the rubric's scope must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
+export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, materiality, and primary reporting: official disclosures/releases, investigative scoops, quantitative/empirical data and structural analysis, authoritative institutional assessments, and primary reporting of net-new hard data command full weight; follow-on opinion/commentary, retrospective recaps of prior events without net-new data, periodic digests/listicles, and immaterial items outside the rubric's scope must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
 
 export const JEV_SCORE_CRITERIA = [
 	"transformative -1.0 pole shift with hard primary data per the Scoring Rubric (-1.0)",
@@ -128,7 +128,7 @@ export class JevScorer extends BaseScorer {
 				instructions: `${topicLabel}: ${matchCriteria}`
 			}
 			if (hasRubricScoring) {
-				const rawRubric = scoreRules || `Evaluate directional sentiment/price pressure on ${topicLabel}.`
+				const rawRubric = scoreRules || `Evaluate intrinsic directional momentum and trajectory on ${topicLabel}.`
 				const baseRubric = (topicDesc && !rawRubric.includes(topicDesc)) ? `${topicDesc} ${rawRubric}` : rawRubric
 				const rubric = baseRubric.includes(JEV_CREDIBILITY_GUIDANCE) ? baseRubric : `${baseRubric} ${JEV_CREDIBILITY_GUIDANCE}`
 				allQuestions[scoreKey] = {

@@ -1502,10 +1502,21 @@ test("VIX Stage-2 finance cross-pollination, index/options RSS routing, and mark
 	const finMatchQ = allQs.find(function(q) { return q.type === "noul" && q.instructions.startsWith("finance (") })
 	const vixMatchQ = allQs.find(function(q) { return q.type === "noul" && q.instructions.startsWith("VIX (") })
 	const vixScoreQ = allQs.find(function(q) { return q.type === "score" && q.instructions.startsWith("VIX (") })
-	assert.ok(finMatchQ.instructions.includes("derivatives and options market structure") && finMatchQ.instructions.includes("quantitative market-structure/positioning data"), "Stage-1 finance match prompt must explicitly cover derivatives/options market structure so Stage-2 VIX fanout fires")
+	assert.ok(finMatchQ.instructions.includes("derivatives and options market structure") && finMatchQ.instructions.includes("derivatives/options market-structure or positioning data"), "Stage-1 finance match prompt must explicitly cover derivatives/options market structure so Stage-2 VIX fanout fires")
 	assert.ok(vixMatchQ.instructions.includes("dealer gamma"), "VIX match prompt must include dealer gamma market-structure criteria")
 	assert.ok(vixMatchQ.instructions.includes("Reject isolated single-stock corporate news"), "VIX match prompt must reject isolated single-stock noise arriving on SPY/QQQ feeds")
 	assert.ok(!vixMatchQ.instructions.includes("'What Does X Mean'"), "VIX match prompt must not reject market-structure explainers titled 'what it means for the S&P 500'")
 	assert.ok(vixScoreQ.instructions.includes("quantitative market-structure"), "VIX score prompt must give full weight to quantitative market-structure data")
+	capturedQuestions.length = 0
+	const artChecker = new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } })
+	const fineArtTopic = engine.db.topics.get("fine_art", "")
+	await artChecker.evaluateArticleMultiTopic(
+		{ id: "art_exhibit", title: "Whitney Biennial opens representational painting wing", content: "Curatorial survey expands gallery patronage.", published_at: now },
+		[{ topic: fineArtTopic, topicRef: "fine_art", db: engine.db }, { topic: { id: "FUSION", owner_id: "u1", name: "Magnetic Confinement Fusion", score: "" }, topicRef: "u1/FUSION", db: engine.db }]
+	)
+	const nonFinanceQs = capturedQuestions.flatMap(function(qObj) { return Object.values(qObj) }).map(function(q) { return q.instructions }).join("\n")
+	for (const financeTerm of ["stock-pick", "Should You Buy", "market-structure", "dealer gamma", "price pressure", "Stocks/Markets Fall"]) {
+		assert.ok(!nonFinanceQs.includes(financeTerm), `Non-finance/domain-agnostic JEV prompt leaked finance jargon "${financeTerm}"`)
+	}
 	engine.stop()
 })

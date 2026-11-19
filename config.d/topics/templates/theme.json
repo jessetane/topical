@@ -1,15 +1,15 @@
 {
 	"id": "theme",
 	"name": "Standard Theme Intelligence Blueprint",
-	"description": "Base blueprint for thematic, macroeconomic, and industry intelligence topics: policy announcements, data releases, sector dynamics, and intrinsic direction scoring.",
+	"description": "Base blueprint for thematic, cultural, scientific, policy, industry, and macroeconomic intelligence topics: primary developments, data releases, institutional actions, and intrinsic trajectory scoring.",
 	"is_template": true,
 	"is_public": true,
 	"sources": [
 		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
 	],
-	"match": "Focus on primary thematic, sector, policy, and macroeconomic developments, official data releases, institutional actions, quantitative market-structure/positioning data, regulatory/legislative changes, and structural supply/demand shifts directly advancing the theme. Reject secondary stock-pick listicles, valuation opinion pieces, isolated single-stock mover/earnings recaps lacking sector-wide or macro data, and ex-post stock, index, or FX market-reaction wraps ('Stocks/Markets Fall/Climb on...').",
-	"score": "Score intrinsically for the underlying thematic, sector, or macroeconomic trajectory per the topic's rubric and scale: +1.0 indicates strong expansion, favorable momentum, or rising metric pressure; -1.0 indicates sharp contraction, severe disruption, or falling metric pressure.",
-	"synthesize": "Synthesize underlying thematic, industry, or macroeconomic trajectory, policy developments, and market implications.",
+	"match": "Focus on primary thematic, cultural, scientific, sector, policy, and systemic developments, official data or research releases, institutional actions, regulatory/legislative changes, and structural shifts directly advancing the theme. Reject secondary opinion pieces, promotional listicles, isolated single-entity recaps lacking broader thematic or domain-wide scope, and ex-post reaction wraps rehashing prior events without net-new data.",
+	"score": "Score intrinsically for the underlying thematic, cultural, scientific, industry, or systemic trajectory per the topic's rubric and scale: +1.0 indicates strong expansion, favorable momentum, or rising metric pressure; -1.0 indicates sharp contraction, severe disruption, or falling metric pressure.",
+	"synthesize": "Synthesize underlying thematic trajectory, primary developments, structural shifts, and domain-wide implications.",
 	"meta": {
 		"keywords": [
 			"{keyword}"
