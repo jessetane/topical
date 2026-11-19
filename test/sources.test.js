@@ -1015,4 +1015,37 @@ test("Migration 038 tightens platform-owned secondary feed max_interval_ms to 5m
 	db.close()
 })
 
+test("RssSource resolves relative item links against feedUrl", async function () {
+	const originalFetch = globalThis.fetch
+	const nowUtc = new Date().toUTCString()
+	globalThis.fetch = async function () {
+		return {
+			ok: true,
+			status: 200,
+			headers: { get: function () { return null } },
+			text: async function () {
+				return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>EIA Press Releases</title>
+	<item>
+		<title>EIA raises November natural gas storage forecast after warm start</title>
+		<link>/pressroom/releases/press594.php?utm_source=rss#top</link>
+		<description>EIA expects 70 Bcf more natural gas in storage.</description>
+		<pubDate>${nowUtc}</pubDate>
+	</item>
+</channel></rss>`
+			}
+		}
+	}
+	try {
+		const rss = new RssSource()
+		const articles = await rss.fetchArticles({
+			leafTopics: [{ id: "energy", owner_id: "", sources: ["https://www.eia.gov/rss/press_rss.xml"] }]
+		})
+		assert.equal(articles.length, 1)
+		assert.equal(articles[0].url, "https://www.eia.gov/pressroom/releases/press594.php")
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+
 

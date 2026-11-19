@@ -85,10 +85,11 @@ export class RssSource extends BaseSource {
 		return "rss_" + createHash("sha256").update(input).digest("hex").slice(0, 16)
 	}
 
-	normalizeUrl(raw) {
+	normalizeUrl(raw, baseUrl = null) {
 		if (!raw) return null
 		try {
-			const u = new URL(raw)
+			const trimmed = raw.trim()
+			const u = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed)
 			u.hash = ""
 			u.searchParams.delete("utm_source")
 			u.searchParams.delete("utm_medium")
@@ -395,7 +396,7 @@ export class RssSource extends BaseSource {
 						for (const item of parsed) {
 							if (item.publishedAt < cutoff) continue
 							if (this.isLowContent(item)) continue
-							const normalizedUrl = this.normalizeUrl(item.url)
+							const normalizedUrl = this.normalizeUrl(item.url, feedUrl)
 							const domainDescs = extractDomainDescriptors(feedUrl)
 							const templates = feedToOriginTemplates.get(feedUrl) ? Array.from(feedToOriginTemplates.get(feedUrl)) : []
 							const originSources = Array.from(new Set([
