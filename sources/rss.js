@@ -355,7 +355,15 @@ export class RssSource extends BaseSource {
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers })
 						if (notModified) {
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: 304, newItems: 0 })
+							if (db?.feeds) {
+								db.feeds.recordFetchResult(feedUrl, {
+									now,
+									source_id: "RSS",
+									status: 304,
+									newItems: 0,
+									cache_control: res?.headers?.get?.("cache-control") || null
+								})
+							}
 							return
 						}
 						if (!res || !res.ok) {
@@ -439,7 +447,8 @@ export class RssSource extends BaseSource {
 								status: 200,
 								newItems: newItemCount,
 								etag: cachedEntry?.etag || res.headers?.get?.("etag") || null,
-								last_modified: cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null
+								last_modified: cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null,
+								cache_control: res.headers?.get?.("cache-control") || null
 							})
 						}
 					} catch (err) {

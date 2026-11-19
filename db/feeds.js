@@ -2,10 +2,28 @@ import { extractDomainDescriptors } from "../resolver.js"
 
 export const MIN_INTERVAL_MS = 60000
 export const PRIMARY_MAX_INTERVAL_MS = 60000
+export const CONDITIONAL_PLATFORM_MAX_INTERVAL_MS = 180000
 export const PLATFORM_MAX_INTERVAL_MS = 300000
 export const DEFAULT_MAX_INTERVAL_MS = 900000
 export const ERROR_MAX_BACKOFF_MS = 3600000
 export const DEFAULT_INTERVAL_MS = 300000
+
+export function parseCacheControlMaxAgeMs (headerValue) {
+	if (!headerValue || typeof headerValue !== "string") return 0
+	const parts = headerValue.toLowerCase().split(",")
+	let maxAgeSec = 0
+	for (const rawPart of parts) {
+		const part = rawPart.trim()
+		if (part === "no-cache" || part === "no-store" || part === "must-revalidate") {
+			return 0
+		}
+		if (part.startsWith("max-age=")) {
+			const val = parseInt(part.slice(8).trim(), 10)
+			if (Number.isFinite(val) && val > 0) maxAgeSec = val
+		}
+	}
+	return maxAgeSec * 1000
+}
 
 export function resolveMaxIntervalMs (entry = {}) {
 	if (entry && typeof entry === "object") {
@@ -201,7 +219,13 @@ export function recordFetchResult (db, url, result = {}) {
 	const maxIntervalMs = result.max_interval_ms !== undefined || result.primary !== undefined
 		? resolveMaxIntervalMs(result)
 		: (existing && Number(existing.max_interval_ms) > 0 ? Number(existing.max_interval_ms) : DEFAULT_MAX_INTERVAL_MS)
-	const currentAvg = existing ? Math.min(maxIntervalMs, Number(existing.avg_interval_ms || DEFAULT_INTERVAL_MS)) : Math.min(DEFAULT_INTERVAL_MS, maxIntervalMs)
+	const etag = result.etag !== undefined ? (result.etag || existing?.etag || null) : (existing?.etag || null)
+	const lastModified = result.last_modified !== undefined ? (result.last_modified || existing?.last_modified || null) : (existing?.last_modified || null)
+	const hasValidators = Boolean(etag || lastModified || status === 304)
+	const effectiveMaxMs = (hasValidators && maxIntervalMs === PLATFORM_MAX_INTERVAL_MS)
+		? CONDITIONAL_PLATFORM_MAX_INTERVAL_MS
+		: maxIntervalMs
+	const currentAvg = existing ? Math.min(effectiveMaxMs, Number(existing.avg_interval_ms || DEFAULT_INTERVAL_MS)) : Math.min(DEFAULT_INTERVAL_MS, effectiveMaxMs)
 	let nextAvg = currentAvg
 	let nextFetchAt = now + currentAvg
 	let errorCount = existing ? Number(existing.error_count || 0) : 0
@@ -216,14 +240,17 @@ export function recordFetchResult (db, url, result = {}) {
 		lastError = null
 		const newItems = Number(result.newItems ?? result.new_items ?? 0)
 		if (status === 304 || newItems === 0) {
-			nextAvg = Math.min(maxIntervalMs, Math.round(currentAvg * 1.25))
+			nextAvg = Math.min(effectiveMaxMs, Math.round(currentAvg * 1.25))
 		} else {
-			nextAvg = Math.min(maxIntervalMs, Math.max(MIN_INTERVAL_MS, Math.round(currentAvg * 0.75)))
+			nextAvg = Math.min(effectiveMaxMs, Math.max(MIN_INTERVAL_MS, Math.round(currentAvg * 0.75)))
+		}
+		const rawCc = result.cache_control ?? result.cacheControl ?? null
+		if (rawCc && !hasValidators) {
+			const ccFloorMs = Math.min(maxIntervalMs, Math.max(MIN_INTERVAL_MS, parseCacheControlMaxAgeMs(rawCc)))
+			if (ccFloorMs > nextAvg) nextAvg = ccFloorMs
 		}
 		nextFetchAt = now + nextAvg
 	}
-	const etag = result.etag !== undefined ? (result.etag || existing?.etag || null) : (existing?.etag || null)
-	const lastModified = result.last_modified !== undefined ? (result.last_modified || existing?.last_modified || null) : (existing?.last_modified || null)
 	db.prepare(`
 		INSERT INTO feeds (url, source_id, domain, etag, last_modified, avg_interval_ms, max_interval_ms, next_fetch_at, last_fetched_at, last_status, last_error, error_count)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -389,8 +389,9 @@ export class SecSource extends BaseSource {
 				try {
 					const { notModified, status, response: res } = await this.fetchWithConditionalCache(submissionsUrl, { headers })
 					if (notModified) {
+						const cc = res?.headers?.get?.("cache-control") || null
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 304, newItems: 0 })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 304, newItems: 0, cache_control: cc })
 						}
 						return
 					}
@@ -452,6 +453,7 @@ export class SecSource extends BaseSource {
 					const cachedEntry = this.httpCache.get(submissionsUrl)
 					const etag = cachedEntry?.etag || res.headers?.get?.("etag") || null
 					const lastModified = cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null
+					const cacheControl = res.headers?.get?.("cache-control") || null
 					for (const sp of specs) {
 						if (etag || lastModified) {
 							this.httpCache.set(sp.instanceUrl, { etag, lastModified, lastFetchedAt: now })
@@ -463,7 +465,8 @@ export class SecSource extends BaseSource {
 								status: 200,
 								newItems: newItemCount,
 								etag,
-								last_modified: lastModified
+								last_modified: lastModified,
+								cache_control: cacheControl
 							})
 						}
 					}

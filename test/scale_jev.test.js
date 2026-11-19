@@ -1236,15 +1236,26 @@ test("Declarative primary source fast-polling: config validation, RssSource sync
 	let ppiRow = ppiFeed
 	let wsjRow = wsjFeed
 	let userRow = userBlogFeed
+	const uncachedPlatformFeed = db.feeds.get("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258")
+	let uncachedRow = uncachedPlatformFeed
 	for (let i = 0; i < 12; i++) {
 		t += 60000
 		ppiRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t, status: 304, newItems: 0 })
-		wsjRow = db.feeds.recordFetchResult(wsjFeed.url, { now: t, status: 304, newItems: 0 })
-		userRow = db.feeds.recordFetchResult(userBlogFeed.url, { now: t, status: 304, newItems: 0 })
+		wsjRow = db.feeds.recordFetchResult(wsjFeed.url, { now: t, status: 304, newItems: 0, etag: "\"wsj-etag-1\"" })
+		uncachedRow = db.feeds.recordFetchResult(uncachedPlatformFeed.url, { now: t, status: 200, newItems: 0 })
+		userRow = db.feeds.recordFetchResult(userBlogFeed.url, { now: t, status: 304, newItems: 0, etag: "\"user-etag\"" })
 	}
 	assert.equal(ppiRow.avg_interval_ms, 60000, "Primary feed must never back off past 60s on weeks of 304 responses")
-	assert.equal(wsjRow.avg_interval_ms, 300000, "Platform secondary feed must cap 304 backoff at 5m")
+	assert.equal(wsjRow.avg_interval_ms, 180000, "Validator-backed (ETag/304) platform feed dynamically tightens cap to 3m (180000ms)")
+	assert.equal(uncachedRow.avg_interval_ms, 300000, "Uncached platform feed (no ETag/Last-Modified) stays capped at 5m (300000ms)")
 	assert.equal(userRow.avg_interval_ms, 900000, "User secondary feed must cap 304 backoff at 15m")
+	const ccBurstRow = db.feeds.recordFetchResult(uncachedPlatformFeed.url, {
+		now: t + 60000,
+		status: 200,
+		newItems: 3,
+		cache_control: "public, max-age=300, stale-while-revalidate=75"
+	})
+	assert.equal(ccBurstRow.avg_interval_ms, 300000, "Uncached feed advertising Cache-Control max-age=300 must not poll faster than its CDN max-age")
 	let errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + 60000, status: 503, error: "HTTP 503" })
 	for (let i = 0; i < 5; i++) {
 		errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + (i + 2) * 60000, status: 503, error: "HTTP 503" })
