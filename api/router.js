@@ -1028,14 +1028,14 @@ addRoute("GET", "/api/logs", {
 
 addRoute("GET", "/api/sse", {
 	public: false,
-	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream of `event: shift` frames (with empty `: keepalive` comments). When `after_id` or `Last-Event-ID` is provided, replays missed shifts in chronological `id ASC` order first, then transitions seamlessly to live `event: shift` frames.",
+	description: "Real-time outbound Server-Sent Events (`text/event-stream`) stream of `event: shift` frames (with empty `: keepalive` comments). When `after_id` or `Last-Event-ID` is provided, replays missed shifts in chronological `id ASC` order first, then transitions seamlessly to live `event: shift` frames. Supports sparse joined projections such as `include=article&fields=id,topic,score,score_delta,created_at,article.published_at`.",
 	schema: {
 		type: "object",
 		properties: {
 			topics: { type: "string", description: "Optional comma-separated topic references (e.g. 'SPX,VIX,NVDA,monetary_policy'); omit for all accessible scored topics" },
 			after_id: { type: "integer", description: "Optional monotonic log ID cursor to replay missed shifts before live streaming (also accepts `Last-Event-ID` HTTP header)" },
 			min_delta: { type: "number", description: "Optional minimum absolute `score_delta` filter for `shift` events" },
-			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach full `article` object on `shift` events)" },
+			include: { type: "string", description: "Optional comma-separated relations to join ('article' to attach `article` object on `shift` events; pair with `fields=...,article.published_at` for compact projections)" },
 			all: { type: "boolean", description: "Admin only: subscribe across all users' private scored topics when `topics` is omitted" }
 		}
 	},
