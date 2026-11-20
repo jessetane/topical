@@ -5,9 +5,11 @@
 	"is_public": true,
 	"sources": [
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EVIX&region=US&lang=en-US",
+		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=VXX&region=US&lang=en-US",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=SPY&region=US&lang=en-US",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=QQQ&region=US&lang=en-US",
+		"https://www.cboe.com/insights/rss/",
 		"https://www.cftc.gov/RSS/RSSGP/rssgp.xml",
 		"https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
 		"https://feeds.content.dowjones.io/public/rss/mw_topstories",
@@ -18,20 +20,12 @@
 	"themes": [
 		"finance"
 	],
-	"match": "Focus on Cboe Volatility Index (VIX, VIX1D, VVIX) movements, S&P 500/Nasdaq options implied volatility, dealer gamma positioning (negative gamma, 0DTE convexity, vol-control/CTA systematic flows), put-call skew, VIX term structure, institutional hedging demand, and broad equity market fear or complacency regimes (including quantitative market-structure explainers and active fear-gauge flashes even alongside post-earnings or index session wraps). Reject isolated single-stock corporate news that does not address index-level volatility, options positioning, or broad market risk regimes.",
-	"score": "Score intrinsically for equity market volatility, options market-structure stress, and fear (VIX): quantitative market-structure data (record-negative dealer gamma, 0DTE/CTA convexity deleveraging, put-skew surges, or VIX term-structure backwardation) and active fear-gauge flashes command full directional weight alongside spot VIX/VIX1D spikes; +1.0 indicates surging VIX/VIX1D, sharp broad market selloffs, negative dealer gamma amplification, surging hedging demand, or rising tail-risk fear; -1.0 indicates volatility compression, falling VIX, positive dealer gamma pinning, calm or complacent market conditions, and risk-on stability.",
+	"match": "Focus on Cboe Volatility Index (VIX, VIX1D, VVIX) movements, S&P 500/Nasdaq options implied volatility, dealer gamma positioning (negative gamma, 0DTE convexity, vol-control/CTA systematic flows), put-call skew, VIX term structure, institutional hedging demand, and broad equity market volatility surges or calm/complacency regimes (including short wire/RSS dispatches and quantitative market-structure explainers reporting active market-wide volatility spikes or compressions). Reject isolated single-stock corporate news or single-stock volatility that does not address index-level volatility, options positioning, or broad equity market volatility regimes.",
+	"score": "Score intrinsically for equity market volatility, options market-structure stress, and fear (VIX): spot VIX/VIX1D spikes, quantitative market-structure data (record-negative dealer gamma, 0DTE/CTA convexity deleveraging, put-skew surges, or VIX term-structure backwardation), and credible wire/RSS dispatches reporting active market-wide volatility surges or compressions command directional weight; +1.0 indicates surging VIX/VIX1D, broad equity volatility spikes, negative dealer gamma amplification, or rising tail-risk hedging demand; -1.0 indicates volatility compression, falling VIX, positive dealer gamma pinning, calm or complacent market conditions, and risk-on stability.",
 	"synthesize": "Synthesize equity market volatility trajectory, options dealer-gamma and hedging positioning, and tail-risk sentiment.",
 	"meta": {
 		"tickers": [
 			"VIX"
-		],
-		"keywords": [
-			"Cboe VIX",
-			"volatility index",
-			"implied volatility",
-			"market fear gauge",
-			"options hedging demand",
-			"dealer gamma exposure"
 		]
 	}
 }
