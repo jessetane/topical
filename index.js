@@ -694,14 +694,22 @@ export class Engine extends EventTarget {
 		const maxArticles = Number.isInteger(options.maxArticles) && options.maxArticles > 0 ? Math.min(options.maxArticles, 100) : 100
 		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : (options.networkFetch !== undefined ? Boolean(options.networkFetch) : true)
 		const lookbackCutoff = Date.now() - lookbackMs
+		this.loadActiveWatchlistTopics()
+		const activeTopicSet = this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db)
+		const directLeafSet = new Set(this.dagResolver.getFlatLeafDependencies(qualified, this.db))
 		const leafRefs = this.dagResolver.getActiveLeaves([qualified], this.db)
 		const leafTopics = []
 		for (const ref of leafRefs) {
 			const lParsed = parseTopicId(ref)
 			const resolved = this.db.topics.get(lParsed.id, lParsed.owner_id)
-			if (resolved && !isCompositeTopic(resolved) && !resolved.is_template) {
-				leafTopics.push(resolved)
+			if (!resolved || isCompositeTopic(resolved) || resolved.is_template) continue
+			if (!directLeafSet.has(ref)) {
+				const rawThemeState = this.db.topicState.get(lParsed.id, lParsed.owner_id, { raw: true })
+				if (activeTopicSet.has(ref) && rawThemeState && (rawThemeState.last_routed_seq > 0 || rawThemeState.updated_at)) {
+					continue
+				}
 			}
+			leafTopics.push(resolved)
 		}
 		if (leafTopics.length === 0) {
 			const topTopic = this.db.topics.get(parsed.id, parsed.owner_id)

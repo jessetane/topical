@@ -1316,3 +1316,100 @@ test("backfillTopic advances last_routed_seq past capped older articles with hig
 	db.close()
 })
 
+test("backfillTopic skips force-fetching and re-evaluating warm active subscribed themes while preserving Stage-2 cross-pollination and cold-theme backfill", async function() {
+	const db = createDb(":memory:")
+	const user = db.users.findOrCreateByEmail("curator@example.com", { capabilities: ["paid"] })
+	db.topics.upsert({
+		id: "WARM_THEME",
+		owner_id: "",
+		name: "Warm Active Theme",
+		is_public: 1,
+		sources: ["https://feeds.example.com/warm-theme.xml"],
+		score: "Score warm theme."
+	})
+	db.topics.upsert({
+		id: "COLD_THEME",
+		owner_id: "",
+		name: "Cold Idle Theme",
+		is_public: 1,
+		sources: ["https://feeds.example.com/cold-theme.xml"],
+		score: "Score cold theme."
+	})
+	db.topics.upsert({
+		id: "GALLERY_RADAR",
+		owner_id: user.id,
+		name: "Gallery Radar",
+		is_public: 0,
+		sources: ["https://feeds.example.com/gallery-direct.xml"],
+		themes: ["WARM_THEME", "COLD_THEME"],
+		score: "Score gallery radar."
+	})
+	const now = Date.now()
+	db.watchlists.create({ user_id: user.id, name: "Active Theme Watch", topics: ["WARM_THEME"], is_active: true })
+	db.articles.insert({
+		id: "art_warm_matched",
+		title: "Biennale Announces Major Pavilion Expansion",
+		content: "Curators unveiled twelve new commissions.",
+		source: "RSS",
+		source_template: "https://feeds.example.com/warm-theme.xml",
+		source_instance: "https://feeds.example.com/warm-theme.xml",
+		published_at: now - 3600000
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_warm_matched",
+		topic_id: "WARM_THEME",
+		owner_id: "",
+		old_score: 0,
+		new_score: 0.4,
+		score_delta: 0.4,
+		confidence: 0.9,
+		created_at: now - 3500000
+	})
+	db.topicState.upsert({ topic_id: "WARM_THEME", owner_id: "", score: 0.4, confidence: 0.9, last_routed_seq: 10, updated_at: now - 3600000 })
+	const fetchedLeafSets = []
+	const mockSource = {
+		name: "MockSource",
+		fetchArticles: async function({ leafTopics }) {
+			fetchedLeafSets.push(leafTopics.map(function(t) { return t.owner_id ? `${t.owner_id}/${t.id}` : t.id }))
+			if (leafTopics.some(function(t) { return t.id === "COLD_THEME" })) {
+				return [{
+					id: "art_cold_fetched",
+					title: "Museum Acquires Landmark Sculpture Collection",
+					content: "Acquisition adds 40 works.",
+					source: "RSS",
+					source_template: "https://feeds.example.com/cold-theme.xml",
+					source_instance: "https://feeds.example.com/cold-theme.xml",
+					published_at: now - 1800000
+				}]
+			}
+			return []
+		}
+	}
+	const evaluatedPairs = []
+	const engine = new Engine({ db, sources: [mockSource], synthesizer: { synthesizeLeaf: async function() { return null }, synthesizeComposite: async function() { return null } } })
+	engine.scorer.provider = {
+		name: "MockJev",
+		evaluateArticleMultiTopic: async function(art, list) {
+			const out = new Map()
+			for (const item of list) {
+				evaluatedPairs.push(`${item.qualifiedTopic}:${art.id}`)
+				out.set(item.qualifiedTopic, { match: true, score_delta: 0.25, confidence: 0.85, metadata_json: { jev: { noul: 0.8 } } })
+			}
+			return out
+		}
+	}
+	const qGallery = `${user.id}/GALLERY_RADAR`
+	const bfRes = await engine.backfillTopic(qGallery, { fetchFeeds: true, duration: "24h" })
+	assert.deepEqual(fetchedLeafSets[0].sort(), ["COLD_THEME", qGallery].sort(), "backfillTopic must skip force-fetching warm active WARM_THEME while still fetching COLD_THEME and target leaf")
+	assert.equal(evaluatedPairs.some(function(p) { return p.startsWith("WARM_THEME:") }), false, "backfillTopic must not rewind or re-evaluate warm active subscribed theme")
+	assert.ok(evaluatedPairs.includes(`${qGallery}:art_warm_matched`), "backfillTopic must still Stage-2 cross-pollinate existing matches from skipped warm theme")
+	assert.ok(evaluatedPairs.includes("COLD_THEME:art_cold_fetched") && evaluatedPairs.includes(`${qGallery}:art_cold_fetched`), "backfillTopic must fetch and cross-pollinate cold subscribed theme")
+	assert.ok(bfRes.state.score > 0)
+	fetchedLeafSets.length = 0
+	await engine.backfillTopic("WARM_THEME", { fetchFeeds: true, duration: "24h" })
+	assert.deepEqual(fetchedLeafSets[0], ["WARM_THEME"], "Direct backfillTopic on WARM_THEME itself must still fetch and backfill WARM_THEME")
+	engine.stop()
+	db.close()
+})
+
