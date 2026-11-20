@@ -355,5 +355,8 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(fineArtPaused.state.active, false, "Pausing watchlist must flip state.active back to false")
 		const bfPaused = JSON.parse((await callHttpApi(adminToken, { method: "POST", url: "/api/topics/fine_art/backfill", body: { duration: "24h" } }, 49)).result.content[0].text)
 		assert.equal(bfPaused.state.active, false, "POST /api/topics/:topic/backfill must report state.active=false when unwatched")
+		testDb.topics.upsert({ id: "UNSCORED_LEADS", owner_id: analystUser.id, name: "Unscored Leads", is_public: 0, match: "Match leads.", extract: { company: "string" } })
+		const bfUnscored = JSON.parse((await callHttpApi(analystToken, { method: "POST", url: "/api/topics/UNSCORED_LEADS/backfill", body: { duration: "24h" } }, 50)).result.content[0].text)
+		assert.equal(bfUnscored.state, null, "POST /api/topics/:topic/backfill must omit score state on unscored extract-only topics")
 	})
 })

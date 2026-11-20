@@ -564,8 +564,11 @@ async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feed
 		})
 		if (bfRes && bfRes.state) {
 			const effectiveTopic = resolveEffectiveTopic(existing, db) || existing
-			const isActive = isScoredTopic(effectiveTopic, db) ? resolveActiveSet(db, engine).has(qk) : false
-			bfRes.state = formatTopicState(bfRes.state, isCompositeTopic(effectiveTopic), null, isActive)
+			if (isScoredTopic(effectiveTopic, db)) {
+				bfRes.state = formatTopicState(bfRes.state, isCompositeTopic(effectiveTopic), null, resolveActiveSet(db, engine).has(qk))
+			} else {
+				bfRes.state = null
+			}
 		}
 		return bfRes
 	}
