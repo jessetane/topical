@@ -1413,3 +1413,79 @@ test("backfillTopic skips force-fetching and re-evaluating warm active subscribe
 	db.close()
 })
 
+test("reloadWatchlists auto-warms newly activated cold topics over 24h once (notify: false) without colliding with cold-start feed watermarking", async function() {
+	const db = createDb(":memory:")
+	const user = db.users.findOrCreateByEmail("reader@example.com", { capabilities: ["paid"] })
+	const feedUrl = "https://feeds.example.com/architecture-daily.xml"
+	db.topics.upsert({
+		id: "URBAN_DESIGN",
+		owner_id: user.id,
+		name: "Urban Design",
+		is_public: 0,
+		sources: [{ url: feedUrl, max_interval_ms: 120000 }],
+		score: "Score urban design developments."
+	})
+	const now = Date.now()
+	const eightHoursAgoIso = new Date(now - 8 * 3600000).toUTCString()
+	const thirtySixHoursAgoIso = new Date(now - 36 * 3600000).toUTCString()
+	const originalFetch = globalThis.fetch
+	let feedFetchCount = 0
+	globalThis.fetch = async function() {
+		feedFetchCount++
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function() { return null } },
+			text: async function() {
+				return `<rss version="2.0"><channel><title>Architecture Daily</title>
+					<item><title>City Council Approves Waterfront Transit Corridor</title><link>https://example.com/transit-8h</link><description>Eight-hour-old urban transit approval</description><pubDate>${eightHoursAgoIso}</pubDate></item>
+					<item><title>Older Zoning Hearing Recap From Two Days Ago</title><link>https://example.com/zoning-36h</link><description>Thirty-six-hour-old zoning item</description><pubDate>${thirtySixHoursAgoIso}</pubDate></item>
+				</channel></rss>`
+			}
+		}
+	}
+	try {
+		const { RssSource } = await import("../sources/rss.js")
+		const analyzedEvents = []
+		const engine = new Engine({
+			db,
+			sources: [new RssSource()],
+			synthesizer: { synthesizeLeaf: async function() { return null }, synthesizeComposite: async function() { return null } }
+		})
+		engine.addEventListener("analyzed", function(e) { analyzedEvents.push(e.detail) })
+		engine.scorer.provider = {
+			name: "MockJev",
+			evaluateArticleMultiTopic: async function(art, list) {
+				const out = new Map()
+				for (const item of list) {
+					out.set(item.qualifiedTopic, { match: true, score_delta: 0.35, confidence: 0.9 })
+				}
+				return out
+			}
+		}
+		engine.running = true
+		const qTopic = `${user.id}/URBAN_DESIGN`
+		const wl = db.watchlists.create({ user_id: user.id, name: "Design Radar", topics: [qTopic], is_active: true })
+		const pollPromise = engine.runPollCycle()
+		await engine.reloadWatchlists()
+		await pollPromise
+		await engine._enqueuePipeline(function() {})
+		const warmedState = db.topicState.get("URBAN_DESIGN", user.id)
+		assert.ok(warmedState && warmedState.score > 0, "Newly watched cold topic must auto-warm its 24h state despite 2*max_interval_ms live feed watermarking")
+		const logs = db.logs.list({ topicId: "URBAN_DESIGN", ownerId: user.id, event: "analyzed", includeArticle: true })
+		assert.equal(logs.length, 1, "24h auto-warm must ingest 8h-old item and exclude 36h-old item")
+		assert.ok(logs[0].article.title.includes("Waterfront Transit"))
+		assert.equal(analyzedEvents.length, 0, "Initial 24h auto-warm must run silently with notify: false")
+		const fetchesAfterWarm = feedFetchCount
+		db.watchlists.update(wl.id, { is_active: false })
+		await engine.reloadWatchlists()
+		db.watchlists.update(wl.id, { is_active: true })
+		await engine.reloadWatchlists()
+		await engine._enqueuePipeline(function() {})
+		assert.equal(feedFetchCount, fetchesAfterWarm, "Re-enabling watchlist on an already-warmed topic must not re-trigger backfill")
+		engine.stop()
+	} finally {
+		globalThis.fetch = originalFetch
+	}
+})
+

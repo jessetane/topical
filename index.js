@@ -37,6 +37,7 @@ export class Engine extends EventTarget {
 		this.watchedTopics = new Set(this.staticTopics)
 		this.running = false
 		this.timer = null
+		this.warmingTopics = new Set()
 		this.failedEvaluations = new Map()
 		this.maxEvaluationRetries = options.maxEvaluationRetries !== undefined ? options.maxEvaluationRetries : 2
 		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 300000
@@ -58,13 +59,51 @@ export class Engine extends EventTarget {
 		}
 	}
 
+	_isColdTopic(topicRef) {
+		const parsed = parseTopicId(topicRef)
+		const topic = this.db.topics.get(parsed.id, parsed.owner_id)
+		if (!topic || topic.is_template) return false
+		const rawState = this.db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
+		return !rawState || (!rawState.last_routed_seq && !rawState.updated_at)
+	}
+
 	async reloadWatchlists() {
 		const prev = Array.from(this.watchedTopics).sort().join(",")
+		const prevActive = this.running ? this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db) : null
 		this.loadActiveWatchlistTopics()
 		const curr = Array.from(this.watchedTopics).sort().join(",")
 		if (prev !== curr) {
 			console.log(`[Engine] Watched topics updated from active watchlists: ${Array.from(this.watchedTopics).join(", ") || "(none)"}`)
 			this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
+		}
+		if (!this.running || !prevActive) return
+		const nextActive = this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db)
+		const candidates = [...Array.from(this.watchedTopics), ...Array.from(nextActive)]
+		const queuedTargets = []
+		const coveredLeaves = new Set()
+		for (const ref of candidates) {
+			if (!ref || prevActive.has(ref) || coveredLeaves.has(ref) || this.warmingTopics.has(ref)) continue
+			if (!this._isColdTopic(ref)) continue
+			const targetLeaves = this.dagResolver.getFlatLeafDependencies(ref, this.db)
+			for (const lf of targetLeaves) {
+				coveredLeaves.add(lf)
+				if (this._isColdTopic(lf)) this.warmingTopics.add(lf)
+			}
+			this.warmingTopics.add(ref)
+			queuedTargets.push({ ref, targetLeaves })
+		}
+		for (const { ref, targetLeaves } of queuedTargets) {
+			this._enqueuePipeline(async function() {
+				try {
+					if (!this.running || !this._isColdTopic(ref)) return null
+					return await this._backfillTopic(ref, { duration: "24h", fetchFeeds: true, notify: false })
+				} finally {
+					this.warmingTopics.delete(ref)
+					for (const lf of targetLeaves) this.warmingTopics.delete(lf)
+				}
+			}.bind(this)).catch(function(err) {
+				console.error(`[Engine] Cold-start warm-up error for ${ref}:`, err.message)
+			})
 		}
 	}
 
@@ -192,7 +231,10 @@ export class Engine extends EventTarget {
 		if (!this.running) return
 		try {
 			const startTime = Date.now()
-			const activeLeafTopics = await this.getActiveLeafTopics()
+			const allActiveLeafTopics = await this.getActiveLeafTopics()
+			const activeLeafTopics = this.warmingTopics.size > 0
+				? allActiveLeafTopics.filter(function(t) { return !this.warmingTopics.has(toQualifiedTopicId(t)) }.bind(this))
+				: allActiveLeafTopics
 			if (!this.running || activeLeafTopics.length === 0) return
 			console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
 			const fetchedArticles = []
