@@ -69,42 +69,38 @@ export class Engine extends EventTarget {
 
 	async reloadWatchlists() {
 		const prev = Array.from(this.watchedTopics).sort().join(",")
-		const prevActive = this.running ? this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db) : null
+		const prevLeaves = this.running ? new Set(this.dagResolver.getActiveLeaves(Array.from(this.watchedTopics), this.db)) : null
 		this.loadActiveWatchlistTopics()
 		const curr = Array.from(this.watchedTopics).sort().join(",")
 		if (prev !== curr) {
 			console.log(`[Engine] Watched topics updated from active watchlists: ${Array.from(this.watchedTopics).join(", ") || "(none)"}`)
 			this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
 		}
-		if (!this.running || !prevActive) return
-		const nextActive = this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db)
-		const candidates = [...Array.from(this.watchedTopics), ...Array.from(nextActive)]
-		const queuedTargets = []
-		const coveredLeaves = new Set()
-		for (const ref of candidates) {
-			if (!ref || prevActive.has(ref) || coveredLeaves.has(ref) || this.warmingTopics.has(ref)) continue
-			if (!this._isColdTopic(ref)) continue
-			const targetLeaves = this.dagResolver.getFlatLeafDependencies(ref, this.db)
-			for (const lf of targetLeaves) {
-				coveredLeaves.add(lf)
-				if (this._isColdTopic(lf)) this.warmingTopics.add(lf)
+		if (!this.running || !prevLeaves) return
+		const nextLeaves = this.dagResolver.getActiveLeaves(Array.from(this.watchedTopics), this.db)
+		const coldLeaves = []
+		for (const ref of nextLeaves) {
+			if (!ref || prevLeaves.has(ref) || this.warmingTopics.has(ref) || !this._isColdTopic(ref)) continue
+			const parsed = parseTopicId(ref)
+			const resolved = this.db.topics.get(parsed.id, parsed.owner_id)
+			if (resolved && !isCompositeTopic(resolved) && !resolved.is_template) {
+				this.warmingTopics.add(ref)
+				coldLeaves.push({ ref, topic: resolved })
 			}
-			this.warmingTopics.add(ref)
-			queuedTargets.push({ ref, targetLeaves })
 		}
-		for (const { ref, targetLeaves } of queuedTargets) {
-			this._enqueuePipeline(async function() {
-				try {
-					if (!this.running || !this._isColdTopic(ref)) return null
-					return await this._backfillTopic(ref, { duration: "24h", fetchFeeds: true, notify: false })
-				} finally {
-					this.warmingTopics.delete(ref)
-					for (const lf of targetLeaves) this.warmingTopics.delete(lf)
-				}
-			}.bind(this)).catch(function(err) {
-				console.error(`[Engine] Cold-start warm-up error for ${ref}:`, err.message)
-			})
-		}
+		if (coldLeaves.length === 0) return
+		this._enqueuePipeline(async function() {
+			try {
+				if (!this.running) return null
+				const stillCold = coldLeaves.filter(function(item) { return this._isColdTopic(item.ref) }.bind(this)).map(function(item) { return item.topic })
+				if (stillCold.length === 0) return null
+				return await this._backfillLeafTopics(stillCold, { lookbackMs: 24 * 3600000, maxArticles: 100, fetchFeeds: true, notify: false })
+			} finally {
+				for (const item of coldLeaves) this.warmingTopics.delete(item.ref)
+			}
+		}.bind(this)).catch(function(err) {
+			console.error("[Engine] Cold-start warm-up error:", err.message)
+		})
 	}
 
 	clearExecutionErrors(topicRef, articleId = null) {
@@ -179,6 +175,17 @@ export class Engine extends EventTarget {
 		return leafObjects
 	}
 
+	async _getLiveLeafTopics() {
+		const allLeaves = await this.getActiveLeafTopics()
+		if (this.warmingTopics.size === 0) {
+			return { leafTopics: allLeaves, subscriptionIndex: this.subscriptionIndex }
+		}
+		const liveLeaves = allLeaves.filter(function(t) { return !this.warmingTopics.has(toQualifiedTopicId(t)) }.bind(this))
+		const liveIndex = new SubscriptionIndex()
+		liveIndex.rebuild(liveLeaves, this.db)
+		return { leafTopics: liveLeaves, subscriptionIndex: liveIndex }
+	}
+
 	async ingestArticles(rawArticles) {
 		return this._enqueuePipeline(function() {
 			return this._ingestArticles(rawArticles)
@@ -231,10 +238,7 @@ export class Engine extends EventTarget {
 		if (!this.running) return
 		try {
 			const startTime = Date.now()
-			const allActiveLeafTopics = await this.getActiveLeafTopics()
-			const activeLeafTopics = this.warmingTopics.size > 0
-				? allActiveLeafTopics.filter(function(t) { return !this.warmingTopics.has(toQualifiedTopicId(t)) }.bind(this))
-				: allActiveLeafTopics
+			const { leafTopics: activeLeafTopics } = await this._getLiveLeafTopics()
 			if (!this.running || activeLeafTopics.length === 0) return
 			console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
 			const fetchedArticles = []
@@ -527,11 +531,11 @@ export class Engine extends EventTarget {
 
 	async routeArticles(articles) {
 		if (!articles || articles.length === 0) return
-		const activeLeafTopics = await this.getActiveLeafTopics()
+		const { leafTopics: activeLeafTopics, subscriptionIndex } = await this._getLiveLeafTopics()
 		if (activeLeafTopics.length === 0) return
 		const articlesToRoute = articles.filter(function(a) { return a && a.id })
 		if (articlesToRoute.length === 0) return
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, this.subscriptionIndex)
+		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, subscriptionIndex)
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles, { shiftArticlesByLeaf })
 		}
@@ -725,40 +729,8 @@ export class Engine extends EventTarget {
 		}.bind(this))
 	}
 
-	async _backfillTopic(topicRef, options = {}) {
-		const notify = Boolean(options.notify)
-		const parsed = parseTopicId(topicRef)
-		const qualified = toQualifiedTopicId(parsed)
-		const windowStr = options.duration || options.windowStr || options.window || "3d"
-		let lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
-		const maxAllowedLookbackMs = 5 * 24 * 3600000
-		if (lookbackMs > maxAllowedLookbackMs) lookbackMs = maxAllowedLookbackMs
-		const maxArticles = Number.isInteger(options.maxArticles) && options.maxArticles > 0 ? Math.min(options.maxArticles, 100) : 100
-		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : (options.networkFetch !== undefined ? Boolean(options.networkFetch) : true)
+	async _backfillLeafTopics(leafTopics, { lookbackMs, maxArticles = 100, fetchFeeds = true, notify = false } = {}) {
 		const lookbackCutoff = Date.now() - lookbackMs
-		this.loadActiveWatchlistTopics()
-		const activeTopicSet = this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db)
-		const directLeafSet = new Set(this.dagResolver.getFlatLeafDependencies(qualified, this.db))
-		const leafRefs = this.dagResolver.getActiveLeaves([qualified], this.db)
-		const leafTopics = []
-		for (const ref of leafRefs) {
-			const lParsed = parseTopicId(ref)
-			const resolved = this.db.topics.get(lParsed.id, lParsed.owner_id)
-			if (!resolved || isCompositeTopic(resolved) || resolved.is_template) continue
-			if (!directLeafSet.has(ref)) {
-				const rawThemeState = this.db.topicState.get(lParsed.id, lParsed.owner_id, { raw: true })
-				if (activeTopicSet.has(ref) && rawThemeState && (rawThemeState.last_routed_seq > 0 || rawThemeState.updated_at)) {
-					continue
-				}
-			}
-			leafTopics.push(resolved)
-		}
-		if (leafTopics.length === 0) {
-			const topTopic = this.db.topics.get(parsed.id, parsed.owner_id)
-			if (topTopic && !isCompositeTopic(topTopic) && !topTopic.is_template) {
-				leafTopics.push(topTopic)
-			}
-		}
 		let totalFetched = 0
 		let totalInserted = 0
 		if (fetchFeeds && leafTopics.length > 0) {
@@ -823,8 +795,8 @@ export class Engine extends EventTarget {
 			}
 		}
 		const allBackfillArticles = Array.from(candidateById.values())
-		let totalRouted = allBackfillArticles.length
-		let totalScored = allBackfillArticles.length
+		const totalRouted = allBackfillArticles.length
+		const totalScored = allBackfillArticles.length
 		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify, suppressNotifyPairs })
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
@@ -832,18 +804,51 @@ export class Engine extends EventTarget {
 			if (maxSeqAtBackfill > 0 && !minFailedSeqByTopic.has(qTopic)) {
 				this.db.topicState.updateLastRoutedSeq(lParsed.id, lParsed.owner_id, maxSeqAtBackfill)
 			}
-			if (this.db.topicState.get(lParsed.id, lParsed.owner_id)) {
+			if (isScoredTopic(topic, this.db) && this.db.topicState.get(lParsed.id, lParsed.owner_id)) {
 				modifiedLeaves.add(qTopic)
 			}
 		}
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify, shiftArticlesByLeaf })
 		}
+		return { totalFetched, totalInserted, totalRouted, totalScored }
+	}
+
+	async _backfillTopic(topicRef, options = {}) {
+		const notify = Boolean(options.notify)
+		const parsed = parseTopicId(topicRef)
+		const qualified = toQualifiedTopicId(parsed)
+		const windowStr = options.duration || options.windowStr || options.window || "3d"
+		let lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
+		const maxAllowedLookbackMs = 5 * 24 * 3600000
+		if (lookbackMs > maxAllowedLookbackMs) lookbackMs = maxAllowedLookbackMs
+		const maxArticles = Number.isInteger(options.maxArticles) && options.maxArticles > 0 ? Math.min(options.maxArticles, 100) : 100
+		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : (options.networkFetch !== undefined ? Boolean(options.networkFetch) : true)
+		this.loadActiveWatchlistTopics()
+		const activeTopicSet = this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db)
+		const directLeafSet = new Set(this.dagResolver.getFlatLeafDependencies(qualified, this.db))
+		const leafRefs = this.dagResolver.getActiveLeaves([qualified], this.db)
+		const leafTopics = []
+		for (const ref of leafRefs) {
+			const lParsed = parseTopicId(ref)
+			const resolved = this.db.topics.get(lParsed.id, lParsed.owner_id)
+			if (!resolved || isCompositeTopic(resolved) || resolved.is_template) continue
+			if (!directLeafSet.has(ref) && activeTopicSet.has(ref) && !this._isColdTopic(ref)) continue
+			leafTopics.push(resolved)
+		}
+		if (leafTopics.length === 0) {
+			const topTopic = this.db.topics.get(parsed.id, parsed.owner_id)
+			if (topTopic && !isCompositeTopic(topTopic) && !topTopic.is_template) {
+				leafTopics.push(topTopic)
+			}
+		}
+		const { totalFetched, totalInserted, totalRouted, totalScored } = await this._backfillLeafTopics(leafTopics, { lookbackMs, maxArticles, fetchFeeds, notify })
 		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
 			await this.hydrateCompositeMath(targetTopic)
 		}
-		const state = this.db.topicState.get(parsed.id, parsed.owner_id)
+		const effectiveTarget = targetTopic ? resolveEffectiveTopic(targetTopic, this.db) : null
+		const state = (effectiveTarget && isScoredTopic(effectiveTarget, this.db)) ? this.db.topicState.get(parsed.id, parsed.owner_id) : null
 		return {
 			ok: true,
 			topic: qualified,

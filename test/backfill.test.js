@@ -1413,46 +1413,93 @@ test("backfillTopic skips force-fetching and re-evaluating warm active subscribe
 	db.close()
 })
 
-test("reloadWatchlists auto-warms newly activated cold topics over 24h once (notify: false) without colliding with cold-start feed watermarking", async function() {
+test("reloadWatchlists batches newly activated cold leaves over 24h once (notify: false) without routeArticles clobbering on busy multi-topic servers", async function() {
 	const db = createDb(":memory:")
 	const user = db.users.findOrCreateByEmail("reader@example.com", { capabilities: ["paid"] })
-	const feedUrl = "https://feeds.example.com/architecture-daily.xml"
+	const liveFeedUrl = "https://civic.example.org/live-civic.xml"
+	const coldFeedA = "https://architecture.example.net/daily.xml"
+	const coldFeedB = "https://transit.example.com/policy.xml"
+	db.topics.upsert({
+		id: "LIVE_CIVIC",
+		owner_id: "",
+		name: "Live Civic Feed",
+		is_public: 1,
+		sources: [{ url: liveFeedUrl, max_interval_ms: 120000 }],
+		score: "Score civic developments."
+	})
 	db.topics.upsert({
 		id: "URBAN_DESIGN",
 		owner_id: user.id,
 		name: "Urban Design",
 		is_public: 0,
-		sources: [{ url: feedUrl, max_interval_ms: 120000 }],
+		sources: [{ url: coldFeedA, max_interval_ms: 120000 }],
 		score: "Score urban design developments."
 	})
+	db.topics.upsert({
+		id: "TRANSIT_POLICY",
+		owner_id: user.id,
+		name: "Transit Policy",
+		is_public: 0,
+		sources: [{ url: coldFeedB, max_interval_ms: 120000 }],
+		score: "Score transit policy developments."
+	})
+	const qDesign = `${user.id}/URBAN_DESIGN`
+	const qTransit = `${user.id}/TRANSIT_POLICY`
+	db.topics.upsert({
+		id: "CITY_INDEX",
+		owner_id: user.id,
+		name: "City Composite Index",
+		is_public: 0,
+		dependencies: { [qDesign]: 0.5, [qTransit]: 0.5 }
+	})
+	const qIndex = `${user.id}/CITY_INDEX`
 	const now = Date.now()
+	db.topicState.upsert({ topic_id: "LIVE_CIVIC", owner_id: "", score: 0.1, confidence: 0.8, last_routed_seq: 1, updated_at: now - 600000 })
+	db.watchlists.create({ user_id: user.id, name: "Existing Live Watch", topics: ["LIVE_CIVIC"], is_active: true })
+	const oneMinAgoIso = new Date(now - 60000).toUTCString()
 	const eightHoursAgoIso = new Date(now - 8 * 3600000).toUTCString()
 	const thirtySixHoursAgoIso = new Date(now - 36 * 3600000).toUTCString()
 	const originalFetch = globalThis.fetch
-	let feedFetchCount = 0
-	globalThis.fetch = async function() {
-		feedFetchCount++
+	let coldFetchCount = 0
+	globalThis.fetch = async function(url) {
+		const u = String(url)
+		if (u === liveFeedUrl) {
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function() { return null } },
+				text: async function() {
+					return `<rss version="2.0"><channel><title>Live Civic</title>
+						<item><title>Fresh Municipal Budget Vote Minutes Ago</title><link>https://example.com/civic-1m</link><description>Fresh civic item</description><pubDate>${oneMinAgoIso}</pubDate></item>
+					</channel></rss>`
+				}
+			}
+		}
+		coldFetchCount++
+		const slug = u === coldFeedA ? "design" : "transit"
 		return {
 			status: 200,
 			ok: true,
 			headers: { get: function() { return null } },
 			text: async function() {
-				return `<rss version="2.0"><channel><title>Architecture Daily</title>
-					<item><title>City Council Approves Waterfront Transit Corridor</title><link>https://example.com/transit-8h</link><description>Eight-hour-old urban transit approval</description><pubDate>${eightHoursAgoIso}</pubDate></item>
-					<item><title>Older Zoning Hearing Recap From Two Days Ago</title><link>https://example.com/zoning-36h</link><description>Thirty-six-hour-old zoning item</description><pubDate>${thirtySixHoursAgoIso}</pubDate></item>
+				return `<rss version="2.0"><channel><title>${slug}</title>
+					<item><title>City Council Approves Waterfront ${slug} Corridor</title><link>https://example.com/${slug}-8h</link><description>Eight-hour-old ${slug} approval</description><pubDate>${eightHoursAgoIso}</pubDate></item>
+					<item><title>Older Hearing Recap ${slug} Two Days Ago</title><link>https://example.com/${slug}-36h</link><description>Thirty-six-hour-old ${slug} item</description><pubDate>${thirtySixHoursAgoIso}</pubDate></item>
 				</channel></rss>`
 			}
 		}
 	}
 	try {
 		const { RssSource } = await import("../sources/rss.js")
-		const analyzedEvents = []
+		const coldAnalyzedEvents = []
 		const engine = new Engine({
 			db,
 			sources: [new RssSource()],
 			synthesizer: { synthesizeLeaf: async function() { return null }, synthesizeComposite: async function() { return null } }
 		})
-		engine.addEventListener("analyzed", function(e) { analyzedEvents.push(e.detail) })
+		engine.addEventListener("analyzed", function(e) {
+			if (e.detail.topic !== "LIVE_CIVIC") coldAnalyzedEvents.push(e.detail)
+		})
 		engine.scorer.provider = {
 			name: "MockJev",
 			evaluateArticleMultiTopic: async function(art, list) {
@@ -1464,25 +1511,27 @@ test("reloadWatchlists auto-warms newly activated cold topics over 24h once (not
 			}
 		}
 		engine.running = true
-		const qTopic = `${user.id}/URBAN_DESIGN`
-		const wl = db.watchlists.create({ user_id: user.id, name: "Design Radar", topics: [qTopic], is_active: true })
 		const pollPromise = engine.runPollCycle()
+		const wl = db.watchlists.create({ user_id: user.id, name: "Design + Composite Radar", topics: [qDesign, qIndex], is_active: true })
 		await engine.reloadWatchlists()
 		await pollPromise
 		await engine._enqueuePipeline(function() {})
-		const warmedState = db.topicState.get("URBAN_DESIGN", user.id)
-		assert.ok(warmedState && warmedState.score > 0, "Newly watched cold topic must auto-warm its 24h state despite 2*max_interval_ms live feed watermarking")
-		const logs = db.logs.list({ topicId: "URBAN_DESIGN", ownerId: user.id, event: "analyzed", includeArticle: true })
-		assert.equal(logs.length, 1, "24h auto-warm must ingest 8h-old item and exclude 36h-old item")
-		assert.ok(logs[0].article.title.includes("Waterfront Transit"))
-		assert.equal(analyzedEvents.length, 0, "Initial 24h auto-warm must run silently with notify: false")
-		const fetchesAfterWarm = feedFetchCount
+		const designState = db.topicState.get("URBAN_DESIGN", user.id)
+		const transitState = db.topicState.get("TRANSIT_POLICY", user.id)
+		const indexState = db.topicState.get("CITY_INDEX", user.id)
+		assert.ok(designState && designState.score > 0, "Cold leaf listed before its composite must still warm over 24h despite concurrent live routeArticles()")
+		assert.ok(transitState && transitState.score > 0, "Remaining cold constituent leaf of newly watched composite must also warm over 24h")
+		assert.ok(indexState && indexState.score > 0, "Newly watched composite must automatically roll up from warmed constituent leaves")
+		const designLogs = db.logs.list({ topicId: "URBAN_DESIGN", ownerId: user.id, event: "analyzed", includeArticle: true })
+		assert.equal(designLogs.length, 1, "24h auto-warm must ingest 8h-old item and exclude 36h-old item")
+		assert.equal(coldAnalyzedEvents.length, 0, "Initial 24h auto-warm and composite rollup must run silently with notify: false")
+		const fetchesAfterWarm = coldFetchCount
 		db.watchlists.update(wl.id, { is_active: false })
 		await engine.reloadWatchlists()
 		db.watchlists.update(wl.id, { is_active: true })
 		await engine.reloadWatchlists()
 		await engine._enqueuePipeline(function() {})
-		assert.equal(feedFetchCount, fetchesAfterWarm, "Re-enabling watchlist on an already-warmed topic must not re-trigger backfill")
+		assert.equal(coldFetchCount, fetchesAfterWarm, "Re-enabling watchlist on already-warmed leaves must not re-trigger backfill")
 		engine.stop()
 	} finally {
 		globalThis.fetch = originalFetch
