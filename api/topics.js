@@ -286,14 +286,17 @@ function list ({ db, actor, is_template, extends: extendsFilter, include, since,
 	return formattedList.slice(parsedOffset, parsedOffset + parsedLimit)
 }
 
-async function synthesizeAndAttachState (foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs) {
-	const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
-	const rawState = synthState || resolveTopicRuntimeState(foundTopic, db)
+function attachFormattedState (rawState, effectiveTopic, parsed, formatted, db, sinceMs) {
 	const histEntry = (rawState && sinceMs !== null && db.topicState?.getStateAt)
 		? db.topicState.getStateAt(parsed.id, parsed.owner_id, sinceMs)
 		: null
 	const stateObj = rawState ? formatTopicState(rawState, isCompositeTopic(effectiveTopic), histEntry) : null
-	return { ...formatted, ...(stateObj ? { state: stateObj } : {}) }
+	return stateObj ? { ...formatted, state: stateObj } : formatted
+}
+
+async function synthesizeAndAttachState (foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs) {
+	const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
+	return attachFormattedState(synthState || resolveTopicRuntimeState(foundTopic, db), effectiveTopic, parsed, formatted, db, sinceMs)
 }
 
 function get ({ db, engine, actor, topic, include, since } = {}) {
@@ -316,12 +319,7 @@ function get ({ db, engine, actor, topic, include, since } = {}) {
 		if (isScoredTopic(effectiveTopic, db) && engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
 			return synthesizeAndAttachState(foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs)
 		}
-		const rawState = resolveTopicRuntimeState(foundTopic, db)
-		const histEntry = (rawState && sinceMs !== null && db.topicState?.getStateAt)
-			? db.topicState.getStateAt(parsed.id, parsed.owner_id, sinceMs)
-			: null
-		const stateObj = rawState ? formatTopicState(rawState, isCompositeTopic(effectiveTopic), histEntry) : null
-		return { ...formatted, ...(stateObj ? { state: stateObj } : {}) }
+		return attachFormattedState(resolveTopicRuntimeState(foundTopic, db), effectiveTopic, parsed, formatted, db, sinceMs)
 	}
 	return formatted
 }

@@ -1,7 +1,7 @@
 import { createDb } from "./db/index.js"
 import { Scorer } from "./scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
-import { DAGResolver } from "./dag.js"
+import { DAGResolver, resolveActiveWatchlistTopicRefs } from "./dag.js"
 import { RssSource } from "./sources/rss.js"
 import { SecSource } from "./sources/sec.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
@@ -52,24 +52,7 @@ export class Engine extends EventTarget {
 
 	loadActiveWatchlistTopics() {
 		try {
-			if (!this.db || !this.db.watchlists || typeof this.db.watchlists.listActive !== "function") {
-				this.watchedTopics = new Set(this.staticTopics || [])
-				return
-			}
-			const activeLists = this.db.watchlists.listActive()
-			const topics = new Set(this.staticTopics || [])
-			for (const list of activeLists) {
-				if (!Array.isArray(list.topics)) continue
-				const ownerCtx = list.user_id ? { id: list.user_id } : null
-				for (const item of list.topics) {
-					const tRef = typeof item === "object" && item !== null ? item.topic : item
-					if (tRef && typeof tRef === "string") {
-						const resolved = resolveTopicRef(tRef, ownerCtx, this.db) || parseTopicId(tRef)
-						topics.add(toQualifiedTopicId(resolved))
-					}
-				}
-			}
-			this.watchedTopics = topics
+			this.watchedTopics = resolveActiveWatchlistTopicRefs(this.db, this.staticTopics || [])
 		} catch (err) {
 			console.error("[Engine] Error loading active watchlist topics:", err.message)
 		}

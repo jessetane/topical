@@ -1,6 +1,31 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isCompositeTopic, resolveEffectiveTopic, DEFAULT_OWNER } from "./topic.js"
 import { resolveTopicRef, checkAcyclicDependencies } from "./resolver.js"
 
+export function resolveActiveWatchlistTopicRefs (db, staticTopics = null) {
+	const topics = new Set()
+	if (staticTopics) {
+		for (const ref of staticTopics) {
+			if (ref) topics.add(toQualifiedTopicId(ref))
+		}
+	}
+	if (!db || !db.watchlists || typeof db.watchlists.listActive !== "function") {
+		return topics
+	}
+	const activeLists = db.watchlists.listActive()
+	for (const list of activeLists) {
+		if (!Array.isArray(list.topics)) continue
+		const ownerCtx = list.user_id ? { id: list.user_id } : null
+		for (const item of list.topics) {
+			const tRef = typeof item === "object" && item !== null ? item.topic : item
+			if (tRef && typeof tRef === "string") {
+				const resolved = resolveTopicRef(tRef, ownerCtx, db) || parseTopicId(tRef)
+				topics.add(toQualifiedTopicId(resolved))
+			}
+		}
+	}
+	return topics
+}
+
 export class DAGResolver {
 	constructor (options = {}) {
 		this.rankCache = new Map()
@@ -108,33 +133,57 @@ export class DAGResolver {
 		return Array.from(leaves)
 	}
 
-	getActiveLeaves(watchedTopicRefs, db) {
-		const leafUnion = new Set()
-		for (const ref of watchedTopicRefs) {
-			const leaves = this.getFlatLeafDependencies(ref, db)
-			for (const leaf of leaves) {
-				leafUnion.add(leaf)
+	getActiveLeaves (watchedTopicRefs, db) {
+		const active = this.getActiveTopicSet(watchedTopicRefs, db)
+		const leaves = []
+		for (const ref of active) {
+			const topic = this.resolveTopic(ref, db)
+			if (!topic || Object.keys(parseDependencies(topic)).length === 0) {
+				leaves.push(ref)
 			}
 		}
-		const queue = Array.from(leafUnion)
+		return leaves
+	}
+
+	getActiveTopicSet (watchedTopicRefs, db) {
+		const active = new Set()
+		const queue = []
+		for (const ref of watchedTopicRefs || []) {
+			const q = toQualifiedTopicId(ref)
+			if (q && !active.has(q)) {
+				active.add(q)
+				queue.push(q)
+			}
+		}
 		while (queue.length > 0) {
-			const leafRef = queue.shift()
-			const topic = this.resolveTopic(leafRef, db)
+			const currRef = queue.shift()
+			const topic = this.resolveTopic(currRef, db)
 			if (!topic) continue
 			const ownerCtx = { id: topic.owner_id }
-			const effectiveThemes = resolveEffectiveTopic(topic, db)?.themes || []
-			for (const themeRef of effectiveThemes) {
-				const themeResolved = (db ? resolveTopicRef(themeRef, ownerCtx, db) : null) || parseTopicId(themeRef)
-				const themeLeaves = this.getFlatLeafDependencies(toQualifiedTopicId(themeResolved), db)
-				for (const tl of themeLeaves) {
-					if (!leafUnion.has(tl)) {
-						leafUnion.add(tl)
-						queue.push(tl)
+			const deps = parseDependencies(topic)
+			const depKeys = Object.keys(deps)
+			if (depKeys.length > 0) {
+				for (const depKey of depKeys) {
+					const depResolved = (db ? resolveTopicRef(depKey, ownerCtx, db) : null) || parseTopicId(depKey)
+					const dq = toQualifiedTopicId(depResolved)
+					if (dq && !active.has(dq)) {
+						active.add(dq)
+						queue.push(dq)
+					}
+				}
+			} else {
+				const effectiveThemes = resolveEffectiveTopic(topic, db)?.themes || []
+				for (const themeRef of effectiveThemes) {
+					const themeResolved = (db ? resolveTopicRef(themeRef, ownerCtx, db) : null) || parseTopicId(themeRef)
+					const tq = toQualifiedTopicId(themeResolved)
+					if (tq && !active.has(tq)) {
+						active.add(tq)
+						queue.push(tq)
 					}
 				}
 			}
 		}
-		return Array.from(leafUnion)
+		return active
 	}
 
 	getAncestorComposites(leafRefs, scopeTopics, db) {
