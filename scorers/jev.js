@@ -7,7 +7,7 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, quantitative/empirical data or structural analysis, or authoritative institutional assessments introducing net-new events or data; reject pure opinion/commentary without new data ('Case For'), generic listicles or periodic digests ('This Week In', 'In Brief'), and ex-post recaps rehashing prior events without net-new empirical or structural data."
+export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, quantitative/empirical data or structural analysis, or authoritative institutional assessments introducing net-new events or data; reject pure opinion/commentary without new events or data ('Case For'), generic listicles or periodic digests ('This Week In', 'In Brief'), and ex-post recaps rehashing prior events without net-new concrete events or facts."
 
 export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, materiality, and primary reporting: official disclosures/releases, investigative scoops, quantitative/empirical data and structural analysis, authoritative institutional assessments, and primary reporting of net-new hard data command full weight; follow-on opinion/commentary, retrospective recaps of prior events without net-new data, periodic digests/listicles, and immaterial items outside the rubric's scope must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
 
