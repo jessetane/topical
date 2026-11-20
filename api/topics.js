@@ -1,6 +1,7 @@
 import { createError, hasCapability, isPaid, resolveListScope, resolveAccessibleTopic } from "./errors.js"
 import { parseTopicId, toQualifiedTopicId, formatTopic, validateTopicDefinition, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, resolveOwnerUsername, DEFAULT_OWNER, listTemplates as listTemplatesUtil, getTemplate as getTemplateUtil } from "../topic.js"
 import { resolveTopicRef, validateAndQualifyDependencies, validateAndQualifyThemes, resolveTargetUserId, buildOwnerUsernameMap } from "../resolver.js"
+import { DAGResolver, resolveActiveWatchlistTopicRefs } from "../dag.js"
 import { calculateTier1Rollup, buildConstituentStateMap, formatFactorAttribution } from "../composite.js"
 import { parseBooleanOption, parseIntOption, parseNumberOption, parseTimeOption, parseIncludeOption } from "../db/options.js"
 
@@ -43,10 +44,17 @@ function formatTopicWithOwner (topic, db, ownerUsernameMap = null) {
 	return formatted
 }
 
-function formatTopicState (st, isComposite = false, historical = null) {
+function resolveActiveSet (db, engine = null) {
+	const rootWatched = resolveActiveWatchlistTopicRefs(db, engine?.staticTopics || null)
+	const resolver = engine?.dagResolver || new DAGResolver()
+	return resolver.getActiveTopicSet(rootWatched, db)
+}
+
+function formatTopicState (st, isComposite = false, historical = null, active = false) {
 	if (!st) return null
 	const score = Number(st.score || 0)
 	const out = {
+		active: Boolean(active),
 		score
 	}
 	if (historical && historical.score !== undefined && historical.score !== null) {
@@ -152,7 +160,7 @@ function compareTopics (a, b, sortKey, orderKey) {
 	return sortKey === "id" && orderKey === "desc" ? -idCmp : idCmp
 }
 
-function list ({ db, actor, is_template, extends: extendsFilter, include, since, min_delta, min_confidence, sort, order, limit, offset, all, owner_id } = {}) {
+function list ({ db, engine, actor, is_template, extends: extendsFilter, include, since, min_delta, min_confidence, sort, order, limit, offset, all, owner_id } = {}) {
 	const { isAdmin, isAll, targetOwner, actorId } = resolveListScope({ actor, db, all, owner_id })
 	const includeState = parseIncludeOption(include, ["state"]).has("state")
 	const parsedIsTemplate = parseBooleanOption(is_template, undefined, "is_template")
@@ -252,6 +260,7 @@ function list ({ db, actor, is_template, extends: extendsFilter, include, since,
 			return formatTopicWithOwner(t, cachedDb, ownerUsernameMap)
 		})
 	} else {
+		const activeSet = resolveActiveSet(cachedDb, engine)
 		const allStates = db.topicState ? db.topicState.list() : []
 		const stateMap = new Map()
 		for (const st of allStates) {
@@ -269,7 +278,7 @@ function list ({ db, actor, is_template, extends: extendsFilter, include, since,
 			const stateObj = rawState ? formatTopicState({
 				...rawState,
 				updated_at: rawState.updated_at ?? t.updated_at ?? null
-			}, composite, histEntry) : undefined
+			}, composite, histEntry, activeSet.has(qk)) : undefined
 			if (minConfidenceVal !== null && (!stateObj || stateObj.confidence < minConfidenceVal)) continue
 			if (minDeltaVal !== null && (!stateObj || Math.abs(stateObj.score_delta) < Math.abs(minDeltaVal))) continue
 			const formatted = formatTopicWithOwner({
@@ -286,17 +295,17 @@ function list ({ db, actor, is_template, extends: extendsFilter, include, since,
 	return formattedList.slice(parsedOffset, parsedOffset + parsedLimit)
 }
 
-function attachFormattedState (rawState, effectiveTopic, parsed, formatted, db, sinceMs) {
+function attachFormattedState (rawState, effectiveTopic, parsed, formatted, db, sinceMs, isActive) {
 	const histEntry = (rawState && sinceMs !== null && db.topicState?.getStateAt)
 		? db.topicState.getStateAt(parsed.id, parsed.owner_id, sinceMs)
 		: null
-	const stateObj = rawState ? formatTopicState(rawState, isCompositeTopic(effectiveTopic), histEntry) : null
+	const stateObj = rawState ? formatTopicState(rawState, isCompositeTopic(effectiveTopic), histEntry, isActive) : null
 	return stateObj ? { ...formatted, state: stateObj } : formatted
 }
 
-async function synthesizeAndAttachState (foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs) {
+async function synthesizeAndAttachState (foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs, isActive) {
 	const synthState = await engine.ensureTopicSynthesized(toQualifiedTopicId(parsed))
-	return attachFormattedState(synthState || resolveTopicRuntimeState(foundTopic, db), effectiveTopic, parsed, formatted, db, sinceMs)
+	return attachFormattedState(synthState || resolveTopicRuntimeState(foundTopic, db), effectiveTopic, parsed, formatted, db, sinceMs, isActive)
 }
 
 function get ({ db, engine, actor, topic, include, since } = {}) {
@@ -316,10 +325,12 @@ function get ({ db, engine, actor, topic, include, since } = {}) {
 	const formatted = formatTopicWithOwner(foundTopic, db)
 	if (includeState) {
 		const effectiveTopic = resolveEffectiveTopic(foundTopic, db) || foundTopic
-		if (isScoredTopic(effectiveTopic, db) && engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
-			return synthesizeAndAttachState(foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs)
+		const scored = isScoredTopic(effectiveTopic, db)
+		const isActive = scored ? resolveActiveSet(db, engine).has(toQualifiedTopicId(parsed)) : false
+		if (scored && engine && typeof engine.ensureTopicSynthesized === "function" && engine.engineConfig?.lazy_synthesis) {
+			return synthesizeAndAttachState(foundTopic, effectiveTopic, parsed, formatted, engine, db, sinceMs, isActive)
 		}
-		return attachFormattedState(resolveTopicRuntimeState(foundTopic, db), effectiveTopic, parsed, formatted, db, sinceMs)
+		return attachFormattedState(resolveTopicRuntimeState(foundTopic, db), effectiveTopic, parsed, formatted, db, sinceMs, isActive)
 	}
 	return formatted
 }

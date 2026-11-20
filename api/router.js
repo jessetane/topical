@@ -608,7 +608,7 @@ addRoute("GET", "/api/templates/:template", {
 
 addRoute("GET", "/api/topics", {
 	public: false,
-	description: "List tracked topic definitions. Pass `include=state` to attach canonical runtime `state` (`score`, `confidence`, `thesis`, `top_drivers`, `last_article_id`, `synthesized_at`, `updated_at`, plus composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`), and combine with `since=` (e.g. `since=16h`) to compute decay-accurate `state.old_score` and `state.score_delta`. Supports `extends`, `min_delta`, `min_confidence`, `sort`, `fields`, `limit`, and `offset`.",
+	description: "List tracked topic definitions. Pass `include=state` to attach canonical runtime `state` (`active`, `score`, `confidence`, `thesis`, `top_drivers`, `last_article_id`, `synthesized_at`, `updated_at`, plus composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`; `state.active` indicates whether the topic is currently polled/evaluated via an active watchlist or watched composite dependency), and combine with `since=` (e.g. `since=16h`) to compute decay-accurate `state.old_score` and `state.score_delta`. Supports `extends`, `min_delta`, `min_confidence`, `sort`, `fields`, `limit`, and `offset`.",
 	schema: {
 		type: "object",
 		properties: {
@@ -627,7 +627,7 @@ addRoute("GET", "/api/topics", {
 		}
 	},
 	handler: function (params, ctx) {
-		return topics.list({ db: ctx.db, actor: ctx.actor, ...params })
+		return topics.list({ db: ctx.db, engine: ctx.engine, actor: ctx.actor, ...params })
 	}
 })
 
@@ -683,7 +683,7 @@ addRoute("POST", "/api/topics/:topic/backfill", {
 
 addRoute("GET", "/api/topics/:topic", {
 	public: false,
-	description: "Get topic definition and pipeline configuration. Pass `include=state` to attach canonical runtime `state` (`score`, `confidence`, `thesis`, `top_drivers`, `last_article_id`, `synthesized_at`, `updated_at`, and composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`), and optional `since=` (e.g. `since=24h`) to compute decay-accurate `state.old_score` and `state.score_delta`.",
+	description: "Get topic definition and pipeline configuration. Pass `include=state` to attach canonical runtime `state` (`active`, `score`, `confidence`, `thesis`, `top_drivers`, `last_article_id`, `synthesized_at`, `updated_at`, and composite `gross_score`, `conflict`, `dispersion`, `factor_attribution`; `state.active` is `false` when no enabled watchlist or watched composite currently tracks the topic), and optional `since=` (e.g. `since=24h`) to compute decay-accurate `state.old_score` and `state.score_delta`.",
 	schema: {
 		type: "object",
 		properties: {
@@ -747,7 +747,7 @@ addRoute("DELETE", "/api/topics/:topic", {
 // 8. Watchlists
 addRoute("GET", "/api/watchlists", {
 	public: false,
-	description: "List alert watchlists configured for the user.",
+	description: "List alert watchlists configured for the user. Continuous background feed polling and scoring are demand-driven from enabled watchlists (`is_active: true`) and their transitive composite `dependencies` / `themes`.",
 	schema: {
 		type: "object",
 		properties: {

@@ -315,4 +315,41 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(usersList.result.isError, false)
 		assert.ok(JSON.parse(usersList.result.content[0].text).length >= 3)
 	})
+	await t.test("demand-driven state.active across watchlists, composite dependencies, subscribed themes, and MCP instructions", async function () {
+		const { buildMcpInstructions } = await import("../mcp.js")
+		const instructions = buildMcpInstructions("Topical")
+		assert.ok(instructions.includes("demand-driven") && instructions.includes("state.active"), "MCP instructions must document demand-driven evaluation and state.active")
+		const antIdle = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/ANT?include=state" }, 40)).result.content[0].text)
+		assert.equal(antIdle.state.active, false, "Unwatched catalog topic ANT must report state.active=false")
+		const fineArtIdle = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/fine_art?include=state" }, 41)).result.content[0].text)
+		assert.equal(fineArtIdle.state.active, false, "Unwatched catalog theme fine_art must report state.active=false")
+		const spxWlRes = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/watchlists",
+			body: {
+				name: "Index Radar",
+				topics: ["SPX", "fine_art"],
+				is_active: true
+			}
+		}, 42)
+		assert.equal(spxWlRes.result.isError, false)
+		const spxWl = JSON.parse(spxWlRes.result.content[0].text)
+		const spxActive = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/SPX?include=state" }, 43)).result.content[0].text)
+		assert.equal(spxActive.state.active, true, "Watched composite SPX must report state.active=true even to other users")
+		const vixActive = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/VIX?include=state&fields=id,state.active,state.score" }, 44)).result.content[0].text)
+		assert.equal(vixActive.state.active, true, "Constituent dependency VIX of watched SPX must report state.active=true")
+		const cyberActive = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/cybersecurity?include=state" }, 45)).result.content[0].text)
+		assert.equal(cyberActive.state.active, true, "Transitive subscribed theme cybersecurity of SPX constituents must report state.active=true")
+		const listRes = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics?include=state&fields=id,state.active" }, 46)).result.content[0].text)
+		const byId = Object.fromEntries(listRes.map(function (item) { return [item.id, item.state?.active] }))
+		assert.equal(byId.fine_art, true)
+		assert.equal(byId.ANT, false)
+		await callHttpApi(analystToken, {
+			method: "PATCH",
+			url: `/api/watchlists/${spxWl.id}`,
+			body: { is_active: false }
+		}, 47)
+		const fineArtPaused = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/fine_art?include=state" }, 48)).result.content[0].text)
+		assert.equal(fineArtPaused.state.active, false, "Pausing watchlist must flip state.active back to false")
+	})
 })
