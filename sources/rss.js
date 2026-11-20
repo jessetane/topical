@@ -58,9 +58,9 @@ export class RssSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("RSS_News")
 		this.maxAgeMs = 24 * 60 * 60 * 1000
-		this.userAgent = userAgent || process.env.RSS_USER_AGENT || "FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)"
 		const currentAppName = process.env.APP_NAME || "Topical"
-		this.govUserAgent = process.env.SEC_USER_AGENT || `${currentAppName}/1.0 (admin@example.com)`
+		this.userAgent = userAgent || process.env.RSS_USER_AGENT || `${currentAppName}/1.0 (admin@example.com)`
+		this.govUserAgent = process.env.SEC_USER_AGENT || this.userAgent
 		this.concurrency = 20
 		this.maxPerDomain = 2
 		this.minWords = 4

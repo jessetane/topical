@@ -7,7 +7,7 @@ import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
-const CIK_MAP_TTL_MS = 24 * 60 * 60 * 1000
+const CIK_MAP_TTL_MS = 60 * 60 * 1000
 const ITEM_LABELS = {
 	"1.01": "Entry into a Material Definitive Agreement",
 	"1.02": "Termination of a Material Definitive Agreement",
@@ -81,12 +81,28 @@ export function extractSecDocumentText(rawHtml, skipToItem = false, maxChars = 2
 	return text.slice(0, maxChars).trim()
 }
 
+const FORM_LABELS = {
+	"10-K": "Annual report",
+	"10-Q": "Quarterly report",
+	"6-K": "Report of foreign private issuer",
+	"SC 13D": "Beneficial ownership report"
+}
+
+function defaultFormLabel(form) {
+	const raw = String(form || "").trim().toUpperCase()
+	const isAmended = raw.endsWith("/A")
+	const base = isAmended ? raw.slice(0, -2).trim() : raw
+	const label = FORM_LABELS[raw] || FORM_LABELS[base] || "Current report"
+	return isAmended ? `${label} (amendment)` : label
+}
+
 export function formatSecItemsSummary(form, rawItems) {
-	if (!rawItems) return `${form} - Current report`
+	const fallback = `${form} - ${defaultFormLabel(form)}`
+	if (!rawItems) return fallback
 	const list = Array.isArray(rawItems)
 		? rawItems.map(function(x) { return String(x).trim() }).filter(Boolean)
 		: String(rawItems).split(",").map(function(x) { return x.trim() }).filter(Boolean)
-	if (list.length === 0) return `${form} - Current report`
+	if (list.length === 0) return fallback
 	const parts = list.map(function(code) {
 		const label = ITEM_LABELS[code]
 		return label ? `Item ${code}: ${label}` : `Item ${code}`
@@ -278,7 +294,7 @@ export class SecSource extends BaseSource {
 				? `https://www.sec.gov/Archives/edgar/data/${cikInt}/${adshNoDash}/${primaryDoc}`
 				: null
 			const summary = formatSecItemsSummary(rawForm, recent.items?.[i])
-			const titleBase = `${rawForm} - ${recent.primaryDocDescription?.[i] && recent.primaryDocDescription[i].toUpperCase() !== rawForm ? recent.primaryDocDescription[i] : "Current report"}`
+			const titleBase = `${rawForm} - ${recent.primaryDocDescription?.[i] && recent.primaryDocDescription[i].toUpperCase() !== rawForm ? recent.primaryDocDescription[i] : defaultFormLabel(rawForm)}`
 			const title = entityTicker && !titleBase.toUpperCase().includes(entityTicker)
 				? `[SEC: ${entityTicker}] ${titleBase}`
 				: titleBase

@@ -700,3 +700,27 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 		db.close()
 	}
 })
+
+test("SecSource generates accurate form labels for non-8-K watched forms without watching noisy 424B4 prospectuses", function() {
+	const sec = new SecSource()
+	assert.equal(sec.watchedForms.has("424B4"), false)
+	assert.equal(sec.watchedForms.has("S-1"), false)
+	const parsed = sec.parseSubmissionsJson({
+		cik: "0001045810",
+		tickers: ["NVDA"],
+		filings: {
+			recent: {
+				accessionNumber: ["0001045810-26-000012"],
+				acceptanceDateTime: ["2026-11-19T11:05:50.000Z"],
+				form: ["10-K"],
+				primaryDocument: ["nvda-10k.htm"],
+				primaryDocDescription: ["10-K"],
+				items: [""]
+			}
+		}
+	}, "NVDA")
+	assert.equal(parsed.length, 1)
+	assert.equal(parsed[0].title, "[SEC: NVDA] 10-K - Annual report")
+	assert.equal(parsed[0].summary, "10-K - Annual report")
+})
+
