@@ -344,6 +344,8 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		const byId = Object.fromEntries(listRes.map(function (item) { return [item.id, item.state?.active] }))
 		assert.equal(byId.fine_art, true)
 		assert.equal(byId.ANT, false)
+		const bfWatched = JSON.parse((await callHttpApi(adminToken, { method: "POST", url: "/api/topics/fine_art/backfill", body: { duration: "24h" } }, 461)).result.content[0].text)
+		assert.equal(bfWatched.state.active, true, "POST /api/topics/:topic/backfill must populate state.active=true for watched topic")
 		await callHttpApi(analystToken, {
 			method: "PATCH",
 			url: `/api/watchlists/${spxWl.id}`,
@@ -351,5 +353,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		}, 47)
 		const fineArtPaused = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/fine_art?include=state" }, 48)).result.content[0].text)
 		assert.equal(fineArtPaused.state.active, false, "Pausing watchlist must flip state.active back to false")
+		const bfPaused = JSON.parse((await callHttpApi(adminToken, { method: "POST", url: "/api/topics/fine_art/backfill", body: { duration: "24h" } }, 49)).result.content[0].text)
+		assert.equal(bfPaused.state.active, false, "POST /api/topics/:topic/backfill must report state.active=false when unwatched")
 	})
 })

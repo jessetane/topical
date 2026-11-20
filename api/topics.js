@@ -555,7 +555,8 @@ async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feed
 	const resolvedMaxArticles = Math.min(100, Math.max(1, rawMaxArticles))
 	const shouldNotify = parseBooleanOption(notify, false, "notify")
 	if (engine && typeof engine.backfillTopic === "function") {
-		const bfRes = await engine.backfillTopic(toQualifiedTopicId(parsed), {
+		const qk = toQualifiedTopicId(parsed)
+		const bfRes = await engine.backfillTopic(qk, {
 			duration: duration,
 			fetchFeeds: resolvedFetchFeeds,
 			maxArticles: resolvedMaxArticles,
@@ -563,7 +564,8 @@ async function backfill ({ db, engine, actor, topic, duration = "3d", fetch_feed
 		})
 		if (bfRes && bfRes.state) {
 			const effectiveTopic = resolveEffectiveTopic(existing, db) || existing
-			bfRes.state = formatTopicState(bfRes.state, isCompositeTopic(effectiveTopic))
+			const isActive = isScoredTopic(effectiveTopic, db) ? resolveActiveSet(db, engine).has(qk) : false
+			bfRes.state = formatTopicState(bfRes.state, isCompositeTopic(effectiveTopic), null, isActive)
 		}
 		return bfRes
 	}
