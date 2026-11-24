@@ -2389,6 +2389,8 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	const vix = topics.find(function(t) { return t.id === "VIX" })
 	assert.ok(vix)
 	assert.equal(vix.meta.keywords, undefined, "VIX must not carry inert unused meta.keywords")
+	assert.ok(vix.match.includes("Week of...") && vix.match.includes("stale recaps rehashing prior-session"), "VIX match must reject periodic weekly digests and stale prior-session recaps")
+	assert.ok(vix.score.includes("active VIX/volatility direction overrides background regime caveats"), "VIX score must prioritize active VIX direction over background regime caveats")
 	const vixSources = resolveTopicSources(vix)
 	assert.ok(vixSources.some(function(u) { return u.includes("cboe.com/insights/rss") }), "VIX must include Cboe Insights RSS feed")
 	assert.ok(vixSources.some(function(u) { return u.includes("s=VXX") }), "VIX must include VXX volatility ETN Yahoo RSS feed")
