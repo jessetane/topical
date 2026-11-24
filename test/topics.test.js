@@ -2357,6 +2357,7 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	assert.ok(equityTpl.match.includes("premarket tape recaps"), "Equity template match must retain premarket tape recap filter")
 	assert.ok(equityTpl.score.includes("Bucket 2 / 0.0"), "Equity template score rubric must anchor pre-existing S-1/IPO/earnings mover recaps to Bucket 2 / 0.0")
 	assert.ok(equityTpl.score.includes("investigative short/forensic reports"), "Equity template score rubric must weight investigative short reports")
+	assert.ok(equityTpl.score.includes("CEO appointments/reinstatements or sudden departures/resignations"), "Equity template score rubric must explicitly score executive/board leadership actions")
 	const spxSectorThemes = ["technology", "finance", "consumer", "healthcare", "real_estate", "energy", "supply_chain", "geopolitics", "regulation"]
 	for (const themeId of spxSectorThemes) {
 		const theme = topics.find(function(t) { return t.id === themeId })
