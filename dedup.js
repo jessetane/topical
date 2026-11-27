@@ -327,6 +327,12 @@ export function computeSimilarity(vecA, vecB, candidateVecs = []) {
 	return Math.min(1.0, Math.pow(raw, 0.34))
 }
 
+export function isStubContentUpgrade(priorArticle, incomingArticle) {
+	const oldLen = (priorArticle?.content || "").trim().length
+	const newLen = (incomingArticle?.content || "").trim().length
+	return oldLen < 400 && newLen > oldLen + 150
+}
+
 export function getEffectiveDedupThreshold(topic, engineCfg = loadEngineConfig()) {
 	if (topic) {
 		const val = topic.dedup_threshold
@@ -371,8 +377,8 @@ export class SemanticDeduplicator {
 		return vec
 	}
 
-	async _findBestMatch(article, allPrevious, cutoff, targetTime) {
-		if (!allPrevious || allPrevious.length === 0) return null
+	async _findMatches(article, allPrevious, cutoff, targetTime, minSimilarity = 0) {
+		if (!allPrevious || allPrevious.length === 0) return []
 		const seenIds = new Set()
 		const targetKey = article.id || (article.title + ":" + (article.content || "").slice(0, 100))
 		const candidates = allPrevious.filter(function(a) {
@@ -384,31 +390,32 @@ export class SemanticDeduplicator {
 			const timestamp = rawTs ? (typeof rawTs === "number" ? rawTs : new Date(rawTs).getTime()) : 0
 			return !timestamp || (timestamp >= cutoff && timestamp <= targetTime)
 		})
-		if (candidates.length === 0) return null
+		if (candidates.length === 0) return []
 		const candidateVec = await this.getArticleVector(article)
-		if (!candidateVec) return null
+		if (!candidateVec) return []
 		const prevVecEntries = []
 		for (const prev of candidates) {
 			const prevVec = await this.getArticleVector(prev)
 			if (prevVec) prevVecEntries.push({ article: prev, vec: prevVec })
 		}
 		const allCandidateVecs = prevVecEntries.map(function(e) { return e.vec })
-		let maxSim = 0
-		let bestMatch = null
+		const matches = []
 		for (const entry of prevVecEntries) {
 			const sim = computeSimilarity(candidateVec, entry.vec, allCandidateVecs)
-			if (sim > maxSim) {
-				maxSim = sim
-				bestMatch = entry.article
+			if (sim > 0 && sim >= minSimilarity) {
+				matches.push({ similarity: sim, matchedArticle: entry.article })
 			}
 		}
-		if (maxSim > 0 && bestMatch) {
-			return { similarity: maxSim, matchedArticle: bestMatch }
-		}
-		return null
+		matches.sort(function(a, b) { return b.similarity - a.similarity })
+		return matches
 	}
 
-	async checkDuplicate(db, topicRef, article, topicObj = null, inMemoryArticles = []) {
+	async _findBestMatch(article, allPrevious, cutoff, targetTime) {
+		const matches = await this._findMatches(article, allPrevious, cutoff, targetTime, 0)
+		return matches[0] || null
+	}
+
+	async checkDuplicate(db, topicRef, article, topicObj = null, inMemoryArticles = [], options = {}) {
 		if (!db || !topicRef || !article) return null
 		const parsed = parseTopicId(topicRef)
 		const topic = topicObj || (typeof db.topics?.get === "function" ? db.topics.get(parsed.id, parsed.owner_id) : null)
@@ -425,15 +432,41 @@ export class SemanticDeduplicator {
 			...recentArticles,
 			...(Array.isArray(inMemoryArticles) ? inMemoryArticles : [])
 		]
-		const best = await this._findBestMatch(article, allPrevious, cutoff, targetTime)
-		if (best && best.similarity >= effectiveThreshold) {
-			return {
-				isDuplicate: true,
-				similarity: best.similarity,
-				matchedArticle: best.matchedArticle
+		const matches = await this._findMatches(article, allPrevious, cutoff, targetTime, effectiveThreshold)
+		if (matches.length === 0) return null
+		if (typeof options?.canBypassMatch === "function") {
+			let firstUpgrade = null
+			for (const m of matches) {
+				const decision = options.canBypassMatch(m.matchedArticle, m.similarity, matches)
+				if (!decision || !decision.bypass) {
+					return {
+						isDuplicate: true,
+						similarity: m.similarity,
+						matchedArticle: m.matchedArticle
+					}
+				}
+				if (!firstUpgrade) {
+					firstUpgrade = { match: m, decision }
+				}
+			}
+			if (firstUpgrade) {
+				return {
+					isDuplicate: false,
+					similarity: firstUpgrade.match.similarity,
+					matchedArticle: firstUpgrade.match.matchedArticle,
+					upgradedFrom: {
+						article: firstUpgrade.match.matchedArticle,
+						reason: firstUpgrade.decision.reason,
+						log: firstUpgrade.decision.log || null
+					}
+				}
 			}
 		}
-		return null
+		return {
+			isDuplicate: true,
+			similarity: matches[0].similarity,
+			matchedArticle: matches[0].matchedArticle
+		}
 	}
 
 	async checkGlobalDuplicate(db, article, options = {}) {

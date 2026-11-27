@@ -2,8 +2,9 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, normalizeEntities } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, BURST_LOOKBACK_MS } from "./topic.js"
-import { SemanticDeduplicator, getEffectiveDedupThreshold } from "./dedup.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, applyUpgradeDeltaAdjustment, scoreToLatent, BURST_LOOKBACK_MS } from "./topic.js"
+import { mapJevScoreToDelta } from "./scorers/jev.js"
+import { SemanticDeduplicator, getEffectiveDedupThreshold, isStubContentUpgrade } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
 export function createDefaultScorerProvider(engineConfig = null) {
@@ -48,6 +49,36 @@ export class Scorer {
 		return results.length > 0 ? results[0] : null
 	}
 
+	/**
+	 * Determine whether an incoming near-duplicate should upgrade a weak, zero-impact, or stub prior match.
+	 */
+	_evaluateUpgradeCandidate(db, parsed, hasScoring, article, matchedArt, sim) {
+		if (!matchedArt || !article) return { bypass: false }
+		const oldLog = (matchedArt.id && typeof db.logs?.get === "function")
+			? db.logs.get(matchedArt.id, parsed.id, parsed.owner_id, "analyzed")
+			: null
+		if (isStubContentUpgrade(matchedArt, article)) {
+			return { bypass: true, reason: "stub_to_rich_upgrade", log: oldLog }
+		}
+		if (!hasScoring || !oldLog) return { bypass: false }
+		const oldLen = (matchedArt.content || "").trim().length
+		const incLen = (article.content || "").trim().length
+		if (sim >= 0.94 && incLen <= oldLen + 100) return { bypass: false }
+		if (oldLog.metadata_json?.upgraded_from) return { bypass: false }
+		if (typeof db.logs?.hasUpgradeFor === "function" && db.logs.hasUpgradeFor(matchedArt.id, parsed.id, parsed.owner_id, oldLog.created_at || 0)) {
+			return { bypass: false }
+		}
+		const oldDelta = Number(oldLog.score_delta || 0)
+		if (oldDelta === 0) {
+			return { bypass: true, reason: "zero_impact_upgrade", log: oldLog }
+		}
+		const oldConf = (oldLog.confidence !== null && oldLog.confidence !== undefined) ? Number(oldLog.confidence) : 1.0
+		if ((Math.abs(oldDelta) < 0.05 || oldConf < 0.65) && incLen >= Math.min(oldLen, 100)) {
+			return { bypass: true, reason: "weak_signal_upgrade", log: oldLog }
+		}
+		return { bypass: false }
+	}
+
 	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList, options = {}) {
 		const commitNow = Date.now()
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : commitNow
@@ -63,6 +94,8 @@ export class Scorer {
 		let baseScore = null
 		let newScore = null
 		let delta = null
+		let rawModelDelta = null
+		let upgradedFromMeta = null
 		let effectiveDelta = null
 		let burstFactor = 1.0
 		let ageFactor = 1.0
@@ -76,14 +109,35 @@ export class Scorer {
 			const oldConf = currentState && typeof currentState.confidence === "number" ? currentState.confidence : 0.0
 			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
 			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
-			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
+			rawModelDelta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
+			delta = rawModelDelta
+			if (options.upgradedFrom) {
+				const oldLog = options.upgradedFrom.log
+				const oldJev = oldLog?.metadata_json?.jev
+				const hasLogBounds = oldLog && typeof oldLog.old_score === "number" && typeof oldLog.new_score === "number"
+				const oldRawDelta = (oldJev && typeof oldJev.raw_score === "number")
+					? mapJevScoreToDelta(oldJev.raw_score)
+					: (hasLogBounds
+						? Math.round((scoreToLatent(oldLog.new_score) - scoreToLatent(oldLog.old_score)) * 10000) / 10000
+						: Number(oldLog?.score_delta || 0))
+				delta = applyUpgradeDeltaAdjustment(rawModelDelta, oldRawDelta)
+				upgradedFromMeta = {
+					article_id: options.upgradedFrom.article?.id || null,
+					reason: options.upgradedFrom.reason || "upgrade",
+					old_raw_delta: oldRawDelta,
+					raw_delta: rawModelDelta
+				}
+			}
 			const eventAnchorMs = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
 			let effectiveUpdatedAt = eventAnchorMs
 			let blendedConf = oldConf
 			if (isLeaf) {
-				const recentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
+				const rawRecentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
 					? db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
 					: []
+				const recentBurst = upgradedFromMeta?.article_id
+					? rawRecentBurst.filter(function(s) { return s.article_id !== upgradedFromMeta.article_id })
+					: rawRecentBurst
 				const step = applyLeafShift({
 					oldScore,
 					oldConfidence: oldConf,
@@ -154,6 +208,9 @@ export class Scorer {
 				logMetadata = { ...(logMetadata || {}), effective_delta: effectiveDelta }
 				if (appliedBurstFactor !== undefined) logMetadata.burst_factor = appliedBurstFactor
 				if (appliedAgeFactor !== undefined) logMetadata.age_factor = appliedAgeFactor
+			}
+			if (upgradedFromMeta) {
+				logMetadata = { ...(logMetadata || {}), upgraded_from: upgradedFromMeta }
 			}
 			if (commitAnchoredAt !== null) {
 				logMetadata = { ...(logMetadata || {}), anchor_at: commitAnchoredAt }
@@ -226,8 +283,14 @@ export class Scorer {
 				})
 				continue
 			}
+			let upgradedFrom = null
 			if (this.deduplicator) {
-				const dupCheck = await this.deduplicator.checkDuplicate(db, qTopic, article, effective, topicInMemory)
+				const scorerRef = this
+				const dupCheck = await this.deduplicator.checkDuplicate(db, qTopic, article, effective, topicInMemory, {
+					canBypassMatch: function(matchedArt, sim) {
+						return scorerRef._evaluateUpgradeCandidate(db, parsed, hasScoring, article, matchedArt, sim)
+					}
+				})
 				if (dupCheck && dupCheck.isDuplicate) {
 					const currentState = db.topicState.get(parsed.id, parsed.owner_id)
 					const oldScore = hasScoring ? (currentState ? currentState.score : 0.0) : null
@@ -257,9 +320,12 @@ export class Scorer {
 					})
 					continue
 				}
+				if (dupCheck && dupCheck.upgradedFrom) {
+					upgradedFrom = dupCheck.upgradedFrom
+				}
 			}
 			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
-			if (globalDup && globalDup.matchedArticle) {
+			if (globalDup && globalDup.matchedArticle && !upgradedFrom) {
 				const effectiveDedupThreshold = this.deduplicator.threshold !== null
 					? this.deduplicator.threshold
 					: getEffectiveDedupThreshold(effective, this.deduplicator.engineConfig)
@@ -274,7 +340,7 @@ export class Scorer {
 						options.wasCandidateForArticle(effective, qTopic, matchedArt)
 					)
 					const matchedOnTopic = Boolean(matchedArt.id && typeof db.logs?.has === "function" && db.logs.has(matchedArt.id, parsed.id, parsed.owner_id, "analyzed"))
-					if ((routedInMemory || routedInDb) && !matchedOnTopic) {
+					if ((routedInMemory || routedInDb) && !matchedOnTopic && !isStubContentUpgrade(matchedArt, article)) {
 						results.push({
 							article: article,
 							topicId: parsed.id,
@@ -296,7 +362,8 @@ export class Scorer {
 				qTopic,
 				effective,
 				currentState,
-				topicInMemory
+				topicInMemory,
+				upgradedFrom
 			}
 			evalEntries.push(entry)
 			topicsContextList.push({
@@ -332,7 +399,7 @@ export class Scorer {
 				})
 				continue
 			}
-			results.push(this._applyEvaluationResult(db, parsed, qTopic, effective, article, analysisResult, topicInMemory, options))
+			results.push(this._applyEvaluationResult(db, parsed, qTopic, effective, article, analysisResult, topicInMemory, entry.upgradedFrom ? { ...options, upgradedFrom: entry.upgradedFrom } : options))
 		}
 		return results
 	}

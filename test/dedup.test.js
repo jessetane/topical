@@ -494,4 +494,115 @@ test("Semantic Deduplication - Prevents headline truncation black holes, boilerp
 	db.close()
 })
 
+test("Semantic Deduplication - Upgrades weak, zero-impact, or stub prior matches without double-counting and blocks retry chains", async function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA Corporation",
+		match: "Match NVDA news",
+		score: "Score NVDA developments"
+	})
+	db.topics.upsert({
+		id: "TSLA",
+		owner_id: "",
+		name: "Tesla Inc.",
+		match: "Match TSLA news",
+		score: "Score TSLA developments"
+	})
+	db.topics.upsert({
+		id: "UNH",
+		owner_id: "",
+		name: "UnitedHealth Group",
+		match: "Match UNH news",
+		score: "Score UNH developments"
+	})
+	const verdicts = new Map([
+		["sec_stub", { match: true, score_delta: -0.185, confidence: 0.80, reason: "SEC inquiry reported" }],
+		["sec_full", { match: true, score_delta: -0.429, confidence: 0.96, reason: "SEC probing misleading investor disclosures" }],
+		["sec_followup_copy", { match: true, score_delta: -0.40, confidence: 0.90, reason: "Syndicated follow-up" }],
+		["zero_1", { match: true, score_delta: 0.0, confidence: 0.90, reason: "No concrete impact" }],
+		["zero_2", { match: true, score_delta: 0.0, confidence: 0.90, reason: "Still neutral" }],
+		["zero_3", { match: true, score_delta: 0.0, confidence: 0.90, reason: "Third neutral syndication" }],
+		["weak_1", { match: true, score_delta: 0.02, confidence: 0.35, reason: "Uncertain buried merger mention" }],
+		["weak_2", { match: true, score_delta: 0.16, confidence: 0.78, reason: "Board merger talks confirmed" }]
+	])
+	const mockProvider = {
+		evaluateArticleMultiTopic: async function (article, topicEntries) {
+			const map = new Map()
+			for (const entry of topicEntries) {
+				map.set(entry.qualifiedTopic, verdicts.get(article.id) || { match: false, score_delta: 0, confidence: 0.5 })
+			}
+			return map
+		}
+	}
+	const deduplicator = new SemanticDeduplicator({ threshold: 0.78, lookbackMs: 86400000 })
+	const scorer = new Scorer(mockProvider, deduplicator)
+	const now = Date.now()
+	// 1. Stub (< 400 chars) followed by rich detailed report (> old + 150) upgrades cleanly without double-counting
+	const secStub = {
+		id: "sec_stub",
+		title: "SEC Looking Into Nvidia: Report",
+		content: "The Securities and Exchange Commission is investigating Nvidia, The Wall Street Journal reported on Tuesday afternoon.",
+		source: "Yahoo Finance",
+		published_at: now - 10000
+	}
+	const secFull = {
+		id: "sec_full",
+		title: "Nvidia faces SEC investigation as crisis deepens following Huang resignation",
+		content: "Investing.com -- Nvidia (NASDAQ: NVDA) is facing a Securities and Exchange Commission investigation into whether the company misled investors through its disclosures, adding to mounting scrutiny following the resignation of CEO Jensen Huang, The Wall Street Journal reported Tuesday afternoon, citing people familiar with the matter.",
+		source: "Yahoo Finance",
+		published_at: now - 5000
+	}
+	const secStubCopy = {
+		id: "sec_followup_copy",
+		title: "Nvidia faces SEC inquiry over investor disclosures",
+		content: "The SEC is investigating Nvidia disclosures following Huang exit.",
+		source: "Blog",
+		published_at: now - 1000
+	}
+	db.articles.insert(secStub)
+	const resStub1 = await scorer.evaluateArticle(db, "NVDA", secStub)
+	assert.strictEqual(resStub1.score_delta, -0.1829)
+	db.articles.insert(secFull)
+	const resStub2 = await scorer.evaluateArticle(db, "NVDA", secFull)
+	assert.strictEqual(resStub2.duplicate, undefined, "Detailed report must upgrade earlier thin SEC stub")
+	assert.strictEqual(resStub2.state.score, -0.4045, "Total latent score must match evaluating secFull alone (-0.429 raw => -0.4045 tanh) without double-counting")
+	assert.strictEqual(db.logs.get("sec_full", "NVDA", "", "analyzed").metadata_json.upgraded_from.old_raw_delta, -0.185)
+	db.articles.insert(secStubCopy)
+	const resStub3 = await scorer.evaluateArticle(db, "NVDA", secStubCopy)
+	assert.strictEqual(resStub3.duplicate, true, "Subsequent thinner summary must be deduped against full upgraded report")
+	// 2. Zero-impact cluster caps at 1 non-stub retry so 0.0 syndications do not chain infinitely
+	const zero1 = { id: "zero_1", title: "Elizabeth Warren Targets CVS, UnitedHealth and Cigna Over Pharmacy Rebates", content: "Senator Elizabeth Warren criticized major healthcare companies over drug pricing.", published_at: now - 10000 }
+	const zero2 = { id: "zero_2", title: "Sen. Elizabeth Warren Slams CVS, UnitedHealth and Cigna Over Drug Rebates", content: "Senator Warren criticized UnitedHealth and peers in comments Monday morning over rebates.", published_at: now - 5000 }
+	const zero3 = { id: "zero_3", title: "Elizabeth Warren Criticizes UnitedHealth, CVS and Cigna Over Pharmacy Rebates", content: "Senator Elizabeth Warren criticized UnitedHealth and peers in remarks Monday afternoon.", published_at: now - 1000 }
+	db.articles.insert(zero1)
+	await scorer.evaluateArticle(db, "UNH", zero1)
+	db.articles.insert(zero2)
+	const resZ2 = await scorer.evaluateArticle(db, "UNH", zero2)
+	assert.strictEqual(resZ2.duplicate, undefined, "Second article should get 1 upgrade attempt when prior matched score_delta === 0")
+	assert.strictEqual(db.logs.get("zero_2", "UNH", "", "analyzed").metadata_json.upgraded_from.article_id, "zero_1")
+	db.articles.insert(zero3)
+	const resZ3 = await scorer.evaluateArticle(db, "UNH", zero3)
+	assert.strictEqual(resZ3.duplicate, true, "Third neutral article must be deduped once cluster already used its 0.0 upgrade retry")
+	// 3. Low-confidence prior match upgrades with residual delta
+	const weak1 = { id: "weak_1", title: "Tesla (TSLA) Is Advancing Toward A $3.5 Trillion Merger", content: "Tesla plans software updates; merger discussions are also briefly noted by sources.", published_at: now - 10000 }
+	const weak2 = { id: "weak_2", title: "SpaceX, Tesla directors negotiate potential $3.5 trillion merger", content: "SpaceX and Tesla directors are negotiating terms of a $3.5 trillion corporate merger.", published_at: now - 5000 }
+	db.articles.insert(weak1)
+	const resW1 = await scorer.evaluateArticle(db, "TSLA", weak1)
+	assert.strictEqual(resW1.score_delta, 0.02)
+	db.articles.insert(weak2)
+	const resW2 = await scorer.evaluateArticle(db, "TSLA", weak2)
+	assert.strictEqual(resW2.duplicate, undefined, "Low-confidence prior match (0.35 < 0.65) must allow richer follow-up")
+	assert.strictEqual(resW2.state.score, 0.1587, "Low-confidence upgrade must bring total score cleanly to +0.16 latent (~0.1587 tanh) without double-counting")
+	// 4. Engine.recompute() parity on upgraded log preserves exact anti-double-counting score
+	const { Engine } = await import("../index.js")
+	const eng = new Engine({ db, scorer })
+	await eng.recompute({ topics: ["NVDA"], synthesize: false })
+	const recomputedScore = db.topicState.get("NVDA", "", { raw: true }).score
+	assert.ok(Math.abs(recomputedScore - -0.4045) < 0.003, `Engine.recompute() must stay aligned without double-counting (got ${recomputedScore})`)
+	eng.stop()
+	db.close()
+})
+
 

@@ -5,7 +5,7 @@ import { DAGResolver, resolveActiveWatchlistTopicRefs } from "./dag.js"
 import { RssSource } from "./sources/rss.js"
 import { SecSource } from "./sources/sec.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, applyUpgradeDeltaAdjustment, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
@@ -1044,6 +1044,7 @@ export class Engine extends EventTarget {
 				let nextConfidence = typeof row.confidence === "number" ? row.confidence : 0.8
 				let nextReason = row.reason || null
 				const jev = row.metadata_json?.jev
+				let hasModelRawDelta = Boolean(effective.score_formula)
 				if (effective.score_formula) {
 					rawDelta = evaluateFormula(effective.score_formula, row.entities || {})
 				} else if (jev && (typeof jev.raw_score === "number" || typeof jev.score?.score === "number" || typeof jev.score === "number")) {
@@ -1051,13 +1052,25 @@ export class Engine extends EventTarget {
 					const rawScore = typeof jev.raw_score === "number" ? jev.raw_score : (typeof scoreAns?.score === "number" ? scoreAns.score : scoreAns)
 					rawDelta = mapJevScoreToDelta(rawScore)
 					nextConfidence = deriveJevConfidence(scoreAns, jev.noul, rawDelta)
+					hasModelRawDelta = true
 					if (!row.entities) {
 						nextReason = null
 					}
+				} else if (typeof row.metadata_json?.upgraded_from?.raw_delta === "number") {
+					rawDelta = row.metadata_json.upgraded_from.raw_delta
+					hasModelRawDelta = true
+				}
+				const upgradedOldRawDelta = row.metadata_json?.upgraded_from?.old_raw_delta
+				if (hasModelRawDelta && typeof upgradedOldRawDelta === "number" && !isNaN(upgradedOldRawDelta)) {
+					rawDelta = applyUpgradeDeltaAdjustment(rawDelta, upgradedOldRawDelta)
 				}
 				const rawAnchorAt = typeof row.metadata_json?.anchor_at === "number" && !isNaN(row.metadata_json.anchor_at) && row.metadata_json.anchor_at > t
 					? row.metadata_json.anchor_at
 					: null
+				const upgradedOldArticleId = row.metadata_json?.upgraded_from?.article_id || null
+				const effectiveBurstShifts = upgradedOldArticleId
+					? burstShifts.filter(function(s) { return s.article_id !== upgradedOldArticleId })
+					: burstShifts
 				const step = applyLeafShift({
 					oldScore: score,
 					oldConfidence: confidence,
@@ -1082,7 +1095,7 @@ export class Engine extends EventTarget {
 						const silenceMs = lastShiftAt ? Math.max(0, refTime - lastShiftAt) : 0
 						return computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
 					},
-					recentBurstShifts: burstShifts
+					recentBurstShifts: effectiveBurstShifts
 				})
 				const baseScore = step.baseScore
 				const newScore = step.newScore
@@ -1097,7 +1110,7 @@ export class Engine extends EventTarget {
 					lastArticleId = row.article_id || lastArticleId
 					updatedAt = step.anchorMs
 					replayedShifts.push({ key: row.article_id || `log_${row.id}`, time: t, commitAt: rawCommitAt })
-					burstShifts.push({ time: t, created_at: rawCommitAt, score_delta: appliedDelta })
+					burstShifts.push({ article_id: row.article_id || null, time: t, created_at: rawCommitAt, score_delta: appliedDelta })
 				}
 				const hasBurstMeta = effectiveDelta !== 0 && burstFactor < 1.0
 				const hasAgeMeta = rawDelta !== 0 && ageFactor < 1.0
