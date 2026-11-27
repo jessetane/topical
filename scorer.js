@@ -258,6 +258,35 @@ export class Scorer {
 		const results = []
 		const topicsContextList = []
 		const evalEntries = []
+		const verifiedDupCache = new Map()
+		const scorerRef = this
+		const verifyCandidates = async function(candidateArticles = []) {
+			const confirmed = new Set()
+			if (!Array.isArray(candidateArticles) || candidateArticles.length === 0) return confirmed
+			if (typeof scorerRef.provider?.verifyDuplicateCandidates !== "function") {
+				for (const art of candidateArticles) confirmed.add(art)
+				return confirmed
+			}
+			const uncached = []
+			for (const art of candidateArticles) {
+				if (!art) continue
+				const key = art.id || `${art.title || ""}:${(art.content || "").slice(0, 100)}`
+				if (verifiedDupCache.has(key)) {
+					if (verifiedDupCache.get(key)) confirmed.add(art)
+				} else {
+					uncached.push({ art, key })
+				}
+			}
+			if (uncached.length > 0) {
+				const verdicts = await scorerRef.provider.verifyDuplicateCandidates(article, uncached.map(function(u) { return u.art }))
+				for (const item of uncached) {
+					const ok = verdicts && verdicts.has(item.art) ? Boolean(verdicts.get(item.art)) : true
+					verifiedDupCache.set(item.key, ok)
+					if (ok) confirmed.add(item.art)
+				}
+			}
+			return confirmed
+		}
 		const globalDup = (this.deduplicator && typeof this.deduplicator.checkGlobalDuplicate === "function" && candidateTopics.length >= 2)
 			? await this.deduplicator.checkGlobalDuplicate(db, article, { maxRoutedSeq: options.maxRoutedSeq, inMemoryRouted: options.inMemoryGlobal })
 			: null
@@ -285,8 +314,10 @@ export class Scorer {
 			}
 			let upgradedFrom = null
 			if (this.deduplicator) {
-				const scorerRef = this
 				const dupCheck = await this.deduplicator.checkDuplicate(db, qTopic, article, effective, topicInMemory, {
+					verifyMatches: function(matches) {
+						return verifyCandidates(matches.map(function(m) { return m.matchedArticle }))
+					},
 					canBypassMatch: function(matchedArt, sim) {
 						return scorerRef._evaluateUpgradeCandidate(db, parsed, hasScoring, article, matchedArt, sim)
 					}
@@ -341,19 +372,22 @@ export class Scorer {
 					)
 					const matchedOnTopic = Boolean(matchedArt.id && typeof db.logs?.has === "function" && db.logs.has(matchedArt.id, parsed.id, parsed.owner_id, "analyzed"))
 					if ((routedInMemory || routedInDb) && !matchedOnTopic && !isStubContentUpgrade(matchedArt, article)) {
-						results.push({
-							article: article,
-							topicId: parsed.id,
-							ownerId: parsed.owner_id,
-							qualifiedId: qTopic,
-							state: currentState,
-							analyzed: null,
-							isShift: false,
-							score_delta: 0,
-							match: false,
-							duplicateUnmatched: true
-						})
-						continue
+						const isVerifiedGlobal = globalDup.similarity >= 0.94 || (await verifyCandidates([matchedArt])).has(matchedArt)
+						if (isVerifiedGlobal) {
+							results.push({
+								article: article,
+								topicId: parsed.id,
+								ownerId: parsed.owner_id,
+								qualifiedId: qTopic,
+								state: currentState,
+								analyzed: null,
+								isShift: false,
+								score_delta: 0,
+								match: false,
+								duplicateUnmatched: true
+							})
+							continue
+						}
 					}
 				}
 			}

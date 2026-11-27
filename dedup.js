@@ -432,8 +432,24 @@ export class SemanticDeduplicator {
 			...recentArticles,
 			...(Array.isArray(inMemoryArticles) ? inMemoryArticles : [])
 		]
-		const matches = await this._findMatches(article, allPrevious, cutoff, targetTime, effectiveThreshold)
+		let matches = await this._findMatches(article, allPrevious, cutoff, targetTime, effectiveThreshold)
 		if (matches.length === 0) return null
+		if (typeof options?.verifyMatches === "function") {
+			const autoConfirmed = []
+			const needsVerify = []
+			for (const m of matches) {
+				if (m.similarity >= 0.94) autoConfirmed.push(m)
+				else needsVerify.push(m)
+			}
+			let verifiedSet = new Set()
+			if (needsVerify.length > 0) {
+				const res = await options.verifyMatches(needsVerify)
+				if (res instanceof Set) verifiedSet = res
+			}
+			matches = [...autoConfirmed, ...needsVerify.filter(function(m) { return verifiedSet.has(m.matchedArticle) })]
+			matches.sort(function(a, b) { return b.similarity - a.similarity })
+			if (matches.length === 0) return null
+		}
 		if (typeof options?.canBypassMatch === "function") {
 			let firstUpgrade = null
 			for (const m of matches) {

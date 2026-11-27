@@ -19,6 +19,8 @@ export const JEV_SCORE_CRITERIA = [
 	"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
 ]
 
+export const JEV_DUPLICATE_GUIDANCE = "Determine whether INCOMING ARTICLE covers the exact same underlying event, official announcement, or directional move as PRIOR ARTICLE (merely paraphrased or re-syndicated). Return false if INCOMING ARTICLE reports an opposing direction/outcome (e.g. rise vs fall, expand vs shrink, gain vs loss), a reversal, or a materially different event."
+
 export function mapJevScoreToDelta(rawScore) {
 	if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
 	const u = Math.max(-1.0, Math.min(1.0, (rawScore - 2) / 2))
@@ -69,6 +71,8 @@ export class JevScorer extends BaseScorer {
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
 		const rawThreshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
 		this.threshold = !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 0.5
+		const rawDupThreshold = typeof options.dupVerifyThreshold === "number" ? options.dupVerifyThreshold : Number(cfg.scorer?.dedup_verify_threshold ?? 0.35)
+		this.dupVerifyThreshold = !isNaN(rawDupThreshold) && rawDupThreshold >= 0 ? rawDupThreshold : 0.35
 		this.fetchTimeoutMs = options.fetchTimeoutMs || cfg.scorer?.timeout_ms || 30000
 		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
@@ -92,6 +96,68 @@ export class JevScorer extends BaseScorer {
 		lines.push(`Published At: ${article?.published_at ? new Date(article.published_at).toISOString() : ""}`)
 		lines.push(`Content: ${content}`)
 		return lines.join("\n")
+	}
+
+	async _postSystemOne(stateText, questions) {
+		const headers = { "Content-Type": "application/json" }
+		const key = this.apiKey || process.env.TYPESAFE_API_KEY
+		if (key) {
+			headers["Authorization"] = `Bearer ${key}`
+		}
+		const res = await this.fetchImpl(this.endpoint, {
+			method: "POST",
+			headers: headers,
+			signal: AbortSignal.timeout(this.fetchTimeoutMs || 30000),
+			body: JSON.stringify({
+				model: this.model,
+				state: stateText,
+				questions: questions
+			})
+		})
+		if (!res.ok) {
+			const errText = await res.text().catch(function() { return "" })
+			throw new Error(`[JevScorer] System 1 HTTP ${res.status}: ${errText}`)
+		}
+		const data = await res.json()
+		return data.answers || data.results || data || {}
+	}
+
+	/**
+	 * Verify TF-IDF dedup candidates using System 1 so opposing directions or distinct events are not dropped.
+	 */
+	async verifyDuplicateCandidates(article, candidates = []) {
+		const verdicts = new Map()
+		if (!article || !Array.isArray(candidates) || candidates.length === 0) return verdicts
+		const batch = candidates.slice(0, 5)
+		const incBody = (article.content || "").trim().slice(0, 600)
+		const isSingle = batch.length === 1
+		const sections = []
+		const questions = {}
+		for (let i = 0; i < batch.length; i++) {
+			const cand = batch[i]
+			const tag = isSingle ? "PRIOR ARTICLE" : `PRIOR ARTICLE ${i}`
+			const candBody = (cand.content || "").trim().slice(0, 600)
+			sections.push(`${tag}:\nTitle: ${cand.title || ""}\nContent: ${candBody}`)
+			const qKey = `dup_${i}`
+			questions[qKey] = {
+				type: "noul",
+				instructions: isSingle
+					? JEV_DUPLICATE_GUIDANCE
+					: `Compare INCOMING ARTICLE against ${tag}: ${JEV_DUPLICATE_GUIDANCE}`
+			}
+		}
+		sections.push(`INCOMING ARTICLE:\nTitle: ${article.title || ""}\nContent: ${incBody}`)
+		const answers = await this._postSystemOne(sections.join("\n\n"), questions)
+		const minNoul = this.dupVerifyThreshold
+		for (let i = 0; i < batch.length; i++) {
+			const ans = answers[`dup_${i}`]
+			const noul = ans && typeof ans.noul === "number" ? ans.noul : (typeof ans === "number" ? ans : null)
+			verdicts.set(batch[i], noul !== null ? noul >= minNoul : true)
+		}
+		for (let i = batch.length; i < candidates.length; i++) {
+			verdicts.set(candidates[i], true)
+		}
+		return verdicts
 	}
 
 	async evaluateArticleMultiTopic(article, topicsContextList = []) {
@@ -152,33 +218,13 @@ export class JevScorer extends BaseScorer {
 				threshold: typeof item.threshold === "number" && !isNaN(item.threshold) ? item.threshold : this.threshold
 			})
 		}
-		const headers = { "Content-Type": "application/json" }
-		const key = this.apiKey || process.env.TYPESAFE_API_KEY
-		if (key) {
-			headers["Authorization"] = `Bearer ${key}`
-		}
 		const startTime = Date.now()
 		const chunkSize = this.maxTopicsPerCall || 50
 		const answers = {}
 		const rubricSpecCount = specs.filter(function(s) { return Boolean(allQuestions[s.scoreKey]) }).length
 		const useTwoPass = rubricSpecCount >= this.twoPassMinTopics
 		const postChunkQuestions = async function(chunkQuestions) {
-			const res = await this.fetchImpl(this.endpoint, {
-				method: "POST",
-				headers: headers,
-				signal: AbortSignal.timeout(this.fetchTimeoutMs || 30000),
-				body: JSON.stringify({
-					model: this.model,
-					state: stateText,
-					questions: chunkQuestions
-				})
-			})
-			if (!res.ok) {
-				const errText = await res.text().catch(function() { return "" })
-				throw new Error(`[JevScorer] System 1 HTTP ${res.status}: ${errText}`)
-			}
-			const data = await res.json()
-			const chunkAnswers = data.answers || data.results || data || {}
+			const chunkAnswers = await this._postSystemOne(stateText, chunkQuestions)
 			Object.assign(answers, chunkAnswers)
 		}.bind(this)
 		if (!useTwoPass) {

@@ -605,4 +605,82 @@ test("Semantic Deduplication - Upgrades weak, zero-impact, or stub prior matches
 	db.close()
 })
 
+test("Semantic Deduplication - JevScorer verifyDuplicateCandidates rescues opposing-direction collisions and caches across topics", async function () {
+	const { JevScorer } = await import("../scorers/jev.js")
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "VIX", owner_id: "", name: "Volatility Index", match: "Match VIX", score: "Score VIX" })
+	db.topics.upsert({ id: "finance", owner_id: "", name: "Finance", match: "Match Finance", score: "Score Finance" })
+	let verifyCalls = 0
+	let evalCalls = 0
+	const jev = new JevScorer("test-key", "jev-latest", {
+		fetch: async function (_url, opts) {
+			const body = JSON.parse(opts.body)
+			const qKeys = Object.keys(body.questions)
+			if (qKeys[0].startsWith("dup_")) {
+				verifyCalls++
+				const isVixFlip = body.state.includes("Fear Gauge Rises") && body.state.includes("Fear Gauge Tumbles")
+				return {
+					ok: true,
+					json: async function () {
+						return { answers: { dup_0: { noul: isVixFlip ? 0.04 : 0.47 } } }
+					}
+				}
+			}
+			evalCalls++
+			const answers = {}
+			for (const k of qKeys) {
+				if (k.endsWith("_match")) answers[k] = { noul: 0.92 }
+				if (k.endsWith("_score")) {
+					const scoreVal = body.state.includes("Fear Gauge Rises") ? 3.2 : 1.0
+					answers[k] = { score: scoreVal, confidence: 0.88 }
+				}
+			}
+			return { ok: true, json: async function () { return { answers } } }
+		}
+	})
+	const scorer = new Scorer(jev, new SemanticDeduplicator({ threshold: 0.77, lookbackMs: 86400000 }))
+	const now = Date.now()
+	const vixFall = {
+		id: "vix_fall",
+		title: "Wall Street’s Fear Gauge Tumbles But Volatility Remains High",
+		content: "Wall Street’s main volatility benchmark was retreating sharply this morning as stock futures rebound, signaling an immediate easing in near-term market panic.",
+		published_at: now - 60000
+	}
+	const vixRise = {
+		id: "vix_rise",
+		title: "Market's Fear Gauge Rises",
+		content: "Wall Street’s so-called fear gauge is edging higher again Tuesday morning as tech futures pull back, with the Cboe Volatility Index rising 4.2% to 27.75 in premarket trading.",
+		published_at: now - 10000
+	}
+	db.articles.insert(vixFall)
+	await scorer.evaluateArticleAcrossTopics(db, vixFall, ["VIX", "finance"])
+	assert.strictEqual(evalCalls, 1)
+	assert.strictEqual(verifyCalls, 0)
+	db.articles.insert(vixRise)
+	const riseRes = await scorer.evaluateArticleAcrossTopics(db, vixRise, ["VIX", "finance"])
+	assert.strictEqual(verifyCalls, 1, "Pair verification must run once and cache across multiple topics for the same article pair")
+	assert.strictEqual(evalCalls, 2, "Opposing-direction VIX article rescued by Jev (0.04 < 0.35) must proceed to evaluation")
+	assert.strictEqual(riseRes.every(function (r) { return !r.duplicate && !r.duplicateUnmatched && r.score_delta > 0 }), true)
+	const cw1 = {
+		id: "cw_1",
+		title: "Cathie Wood Buys $87.8 Million in Anthropic Shares This Week",
+		content: "ARK Invest disclosed buying $87.8 million of Anthropic shares across its ETFs this week.",
+		published_at: now - 5000
+	}
+	const cw2 = {
+		id: "cw_2",
+		title: "Cathie Wood Just Bought $88 Million of Anthropic Stock",
+		content: "ARK Invest purchased nearly $88 million of Anthropic stock across its active funds this week.",
+		published_at: now - 1000
+	}
+	db.articles.insert(cw1)
+	await scorer.evaluateArticleAcrossTopics(db, cw1, ["finance"])
+	db.articles.insert(cw2)
+	const cwRes = await scorer.evaluateArticleAcrossTopics(db, cw2, ["finance"])
+	assert.strictEqual(cwRes[0].duplicate, true, "True paraphrase scoring 0.47 (>= 0.35 dupVerifyThreshold) must stay deduplicated")
+	const multiVerdicts = await jev.verifyDuplicateCandidates(vixRise, [vixFall, cw1])
+	assert.strictEqual(multiVerdicts.size, 2)
+	db.close()
+})
+
 
