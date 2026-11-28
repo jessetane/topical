@@ -134,8 +134,8 @@ function resolveTriggerArticle (db, triggerIds) {
 	}
 }
 
-function formatArticleSnippet (article) {
-	if (!article) return ""
+function extractArticleUrl (article) {
+	if (!article) return null
 	let rawObj = null
 	if (article.raw) {
 		if (typeof article.raw === "object") {
@@ -148,13 +148,77 @@ function formatArticleSnippet (article) {
 			}
 		}
 	}
-	const articleUrl = article.url || (rawObj ? rawObj.url : null)
+	return article.url || (rawObj ? rawObj.url : null) || null
+}
+
+function resolveEventArticle (event, db) {
+	if (!event) return null
+	const meta = (event.metadata_json && typeof event.metadata_json === "object") ? event.metadata_json : null
+	let triggerIds = []
+	if (Array.isArray(event.trigger_article_ids)) {
+		triggerIds = event.trigger_article_ids
+	} else if (typeof event.trigger_article_ids === "string") {
+		try {
+			triggerIds = JSON.parse(event.trigger_article_ids)
+		} catch {
+			triggerIds = []
+		}
+	} else if (Array.isArray(meta?.trigger_article_ids)) {
+		triggerIds = meta.trigger_article_ids
+	}
+	return event.article || (event.result && event.result.article) || resolveTriggerArticle(db, triggerIds)
+}
+
+function formatArticleSnippet (article) {
+	if (!article) return ""
+	const articleUrl = extractArticleUrl(article)
 	if (articleUrl) {
 		return `\n\nTriggering Article:\n${article.title ? `${article.title}\n` : ""}${articleUrl}`
 	} else if (article.title) {
 		return `\n\nTriggering Article:\n${article.title}`
 	}
 	return ""
+}
+
+function formatExtractedDataSection (entities) {
+	if (!entities || typeof entities !== "object") return ""
+	const lines = []
+	const entries = Array.isArray(entities) ? entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(entities)
+	for (const [k, v] of entries) {
+		if (v === null || v === undefined || v === "") continue
+		lines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
+	}
+	return lines.length > 0 ? `Extracted Data:\n${lines.join("\n")}` : ""
+}
+
+function formatAnalyzedUpdateCard (event, index, db) {
+	const art = resolveEventArticle(event, db)
+	const artUrl = extractArticleUrl(art)
+	const artTitle = art?.title || ""
+	const parts = []
+	if (artTitle) {
+		parts.push(artUrl ? `${index + 1}. ${artTitle}\n${artUrl}` : `${index + 1}. ${artTitle}`)
+	} else if (artUrl) {
+		parts.push(`${index + 1}. ${artUrl}`)
+	} else {
+		parts.push(`Update ${index + 1}`)
+	}
+	const rawDelta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : null)
+	const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
+	const metaLines = []
+	if (rawDelta !== null && rawDelta !== undefined) {
+		const numDelta = Number(rawDelta)
+		metaLines.push(`Score Shift:  ${(numDelta > 0 ? "+" : "") + numDelta.toFixed(2)}`)
+	}
+	if (conf !== null && conf !== undefined) {
+		metaLines.push(`Confidence:   ${Math.round(conf * 100)}%`)
+	}
+	if (metaLines.length > 0) parts.push(metaLines.join("\n"))
+	const reason = event.reason || (event.result && event.result.reason) || ""
+	if (reason) parts.push(`Summary:\n${reason}`)
+	const extractedSection = formatExtractedDataSection(event.entities || (event.result && event.result.entities))
+	if (extractedSection) parts.push(extractedSection)
+	return parts.join("\n\n")
 }
 
 export const defaultEventHandlers = {
@@ -207,17 +271,7 @@ export const defaultEventHandlers = {
 			const subject = isSignalOnly
 				? `[${tagHeader}] ${bareTopic} - Signal Detected (${Math.round(conf * 100)}% Conf)`
 				: `[${tagHeader}] ${bareTopic} - Analysis Update (${deltaFormatted})`
-			let triggerIds = []
-			if (Array.isArray(event.trigger_article_ids)) {
-				triggerIds = event.trigger_article_ids
-			} else if (typeof event.trigger_article_ids === "string") {
-				try {
-					triggerIds = JSON.parse(event.trigger_article_ids)
-				} catch {
-					triggerIds = []
-				}
-			}
-			const article = event.article || (event.result && event.result.article) || resolveTriggerArticle(ctx.db, triggerIds)
+			const article = resolveEventArticle(event, ctx.db)
 			const articleSection = formatArticleSnippet(article)
 			let scoreShiftLine = ""
 			if ((delta !== 0 && rawDelta !== null) || (oldScore !== null && newScore !== null)) {
@@ -244,19 +298,8 @@ export const defaultEventHandlers = {
 			if (rawReason) {
 				summarySection = `\n\nSummary:\n${rawReason}`
 			}
-			let entitiesSection = ""
-			const entities = event.entities || (event.result && event.result.entities)
-			if (entities && typeof entities === "object") {
-				const lines = []
-				const entries = Array.isArray(entities) ? entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(entities)
-				for (const [k, v] of entries) {
-					if (v === null || v === undefined || v === "") continue
-					lines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
-				}
-				if (lines.length > 0) {
-					entitiesSection = `\n\nExtracted Data:\n${lines.join("\n")}`
-				}
-			}
+			const extractedSection = formatExtractedDataSection(event.entities || (event.result && event.result.entities))
+			const entitiesSection = extractedSection ? `\n\n${extractedSection}` : ""
 			let constituentSection = ""
 			const eventMeta = (event.metadata_json && typeof event.metadata_json === "object") ? event.metadata_json : null
 			const factorAttr = event.factor_attribution || eventMeta?.factor_attribution || (event.state && event.state.factor_attribution) || null
@@ -413,20 +456,21 @@ export function formatCoalescedEmail (events, ctx) {
 	let totalDelta = 0
 	let hasDelta = false
 	for (const a of analyzedEvents) {
-		const d = a.eventData.score_delta !== undefined ? a.eventData.score_delta : (a.eventData.result ? a.eventData.result.score_delta : 0)
+		const d = a.eventData.score_delta !== undefined ? a.eventData.score_delta : (a.eventData.result ? a.eventData.result.score_delta : null)
 		if (d !== undefined && d !== null) {
 			totalDelta += Number(d)
 			hasDelta = true
 		}
 	}
 	const deltaFormatted = (totalDelta > 0 ? "+" : "") + totalDelta.toFixed(2)
+	const updateSuffix = analyzedEvents.length > 1 ? ` [${analyzedEvents.length} updates]` : ""
 	let subjectAction = "Activity Update"
 	let eventLabel = "analyzed"
 	if (analyzedEvents.length > 0 && synthesizedEvents.length > 0) {
-		subjectAction = `Analysis & Narrative Update (${deltaFormatted})`
+		subjectAction = hasDelta ? `Analysis & Narrative Update (${deltaFormatted})${updateSuffix}` : `Signal & Narrative Update${updateSuffix}`
 		eventLabel = "analyzed & synthesized"
 	} else if (analyzedEvents.length > 0) {
-		subjectAction = `Analysis Update (${deltaFormatted})${analyzedEvents.length > 1 ? ` [${analyzedEvents.length} updates]` : ""}`
+		subjectAction = hasDelta ? `Analysis Update (${deltaFormatted})${updateSuffix}` : `Signal Detected${updateSuffix}`
 		eventLabel = "analyzed"
 	} else if (synthesizedEvents.length > 0) {
 		subjectAction = "Narrative Synthesized"
@@ -473,59 +517,28 @@ export function formatCoalescedEmail (events, ctx) {
 	}
 	let headerText = `${ctx.appName ? `${ctx.appName} ` : ""}Intelligence Alert\n\nTopic:        ${qualifiedTopic}\nEvent:        ${eventLabel}${scoreShiftLine}${confLine}\nTimestamp:    ${new Date().toISOString()}`
 	const sections = [headerText]
-	const catalystReasons = []
-	for (const a of analyzedEvents) {
-		const r = a.eventData.reason || (a.eventData.result && a.eventData.result.reason) || ""
-		if (r && !catalystReasons.includes(r)) {
-			catalystReasons.push(r)
+	if (analyzedEvents.length === 1) {
+		const ev = analyzedEvents[0].eventData
+		const reason = ev.reason || (ev.result && ev.result.reason) || ""
+		if (reason) sections.push(`Summary:\n${reason}`)
+		const extractedSection = formatExtractedDataSection(ev.entities || (ev.result && ev.result.entities))
+		if (extractedSection) sections.push(extractedSection)
+		const snip = formatArticleSnippet(resolveEventArticle(ev, ctx.db))
+		if (snip) sections.push(snip.trim())
+	} else if (analyzedEvents.length > 1) {
+		const divider = "----------------------------------------"
+		for (let i = 0; i < analyzedEvents.length; i++) {
+			sections.push(`${divider}\n\n${formatAnalyzedUpdateCard(analyzedEvents[i].eventData, i, ctx.db)}`)
 		}
 	}
-	if (catalystReasons.length === 1) {
-		sections.push(`Summary:\n${catalystReasons[0]}`)
-	} else if (catalystReasons.length > 1) {
-		sections.push(`Summary:\n${catalystReasons.map(function(r) { return `  • ${r}` }).join("\n")}`)
-	}
-	const entityLines = []
-	for (const a of analyzedEvents) {
-		const ev = a.eventData
-		const entities = ev.entities || (ev.result && ev.result.entities)
-		if (entities && typeof entities === "object") {
-			const entries = Array.isArray(entities) ? entities.map(function(e, i) { return [String(i + 1), e] }) : Object.entries(entities)
-			for (const [k, v] of entries) {
-				if (v === null || v === undefined || v === "") continue
-				entityLines.push(`  • ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
-			}
-		}
-	}
-	if (entityLines.length > 0) {
-		sections.push(`Extracted Data:\n${entityLines.join("\n")}`)
-	}
-	const articlesSeen = new Set()
-	const articleSnippets = []
-	for (const a of analyzedEvents) {
-		const ev = a.eventData
-		const meta = (ev.metadata_json && typeof ev.metadata_json === "object") ? ev.metadata_json : null
-		const trigIds = Array.isArray(ev.trigger_article_ids) ? ev.trigger_article_ids : (Array.isArray(meta?.trigger_article_ids) ? meta.trigger_article_ids : [])
-		const art = ev.article || (ev.result && ev.result.article) || resolveTriggerArticle(ctx.db, trigIds)
-		if (art && (art.id || art.url || art.title)) {
-			const artKey = art.id || art.url || art.title
-			if (!articlesSeen.has(artKey)) {
-				articlesSeen.add(artKey)
-				const snip = formatArticleSnippet(art)
-				if (snip) articleSnippets.push(snip.trim())
-			}
-		}
-	}
-	if (articleSnippets.length > 0) {
-		sections.push(articleSnippets.join("\n\n"))
-	}
+	const trailingSections = []
 	if (synthesizedEvents.length > 0) {
 		const th = latestState || (synthesizedEvents[synthesizedEvents.length - 1]?.eventData.state) || {}
 		if (th.thesis) {
-			sections.push(`Thesis:\n${th.thesis}`)
+			trailingSections.push(`Thesis:\n${th.thesis}`)
 		}
 		if (Array.isArray(th.top_drivers) && th.top_drivers.length > 0) {
-			sections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
+			trailingSections.push(`Top Drivers:\n${th.top_drivers.map(function(d) { return `  • ${d}` }).join("\n")}`)
 		}
 	}
 	const showAllConstituents = analyzedEvents.length === 0 && synthesizedEvents.length > 0
@@ -545,7 +558,11 @@ export function formatCoalescedEmail (events, ctx) {
 		previousFactorAttribution: prevFactorAttr
 	})
 	if (movers.length > 0) {
-		sections.push(formatConstituentDriversSection(movers, { title: showAllConstituents ? "Constituents" : "Constituent Drivers", all: showAllConstituents }).trim())
+		trailingSections.push(formatConstituentDriversSection(movers, { title: showAllConstituents ? "Constituents" : "Constituent Drivers", all: showAllConstituents }).trim())
+	}
+	if (trailingSections.length > 0) {
+		if (analyzedEvents.length > 1) sections.push("----------------------------------------")
+		sections.push(...trailingSections)
 	}
 	return {
 		subject: subject,

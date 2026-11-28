@@ -1574,5 +1574,69 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		await new Promise(function (resolve) { whServer.close(resolve) })
 		testDb.close()
 	})
+	await t.test("Notifier coalesces multi-article extraction batches as per-article cards without bogus 0.00 score delta", async function () {
+		const testDb = createDb(":memory:")
+		const testUser = testDb.users.findOrCreateByEmail("extract_coalesce@example.com")
+		testDb.topics.upsert({ id: "NYC_RE_PROJECTS", owner_id: testUser.id, name: "NYC RE", match: "NYC", extract: { address: "Address", project_name: "Name" } })
+		testDb.watchlists.create({
+			user_id: testUser.id,
+			name: "Art",
+			topics: [`${testUser.id}/NYC_RE_PROJECTS`],
+			destinations: { emails: ["extract_coalesce@example.com"] },
+			delivery: { cadence: "realtime", debounce_ms: 20 }
+		})
+		const dispatched = []
+		const notifier = createNotifier({
+			db: testDb,
+			appName: "Topical",
+			debounceMs: 20,
+			sendMail: async function(opts) {
+				dispatched.push(opts)
+			}
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "NYC_RE_PROJECTS",
+			owner_id: testUser.id,
+			confidence: 0.95,
+			reason: "Goose Property secured $135M construction financing in Gowanus.",
+			entities: { address: "172 Third Avenue, Gowanus, Brooklyn", project_name: "172 Third Avenue" },
+			article: {
+				id: "art_re_1",
+				title: "Affinius Provides $135M Construction Loan for Brooklyn Multifamily",
+				url: "https://example.com/gowanus-172"
+			}
+		})
+		notifier.handleEvent("analyzed", {
+			topic_id: "NYC_RE_PROJECTS",
+			owner_id: testUser.id,
+			confidence: 0.90,
+			reason: "Office-to-condo conversion at 101 Franklin secured $305M financing.",
+			entities: { address: "101 Franklin St, Tribeca, Manhattan", project_name: "101 Franklin" },
+			article: {
+				id: "art_re_2",
+				title: "Tribeca office-to-condo conversion 101 Franklin secures $305M",
+				url: "https://example.com/franklin-101"
+			}
+		})
+		await notifier.flush()
+		assert.equal(dispatched.length, 1)
+		const mail = dispatched[0]
+		assert.equal(mail.subject, "[Art] NYC_RE_PROJECTS - Signal Detected [2 updates]")
+		assert.ok(!mail.subject.includes("(0.00)"), "Unscored coalesced email must not display (0.00)")
+		const card1Start = mail.text.indexOf("1. Affinius Provides $135M")
+		const card2Start = mail.text.indexOf("2. Tribeca office-to-condo conversion 101 Franklin")
+		assert.ok(card1Start > 0 && card2Start > card1Start, "Cards must appear in order")
+		const card1Body = mail.text.slice(card1Start, card2Start)
+		const card2Body = mail.text.slice(card2Start)
+		assert.ok(card1Body.includes("https://example.com/gowanus-172"))
+		assert.ok(card1Body.includes("Goose Property secured $135M"))
+		assert.ok(card1Body.includes("172 Third Avenue, Gowanus, Brooklyn"))
+		assert.ok(!card1Body.includes("101 Franklin"))
+		assert.ok(card2Body.includes("https://example.com/franklin-101"))
+		assert.ok(card2Body.includes("101 Franklin secured $305M"))
+		assert.ok(card2Body.includes("101 Franklin St, Tribeca, Manhattan"))
+		assert.ok(!card2Body.includes("172 Third Avenue"))
+		testDb.close()
+	})
 })
 
