@@ -6,7 +6,7 @@
 	"extends": "theme",
 	"sources": [
 		"https://www.artnews.com/feed/",
-		"https://hyperallergic.com/feed/"
+		"https://hyperallergic.com/latest/rss/"
 	],
 	"score": "Score intrinsically for fine art market vitality and exhibition momentum: +1.0 indicates landmark museum/gallery exhibitions, strong auction demand, institutional acquisitions, or expanding cultural patronage; -1.0 indicates art market contraction, gallery/museum closures, auction shortfalls, or funding cuts.",
 	"meta": {
