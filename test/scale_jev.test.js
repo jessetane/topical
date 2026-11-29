@@ -1520,3 +1520,84 @@ test("VIX Stage-2 finance cross-pollination, index/options RSS routing, and mark
 	}
 	engine.stop()
 })
+
+test("JevScorer Stage-2 lazy full-article hydration fetches once only for matched extraction topics with short content", async function() {
+	let htmlFetchCalls = 0
+	const extractedPayloads = []
+	const mockJevFetch = async function(url, opts) {
+		const body = JSON.parse(opts.body)
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") {
+				answers[k] = { noul: k.startsWith("t_2_") ? 0.1 : 0.92 }
+			}
+		}
+		return {
+			ok: true,
+			status: 200,
+			json: async function() { return { answers } }
+		}
+	}
+	const mockArticleFetch = async function(url) {
+		htmlFetchCalls++
+		return {
+			ok: true,
+			status: 200,
+			headers: { get: function() { return "text/html; charset=utf-8" } },
+			text: async function() {
+				return `<html><body><article><p>A major solo painting exhibition by Elena Vance opens November 29 at Mercer Space, 142 Mercer Street in SoHo. The twelve large-scale oil portraits examine urban facades, with an opening reception from 6:00 PM to 8:00 PM curated by Jonas Reed.</p></article></body></html>`
+			}
+		}
+	}
+	const mockGemini = {
+		apiKey: "mock-key",
+		evaluateAnalysis: async function(topicRef, _state, article) {
+			extractedPayloads.push({ topicRef, content: article.content })
+			return {
+				match: true,
+				confidence: 0.94,
+				summary: "Solo painting show at Mercer Space.",
+				entities: { gallery_name: "Mercer Space", address: "142 Mercer Street" }
+			}
+		}
+	}
+	const jev = new JevScorer("test-key", "jev-latest", {
+		fetch: mockJevFetch,
+		articleFetch: mockArticleFetch,
+		geminiScorer: mockGemini
+	})
+	const shortArt = {
+		id: "art_lazy_1",
+		url: "https://artblog.example.com/elena-vance-show",
+		title: "Elena Vance at Mercer Space",
+		content: "Short teaser preview.",
+		published_at: Date.now()
+	}
+	const resMap = await jev.evaluateArticleMultiTopic(shortArt, [
+		{ topicRef: "u1/ART_A", topic: { id: "ART_A", owner_id: "u1", match: "Art show", extract: { gallery_name: "string" } } },
+		{ topicRef: "u1/ART_B", topic: { id: "ART_B", owner_id: "u1", match: "Oil painting", extract: { address: "string" } } },
+		{ topicRef: "u1/REJECTED_EXTRACT", topic: { id: "REJECTED_EXTRACT", owner_id: "u1", match: "Biotech", extract: { trial: "string" } } }
+	])
+	assert.equal(htmlFetchCalls, 1, "Multiple matched extraction topics must share one single lazy HTML fetch")
+	assert.equal(extractedPayloads.length, 2)
+	assert.ok(extractedPayloads[0].content.includes("142 Mercer Street"), "Stage-2 extraction must receive hydrated full text")
+	assert.equal(resMap.get("u1/ART_A").entities.gallery_name, "Mercer Space")
+	assert.equal(resMap.get("u1/REJECTED_EXTRACT").match, false)
+	htmlFetchCalls = 0
+	extractedPayloads.length = 0
+	await jev.evaluateArticleMultiTopic(shortArt, [
+		{ topicRef: "u1/NO_EXTRACT", topic: { id: "NO_EXTRACT", owner_id: "u1", match: "Art show" } }
+	])
+	assert.equal(htmlFetchCalls, 0, "Topics without extract schema must never trigger HTML hydration")
+	const fullArt = {
+		id: "art_lazy_full",
+		url: "https://artblog.example.com/already-full",
+		title: "Long content:encoded item",
+		content: "Full exhibition review details already delivered via RSS feed body. ".repeat(30),
+		published_at: Date.now()
+	}
+	await jev.evaluateArticleMultiTopic(fullArt, [
+		{ topicRef: "u1/ART_A", topic: { id: "ART_A", owner_id: "u1", match: "Art show", extract: { gallery_name: "string" } } }
+	])
+	assert.equal(htmlFetchCalls, 0, "Articles already containing >= 1500 chars must skip redundant HTTP hydration")
+})

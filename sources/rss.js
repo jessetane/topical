@@ -3,39 +3,22 @@ import { BaseSource } from "./base.js"
 import { isSecSubmissionsSourceUrl } from "./sec.js"
 import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
+import { decodeHtmlEntities, stripCdata, cleanHtmlText, isGoogleNewsUrl, extractArticleText, fetchArticleText } from "./article_text.js"
 import Queue from "queue"
 
-export function decodeHtmlEntities(raw) {
-	if (!raw || typeof raw !== "string") return ""
-	return raw
-		.replace(/&amp;/gi, "&")
-		.replace(/&lt;/gi, "<")
-		.replace(/&gt;/gi, ">")
-		.replace(/&quot;/gi, "\"")
-		.replace(/&#39;|&apos;/gi, "'")
-		.replace(/&nbsp;/gi, " ")
-		.replace(/&#x([0-9a-f]+);/gi, function(_, hex) {
-			const code = parseInt(hex, 16)
-			return (code > 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : " "
-		})
-		.replace(/&#(\d+);/g, function(_, dec) {
-			const code = parseInt(dec, 10)
-			return (code > 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : " "
-		})
-}
+export { decodeHtmlEntities, stripCdata, cleanHtmlText }
 
-export function stripCdata(raw) {
-	if (!raw || typeof raw !== "string") return ""
-	return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim()
-}
+const MAX_RSS_CONTENT_CHARS = 6000
 
-export function cleanHtmlText(raw) {
-	if (!raw || typeof raw !== "string") return ""
-	let text = stripCdata(raw)
-	text = decodeHtmlEntities(text)
-	text = text.replace(/https?:\/\/[^\s"'>]+/g, " ")
-	text = text.replace(/<[^>]+>/g, " ")
-	return text.replace(/\s+/g, " ").trim()
+function pickRicherFeedText(...candidates) {
+	let best = ""
+	for (const raw of candidates) {
+		const cleaned = cleanHtmlText(raw)
+		if (!cleaned) continue
+		const capped = cleaned.length > MAX_RSS_CONTENT_CHARS ? cleaned.slice(0, MAX_RSS_CONTENT_CHARS).trim() : cleaned
+		if (capped.length > best.length) best = capped
+	}
+	return best
 }
 
 export function expandTopicRssFeeds(topic, db = null) {
@@ -119,11 +102,12 @@ export class RssSource extends BaseSource {
 			const linkMatch = /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block)
 			const pubDateMatch = /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block) || /<dc:date[^>]*>([\s\S]*?)<\/dc:date>/i.exec(block)
 			const descMatch = /<description[^>]*>([\s\S]*?)<\/description>/i.exec(block)
+			const encodedMatch = /<content:encoded[^>]*>([\s\S]*?)<\/content:encoded>/i.exec(block)
 			const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block)
 			const title = titleMatch ? cleanHtmlText(titleMatch[1]) : ""
 			const url = linkMatch ? stripCdata(linkMatch[1]) : ""
 			const pubDateStr = pubDateMatch ? stripCdata(pubDateMatch[1]) : ""
-			const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
+			const description = pickRicherFeedText(descMatch?.[1], encodedMatch?.[1])
 			const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : ""
 			const publishedAt = pubDateStr ? Date.parse(pubDateStr) : Date.now()
 			if (title || url) {
@@ -144,12 +128,14 @@ export class RssSource extends BaseSource {
 				const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block)
 				const linkMatch = /<link[^>]+href=["']([^"']+)["']/i.exec(block) || /<link[^>]*>([\s\S]*?)<\/link>/i.exec(block)
 				const updatedMatch = /<updated[^>]*>([\s\S]*?)<\/updated>/i.exec(block) || /<published[^>]*>([\s\S]*?)<\/published>/i.exec(block) || /<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i.exec(block) || /<dc:date[^>]*>([\s\S]*?)<\/dc:date>/i.exec(block)
-				const descMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(block) || /<content[^>]*>([\s\S]*?)<\/content>/i.exec(block) || /<description[^>]*>([\s\S]*?)<\/description>/i.exec(block)
+				const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(block)
+				const contentMatch = /<content[^>]*>([\s\S]*?)<\/content>/i.exec(block)
+				const descMatch = /<description[^>]*>([\s\S]*?)<\/description>/i.exec(block)
 				const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/i.exec(block)
 				const title = titleMatch ? cleanHtmlText(titleMatch[1]) : ""
 				const url = linkMatch ? stripCdata(linkMatch[1]) : ""
 				const updatedStr = updatedMatch ? stripCdata(updatedMatch[1]) : ""
-				const description = descMatch ? cleanHtmlText(descMatch[1]) : ""
+				const description = pickRicherFeedText(summaryMatch?.[1], contentMatch?.[1], descMatch?.[1])
 				const newsSource = sourceMatch ? cleanHtmlText(sourceMatch[1]) : ""
 				const publishedAt = updatedStr ? Date.parse(updatedStr) : Date.now()
 				if (title || url) {
@@ -174,7 +160,7 @@ export class RssSource extends BaseSource {
 		if (!desc && !title) return true
 		const words = (title || desc).split(/\s+/).filter(Boolean).length
 		if (words < this.minWords) return true
-		const combined = `${title} ${desc}`
+		const combined = `${title} ${desc.slice(0, 400)}`
 		if (/\b(?:grows|trims|lowers|raises|increases|decreases|boosts|sheds|cuts|reduces)\s+(?:stock\s+|its\s+|their\s+)?(?:position|stake|holdings)(?:\s+in)?\b/i.test(combined)) return true
 		if (/\b(?:acquires|purchases|sells|buys)\s+\d+[\d,]*\s+shares\s+of\b/i.test(combined)) return true
 		if (/\b(?:shares|stock)\s+(?:bought|sold|acquired|purchased)\s+by\b/i.test(combined)) return true
@@ -183,83 +169,15 @@ export class RssSource extends BaseSource {
 	}
 
 	extractPrimaryReleaseText(rawHtml, maxChars = 3500, isFomcMinutes = false) {
-		if (!rawHtml || typeof rawHtml !== "string") return ""
-		const containerMatch = /<div[^>]+id=["']article["'][^>]*>([\s\S]*?)(?:<div[^>]+class=["'][^"']*lastUpdate|<\/main>|<footer)/i.exec(rawHtml) ||
-			/<div[^>]+class=["'][^"']*normalnews[^"']*["'][^>]*>([\s\S]*?)(?:<table|<\/div>)/i.exec(rawHtml) ||
-			/<div[^>]+class=["'][^"']*main_col[^"']*["'][^>]*>([\s\S]*?)(?:<div[^>]+class=["'][^"']*footer|<footer|<\/body>)/i.exec(rawHtml) ||
-			/<article[^>]*>([\s\S]*?)<\/article>/i.exec(rawHtml) ||
-			/<main[^>]*>([\s\S]*?)<\/main>/i.exec(rawHtml)
-		if (!containerMatch) return ""
-		const scoped = containerMatch[1]
-			.replace(/<head[\s\S]*?<\/head>/gi, " ")
-			.replace(/<style[\s\S]*?<\/style>/gi, " ")
-			.replace(/<script[\s\S]*?<\/script>/gi, " ")
-			.replace(/<nav[\s\S]*?<\/nav>/gi, " ")
-			.replace(/<header[\s\S]*?<\/header>/gi, " ")
-			.replace(/<footer[\s\S]*?<\/footer>/gi, " ")
-			.replace(/<!--[\s\S]*?-->/g, " ")
-			.replace(/<[^>]+>/g, " ")
-		const text = decodeHtmlEntities(scoped).replace(/\s+/g, " ").trim()
-		if (!text) return ""
-		if (isFomcMinutes) {
-			const policyIdx = text.search(/(?:Policymakers(?:'|\u2019)?\s+Discussion\s+of\s+Current\s+Conditions|Participants(?:'|\u2019)?\s+Views\s+on\s+Current\s+Conditions|Committee\s+Policy\s+Action)/i)
-			if (policyIdx >= 0) {
-				const tail = text.slice(policyIdx).trim()
-				if (tail.length <= maxChars) return tail
-				const actionIdx = tail.search(/Committee\s+Policy\s+Actions?/i)
-				if (actionIdx > 0 && actionIdx > maxChars - 1800) {
-					const tailBudget = 1900
-					const leadBudget = Math.max(1000, maxChars - tailBudget - 4)
-					return `${tail.slice(0, leadBudget).trim()}\n\n${tail.slice(Math.max(leadBudget, actionIdx - 1100), actionIdx + 800).trim()}`.slice(0, maxChars).trim()
-				}
-				return tail.slice(0, maxChars).trim()
-			}
-		}
-		return text.slice(0, maxChars).trim()
+		return extractArticleText(rawHtml, maxChars, { isFomcMinutes })
 	}
 
 	async fetchPrimaryReleaseSnippet(articleUrl, userAgent) {
-		if (!articleUrl) return ""
-		try {
-			const parsedUrl = new URL(articleUrl)
-			const pathLower = parsedUrl.pathname.toLowerCase()
-			if (pathLower.endsWith(".pdf") || pathLower.endsWith(".zip") || pathLower.endsWith(".xlsx") || pathLower.endsWith(".xls") || pathLower.endsWith(".csv")) {
-				return ""
-			}
-		} catch {
-			return ""
-		}
-		const headers = { "User-Agent": userAgent, "Accept": "text/html,application/xhtml+xml,text/plain" }
-		try {
-			const res = await fetch(articleUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
-			if (!res || !res.ok) return ""
-			const contentType = (res.headers?.get?.("content-type") || "").toLowerCase()
-			if (contentType.includes("application/pdf") || contentType.includes("application/octet-stream")) {
-				if (res.body) await res.arrayBuffer().catch(function() {})
-				return ""
-			}
-			const html = await res.text()
-			if (!html) return ""
-			const isFed = /federalreserve\.gov/i.test(articleUrl)
-			if (isFed) {
-				const minutesHrefMatch = /href=["']([^"']*\/monetarypolicy\/fomcminutes\d{8}\.htm)["']/i.exec(html)
-				if (minutesHrefMatch) {
-					const minutesUrl = this.normalizeUrl(minutesHrefMatch[1], articleUrl)
-					if (minutesUrl && new URL(minutesUrl).origin === new URL(articleUrl).origin) {
-						const minRes = await fetch(minutesUrl, { headers, signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000) })
-						if (minRes && minRes.ok) {
-							const minHtml = await minRes.text()
-							const minText = this.extractPrimaryReleaseText(minHtml, 3500, true)
-							if (minText) return minText
-						}
-					}
-				}
-			}
-			return this.extractPrimaryReleaseText(html, 3000, /fomcminutes/i.test(articleUrl))
-		} catch (err) {
-			console.warn(`[RssSource] Primary release body fetch skipped for [${articleUrl}]: ${err.message}`)
-			return ""
-		}
+		return fetchArticleText(articleUrl, {
+			userAgent: userAgent || this.userAgent,
+			timeoutMs: this.fetchTimeoutMs || 10000,
+			maxChars: 3000
+		})
 	}
 
 	async fetchArticles(options = {}) {
@@ -426,7 +344,7 @@ export class RssSource extends BaseSource {
 									break
 								}
 							}
-							const isGoogleNews = /news\.google\.com/i.test(feedUrl) || /google\.com\/rss/i.test(feedUrl)
+							const isGoogleNews = isGoogleNewsUrl(feedUrl)
 							let sourceName = "RSS News"
 							if (isGoogleNews) {
 								sourceName = item.source ? `Google News RSS (${item.source})` : "Google News RSS"

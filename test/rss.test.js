@@ -724,3 +724,84 @@ test("SecSource generates accurate form labels for non-8-K watched forms without
 	assert.equal(parsed[0].summary, "10-K - Annual report")
 })
 
+test("RssSource parses content:encoded cleanly and protects full articles from isLowContent lead regex", function() {
+	const rss = new RssSource()
+	const longBody = "A new 42-story residential tower at 450 Union St topped out this week. " + "Architectural details include facade terracotta panels and geothermal heating. ".repeat(35) + "A pension fund raises stake in clean construction."
+	const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel><title>Local Architecture Journal</title>
+<item>
+	<title>450 Union St Tops Out in Brooklyn</title>
+	<link>https://archjournal.example.com/450-union</link>
+	<description>Short excerpt teaser only.</description>
+	<content:encoded><![CDATA[<p>${longBody}</p>]]></content:encoded>
+</item>
+</channel></rss>`
+	const items = rss.parseXml(xml)
+	assert.equal(items.length, 1)
+	assert.ok(items[0].description.length > 2000, "parseXml must prefer fuller <content:encoded> over short teaser <description>")
+	assert.equal(rss.isLowContent(items[0]), false, "Full-body <content:encoded> article must not trip lead-only stake regex near the end")
+	const atomXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Gallery Wire</title>
+<entry>
+	<title>Solo Painting Exhibition Opens in Chelsea</title>
+	<link href="https://gallery.example.com/solo-show" />
+	<summary>Brief summary.</summary>
+	<content type="html">&lt;p&gt;${"Oil on linen works explore maritime light across twelve large canvases. ".repeat(12)}&lt;/p&gt;</content>
+</entry>
+</feed>`
+	const atomItems = rss.parseXml(atomXml)
+	assert.equal(atomItems.length, 1)
+	assert.ok(atomItems[0].description.length > 500, "Atom parser must prefer fuller <content> over tiny <summary>")
+})
+
+test("Article text fetcher enforces SSRF URL/redirect guards and extracts structured HTML cleanly", async function() {
+	const { isSafePublicHttpUrl, extractArticleText, fetchArticleText, cleanHtmlText } = await import("../sources/article_text.js")
+	assert.equal(await isSafePublicHttpUrl("http://127.0.0.1:8080/admin", { resolveDns: false }), false)
+	assert.equal(await isSafePublicHttpUrl("http://169.254.169.254/latest/meta-data/", { resolveDns: false }), false)
+	assert.equal(await isSafePublicHttpUrl("http://10.0.0.5/internal", { resolveDns: false }), false)
+	assert.equal(await isSafePublicHttpUrl("http://[::ffff:127.0.0.1]/secret", { resolveDns: false }), false)
+	assert.equal(await isSafePublicHttpUrl("http://localhost:3000/status", { resolveDns: false }), false)
+	assert.equal(await isSafePublicHttpUrl("file:///etc/passwd", { resolveDns: false }), false)
+	assert.equal(await isSafePublicHttpUrl("https://publisher.example.com/article-1", { resolveDns: false }), true)
+	const nestedEntryHtml = `<html><body><nav>Site Menu</nav><div class="entry-content"><div class="lead-box"><p>First paragraph describing the building permits and twenty-story tower design at 123 Main Street in Queens.</p></div><p>Second paragraph naming the lead architect Studio North and structural engineer Harbor Partners for the 240-unit project.</p></div><aside>Subscribe now</aside></body></html>`
+	const extractedNested = extractArticleText(nestedEntryHtml, 6000)
+	assert.ok(extractedNested.includes("Second paragraph naming the lead architect Studio North"), "Balanced container extraction must not truncate on nested </div> inside .entry-content")
+	assert.ok(!extractedNested.includes("Site Menu") && !extractedNested.includes("Subscribe now"))
+	const cfShell = `<html><head><title>Just a moment...</title></head><body><p>Checking if the site connection is secure.</p></body></html>`
+	assert.equal(extractArticleText(cfShell, 6000), "")
+	const mockFetch = async function(url) {
+		const u = String(url)
+		if (u === "https://publisher.example.com/redir-ssrf") {
+			return {
+				ok: false,
+				status: 302,
+				headers: { get: function(k) { return k.toLowerCase() === "location" ? "http://169.254.169.254/latest/meta-data/" : null } }
+			}
+		}
+		if (u === "https://publisher.example.com/jsonld-story") {
+			return {
+				ok: true,
+				status: 200,
+				headers: { get: function() { return "text/html; charset=utf-8" } },
+				text: async function() {
+					return `<html><head><script type="application/ld+json">${JSON.stringify({ "@type": "NewsArticle", articleBody: "Opening Thursday at Greene Gallery, 45 Wooster Street, featuring eighteen representational oil paintings curated by Maya Lin through December 20 with a public reception from 6 to 8 PM." })}</script></head><body><main>Navigation</main></body></html>`
+				}
+			}
+		}
+		throw new Error(`Unexpected fetch: ${u}`)
+	}
+	assert.equal(await fetchArticleText("https://publisher.example.com/redir-ssrf", { fetchImpl: mockFetch, resolveDns: false }), "", "Redirects targeting private/metadata IPs must be blocked")
+	assert.equal(await fetchArticleText("https://news.google.com/rss/articles/CBMiUkFVX3lxTE91", { fetchImpl: mockFetch, resolveDns: false }), "", "Google News redirect URLs must be skipped")
+	const jsonLdExtracted = await fetchArticleText("https://publisher.example.com/jsonld-story", { fetchImpl: mockFetch, resolveDns: false })
+	assert.ok(jsonLdExtracted.includes("curated by Maya Lin"))
+	const truncatedLdFallbackHtml = `<html><head><script type="application/ld+json">${JSON.stringify({ "@type": "NewsArticle", articleBody: "Sotheby&rsquo;s withdrew a painting valued at $1 million from its sale in New York after a collector flagged an irregularity [&hellip;]" })}</script></head><body><div class="pmc-paywall"><p>Sotheby&rsquo;s withdrew a painting valued at $1 million from its sale in New York after a collector flagged an irregularity.</p><p>The artist and his gallery, Matthew Marks, inspected the work and confirmed it was not authentic, so it was withdrawn before bidding began.</p></div></body></html>`
+	const fullBodyFromContainer = extractArticleText(truncatedLdFallbackHtml, 6000)
+	assert.ok(fullBodyFromContainer.includes("Matthew Marks"), "Truncated JSON-LD articleBody teaser must fall through to richer container body")
+	assert.ok(!fullBodyFromContainer.includes("&hellip;"))
+	assert.equal(extractArticleText(`<article><p>Important breaking news story teaser here. Subscribe to continue reading this exclusive report on urban housing policy and development permits.</p></article>`, 6000), "")
+	const dirtyEncoded = cleanHtmlText(`<style>.wp-block{color:red}</style><script>window.ad=1</script><p>Gallery opens &ldquo;Light &mdash; Form&rdquo; through December.</p>`)
+	assert.equal(dirtyEncoded, "Gallery opens “Light — Form” through December.")
+})
+
