@@ -55,6 +55,26 @@ export function stripCdata(raw) {
 	return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").trim()
 }
 
+const RSS_BOILERPLATE_PREFIX_REGEX = /^(?:for questions about this article or underlying research,\s*email\s+\S+|today['\u2019]s big story:\s*[^.!?\n]+[.!?]?)\s*/i
+const RSS_BOILERPLATE_SUFFIX_REGEX = /\s*(?:the post\s+.+?\s+appeared first on\s+.+?|the post\s+.+?\s+first appeared on\s+.+?|continue to\s+[^.!?\n]{1,40}\s+to read the full story(?:\u2026|\.{3})?|continue reading(?:\s+on\s+[^.!?\n]{1,40})?(?:\u2026|\.{3}))\s*\.?\s*$/i
+
+const PAYWALL_CUTOFF_PATTERNS = [
+	/\bkeep reading this article with\b/i,
+	/\bsubscribe to continue reading\b/i,
+	/\balready a subscriber\?\s*(?:sign|log)\s*in\b/i,
+	/\balready have an account\?\s*(?:sign|log)\s*in\b/i,
+	/\bthis article is (?:exclusive|for)\s+(?:to\s+)?[^\n.]{0,40}subscribers\b/i,
+	/\bunlock this article\b/i,
+	/\bto read the rest of this story\s+subscribe\b/i,
+	/\bcreate a free account to continue\b/i,
+	/\bsign in to read the full\b/i
+]
+
+const TRAILING_PROMO_CUTOFF_PATTERNS = [
+	/\bwhere to invest \$1,000 right now\b/i,
+	/\bterms and privacy policy\s+privacy dashboard\b/i
+]
+
 export function cleanHtmlText(raw) {
 	if (!raw || typeof raw !== "string") return ""
 	let text = stripCdata(raw)
@@ -64,7 +84,9 @@ export function cleanHtmlText(raw) {
 	text = decodeHtmlEntities(text)
 	text = text.replace(/https?:\/\/[^\s"'>]+/g, " ")
 	text = text.replace(/<[^>]+>/g, " ")
-	return text.replace(/\s+/g, " ").trim()
+	text = text.replace(/\s+/g, " ").trim()
+	text = text.replace(RSS_BOILERPLATE_PREFIX_REGEX, "").replace(RSS_BOILERPLATE_SUFFIX_REGEX, "").trim()
+	return text
 }
 
 export function isGoogleNewsUrl(rawUrl) {
@@ -248,9 +270,30 @@ function isTruncatedTeaser(text) {
 	return /(?:\[\u2026\]|\[\.{3}\]|&hellip;|\u2026|\.\.\.)\s*$/.test(text || "")
 }
 
-function isPaywallStubText(text) {
-	if (!text || text.length >= 1000) return false
-	return /\b(?:subscribe to continue reading|already a subscriber\?\s*sign in|create a free account to continue|sign in to read the full)\b/i.test(text)
+function trimAtFirstPattern(text, patterns) {
+	let cutIdx = -1
+	for (const re of patterns) {
+		const m = re.exec(text)
+		if (m && (cutIdx < 0 || m.index < cutIdx)) {
+			cutIdx = m.index
+		}
+	}
+	return cutIdx >= 0 ? { text: text.slice(0, cutIdx).trim(), cut: true } : { text, cut: false }
+}
+
+function sanitizeExtractedCandidate(rawText, isFomcMinutes = false) {
+	if (!rawText) return { text: "", paywallCut: false }
+	const paywallTrimmed = trimAtFirstPattern(rawText, PAYWALL_CUTOFF_PATTERNS)
+	if (paywallTrimmed.cut) {
+		const lead = paywallTrimmed.text
+		const endsClean = /[.!?"\u201d\u2019)]$/.test(lead)
+		if (lead.length < 350 || !endsClean) return { text: "", paywallCut: true }
+	}
+	const promoTrimmed = trimAtFirstPattern(paywallTrimmed.text, TRAILING_PROMO_CUTOFF_PATTERNS)
+	const cleaned = promoTrimmed.text.replace(RSS_BOILERPLATE_SUFFIX_REGEX, "").trim()
+	if (!cleaned) return { text: "", paywallCut: paywallTrimmed.cut }
+	if (!isFomcMinutes && cleaned.length < 120) return { text: "", paywallCut: paywallTrimmed.cut }
+	return { text: cleaned, paywallCut: paywallTrimmed.cut }
 }
 
 export function extractArticleText(rawHtml, maxChars = 6000, options = {}) {
@@ -259,8 +302,10 @@ export function extractArticleText(rawHtml, maxChars = 6000, options = {}) {
 		return ""
 	}
 	const isFomcMinutes = Boolean(options.isFomcMinutes)
-	const ldBody = !isFomcMinutes ? extractJsonLdArticleBody(rawHtml) : ""
-	if (ldBody && ldBody.length >= 1200 && !isTruncatedTeaser(ldBody) && !isPaywallStubText(ldBody)) {
+	const rawLdBody = !isFomcMinutes ? extractJsonLdArticleBody(rawHtml) : ""
+	const ldSanitized = sanitizeExtractedCandidate(rawLdBody, isFomcMinutes)
+	const ldBody = ldSanitized.text
+	if (ldBody && ldBody.length >= 1200 && !isTruncatedTeaser(ldBody)) {
 		return ldBody.slice(0, maxChars).trim()
 	}
 	const containerCandidates = [
@@ -268,30 +313,33 @@ export function extractArticleText(rawHtml, maxChars = 6000, options = {}) {
 		[/<div[^>]+class=["'][^"']*normalnews[^"']*["'][^>]*>/i, "div"],
 		[/<div[^>]+class=["'][^"']*main_col[^"']*["'][^>]*>/i, "div"],
 		[/<div[^>]+itemprop=["']articleBody["'][^>]*>/i, "div"],
-		[/<div[^>]+class=["'][^"']*(?:entry-content|post-content|post-body|article-content|article-body|article__body|story-body|story-content|pmc-paywall)[^"']*["'][^>]*>/i, "div"],
-		[/<article[^>]*>/i, "article"],
+		[/<div[^>]+class=["'][^"']*(?:^|[\s"'])(?:entry-content|post-content|post-body|article-content|article-body|article__body|story-body|story-content|pmc-paywall)(?:$|[\s"'])[^"']*["'][^>]*>/i, "div"],
+		[/<article(?![^>]+class=["'][^"']*\b(?:card|teaser|promo|related|widget|item)\b)[^>]*>/i, "article"],
 		[/<main[^>]*>/i, "main"]
 	]
 	let text = ""
+	let hitPaywall = ldSanitized.paywallCut
 	for (const [openRe, tagName] of containerCandidates) {
 		const innerHtml = extractBalancedElementInner(rawHtml, openRe, tagName)
 		if (!innerHtml) continue
-		const cleaned = stripChromeAndTags(innerHtml)
-		if (isPaywallStubText(cleaned)) continue
+		const sanitized = sanitizeExtractedCandidate(stripChromeAndTags(innerHtml), isFomcMinutes)
+		if (sanitized.paywallCut) hitPaywall = true
+		const cleaned = sanitized.text
+		if (!cleaned) continue
 		if (cleaned.length >= 120 || (isFomcMinutes && cleaned.length > 0)) {
 			text = cleaned
 			break
 		}
-		if (!text && cleaned) text = cleaned
+		if (!text) text = cleaned
 	}
-	if (!text || text.length < 120) {
-		const denseText = extractDenseParagraphText(rawHtml)
-		if (denseText && !isPaywallStubText(denseText) && denseText.length > text.length) text = denseText
+	if (!hitPaywall && (!text || text.length < 120)) {
+		const denseSanitized = sanitizeExtractedCandidate(extractDenseParagraphText(rawHtml), isFomcMinutes)
+		if (denseSanitized.text && denseSanitized.text.length > text.length) text = denseSanitized.text
 	}
-	if (ldBody && !isPaywallStubText(ldBody) && (ldBody.length > text.length && !isTruncatedTeaser(ldBody) || !text)) {
+	if (ldBody && ((ldBody.length > text.length && !isTruncatedTeaser(ldBody)) || !text)) {
 		text = ldBody
 	}
-	if (!text || isPaywallStubText(text)) return ""
+	if (!text) return ""
 	if (isFomcMinutes) return sliceFomcMinutesText(text, maxChars)
 	return text.slice(0, maxChars).trim()
 }

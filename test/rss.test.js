@@ -801,6 +801,14 @@ test("Article text fetcher enforces SSRF URL/redirect guards and extracts struct
 	assert.ok(fullBodyFromContainer.includes("Matthew Marks"), "Truncated JSON-LD articleBody teaser must fall through to richer container body")
 	assert.ok(!fullBodyFromContainer.includes("&hellip;"))
 	assert.equal(extractArticleText(`<article><p>Important breaking news story teaser here. Subscribe to continue reading this exclusive report on urban housing policy and development permits.</p></article>`, 6000), "")
+	const bloatedPaywallHtml = `<html><body><main><article class="card-item plus"><p>Unrelated sidebar story that exceeds one hundred twenty characters about another organization tightening focus on regional planning.</p></article><div class="story-body"><p>Short chopped fragment before the subscription gate</p><p>Keep reading this article with Publisher Plus Silver. Already a subscriber? Sign in. ${"Related archive headline from 13 days ago with long promotional upsell copy. ".repeat(25)}</p></div></main></body></html>`
+	assert.equal(extractArticleText(bloatedPaywallHtml, 6000), "", "Paywall gates padded past 1000 chars with related links and card-item promos must return empty string")
+	const substantiveBeforePaywallHtml = `<html><body><article><p>${"The municipal transit authority approved a $2.4 billion rail modernization contract on Tuesday, awarding phase-one tunneling and signaling work across fourteen stations with construction beginning in March. ".repeat(3)}</p><p>Unlock this article by subscribing to Transit Plus. Monthly $39/month.</p></article></body></html>`
+	const trimmedBeforeWall = extractArticleText(substantiveBeforePaywallHtml, 6000)
+	assert.ok(trimmedBeforeWall.includes("$2.4 billion rail modernization") && !trimmedBeforeWall.includes("Monthly $39"), "Substantive multi-paragraph leads above a paywall gate must slice off the paywall pricing tail cleanly")
+	assert.equal(cleanHtmlText(`For questions about this article or underlying research, email help@trefis.com.`), "")
+	assert.equal(cleanHtmlText(`Today's big story: Will The Index Jump Before Dec 31.`), "")
+	assert.equal(cleanHtmlText(`<p>Museum announces new sculpture wing.</p><p>The post Museum announces new sculpture wing first appeared on Cultural Daily.</p>`), "Museum announces new sculpture wing.")
 	const dirtyEncoded = cleanHtmlText(`<style>.wp-block{color:red}</style><script>window.ad=1</script><p>Gallery opens &ldquo;Light &mdash; Form&rdquo; through December.</p>`)
 	assert.equal(dirtyEncoded, "Gallery opens “Light — Form” through December.")
 })
