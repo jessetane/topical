@@ -64,7 +64,18 @@ export function init (db) {
 
 export function normalizeTitle (title) {
 	if (!title) return ""
-	return title.replace(/^(\[[^\]]+\]\s*)+/, "").trim()
+	const base = String(title)
+		.replace(/^(\[[^\]]+\]\s*)+/, "")
+		.trim()
+	const cleaned = base
+		.replace(/^(?:update|breaking|live|correction)\s*:\s*/i, "")
+		.replace(/^[A-Za-z][A-Za-z\s]{1,22}\s+\|\s+/, "")
+		.replace(/\s*\((?:live coverage|live updates|live blog)\)\s*$/i, "")
+		.replace(/\s+[\-|]\s+[A-Za-z0-9.&'!\u0600-\u06FF]+(?:\s+[A-Za-z0-9.&'!\u0600-\u06FF]+){0,4}$/, "")
+		.trim()
+	if (!cleaned) return base
+	if (cleaned.split(/\s+/).length < 3 && base.split(/\s+/).length >= 3) return base
+	return cleaned
 }
 
 export function computeFingerprint (title, content) {
