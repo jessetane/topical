@@ -127,6 +127,7 @@ export function createArticles (db) {
 		getMaxSeq: function() { return getMaxSeq(db) },
 		getLatestPublishedAt: function(source) { return getLatestPublishedAt(db, source) },
 		updateSources: function(id, sources) { return updateSources(db, id, sources) },
+		upgradeContent: function(id, content) { return upgradeContent(db, id, content) },
 		list: function(limitOrOptions, options) { return list(db, limitOrOptions, options) }
 	}
 }
@@ -136,10 +137,22 @@ export function getMaxSeq (db) {
 	return row ? Number(row.max_seq) : 0
 }
 
+export function upgradeContent (db, id, content) {
+	if (!id || !content) return false
+	const existing = db.prepare("SELECT id, title, content FROM articles WHERE id = ?").get(id)
+	if (!existing) return false
+	const oldContent = (existing.content || "").trim()
+	const newContent = String(content).trim()
+	if (oldContent.length >= 1200 || newContent.length <= oldContent.length + 100) return false
+	const newFp = computeFingerprint(existing.title, newContent)
+	db.prepare("UPDATE articles SET content = ?, fingerprint = ? WHERE id = ?").run(newContent, newFp, existing.id)
+	return true
+}
+
 function upgradeStubContent (db, existingRow, article) {
 	const oldContent = (existingRow?.content || "").trim()
 	const newContent = (article?.content || "").trim()
-	if (oldContent.length >= 400 || newContent.length <= oldContent.length + 100) return
+	if (oldContent.length >= 600 || newContent.length <= oldContent.length + 100) return
 	const newFp = computeFingerprint(existingRow.title || article.title, newContent)
 	const rawObj = (article.raw && typeof article.raw === "object") ? { ...article.raw } : null
 	const nextAuthor = article.author || rawObj?.author || null

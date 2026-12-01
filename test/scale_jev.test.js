@@ -1601,3 +1601,149 @@ test("JevScorer Stage-2 lazy full-article hydration fetches once only for matche
 	])
 	assert.equal(htmlFetchCalls, 0, "Articles already containing >= 1500 chars must skip redundant HTTP hydration")
 })
+
+test("JevScorer pre-score hydration: short/truncated RSS snippets hydrate consistently, re-verify match + dedup on full text, and reject unhydratable chopped stubs", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "INFRA", owner_id: "", name: "Grid Infrastructure", match: "Power grid equipment announcements", score: "Score grid expansion" })
+	let htmlFetches = 0
+	const jevBodies = []
+	let nextHtml = ""
+	const mockJevFetch = async function(_url, opts) {
+		const body = JSON.parse(opts.body)
+		jevBodies.push(body)
+		const answers = {}
+		for (const [k, q] of Object.entries(body.questions)) {
+			if (q.type === "noul") {
+				if (k.startsWith("dup_")) {
+					const hasSharedHydrated = body.state.includes("eighteen regional substations") && body.state.indexOf("eighteen regional substations") !== body.state.lastIndexOf("eighteen regional substations")
+					answers[k] = { noul: hasSharedHydrated ? 0.94 : 0.05 }
+				} else if (body.state.includes("Local bake sale")) {
+					answers[k] = { noul: 0.08 }
+				} else if (body.state.includes("Pure retrospective opinion column")) {
+					answers[k] = { noul: 0.14 }
+				} else {
+					answers[k] = { noul: 0.91 }
+				}
+			} else if (q.type === "score") {
+				answers[k] = {
+					score: body.state.includes("eighteen regional substations") ? 3.5 : 3.0,
+					confidence: 0.9
+				}
+			}
+		}
+		return { ok: true, status: 200, json: async function() { return { answers } } }
+	}
+	const mockArticleFetch = async function() {
+		htmlFetches++
+		return {
+			ok: true,
+			status: 200,
+			headers: { get: function() { return "text/html; charset=utf-8" } },
+			text: async function() { return nextHtml }
+		}
+	}
+	const isolatedJev = new JevScorer("test-key", "jev-latest", { fetch: mockJevFetch })
+	assert.equal(isolatedJev.articleFetchImpl, null, "Injecting custom options.fetch without options.articleFetch must isolate network fetches without inspecting NODE_ENV")
+	const defaultJev = new JevScorer("test-key", "jev-latest")
+	assert.equal(defaultJev.articleFetchImpl, globalThis.fetch, "Default JevScorer must wire globalThis.fetch for live article hydration")
+	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", {
+		fetch: mockJevFetch,
+		articleFetch: mockArticleFetch,
+		geminiScorer: { apiKey: "" }
+	}))
+	const unmatchedTruncated = {
+		id: "art_trunc_unmatched",
+		url: "https://publisher.example.com/bake-sale",
+		title: "Local bake sale raises funds",
+		content: "Organizers reported strong turnout across the neighborh",
+		published_at: Date.now()
+	}
+	db.articles.insert(unmatchedTruncated)
+	await scorer.evaluateArticleAcrossTopics(db, unmatchedTruncated, ["INFRA"])
+	assert.equal(htmlFetches, 0, "Articles rejected in Pass-1 match must never trigger HTML hydration")
+	nextHtml = `<html><body><article><p>Paywall teaser stub. Subscribe to continue reading this exclusive report.</p></article></body></html>`
+	const paywalledChopped = {
+		id: "art_chopped_paywall",
+		url: "https://publisher.example.com/paywall-chop",
+		title: "GridCo Announces Major Corridor Project",
+		content: "GridCo (NYSE: GRD) and regional partner",
+		published_at: Date.now()
+	}
+	db.articles.insert(paywalledChopped)
+	jevBodies.length = 0
+	const choppedRes = await scorer.evaluateArticleAcrossTopics(db, paywalledChopped, ["INFRA"])
+	assert.equal(htmlFetches, 1, "Matched chopped stub attempts hydration once")
+	assert.equal(jevBodies.length, 1, "Unhydratable chopped stub must skip Pass-2 blind scoring completely")
+	assert.equal(choppedRes[0].match, false, "Unhydratable mid-sentence stub must be rejected rather than scored blind")
+	assert.equal(choppedRes[0].score_delta, 0)
+	htmlFetches = 0
+	jevBodies.length = 0
+	const completeWireDispatch = {
+		id: "art_complete_wire",
+		url: "https://publisher.example.com/wire-brief",
+		title: "GridCo commissions 500 MW substation",
+		content: "GridCo energized its 500 MW northern substation on Tuesday morning ahead of schedule.",
+		published_at: Date.now()
+	}
+	db.articles.insert(completeWireDispatch)
+	const wireRes = await scorer.evaluateArticleAcrossTopics(db, completeWireDispatch, ["INFRA"])
+	assert.equal(htmlFetches, 1, "Short 1-sentence RSS item hydrates consistently even on 1 topic")
+	assert.equal(wireRes[0].score_delta, 0.2449, "Complete sentence-terminated wire dispatch still scores cleanly when page offers no longer body")
+	htmlFetches = 0
+	jevBodies.length = 0
+	nextHtml = `<html><body><article><p>Pure retrospective opinion column arguing why power utilities deserve higher multiples after last year's rallies without introducing any new project, filing, or data release across the sector.</p></article></body></html>`
+	const baitAndSwitch = {
+		id: "art_bait_switch",
+		url: "https://publisher.example.com/opinion-trap",
+		title: "GridCo Faces $4B Transmission Reckoning",
+		content: "Analysts weigh in on GridCo's regional transmission corridor plans.",
+		published_at: Date.now()
+	}
+	db.articles.insert(baitAndSwitch)
+	const baitRes = await scorer.evaluateArticleAcrossTopics(db, baitAndSwitch, ["INFRA"])
+	assert.equal(htmlFetches, 1)
+	assert.equal(baitRes[0].match, false, "Pass-2 match re-verification on hydrated text must catch bait-and-switch opinion pieces")
+	assert.equal(baitRes[0].score_delta, 0)
+	htmlFetches = 0
+	jevBodies.length = 0
+	nextHtml = `<html><body><article><p>GridCo announced a $1.8 billion transmission upgrade covering eighteen regional substations and high-voltage transformers scheduled for commissioning in Q3, expanding regional transfer capacity by 3.2 gigawatts across the corridor.</p></article></body></html>`
+	const truncatedMatch = {
+		id: "art_trunc_match",
+		url: "https://publisher.example.com/grid-release",
+		title: "GridCo Announces $1.8 Billion Transmission Upgrade",
+		content: "GridCo today announced a $1.8 billion transmission upgrade covering eighteen regional sub",
+		published_at: Date.now()
+	}
+	db.articles.insert(truncatedMatch)
+	const res = await scorer.evaluateArticleAcrossTopics(db, truncatedMatch, ["INFRA"])
+	assert.equal(htmlFetches, 1, "Matched truncated RSS snippet must hydrate full HTML once before Pass-2 scoring")
+	assert.ok(Object.keys(jevBodies[jevBodies.length - 1].questions).includes("t_0_match"), "Pass-2 after hydration upgrade must re-verify match alongside score")
+	assert.ok(jevBodies[jevBodies.length - 1].state.includes("eighteen regional substations"), "Pass-2 must evaluate hydrated full article text")
+	assert.equal(res[0].analyzed.score_delta, 0.5625, "Hydrated Pass-2 raw score 3.5 maps to +0.5625")
+	assert.ok(res[0].score_delta > 0.15 && res[0].isShift === true, "Hydrated article shifts topic state positively")
+	assert.ok(db.articles.get("art_trunc_match").content.includes("3.2 gigawatts"), "Hydrated full text must be persisted back to SQLite articles.content")
+	htmlFetches = 0
+	const vagueStandfirstRewrite = {
+		id: "art_vague_standfirst_dup",
+		url: "https://syndicator.example.com/power-corridor-news",
+		title: "Major Northeast Power Corridor Set for Multi-Gigawatt Expansion",
+		content: "Regional utility executives outlined capital plans on Tuesday.",
+		published_at: Date.now()
+	}
+	db.articles.insert(vagueStandfirstRewrite)
+	const dupRes = await scorer.evaluateArticleAcrossTopics(db, vagueStandfirstRewrite, ["INFRA"])
+	assert.equal(htmlFetches, 1, "Vague standfirst rewrite that misses short-text FTS recall hydrates full text")
+	assert.equal(dupRes[0].duplicate, true, "Post-hydration dedup re-check must catch syndicated rewrite once full body is hydrated")
+	const selfContainedArt = {
+		id: "art_long_rss",
+		url: "https://publisher.example.com/full-rss-entry",
+		title: "GridCo files Q4 interconnection queue update",
+		content: "GridCo filed its quarterly interconnection report covering regional substations and turbine hookups. ".repeat(10),
+		published_at: Date.now()
+	}
+	db.articles.insert(selfContainedArt)
+	htmlFetches = 0
+	await scorer.evaluateArticleAcrossTopics(db, selfContainedArt, ["INFRA"])
+	assert.equal(htmlFetches, 0, "RSS entries already >= 800 chars with clean sentence termination skip pre-score HTTP fetch")
+	db.close()
+})

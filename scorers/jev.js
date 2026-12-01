@@ -8,7 +8,7 @@ const engineConfig = loadEngineConfig()
 
 export const JEV_MIN_DELTA = 0.01
 
-export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, quantitative/empirical data or structural analysis, or authoritative institutional assessments introducing net-new events or data; reject pure opinion/commentary without new events or data ('Case For'), generic listicles or periodic digests ('This Week In', 'In Brief', 'Week of'), syndicated commercial research-report or forecast catalog press releases (e.g. 'Report 2026-2035', 'Analysis & Forecast', 'Global Report 2026'), and ex-post recaps rehashing prior events without net-new concrete events or facts."
+export const JEV_MATCH_GUIDANCE = "Match primary reporting, official announcements/disclosures, investigative scoops, quantitative/empirical data or structural analysis, or authoritative institutional assessments only when the provided Content itself substantiates a net-new concrete event or data; reject curiosity-gap or clickbait teasers that withhold the underlying facts ('have a warning', 'something to say', 'here is why / what to know'), truncated fragments cut off before stating verifiable substance, pure opinion/commentary without new events or data ('Case For'), generic listicles, daily watchlists, or periodic digests ('This Week In', 'In Brief', 'Week of', 'things to watch'), syndicated commercial research-report or forecast catalog press releases (e.g. 'Report 2026-2035', 'Analysis & Forecast', 'Global Report 2026'), and ex-post recaps rehashing prior events without net-new concrete events or facts."
 
 export const JEV_CREDIBILITY_GUIDANCE = "Scale score_delta by source and author credibility, materiality, and primary reporting: official disclosures/releases, investigative scoops, quantitative/empirical data and structural analysis, authoritative institutional assessments, and primary reporting of net-new hard data command full weight; follow-on opinion/commentary, retrospective recaps of prior events without net-new data, periodic digests/listicles, and immaterial items outside the rubric's scope must be scored as neutral Bucket 2 (0.0) even when summarizing real recent events."
 
@@ -80,25 +80,50 @@ export class JevScorer extends BaseScorer {
 		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
 		this.fetchImpl = options.fetch || globalThis.fetch
-		this.articleFetchImpl = options.articleFetch || globalThis.fetch
+		this.articleFetchImpl = options.articleFetch !== undefined
+			? options.articleFetch
+			: (options.fetch ? null : globalThis.fetch)
 		this.articleUserAgent = options.articleUserAgent || process.env.RSS_USER_AGENT || `${process.env.APP_NAME || "Topical"}/1.0 (admin@example.com)`
 		this.extractMinContentChars = typeof options.extractMinContentChars === "number" ? options.extractMinContentChars : 1500
+		this.scoreHydrationMinChars = typeof options.scoreHydrationMinChars === "number" ? options.scoreHydrationMinChars : 800
 		this.extractMaxChars = typeof options.extractMaxChars === "number" ? options.extractMaxChars : 6000
 		this.articleFetchTimeoutMs = typeof options.articleFetchTimeoutMs === "number" ? options.articleFetchTimeoutMs : 8000
 		this.geminiScorer = options.geminiScorer || new GeminiScorer(options.geminiApiKey || null, options.geminiModel || "gemini-3.1-flash-lite", { engineConfig: cfg })
 	}
 
-	async _hydrateArticleForExtraction(article) {
+	_isTruncatedContent(text) {
+		const trimmed = (text || "").trim()
+		if (!trimmed) return true
+		return !/[.!?"\u201d\u2019)]$/.test(trimmed) || /(?:\[\u2026\]|\[\.{3}\]|\u2026|\.\.\.)\s*$/.test(trimmed)
+	}
+
+	_shouldHydrateForScoring(article) {
+		if (!this.articleFetchImpl || !article?.url) return false
+		const content = (article.content || "").trim()
+		if (content.length >= this.extractMinContentChars) return false
+		if (content.length < this.scoreHydrationMinChars) return true
+		return this._isTruncatedContent(content)
+	}
+
+	async _hydrateArticleContent(article, db = null) {
 		const currentContent = (article?.content || "").trim()
-		if (!article?.url || currentContent.length >= this.extractMinContentChars) return article
+		if (!this.articleFetchImpl || !article?.url || currentContent.length >= this.extractMinContentChars) {
+			return { article, upgraded: false }
+		}
 		const fetchedText = await fetchArticleText(article.url, {
 			fetchImpl: this.articleFetchImpl,
 			userAgent: this.articleUserAgent,
 			timeoutMs: this.articleFetchTimeoutMs,
 			maxChars: this.extractMaxChars
 		})
-		if (!fetchedText || fetchedText.length <= currentContent.length + 80) return article
-		return { ...article, content: fetchedText }
+		if (!fetchedText || fetchedText.length <= currentContent.length + 80) {
+			return { article, upgraded: false }
+		}
+		article.content = fetchedText
+		if (article.id && typeof db?.articles?.upgradeContent === "function") {
+			db.articles.upgradeContent(article.id, fetchedText)
+		}
+		return { article, upgraded: true }
 	}
 
 	_mapJevScoreToDelta(rawScore) {
@@ -245,10 +270,21 @@ export class JevScorer extends BaseScorer {
 		const startTime = Date.now()
 		const chunkSize = this.maxTopicsPerCall || 50
 		const answers = {}
+		const sharedDb = topicsContextList.find(function(item) { return Boolean(item?.db) })?.db || null
+		const initialContent = (article?.content || "").trim()
+		const initiallyChoppedStub = initialContent.length < 280 && this._isTruncatedContent(initialContent)
+		let hydratedPromise = null
+		const ensureHydrated = function() {
+			if (!hydratedPromise) {
+				hydratedPromise = this._hydrateArticleContent(article, sharedDb)
+			}
+			return hydratedPromise
+		}.bind(this)
 		const rubricSpecCount = specs.filter(function(s) { return Boolean(allQuestions[s.scoreKey]) }).length
-		const useTwoPass = rubricSpecCount >= this.twoPassMinTopics
-		const postChunkQuestions = async function(chunkQuestions) {
-			const chunkAnswers = await this._postSystemOne(stateText, chunkQuestions)
+		const needsPreScoreHydration = rubricSpecCount > 0 && this._shouldHydrateForScoring(article)
+		const useTwoPass = rubricSpecCount >= this.twoPassMinTopics || needsPreScoreHydration
+		const postChunkQuestions = async function(chunkQuestions, customStateText = stateText) {
+			const chunkAnswers = await this._postSystemOne(customStateText, chunkQuestions)
 			Object.assign(answers, chunkAnswers)
 		}.bind(this)
 		const resolveSpecNoul = function(spec) {
@@ -258,6 +294,7 @@ export class JevScorer extends BaseScorer {
 				: (typeof matchAns === "number" ? matchAns : (matchAns?.match === true ? 1.0 : 0.0))
 		}
 		let suppressedTopics = new Set()
+		let unhydratableStub = false
 		if (!useTwoPass) {
 			for (let c = 0; c < specs.length; c += chunkSize) {
 				const specChunk = specs.slice(c, c + chunkSize)
@@ -291,39 +328,59 @@ export class JevScorer extends BaseScorer {
 					suppressedTopics = (await options.filterMatchedTopics(matchedIds)) || new Set()
 				}
 			}
-			const matchedScoreSpecs = specs.filter(function(spec) {
+			let matchedScoreSpecs = specs.filter(function(spec) {
 				if (!allQuestions[spec.scoreKey] || suppressedTopics.has(spec.qualifiedTopic)) return false
 				return resolveSpecNoul(spec) >= spec.threshold
 			})
+			let scoreStateText = stateText
+			let hydratedUpgraded = false
+			if (matchedScoreSpecs.length > 0 && needsPreScoreHydration) {
+				const hydRes = await ensureHydrated()
+				hydratedUpgraded = hydRes.upgraded
+				if (hydratedUpgraded) {
+					scoreStateText = this._buildStateText(hydRes.article)
+					if (typeof options?.filterMatchedTopics === "function") {
+						const remainingIds = matchedScoreSpecs.map(function(s) { return s.qualifiedTopic })
+						const postHydrateSuppressed = (await options.filterMatchedTopics(remainingIds)) || new Set()
+						for (const qId of postHydrateSuppressed) {
+							suppressedTopics.add(qId)
+						}
+						matchedScoreSpecs = matchedScoreSpecs.filter(function(spec) {
+							return !suppressedTopics.has(spec.qualifiedTopic)
+						})
+					}
+				} else if (initiallyChoppedStub) {
+					unhydratableStub = true
+					matchedScoreSpecs = []
+				}
+			}
 			for (let c = 0; c < matchedScoreSpecs.length; c += chunkSize) {
 				const scoreSpecChunk = matchedScoreSpecs.slice(c, c + chunkSize)
 				const scoreChunkQuestions = {}
 				for (const spec of scoreSpecChunk) {
+					if (hydratedUpgraded) {
+						scoreChunkQuestions[spec.matchKey] = allQuestions[spec.matchKey]
+					}
 					scoreChunkQuestions[spec.scoreKey] = allQuestions[spec.scoreKey]
 				}
-				await postChunkQuestions(scoreChunkQuestions)
+				await postChunkQuestions(scoreChunkQuestions, scoreStateText)
 			}
 		}
 		const latencyMs = Date.now() - startTime
 		const resultsMap = new Map()
-		let extractionArticlePromise = null
-		const getExtractionArticle = function() {
-			if (!extractionArticlePromise) {
-				extractionArticlePromise = this._hydrateArticleForExtraction(article)
-			}
-			return extractionArticlePromise
-		}.bind(this)
 		for (const spec of specs) {
 			const matchAns = answers[spec.matchKey]
 			const noul = resolveSpecNoul(spec)
-			const isMatch = noul >= spec.threshold
+			const rejectedAsStub = unhydratableStub && spec.hasRubricScoring
+			const isMatch = !rejectedAsStub && noul >= spec.threshold
 			if (!isMatch) {
+				const rejectReason = rejectedAsStub ? "Truncated stub could not be hydrated" : "Matching criteria not met"
 				const out = {
 					match: false,
 					score_delta: 0.0,
-					confidence: Math.max(0.0, Math.min(1.0, Math.round((1 - noul) * 10000) / 10000)),
-					reason: "Matching criteria not met",
-					summary: "Matching criteria not met",
+					confidence: rejectedAsStub ? 1.0 : Math.max(0.0, Math.min(1.0, Math.round((1 - noul) * 10000) / 10000)),
+					reason: rejectReason,
+					summary: rejectReason,
 					_latencyMs: latencyMs
 				}
 				this.validateAnalysisOutput(out)
@@ -343,7 +400,8 @@ export class JevScorer extends BaseScorer {
 			let entities = null
 			let stage2Reason = null
 			if (spec.extractSchema && Object.keys(spec.extractSchema).length > 0) {
-				const articleForExtract = await getExtractionArticle()
+				const hydRes = await ensureHydrated()
+				const articleForExtract = hydRes.article
 				const gemRes = await this.geminiScorer.evaluateAnalysis(
 					spec.qualifiedTopic,
 					spec.currentState,
