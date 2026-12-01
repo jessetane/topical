@@ -241,20 +241,6 @@ export function applyConfidenceUpdate(baseScore, oldConfidence, rawDelta, newCon
 	return Math.round((prevC * (1 - erosion)) * 10000) / 10000
 }
 
-/**
- * Compute residual raw delta when a higher-detail/signal duplicate upgrades an earlier matched item,
- * preventing double-counting in the same direction while allowing opposing reversals.
- */
-export function applyUpgradeDeltaAdjustment(rawDelta, oldRawDelta = 0) {
-	const d = Number(rawDelta) || 0
-	const old = Number(oldRawDelta) || 0
-	if (old === 0 || d === 0) return d
-	if (Math.sign(d) === Math.sign(old)) {
-		return Math.sign(d) * Math.max(0, Math.round((Math.abs(d) - Math.abs(old)) * 10000) / 10000)
-	}
-	return Math.max(-1.0, Math.min(1.0, Math.round((d - old) * 10000) / 10000))
-}
-
 export function applyLeafShift(options = {}) {
 	const {
 		oldScore = 0.0,

@@ -73,7 +73,6 @@ export function createLogs (db, bundleRef = null) {
 		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
 		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
 		get: function(articleId, topicId, ownerId, event) { return getForArticleTopic(db, articleId, topicId, ownerId, event) },
-		hasUpgradeFor: function(articleId, topicId, ownerId, sinceMs) { return hasUpgradeForArticle(db, articleId, topicId, ownerId, sinceMs) },
 		has: function(articleId, topicId, ownerId, event) { return hasLog(db, articleId, topicId, ownerId, event) },
 		getShifts: function(topicId, ownerId, limit, options) { return getShifts(db, topicId, ownerId, limit, options) },
 		getBaselineScore: function(topicId, ownerId, cutoffMs) { return getBaselineScore(db, topicId, ownerId, cutoffMs) },
@@ -141,18 +140,6 @@ export function getForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OW
 	const parsed = parseTopicRef(topicId, ownerId)
 	const row = db.prepare("SELECT * FROM logs INDEXED BY idx_logs_article WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
 	return hydrate(row)
-}
-
-export function hasUpgradeForArticle (db, articleId, topicId, ownerId = DEFAULT_OWNER, sinceMs = 0) {
-	if (!articleId) return false
-	const parsed = parseTopicRef(topicId, ownerId)
-	const row = db.prepare(`
-		SELECT 1 FROM logs INDEXED BY idx_logs_topic_event
-		WHERE owner_id = ? AND topic_id = ? AND event = 'analyzed' AND created_at >= ?
-		  AND json_extract(metadata_json, '$.upgraded_from.article_id') = ?
-		LIMIT 1
-	`).get(parsed.owner_id, parsed.id, sinceMs || 0, articleId)
-	return Boolean(row)
 }
 
 export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analyzed") {

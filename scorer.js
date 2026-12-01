@@ -2,9 +2,8 @@ import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, normalizeEntities } from "./scorers/base.js"
-import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, applyUpgradeDeltaAdjustment, scoreToLatent, BURST_LOOKBACK_MS } from "./topic.js"
-import { mapJevScoreToDelta } from "./scorers/jev.js"
-import { SemanticDeduplicator, getEffectiveDedupThreshold, isStubContentUpgrade } from "./dedup.js"
+import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, BURST_LOOKBACK_MS } from "./topic.js"
+import { findDuplicateCandidates, isExactContentMatch } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
 export function createDefaultScorerProvider(engineConfig = null) {
@@ -24,9 +23,11 @@ export function createDefaultScorerProvider(engineConfig = null) {
 }
 
 export class Scorer {
-	constructor(provider = createDefaultScorerProvider(), deduplicator = new SemanticDeduplicator()) {
+	constructor(provider = createDefaultScorerProvider(), options = {}) {
 		this.provider = provider
-		this.deduplicator = deduplicator
+		this.dedupEnabled = options !== null && options?.dedup !== false
+		this.dedupLookbackMs = typeof options?.lookbackMs === "number" ? options.lookbackMs : null
+		this.engineConfig = options?.engineConfig || provider?.engineConfig || loadEngineConfig()
 	}
 
 	async init() {
@@ -41,45 +42,13 @@ export class Scorer {
 		}
 	}
 
-	async evaluateArticle(db, topicRef, article, inMemoryArticles = [], options = {}) {
+	async evaluateArticle(db, topicRef, article, options = {}) {
 		if (!article || !topicRef) return null
-		const qTopic = toQualifiedTopicId(parseTopicId(topicRef))
-		const inMemoryByTopic = new Map([[qTopic, inMemoryArticles]])
-		const results = await this.evaluateArticleAcrossTopics(db, article, [topicRef], inMemoryByTopic, options)
+		const results = await this.evaluateArticleAcrossTopics(db, article, [topicRef], options)
 		return results.length > 0 ? results[0] : null
 	}
 
-	/**
-	 * Determine whether an incoming near-duplicate should upgrade a weak, zero-impact, or stub prior match.
-	 */
-	_evaluateUpgradeCandidate(db, parsed, hasScoring, article, matchedArt, sim) {
-		if (!matchedArt || !article) return { bypass: false }
-		const oldLog = (matchedArt.id && typeof db.logs?.get === "function")
-			? db.logs.get(matchedArt.id, parsed.id, parsed.owner_id, "analyzed")
-			: null
-		if (isStubContentUpgrade(matchedArt, article)) {
-			return { bypass: true, reason: "stub_to_rich_upgrade", log: oldLog }
-		}
-		if (!hasScoring || !oldLog) return { bypass: false }
-		const oldLen = (matchedArt.content || "").trim().length
-		const incLen = (article.content || "").trim().length
-		if (sim >= 0.94 && incLen <= oldLen + 100) return { bypass: false }
-		if (oldLog.metadata_json?.upgraded_from) return { bypass: false }
-		if (typeof db.logs?.hasUpgradeFor === "function" && db.logs.hasUpgradeFor(matchedArt.id, parsed.id, parsed.owner_id, oldLog.created_at || 0)) {
-			return { bypass: false }
-		}
-		const oldDelta = Number(oldLog.score_delta || 0)
-		if (oldDelta === 0) {
-			return { bypass: true, reason: "zero_impact_upgrade", log: oldLog }
-		}
-		const oldConf = (oldLog.confidence !== null && oldLog.confidence !== undefined) ? Number(oldLog.confidence) : 1.0
-		if ((Math.abs(oldDelta) < 0.05 || oldConf < 0.65) && incLen >= Math.min(oldLen, 100)) {
-			return { bypass: true, reason: "weak_signal_upgrade", log: oldLog }
-		}
-		return { bypass: false }
-	}
-
-	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, inMemoryList, options = {}) {
+	_applyEvaluationResult(db, parsed, qTopic, effectiveTopic, article, analysisResult, options = {}) {
 		const commitNow = Date.now()
 		const articleTime = article.published_at ? (typeof article.published_at === "number" ? article.published_at : new Date(article.published_at).getTime()) : commitNow
 		const validArticleTime = (!isNaN(articleTime) && articleTime > 0) ? Math.min(articleTime, commitNow) : commitNow
@@ -94,8 +63,6 @@ export class Scorer {
 		let baseScore = null
 		let newScore = null
 		let delta = null
-		let rawModelDelta = null
-		let upgradedFromMeta = null
 		let effectiveDelta = null
 		let burstFactor = 1.0
 		let ageFactor = 1.0
@@ -109,35 +76,14 @@ export class Scorer {
 			const oldConf = currentState && typeof currentState.confidence === "number" ? currentState.confidence : 0.0
 			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
 			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
-			rawModelDelta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			delta = rawModelDelta
-			if (options.upgradedFrom) {
-				const oldLog = options.upgradedFrom.log
-				const oldJev = oldLog?.metadata_json?.jev
-				const hasLogBounds = oldLog && typeof oldLog.old_score === "number" && typeof oldLog.new_score === "number"
-				const oldRawDelta = (oldJev && typeof oldJev.raw_score === "number")
-					? mapJevScoreToDelta(oldJev.raw_score)
-					: (hasLogBounds
-						? Math.round((scoreToLatent(oldLog.new_score) - scoreToLatent(oldLog.old_score)) * 10000) / 10000
-						: Number(oldLog?.score_delta || 0))
-				delta = applyUpgradeDeltaAdjustment(rawModelDelta, oldRawDelta)
-				upgradedFromMeta = {
-					article_id: options.upgradedFrom.article?.id || null,
-					reason: options.upgradedFrom.reason || "upgrade",
-					old_raw_delta: oldRawDelta,
-					raw_delta: rawModelDelta
-				}
-			}
+			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
 			const eventAnchorMs = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
 			let effectiveUpdatedAt = eventAnchorMs
 			let blendedConf = oldConf
 			if (isLeaf) {
-				const rawRecentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
+				const recentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
 					? db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
 					: []
-				const recentBurst = upgradedFromMeta?.article_id
-					? rawRecentBurst.filter(function(s) { return s.article_id !== upgradedFromMeta.article_id })
-					: rawRecentBurst
 				const step = applyLeafShift({
 					oldScore,
 					oldConfidence: oldConf,
@@ -209,9 +155,6 @@ export class Scorer {
 				if (appliedBurstFactor !== undefined) logMetadata.burst_factor = appliedBurstFactor
 				if (appliedAgeFactor !== undefined) logMetadata.age_factor = appliedAgeFactor
 			}
-			if (upgradedFromMeta) {
-				logMetadata = { ...(logMetadata || {}), upgraded_from: upgradedFromMeta }
-			}
 			if (commitAnchoredAt !== null) {
 				logMetadata = { ...(logMetadata || {}), anchor_at: commitAnchoredAt }
 			}
@@ -229,9 +172,6 @@ export class Scorer {
 				metadata_json: logMetadata,
 				created_at: commitNow
 			}))
-		}
-		if (Array.isArray(inMemoryList)) {
-			inMemoryList.push(article)
 		}
 		return {
 			id: logId,
@@ -252,44 +192,13 @@ export class Scorer {
 		}
 	}
 
-	async evaluateArticleAcrossTopics(db, article, candidateTopics = [], inMemoryByTopic = new Map(), options = {}) {
+	async evaluateArticleAcrossTopics(db, article, candidateTopics = [], options = {}) {
 		if (!article || !Array.isArray(candidateTopics) || candidateTopics.length === 0) return []
 		if (typeof this.provider?.evaluateArticleMultiTopic !== "function" && typeof this.provider?.evaluateAnalysis !== "function" && typeof this.provider?.evaluateAnalysisBatch !== "function") return []
 		const results = []
 		const topicsContextList = []
 		const evalEntries = []
-		const verifiedDupCache = new Map()
-		const scorerRef = this
-		const verifyCandidates = async function(candidateArticles = []) {
-			const confirmed = new Set()
-			if (!Array.isArray(candidateArticles) || candidateArticles.length === 0) return confirmed
-			if (typeof scorerRef.provider?.verifyDuplicateCandidates !== "function") {
-				for (const art of candidateArticles) confirmed.add(art)
-				return confirmed
-			}
-			const uncached = []
-			for (const art of candidateArticles) {
-				if (!art) continue
-				const key = art.id || `${art.title || ""}:${(art.content || "").slice(0, 100)}`
-				if (verifiedDupCache.has(key)) {
-					if (verifiedDupCache.get(key)) confirmed.add(art)
-				} else {
-					uncached.push({ art, key })
-				}
-			}
-			if (uncached.length > 0) {
-				const verdicts = await scorerRef.provider.verifyDuplicateCandidates(article, uncached.map(function(u) { return u.art }))
-				for (const item of uncached) {
-					const ok = verdicts && verdicts.has(item.art) ? Boolean(verdicts.get(item.art)) : true
-					verifiedDupCache.set(item.key, ok)
-					if (ok) confirmed.add(item.art)
-				}
-			}
-			return confirmed
-		}
-		const globalDup = (this.deduplicator && typeof this.deduplicator.checkGlobalDuplicate === "function" && candidateTopics.length >= 2)
-			? await this.deduplicator.checkGlobalDuplicate(db, article, { maxRoutedSeq: options.maxRoutedSeq, inMemoryRouted: options.inMemoryGlobal })
-			: null
+		const entryByTopic = new Map()
 		for (const rawCandidate of candidateTopics) {
 			if (!rawCandidate) continue
 			const parsed = parseTopicId(rawCandidate)
@@ -297,9 +206,6 @@ export class Scorer {
 			const rawTopic = typeof rawCandidate === "object" && rawCandidate.id ? rawCandidate : db.topics.get(parsed.id, parsed.owner_id)
 			const effective = resolveEffectiveTopic(rawTopic || { id: parsed.id, owner_id: parsed.owner_id, name: parsed.id }, db)
 			if (!effective || effective.is_template) continue
-			const hasScoring = isScoredTopic(effective, db)
-			const topicInMemory = inMemoryByTopic.get(qTopic) || []
-			if (!inMemoryByTopic.has(qTopic)) inMemoryByTopic.set(qTopic, topicInMemory)
 			if (article.id && typeof db.logs?.has === "function" && (db.logs.has(article.id, parsed.id, parsed.owner_id, "analyzed") || db.logs.has(article.id, parsed.id, parsed.owner_id, "duplicate"))) {
 				const currentState = db.topicState.get(parsed.id, parsed.owner_id)
 				results.push({
@@ -312,94 +218,16 @@ export class Scorer {
 				})
 				continue
 			}
-			let upgradedFrom = null
-			if (this.deduplicator) {
-				const dupCheck = await this.deduplicator.checkDuplicate(db, qTopic, article, effective, topicInMemory, {
-					verifyMatches: function(matches) {
-						return verifyCandidates(matches.map(function(m) { return m.matchedArticle }))
-					},
-					canBypassMatch: function(matchedArt, sim) {
-						return scorerRef._evaluateUpgradeCandidate(db, parsed, hasScoring, article, matchedArt, sim)
-					}
-				})
-				if (dupCheck && dupCheck.isDuplicate) {
-					const currentState = db.topicState.get(parsed.id, parsed.owner_id)
-					const oldScore = hasScoring ? (currentState ? currentState.score : 0.0) : null
-					const matchTitle = (dupCheck.matchedArticle && dupCheck.matchedArticle.title) ? dupCheck.matchedArticle.title : "prior article"
-					const reason = `Duplicate coverage of "${matchTitle}" (similarity: ${dupCheck.similarity.toFixed(2)})`
-					if (article.id) {
-						db.logs.insert({
-							event: "duplicate",
-							article_id: article.id,
-							topic_id: parsed.id,
-							owner_id: parsed.owner_id,
-							old_score: oldScore,
-							new_score: oldScore,
-							score_delta: hasScoring ? 0 : null,
-							confidence: 1.0,
-							reason: reason,
-							created_at: Date.now()
-						})
-					}
-					results.push({
-						article: article,
-						state: currentState,
-						topicId: parsed.id,
-						ownerId: parsed.owner_id,
-						qualifiedId: qTopic,
-						duplicate: true
-					})
-					continue
-				}
-				if (dupCheck && dupCheck.upgradedFrom) {
-					upgradedFrom = dupCheck.upgradedFrom
-				}
-			}
 			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
-			if (globalDup && globalDup.matchedArticle && !upgradedFrom) {
-				const effectiveDedupThreshold = this.deduplicator.threshold !== null
-					? this.deduplicator.threshold
-					: getEffectiveDedupThreshold(effective, this.deduplicator.engineConfig)
-				if (globalDup.similarity >= effectiveDedupThreshold) {
-					const matchedArt = globalDup.matchedArticle
-					const routedInMemory = Boolean(matchedArt.id && options.routedTopicsByArticle?.get(matchedArt.id)?.has(qTopic))
-					const routedInDb = Boolean(
-						typeof matchedArt.seq === "number" &&
-						matchedArt.seq > 0 &&
-						Number(currentState?.last_routed_seq || 0) >= matchedArt.seq &&
-						typeof options.wasCandidateForArticle === "function" &&
-						options.wasCandidateForArticle(effective, qTopic, matchedArt)
-					)
-					const matchedOnTopic = Boolean(matchedArt.id && typeof db.logs?.has === "function" && db.logs.has(matchedArt.id, parsed.id, parsed.owner_id, "analyzed"))
-					if ((routedInMemory || routedInDb) && !matchedOnTopic && !isStubContentUpgrade(matchedArt, article)) {
-						const isVerifiedGlobal = globalDup.similarity >= 0.94 || (await verifyCandidates([matchedArt])).has(matchedArt)
-						if (isVerifiedGlobal) {
-							results.push({
-								article: article,
-								topicId: parsed.id,
-								ownerId: parsed.owner_id,
-								qualifiedId: qTopic,
-								state: currentState,
-								analyzed: null,
-								isShift: false,
-								score_delta: 0,
-								match: false,
-								duplicateUnmatched: true
-							})
-							continue
-						}
-					}
-				}
-			}
 			const entry = {
 				parsed,
 				qTopic,
 				effective,
-				currentState,
-				topicInMemory,
-				upgradedFrom
+				hasScoring: isScoredTopic(effective, db),
+				currentState
 			}
 			evalEntries.push(entry)
+			entryByTopic.set(qTopic, entry)
 			topicsContextList.push({
 				topicRef: qTopic,
 				qualifiedTopic: qTopic,
@@ -410,14 +238,106 @@ export class Scorer {
 			})
 		}
 		if (topicsContextList.length === 0) return results
+		const dupByTopic = new Map()
+		let filterCalled = false
+		const scorerRef = this
+		const filterMatchedTopics = async function(matchedTopicIds = []) {
+			filterCalled = true
+			const suppressed = new Set()
+			if (!scorerRef.dedupEnabled || !Array.isArray(matchedTopicIds) || matchedTopicIds.length === 0) return suppressed
+			const hasPairVerifier = typeof scorerRef.provider?.verifyDuplicateCandidates === "function"
+			const pendingByTopic = new Map()
+			const uniqueByKey = new Map()
+			const candidateKey = function(c) {
+				return c.id || `${c.title || ""}:${(c.content || "").slice(0, 100)}`
+			}
+			for (const qTopic of matchedTopicIds) {
+				const entry = entryByTopic.get(qTopic)
+				if (!entry) continue
+				const candidates = findDuplicateCandidates(db, entry.parsed, article, {
+					lookbackMs: scorerRef.dedupLookbackMs,
+					engineConfig: scorerRef.engineConfig
+				})
+				if (candidates.length === 0) continue
+				const exactHit = candidates.find(function(c) { return isExactContentMatch(article, c) })
+				if (exactHit) {
+					dupByTopic.set(qTopic, exactHit)
+					suppressed.add(qTopic)
+					continue
+				}
+				if (!hasPairVerifier) continue
+				pendingByTopic.set(qTopic, candidates)
+				for (const c of candidates) {
+					const key = candidateKey(c)
+					if (!uniqueByKey.has(key)) {
+						uniqueByKey.set(key, c)
+					}
+				}
+			}
+			if (uniqueByKey.size > 0) {
+				const verdicts = await scorerRef.provider.verifyDuplicateCandidates(article, Array.from(uniqueByKey.values()))
+				const isVerifiedDup = function(c) {
+					if (!verdicts) return false
+					if (verdicts.has(c)) return Boolean(verdicts.get(c))
+					if (c.id && verdicts.has(c.id)) return Boolean(verdicts.get(c.id))
+					const canon = uniqueByKey.get(candidateKey(c))
+					return canon ? Boolean(verdicts.get(canon)) : false
+				}
+				for (const [qTopic, cands] of pendingByTopic.entries()) {
+					const confirmedArt = cands.find(isVerifiedDup)
+					if (confirmedArt) {
+						dupByTopic.set(qTopic, confirmedArt)
+						suppressed.add(qTopic)
+					}
+				}
+			}
+			return suppressed
+		}
 		let multiMap
 		if (typeof this.provider.evaluateArticleMultiTopic === "function") {
-			multiMap = await this.provider.evaluateArticleMultiTopic(article, topicsContextList)
+			multiMap = await this.provider.evaluateArticleMultiTopic(article, topicsContextList, { filterMatchedTopics })
 		} else {
 			multiMap = await BaseScorer.prototype.evaluateArticleMultiTopic.call(this.provider, article, topicsContextList)
 		}
+		if (!filterCalled && this.dedupEnabled) {
+			const matchedIds = evalEntries
+				.filter(function(e) { return Boolean(multiMap.get(e.qTopic)?.match) })
+				.map(function(e) { return e.qTopic })
+			if (matchedIds.length > 0) {
+				await filterMatchedTopics(matchedIds)
+			}
+		}
 		for (const entry of evalEntries) {
-			const { parsed, qTopic, effective, currentState, topicInMemory } = entry
+			const { parsed, qTopic, effective, hasScoring, currentState } = entry
+			if (dupByTopic.has(qTopic)) {
+				const matchedArticle = dupByTopic.get(qTopic)
+				const liveState = db.topicState.get(parsed.id, parsed.owner_id)
+				const oldScore = hasScoring ? (liveState ? liveState.score : 0.0) : null
+				const matchTitle = matchedArticle?.title || "prior article"
+				if (article.id) {
+					db.logs.insert({
+						event: "duplicate",
+						article_id: article.id,
+						topic_id: parsed.id,
+						owner_id: parsed.owner_id,
+						old_score: oldScore,
+						new_score: oldScore,
+						score_delta: hasScoring ? 0 : null,
+						confidence: 1.0,
+						reason: `Duplicate coverage of "${matchTitle}"`,
+						created_at: Date.now()
+					})
+				}
+				results.push({
+					article: article,
+					state: liveState,
+					topicId: parsed.id,
+					ownerId: parsed.owner_id,
+					qualifiedId: qTopic,
+					duplicate: true
+				})
+				continue
+			}
 			const analysisResult = multiMap.get(qTopic)
 			if (!analysisResult || analysisResult.match === false) {
 				results.push({
@@ -433,7 +353,7 @@ export class Scorer {
 				})
 				continue
 			}
-			results.push(this._applyEvaluationResult(db, parsed, qTopic, effective, article, analysisResult, topicInMemory, entry.upgradedFrom ? { ...options, upgradedFrom: entry.upgradedFrom } : options))
+			results.push(this._applyEvaluationResult(db, parsed, qTopic, effective, article, analysisResult, options))
 		}
 		return results
 	}

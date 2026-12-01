@@ -20,7 +20,7 @@ export const JEV_SCORE_CRITERIA = [
 	"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
 ]
 
-export const JEV_DUPLICATE_GUIDANCE = "Determine whether INCOMING ARTICLE covers the exact same underlying event, official announcement, or directional move as PRIOR ARTICLE (merely paraphrased or re-syndicated). Return false if INCOMING ARTICLE reports an opposing direction/outcome (e.g. rise vs fall, expand vs shrink, gain vs loss), a reversal, or a materially different event."
+export const JEV_DUPLICATE_GUIDANCE = "Determine whether INCOMING ARTICLE covers the exact same underlying incident, official announcement, or directional move already reported in PRIOR ARTICLE (including paraphrased rewrites, re-syndications, minor numeric revisions, or fuller write-ups of the same incident). Return false if INCOMING ARTICLE reports an opposing direction/outcome (e.g. rise vs fall, expand vs shrink, gain vs loss), a new official counter-action or institutional response by another party, a subsequent concrete stage of an ongoing event (e.g. formal talks/agreement after an arrival, or substantive outcomes absent from an earlier preview/schedule notice), or a distinct event."
 
 export function mapJevScoreToDelta(rawScore) {
 	if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
@@ -72,8 +72,10 @@ export class JevScorer extends BaseScorer {
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
 		const rawThreshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
 		this.threshold = !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 0.5
-		const rawDupThreshold = typeof options.dupVerifyThreshold === "number" ? options.dupVerifyThreshold : Number(cfg.scorer?.dedup_verify_threshold ?? 0.35)
-		this.dupVerifyThreshold = !isNaN(rawDupThreshold) && rawDupThreshold >= 0 ? rawDupThreshold : 0.35
+		const rawDupThreshold = typeof options.dupVerifyThreshold === "number" ? options.dupVerifyThreshold : Number(cfg.scorer?.dedup_verify_threshold ?? 0.5)
+		this.dupVerifyThreshold = !isNaN(rawDupThreshold) && rawDupThreshold >= 0 ? rawDupThreshold : 0.5
+		this.maxDupCandidates = options.maxDupCandidates || cfg.scorer?.max_dup_candidates || 12
+		this.dupSnippetChars = options.dupSnippetChars || cfg.scorer?.dup_snippet_chars || 700
 		this.fetchTimeoutMs = options.fetchTimeoutMs || cfg.scorer?.timeout_ms || 30000
 		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
@@ -142,44 +144,47 @@ export class JevScorer extends BaseScorer {
 	}
 
 	/**
-	 * Verify TF-IDF dedup candidates using System 1 so opposing directions or distinct events are not dropped.
+	 * Verify candidate prior articles using System 1 so opposing directions, distinct events, or post-preview outcomes are not dropped.
 	 */
 	async verifyDuplicateCandidates(article, candidates = []) {
 		const verdicts = new Map()
 		if (!article || !Array.isArray(candidates) || candidates.length === 0) return verdicts
-		const batch = candidates.slice(0, 5)
-		const incBody = (article.content || "").trim().slice(0, 600)
-		const isSingle = batch.length === 1
-		const sections = []
-		const questions = {}
-		for (let i = 0; i < batch.length; i++) {
-			const cand = batch[i]
-			const tag = isSingle ? "PRIOR ARTICLE" : `PRIOR ARTICLE ${i}`
-			const candBody = (cand.content || "").trim().slice(0, 600)
-			sections.push(`${tag}:\nTitle: ${cand.title || ""}\nContent: ${candBody}`)
-			const qKey = `dup_${i}`
-			questions[qKey] = {
-				type: "noul",
-				instructions: isSingle
-					? JEV_DUPLICATE_GUIDANCE
-					: `Compare INCOMING ARTICLE against ${tag}: ${JEV_DUPLICATE_GUIDANCE}`
-			}
-		}
-		sections.push(`INCOMING ARTICLE:\nTitle: ${article.title || ""}\nContent: ${incBody}`)
-		const answers = await this._postSystemOne(sections.join("\n\n"), questions)
+		const chunkSize = Math.max(1, this.maxDupCandidates || 12)
+		const snippetLimit = this.dupSnippetChars || 700
+		const incBody = (article.content || "").trim().slice(0, snippetLimit)
 		const minNoul = this.dupVerifyThreshold
-		for (let i = 0; i < batch.length; i++) {
-			const ans = answers[`dup_${i}`]
-			const noul = ans && typeof ans.noul === "number" ? ans.noul : (typeof ans === "number" ? ans : null)
-			verdicts.set(batch[i], noul !== null ? noul >= minNoul : true)
-		}
-		for (let i = batch.length; i < candidates.length; i++) {
-			verdicts.set(candidates[i], true)
+		for (let offset = 0; offset < candidates.length; offset += chunkSize) {
+			const batch = candidates.slice(offset, offset + chunkSize)
+			const isSingle = batch.length === 1
+			const sections = []
+			const questions = {}
+			for (let i = 0; i < batch.length; i++) {
+				const cand = batch[i]
+				const tag = isSingle ? "PRIOR ARTICLE" : `PRIOR ARTICLE ${i}`
+				const candBody = (cand.content || "").trim().slice(0, snippetLimit)
+				sections.push(`${tag}:\nTitle: ${cand.title || ""}\nContent: ${candBody}`)
+				const qKey = `dup_${i}`
+				questions[qKey] = {
+					type: "noul",
+					instructions: isSingle
+						? JEV_DUPLICATE_GUIDANCE
+						: `Compare INCOMING ARTICLE against ${tag}: ${JEV_DUPLICATE_GUIDANCE}`
+				}
+			}
+			sections.push(`INCOMING ARTICLE:\nTitle: ${article.title || ""}\nContent: ${incBody}`)
+			const answers = await this._postSystemOne(sections.join("\n\n"), questions)
+			for (let i = 0; i < batch.length; i++) {
+				const ans = answers[`dup_${i}`]
+				const noul = ans && typeof ans.noul === "number" ? ans.noul : (typeof ans === "number" ? ans : null)
+				const isDup = noul !== null ? noul >= minNoul : false
+				verdicts.set(batch[i], isDup)
+				if (batch[i]?.id) verdicts.set(batch[i].id, isDup)
+			}
 		}
 		return verdicts
 	}
 
-	async evaluateArticleMultiTopic(article, topicsContextList = []) {
+	async evaluateArticleMultiTopic(article, topicsContextList = [], options = {}) {
 		if (!article || !Array.isArray(topicsContextList) || topicsContextList.length === 0) {
 			return new Map()
 		}
@@ -246,6 +251,13 @@ export class JevScorer extends BaseScorer {
 			const chunkAnswers = await this._postSystemOne(stateText, chunkQuestions)
 			Object.assign(answers, chunkAnswers)
 		}.bind(this)
+		const resolveSpecNoul = function(spec) {
+			const matchAns = answers[spec.matchKey]
+			return matchAns && typeof matchAns.noul === "number"
+				? matchAns.noul
+				: (typeof matchAns === "number" ? matchAns : (matchAns?.match === true ? 1.0 : 0.0))
+		}
+		let suppressedTopics = new Set()
 		if (!useTwoPass) {
 			for (let c = 0; c < specs.length; c += chunkSize) {
 				const specChunk = specs.slice(c, c + chunkSize)
@@ -258,6 +270,12 @@ export class JevScorer extends BaseScorer {
 				}
 				await postChunkQuestions(chunkQuestions)
 			}
+			if (typeof options?.filterMatchedTopics === "function") {
+				const matchedIds = specs.filter(function(s) { return resolveSpecNoul(s) >= s.threshold }).map(function(s) { return s.qualifiedTopic })
+				if (matchedIds.length > 0) {
+					suppressedTopics = (await options.filterMatchedTopics(matchedIds)) || new Set()
+				}
+			}
 		} else {
 			for (let c = 0; c < specs.length; c += chunkSize) {
 				const specChunk = specs.slice(c, c + chunkSize)
@@ -267,13 +285,15 @@ export class JevScorer extends BaseScorer {
 				}
 				await postChunkQuestions(matchChunkQuestions)
 			}
+			if (typeof options?.filterMatchedTopics === "function") {
+				const matchedIds = specs.filter(function(s) { return resolveSpecNoul(s) >= s.threshold }).map(function(s) { return s.qualifiedTopic })
+				if (matchedIds.length > 0) {
+					suppressedTopics = (await options.filterMatchedTopics(matchedIds)) || new Set()
+				}
+			}
 			const matchedScoreSpecs = specs.filter(function(spec) {
-				if (!allQuestions[spec.scoreKey]) return false
-				const matchAns = answers[spec.matchKey]
-				const noul = matchAns && typeof matchAns.noul === "number"
-					? matchAns.noul
-					: (typeof matchAns === "number" ? matchAns : (matchAns?.match === true ? 1.0 : 0.0))
-				return noul >= spec.threshold
+				if (!allQuestions[spec.scoreKey] || suppressedTopics.has(spec.qualifiedTopic)) return false
+				return resolveSpecNoul(spec) >= spec.threshold
 			})
 			for (let c = 0; c < matchedScoreSpecs.length; c += chunkSize) {
 				const scoreSpecChunk = matchedScoreSpecs.slice(c, c + chunkSize)
@@ -295,9 +315,7 @@ export class JevScorer extends BaseScorer {
 		}.bind(this)
 		for (const spec of specs) {
 			const matchAns = answers[spec.matchKey]
-			const noul = matchAns && typeof matchAns.noul === "number"
-				? matchAns.noul
-				: (typeof matchAns === "number" ? matchAns : (matchAns?.match === true ? 1.0 : 0.0))
+			const noul = resolveSpecNoul(spec)
 			const isMatch = noul >= spec.threshold
 			if (!isMatch) {
 				const out = {
@@ -312,6 +330,7 @@ export class JevScorer extends BaseScorer {
 				resultsMap.set(spec.qualifiedTopic, out)
 				continue
 			}
+			if (suppressedTopics.has(spec.qualifiedTopic)) continue
 			let scoreDelta = 0.0
 			let confidence = Math.max(0.0, Math.min(1.0, Math.round(noul * 10000) / 10000))
 			const scoreAns = spec.hasRubricScoring ? answers[spec.scoreKey] : undefined

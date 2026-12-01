@@ -6,7 +6,6 @@ import { RssSource } from "../sources/rss.js"
 import { SecSource } from "../sources/sec.js"
 import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
-import { SemanticDeduplicator } from "../dedup.js"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 

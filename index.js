@@ -5,7 +5,7 @@ import { DAGResolver, resolveActiveWatchlistTopicRefs } from "./dag.js"
 import { RssSource } from "./sources/rss.js"
 import { SecSource } from "./sources/sec.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, applyUpgradeDeltaAdjustment, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
 import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
@@ -20,7 +20,7 @@ export class Engine extends EventTarget {
 		super()
 		this.db = options.db || createDb(options.dbPath || process.env.DB_PATH)
 		this.engineConfig = options.engineConfig || engineConfig
-		this.scorer = options.scorer || new Scorer(undefined, undefined)
+		this.scorer = options.scorer || new Scorer(undefined, { engineConfig: this.engineConfig })
 		this.synthesizer = options.synthesizer || createDefaultSynthesizer(this.engineConfig)
 		this.dagResolver = options.dagResolver || new DAGResolver()
 		this.subscriptionIndex = new SubscriptionIndex()
@@ -278,11 +278,11 @@ export class Engine extends EventTarget {
 		}
 	}
 
-	async _evaluateArticleCandidates(art, candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic, evalOptions = {}) {
+	async _evaluateArticleCandidates(art, candidates, maxSeqByTopic, minFailedSeqByTopic, evalOptions = {}) {
 		if (!candidates || candidates.length === 0) return []
 		let results = []
 		try {
-			results = await this.scorer.evaluateArticleAcrossTopics(this.db, art, candidates, inMemoryByTopic, evalOptions)
+			results = await this.scorer.evaluateArticleAcrossTopics(this.db, art, candidates, evalOptions)
 		} catch (err) {
 			if (candidates.length === 1) {
 				const qTopic = toQualifiedTopicId(candidates[0])
@@ -291,7 +291,7 @@ export class Engine extends EventTarget {
 				for (const topic of candidates) {
 					const qTopic = toQualifiedTopicId(topic)
 					try {
-						const singleRes = await this.scorer.evaluateArticleAcrossTopics(this.db, art, [topic], inMemoryByTopic, evalOptions)
+						const singleRes = await this.scorer.evaluateArticleAcrossTopics(this.db, art, [topic], evalOptions)
 						if (Array.isArray(singleRes)) results.push(...singleRes)
 					} catch (topicErr) {
 						this._handleEvaluationError(qTopic, art, topicErr)
@@ -339,36 +339,14 @@ export class Engine extends EventTarget {
 			const idB = String(b.id || "")
 			return idA < idB ? -1 : (idA > idB ? 1 : 0)
 		})
-		let maxInitialRoutedSeq = 0
-		for (const topic of leafTopics) {
-			const tParsed = parseTopicId(topic)
-			const tState = this.db.topicState.get(tParsed.id, tParsed.owner_id, { raw: true })
-			const seq = Number(tState?.last_routed_seq || 0)
-			if (seq > maxInitialRoutedSeq) maxInitialRoutedSeq = seq
-		}
 		const maxSeqByTopic = new Map()
 		const minFailedSeqByTopic = new Map()
 		const maxSeqBeforeFailureByTopic = new Map()
 		const modifiedLeaves = new Set()
 		const shiftArticlesByLeaf = new Map()
-		const inMemoryByTopic = new Map()
-		const inMemoryGlobal = []
-		const routedTopicsByArticle = new Map()
-		const wasCandidateForArticle = function(effectiveTopic, qTopic, prevArt) {
-			if (!prevArt) return false
-			if (Array.isArray(prevArt.target_topic_ids) && prevArt.target_topic_ids.length > 0) {
-				return prevArt.target_topic_ids.map(toQualifiedTopicId).includes(qTopic)
-			}
-			if (subIndex && subIndex.activeThemes && subIndex.activeThemes.has(qTopic)) return true
-			return isArticleSourceAllowedForTopic(effectiveTopic, prevArt, this.db)
-		}.bind(this)
 		let totalEvaluated = 0
 		for (const art of sortedArticles) {
 			const baseEvalOptions = {
-				maxRoutedSeq: maxInitialRoutedSeq,
-				inMemoryGlobal,
-				routedTopicsByArticle,
-				wasCandidateForArticle,
 				liveScoring: !options.isBackfill
 			}
 			let stage1Candidates = []
@@ -383,7 +361,7 @@ export class Engine extends EventTarget {
 					return isArticleSourceAllowedForTopic(t, art, this.db)
 				}.bind(this))
 			}
-			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic, baseEvalOptions)
+			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, maxSeqByTopic, minFailedSeqByTopic, baseEvalOptions)
 			let stage2Candidates = []
 			let stage2Results = []
 			if (!hasTargetIds && subIndex && typeof subIndex.matchStage2 === "function") {
@@ -409,7 +387,7 @@ export class Engine extends EventTarget {
 					const stage1EvaluatedIds = new Set(stage1Candidates.map(toQualifiedTopicId))
 					stage2Candidates = subIndex.matchStage2(matchedStage1Ids, stage1EvaluatedIds)
 					if (stage2Candidates.length > 0) {
-						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, inMemoryByTopic, maxSeqByTopic, minFailedSeqByTopic, {
+						stage2Results = await this._evaluateArticleCandidates(art, stage2Candidates, maxSeqByTopic, minFailedSeqByTopic, {
 							...baseEvalOptions,
 							threshold: stage2MatchThreshold
 						})
@@ -420,10 +398,6 @@ export class Engine extends EventTarget {
 			const succeededIds = new Set()
 			for (const res of evalResults) {
 				if (res && res.qualifiedId) succeededIds.add(res.qualifiedId)
-			}
-			if (art.id && succeededIds.size > 0) {
-				routedTopicsByArticle.set(art.id, succeededIds)
-				inMemoryGlobal.push(art)
 			}
 			const artSeq = Number(art.seq || 0)
 			if (artSeq > 0) {
@@ -1044,7 +1018,6 @@ export class Engine extends EventTarget {
 				let nextConfidence = typeof row.confidence === "number" ? row.confidence : 0.8
 				let nextReason = row.reason || null
 				const jev = row.metadata_json?.jev
-				let hasModelRawDelta = Boolean(effective.score_formula)
 				if (effective.score_formula) {
 					rawDelta = evaluateFormula(effective.score_formula, row.entities || {})
 				} else if (jev && (typeof jev.raw_score === "number" || typeof jev.score?.score === "number" || typeof jev.score === "number")) {
@@ -1052,25 +1025,13 @@ export class Engine extends EventTarget {
 					const rawScore = typeof jev.raw_score === "number" ? jev.raw_score : (typeof scoreAns?.score === "number" ? scoreAns.score : scoreAns)
 					rawDelta = mapJevScoreToDelta(rawScore)
 					nextConfidence = deriveJevConfidence(scoreAns, jev.noul, rawDelta)
-					hasModelRawDelta = true
 					if (!row.entities) {
 						nextReason = null
 					}
-				} else if (typeof row.metadata_json?.upgraded_from?.raw_delta === "number") {
-					rawDelta = row.metadata_json.upgraded_from.raw_delta
-					hasModelRawDelta = true
-				}
-				const upgradedOldRawDelta = row.metadata_json?.upgraded_from?.old_raw_delta
-				if (hasModelRawDelta && typeof upgradedOldRawDelta === "number" && !isNaN(upgradedOldRawDelta)) {
-					rawDelta = applyUpgradeDeltaAdjustment(rawDelta, upgradedOldRawDelta)
 				}
 				const rawAnchorAt = typeof row.metadata_json?.anchor_at === "number" && !isNaN(row.metadata_json.anchor_at) && row.metadata_json.anchor_at > t
 					? row.metadata_json.anchor_at
 					: null
-				const upgradedOldArticleId = row.metadata_json?.upgraded_from?.article_id || null
-				const effectiveBurstShifts = upgradedOldArticleId
-					? burstShifts.filter(function(s) { return s.article_id !== upgradedOldArticleId })
-					: burstShifts
 				const step = applyLeafShift({
 					oldScore: score,
 					oldConfidence: confidence,
@@ -1095,7 +1056,7 @@ export class Engine extends EventTarget {
 						const silenceMs = lastShiftAt ? Math.max(0, refTime - lastShiftAt) : 0
 						return computeDynamicHalfLifeMs(shiftKeys.size, silenceMs)
 					},
-					recentBurstShifts: effectiveBurstShifts
+					recentBurstShifts: burstShifts
 				})
 				const baseScore = step.baseScore
 				const newScore = step.newScore

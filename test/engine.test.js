@@ -210,20 +210,18 @@ test("Scorer skips state mutation and decay but persists analyzed log on zero-de
 		}
 	}
 	const scorer = new Scorer(mockProvider, null)
-	const inMemory = []
 	const res = await scorer.evaluateArticle(db, "ABNB", {
 		id: "art_noise_airtag",
 		title: "Airbnb Minor Local Regulatory Commentary",
 		content: "City council discussed short-term rental rules without action.",
 		published_at: pubAt
-	}, inMemory)
+	})
 	assert.equal(res.isShift, false)
 	assert.equal(res.applied, false)
 	assert.ok(res.analyzed, "Zero-delta matched article must return analyzed result")
 	assert.equal(res.analyzed.reason, "Immaterial municipal commentary with no net-new impact.")
 	assert.equal(res.score_delta, 0)
 	assert.equal(res.match, true)
-	assert.equal(inMemory.length, 1, "Zero-delta matched article must be added to inMemoryList for dedup")
 	const stateAfter = db.topicState.get("ABNB", "", { raw: true })
 	assert.equal(stateAfter.score, 0.15, "Zero-delta article must not bake decay into topic_state.score")
 	assert.equal(stateAfter.updated_at, initialUpdatedAt, "Zero-delta article must not overwrite topic_state.updated_at")

@@ -1,686 +1,423 @@
 import test from "node:test"
-import assert from "node:assert"
+import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
+import { normalizeTitle } from "../db/articles.js"
 import { Scorer } from "../scorer.js"
-import { SemanticDeduplicator, cleanHeadlineTitle } from "../dedup.js"
+import { JevScorer } from "../scorers/jev.js"
 
-test("Semantic Deduplication - Detects syndicated reprints and skips LLM scoring", async function () {
-	const db = createDb(":memory:")
-	db.topics.upsert({
-		id: "MSFT",
-		owner_id: "",
-		name: "Microsoft Corporation",
-		match: "Match MSFT news",
-		score: "Score acquisition news"
-	})
-	let llmCallCount = 0
-	const mockProvider = {
-		evaluateArticleMultiTopic: async function (article, topicEntries) {
-			llmCallCount++
-			const map = new Map()
-			for (const entry of topicEntries) {
-				map.set(entry.qualifiedTopic, {
-					match: true,
-					score: 0.50,
-					confidence: 0.85,
-					score_delta: 0.50,
-					reason: "Strategic acquisition rumors"
-				})
-			}
-			return map
-		}
-	}
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.80, lookbackMs: 86400000 })
-	const scorer = new Scorer(mockProvider, deduplicator)
-	const now = Date.now()
-	const art1 = {
-		id: "art_1",
-		title: "Microsoft and Salesforce Reportedly Considering Darwinbox Acquisition",
-		content: "Microsoft is exploring potential acquisition targets in HR software including Darwinbox to expand its cloud footprint.",
-		source: "TradingView",
-		published_at: now
-	}
-	db.articles.insert(art1)
-	const res1 = await scorer.evaluateArticle(db, "MSFT", art1)
-	assert.strictEqual(llmCallCount, 1, "LLM should be called for first novel article")
-	assert.strictEqual(res1.duplicate, undefined)
-	assert.strictEqual(res1.state.score, 0.4621)
-	const art2 = {
-		id: "art_2",
-		title: "Microsoft and Salesforce Reportedly Evaluating Potential Darwinbox Acquisition",
-		content: "Reports indicate Microsoft and Salesforce are in talks considering acquisition of Darwinbox human resources platform.",
-		source: "Investing.com",
-		published_at: now
-	}
-	db.articles.insert(art2)
-	const res2 = await scorer.evaluateArticle(db, "MSFT", art2)
-	assert.strictEqual(llmCallCount, 1, "LLM must NOT be called for syndicated near-duplicate")
-	assert.strictEqual(res2.duplicate, true)
-	assert.strictEqual(res2.state.score, 0.4621)
-	const evalLogs = db.logs.list({ articleId: "art_2", event: "duplicate" })
-	assert.strictEqual(evalLogs.length, 1)
-	assert.strictEqual(evalLogs[0].score_delta, 0)
-	assert.ok(evalLogs[0].reason.includes("Duplicate coverage of"))
-	const matchedCount = db.logs.countMatchedArticlesInWindow("MSFT", "", now - 60000, now + 60000)
-	assert.strictEqual(matchedCount, 1, "Duplicate article must not inflate matched article count in window")
-	const art3 = {
-		id: "art_3",
-		title: "Nvidia, OpenAI, and SB Energy Announce 8 GW AI Compute Campus in Ohio",
-		content: "Massive 8 GW compute data center campus announced in Ohio to scale AI cloud infrastructure.",
-		source: "StockTwits",
-		published_at: Date.now()
-	}
-	db.articles.insert(art3)
-	const res3 = await scorer.evaluateArticle(db, "MSFT", art3)
-	assert.strictEqual(llmCallCount, 2, "LLM must be called for distinct new story")
-	assert.strictEqual(res3.duplicate, undefined)
-	db.close()
-})
-
-test("Semantic Deduplication - Engine-level threshold configuration", async function () {
-	const db = createDb(":memory:")
-	db.topics.upsert({
-		id: "STRICT_TOPIC",
-		owner_id: "",
-		name: "Strict Deduplication Topic",
-		match: "Match news",
-		score: "Score news"
-	})
-	let llmCallCount = 0
-	const mockProvider = {
-		evaluateArticleMultiTopic: async function (article, topicEntries) {
-			llmCallCount++
-			const map = new Map()
-			for (const entry of topicEntries) {
-				map.set(entry.qualifiedTopic, {
-					match: true,
-					score: 0.10,
-					confidence: 0.80,
-					score_delta: 0.10,
-					reason: "Evaluated"
-				})
-			}
-			return map
-		}
-	}
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.95 })
-	const scorer = new Scorer(mockProvider, deduplicator)
-	const art1 = {
-		id: "art_s1",
-		title: "Tech giant considers minor software acquisition",
-		content: "Company is evaluating small software acquisitions to boost growth.",
-		source: "News",
-		published_at: Date.now() - 3600000
-	}
-	db.articles.insert(art1)
-	await scorer.evaluateArticle(db, "STRICT_TOPIC", art1)
-	assert.strictEqual(llmCallCount, 1)
-	const art2 = {
-		id: "art_s2",
-		title: "Tech conglomerate in talks to purchase boutique software maker",
-		content: "Company executives are in preliminary discussions to buy a small software studio.",
-		source: "News",
-		published_at: Date.now()
-	}
-	db.articles.insert(art2)
-	const res2 = await scorer.evaluateArticle(db, "STRICT_TOPIC", art2)
-	assert.strictEqual(llmCallCount, 2, "Strict 0.95 threshold should allow ~0.85 similarity article through")
-	assert.strictEqual(res2.duplicate, undefined)
-	db.close()
-})
-
-test("Semantic Deduplication - In-memory queue deduplication suppresses duplicate in backfill batch", async function () {
-	const db = createDb(":memory:")
-	db.topics.upsert({
-		id: "geopolitics",
-		owner_id: "",
-		name: "Global Geopolitics",
-		match: "Match geopolitics news",
-		score: "Score tariffs"
-	})
-	let llmCallCount = 0
-	const mockProvider = {
-		evaluateArticleMultiTopic: async function (article, topicEntries) {
-			llmCallCount++
-			const map = new Map()
-			for (const entry of topicEntries) {
-				map.set(entry.qualifiedTopic, {
-					match: true,
-					score: 0.85,
-					confidence: 0.90,
-					score_delta: 0.85,
-					reason: "Tariff pause announced"
-				})
-			}
-			return map
-		}
-	}
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
-	const scorer = new Scorer(mockProvider, deduplicator)
-	const candidateArticles = [
-		{
-			id: "bf_1",
-			title: "Trump pauses 50% tariffs on goods from Canada, says two sides have a deal",
-			content: "Trump announced a pause on planned 50% tariffs on Canadian imports citing trade agreement negotiations.",
-			published_at: Date.now() - 5000
-		},
-		{
-			id: "bf_2",
-			title: "Trump says US and Canada strike deal, temporarily pauses tariffs",
-			content: "Trump announced a pause on planned 50% tariffs on Canadian imports citing trade agreement negotiations.",
-			published_at: Date.now() - 4000
-		},
-		{
-			id: "bf_3",
-			title: "US pauses 50% tariffs on Canadian imports after deal reached",
-			content: "Trump announced a pause on planned 50% tariffs on Canadian imports citing trade agreement negotiations.",
-			published_at: Date.now() - 3000
-		}
-	]
-	for (const art of candidateArticles) {
-		db.articles.insert(art)
-	}
-	const inMemory = []
-	for (const art of candidateArticles) {
-		await scorer.evaluateArticle(db, "geopolitics", art, inMemory)
-		inMemory.push(art)
-	}
-	assert.strictEqual(llmCallCount, 1, "Only 1 LLM call should be made for 3 near-duplicates in backfill queue")
-	const evalLogs = db.logs.list({ topicId: "geopolitics", ownerId: "", limit: 10 })
-	assert.strictEqual(evalLogs.length, 3, "All 3 articles should have evaluation logs recorded")
-	db.close()
-})
-
-test("Semantic Deduplication - Handles high article volume (>20 articles) in lookback window", async function () {
-	const db = createDb(":memory:")
-	db.topics.upsert({
-		id: "NVDA",
-		owner_id: "",
-		name: "NVIDIA Corp",
-		match: "Match NVDA news",
-		score: "Score news"
-	})
-	let llmCallCount = 0
-	const mockProvider = {
-		evaluateArticleMultiTopic: async function (article, topicEntries) {
-			llmCallCount++
-			const map = new Map()
-			for (const entry of topicEntries) {
-				map.set(entry.qualifiedTopic, {
-					match: true,
-					score: 0.70,
-					confidence: 0.90,
-					score_delta: 0.05,
-					reason: "High volume news"
-				})
-			}
-			return map
-		}
-	}
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.80, lookbackMs: 86400000 })
-	const scorer = new Scorer(mockProvider, deduplicator)
-	const now = Date.now()
-	const targetDuplicate = {
-		id: "nvda_target",
-		title: "Nvidia announces new AI supercomputing cluster Blackwell Ultra NVL72",
-		content: "Nvidia officially reveals the Blackwell Ultra NVL72 system for hyperscale datacenter AI training.",
-		published_at: now - 3600000 * 20
-	}
-	db.articles.insert(targetDuplicate)
-	await scorer.evaluateArticle(db, "NVDA", targetDuplicate)
-	for (let i = 1; i <= 25; i++) {
-		const art = {
-			id: `nvda_filler_${i}`,
-			title: `Nvidia daily financial analyst digest part ${i} on datacenter market trends`,
-			content: `General market summary digest number ${i} discussing broader semiconductor macroeconomic environment.`,
-			published_at: now - 3600000 * (20 - (i * 0.5))
-		}
-		db.articles.insert(art)
-		await scorer.evaluateArticle(db, "NVDA", art)
-	}
-	const beforeCount = llmCallCount
-	const incomingDuplicate = {
-		id: "nvda_reprint",
-		title: "Nvidia announces Blackwell Ultra NVL72 AI supercomputing cluster",
-		content: "Nvidia reveals Blackwell Ultra NVL72 system designed for hyperscalers and generative AI training.",
-		published_at: now - 1000
-	}
-	db.articles.insert(incomingDuplicate)
-	const res = await scorer.evaluateArticle(db, "NVDA", incomingDuplicate)
-	assert.strictEqual(res.duplicate, true, "Duplicate must be detected even after >20 intermediate articles")
-	assert.strictEqual(llmCallCount, beforeCount, "LLM must not be invoked for the duplicate")
-	db.close()
-})
-
-test("Semantic Deduplication - Does not false-match generic StockTwits titles or distinct SEC 8-K filings", async function() {
-	const db = createDb(":memory:")
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
-	const st1 = {
-		id: "st_amzn_1",
-		title: "[StockTwits: AMZN] Live News Blog",
-		content: "Amazon Web Services announces new Graviton5 custom silicon instances and expands cloud regions in Europe.",
-		source: "StockTwits"
-	}
-	const st2 = {
-		id: "st_amzn_2",
-		title: "[StockTwits: AMZN] Live News Blog",
-		content: "Retail prime membership subscription fees help drive third quarter North American operating margin expansion.",
-		source: "StockTwits"
-	}
-	const sec1 = {
-		id: "sec_8k_1",
-		title: "[SEC EDGAR: AAPL] 8-K - Current report",
-		content: "Item 2.02 Results of Operations and Financial Condition. Apple Inc. announced quarterly revenue of $94.9 billion.",
-		source: "SEC EDGAR"
-	}
-	const sec2 = {
-		id: "sec_8k_2",
-		title: "[SEC EDGAR: MSFT] 8-K - Current report",
-		content: "Item 5.02 Departure of Directors or Certain Officers. Microsoft Corporation appointed a new executive vice president.",
-		source: "SEC EDGAR"
-	}
-	const sec3 = {
-		id: "sec_8k_3",
-		title: "[SEC EDGAR: AAPL] 8-K - Current report",
-		content: "Item 8.01 Other Events. Apple Inc. priced an underwritten public offering of senior unsecured notes due 2036.",
-		source: "SEC EDGAR"
-	}
-	const earn1 = {
-		id: "earn_1",
-		title: "Scholar Rock Reports Third Quarter 2026 Financial Results",
-		content: "Scholar Rock Reports Third Quarter 2026 Financial Results",
-		source: "PR Newswire"
-	}
-	const earn2 = {
-		id: "earn_2",
-		title: "Eupraxia Pharmaceuticals Reports Third Quarter 2026 Financial Results",
-		content: "Eupraxia Pharmaceuticals Reports Third Quarter 2026 Financial Results",
-		source: "PR Newswire"
-	}
-	const articles = [st1, st2, sec1, sec2, sec3, earn1, earn2]
-	const inMemory = []
-	for (const art of articles) {
-		const dup = await deduplicator.checkDuplicate(db, "AMZN", art, null, inMemory)
-		assert.strictEqual(dup, null, `Distinct article ${art.id} should not be flagged as duplicate`)
-		inMemory.push(art)
-	}
-	db.close()
-})
-
-test("Semantic Deduplication - Detects cross-outlet same-event coverage despite asymmetric body snippets and varied verbs", async function() {
-	const db = createDb(":memory:")
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
-	const mexico1 = {
-		id: "mex_1",
-		title: "Mexico’s Inflation Accelerates With Banxico Rate Policy in Focus - Bloomberg.com",
-		content: "Mexico’s Inflation Accelerates With Banxico Rate Policy in Focus Bloomberg.com",
-		published_at: Date.now() - 10000
-	}
-	const mexico2 = {
-		id: "mex_2",
-		title: "Mexico's headline inflation accelerates more than expected in October - Reuters",
-		content: "Mexico's headline inflation accelerates more than expected in October Reuters",
-		published_at: Date.now() - 5000
-	}
-	const mexico3 = {
-		id: "mex_3",
-		title: "Mexico Inflation Rises to 3.75% in October, Third Consecutive Acceleration - IndexBox",
-		content: "Mexico Inflation Rises to 3.75% in October, Third Consecutive Acceleration IndexBox",
-		published_at: Date.now() - 1000
-	}
-	const dupMex2 = await deduplicator.checkDuplicate(db, "inflation", mexico2, null, [mexico1])
-	assert.ok(dupMex2 && dupMex2.isDuplicate, "Reuters Mexico CPI headline should match Bloomberg Mexico CPI headline")
-	const dupMex3 = await deduplicator.checkDuplicate(db, "inflation", mexico3, null, [mexico1, mexico2])
-	assert.ok(dupMex3 && dupMex3.isDuplicate, "IndexBox Mexico CPI headline should match prior Mexico CPI headlines")
-	const nvda1 = {
-		id: "nvda_probe_1",
-		title: "Nvidia stock falls as Jensen Huang faces unexpected probe",
-		content: "Nvidia shares fell in premarket trading Monday after the chipmaker confirmed its board is investigating CEO Jensen Huang.",
-		published_at: Date.now() - 10000
-	}
-	const nvda2 = {
-		id: "nvda_probe_2",
-		title: "Nvidia's out-of-hour shares fall as firm probes CEO Jensen Huang - Yahoo! Finance Canada",
-		content: "Nvidia's out-of-hour shares fall as firm probes CEO Jensen Huang Yahoo! Finance Canada",
-		published_at: Date.now() - 5000
-	}
-	const nvdaDistinct = {
-		id: "nvda_coreweave",
-		title: "CoreWeave lands major AI deal ahead of critical earnings test",
-		content: "The multi-year agreement will give Wayve access to Nvidia Blackwell GPUs for developing self-driving technology.",
-		published_at: Date.now() - 1000
-	}
-	const dupNvda2 = await deduplicator.checkDuplicate(db, "NVDA", nvda2, null, [nvda1])
-	assert.ok(dupNvda2 && dupNvda2.isDuplicate, "Title-only NVDA probe article should match teaser-equipped NVDA probe article")
-	const dupNvdaDistinct = await deduplicator.checkDuplicate(db, "NVDA", nvdaDistinct, null, [nvda1, nvda2])
-	assert.strictEqual(dupNvdaDistinct, null, "Distinct NVDA story must not be flagged as duplicate")
-	const food1 = {
-		id: "food_1",
-		title: "FDA Expands Nationwide Recall of Organic Spinach Over Listeria Contamination - Food Safety News",
-		content: "The Food and Drug Administration announced a nationwide recall of fresh organic spinach packages after testing revealed Listeria bacteria.",
-		published_at: Date.now() - 10000
-	}
-	const food2 = {
-		id: "food_2",
-		title: "Organic Spinach Recalled Nationwide Over Listeria Bacteria Contamination - Consumer Reports",
-		content: "Supermarkets are pulling fresh organic spinach packages following the nationwide FDA recall over Listeria bacteria contamination.",
-		published_at: Date.now() - 5000
-	}
-	const dupFood = await deduplicator.checkDuplicate(db, "food_safety", food2, null, [food1])
-	assert.ok(dupFood && dupFood.isDuplicate, "Paraphrased food recall coverage should be detected as duplicate")
-	const art1 = {
-		id: "art_kiefer_1",
-		title: "Gagosian Announces Monumental Anselm Kiefer Exhibition Opening in Chelsea - Artforum",
-		content: "Gagosian gallery in New York will present a major exhibition of new paintings by German artist Anselm Kiefer in Chelsea.",
-		published_at: Date.now() - 10000
-	}
-	const art2 = {
-		id: "art_kiefer_2",
-		title: "Anselm Kiefer Unveils Monumental New Paintings at Gagosian Chelsea - The Art Newspaper",
-		content: "The German painter opens a major exhibition of new paintings at Gagosian's Chelsea gallery in New York.",
-		published_at: Date.now() - 5000
-	}
-	const dupArt = await deduplicator.checkDuplicate(db, "NYC_ART", art2, null, [art1])
-	assert.ok(dupArt && dupArt.isDuplicate, "Paraphrased art exhibition coverage should be detected as duplicate")
-	db.close()
-})
-
-test("Semantic Deduplication - Prevents headline truncation black holes, boilerplate body false positives, and long template collisions", async function() {
-	const db = createDb(":memory:")
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.78 })
-	assert.strictEqual(
-		cleanHeadlineTitle("14 rescued by helicopter after cargo ship sinks in China - South China Morning Post"),
+test("Deduplication - Ingest fingerprint collapses wire prefix/suffix reprints and upgrades stubs in place", function () {
+	assert.equal(
+		normalizeTitle("14 rescued by helicopter after cargo ship sinks in China - South China Morning Post"),
 		"14 rescued by helicopter after cargo ship sinks in China"
 	)
-	assert.strictEqual(
-		cleanHeadlineTitle("Analysis | Fed chair hints at pause - The Washington Post"),
+	assert.equal(
+		normalizeTitle("Analysis | Fed chair hints at pause - The Washington Post"),
 		"Fed chair hints at pause"
 	)
-	const shortStub = {
-		id: "stub_1",
-		title: "[Feed] i predicted this:",
-		content: "i predicted this:",
-		published_at: Date.now() - 10000
-	}
-	const unrelatedLong = {
-		id: "long_1",
-		title: "Buy Nebius Bounce Even Though It Is Down 30% Over a Month? One Analyst Predicts 165% Returns",
-		content: "Cloud GPU provider Nebius Group saw shares rebound following European datacenter expansion plans.",
-		published_at: Date.now() - 5000
-	}
-	const dupStub = await deduplicator.checkDuplicate(db, "TECH", unrelatedLong, null, [shortStub])
-	assert.strictEqual(dupStub, null, "1-token stub must not swallow longer article containing that word")
-	const sharedIntro = "In its third-quarter investor letter, the institutional asset management team reviewed global market conditions, portfolio positioning across major sectors, benchmark index performance, and quarterly capital allocation commentary before highlighting select individual holdings."
-	const boiler1 = {
-		id: "boiler_1",
-		title: "Pershing Square Calls Meta Platforms Business Model One of the Finest",
-		content: `${sharedIntro} Meta Platforms delivered strong advertising impressions and monetization gains.`,
-		published_at: Date.now() - 10000
-	}
-	const boiler2 = {
-		id: "boiler_2",
-		title: "Baron Funds Sees Eli Lilly Doubling Revenue Over Five Years",
-		content: `${sharedIntro} Eli Lilly continues expanding manufacturing capacity for metabolic therapeutics.`,
-		published_at: Date.now() - 5000
-	}
-	const dupBoiler = await deduplicator.checkDuplicate(db, "TECH", boiler2, null, [boiler1])
-	assert.strictEqual(dupBoiler, null, "Zero-title-overlap articles sharing syndicated intro boilerplate must not collide")
-	const tmpl1 = {
-		id: "tmpl_1",
-		title: "Century Therapeutics Reports Third Quarter 2026 Financial Results and Provides Business Updates",
-		content: "Century Therapeutics Reports Third Quarter 2026 Financial Results and Provides Business Updates",
-		published_at: Date.now() - 10000
-	}
-	const tmpl2 = {
-		id: "tmpl_2",
-		title: "SeaStar Medical Reports Third Quarter 2026 Financial Results and Provides Business Update",
-		content: "SeaStar Medical Reports Third Quarter 2026 Financial Results and Provides Business Update",
-		published_at: Date.now() - 5000
-	}
-	const dupTmpl = await deduplicator.checkDuplicate(db, "BIOTECH", tmpl2, null, [tmpl1])
-	assert.strictEqual(dupTmpl, null, "Long template headlines with disjoint leading entities must not collide")
-	const windowArticles = []
-	const tickers = ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "NVDA", "TSLA", "JPM", "COST", "WMT", "UNH", "XOM"]
-	for (let i = 0; i < tickers.length; i++) {
-		windowArticles.push({
-			id: `etf_win_${i}`,
-			title: `ETFs Are Buying ${tickers[i]} Stock on Nov. 11`,
-			content: `ETFs bought $120 million of ${tickers[i]} shares in Wednesday trading on Nov. 11.`,
-			published_at: Date.now() - (20000 - i * 500)
-		})
-	}
-	const etfAvgo = {
-		id: "etf_avgo",
-		title: "ETFs Are Buying Broadcom (AVGO) on Nov. 11",
-		content: "ETFs bought $198.2 million of Broadcom (AVGO) on Wednesday, Nov. 11.",
-		published_at: Date.now() - 8000
-	}
-	const etfLly = {
-		id: "etf_lly",
-		title: "ETFs Are Buying Eli Lilly (LLY) on Nov. 11",
-		content: "ETFs bought $154.5 million of Eli Lilly (LLY) on Wednesday, Nov. 11.",
-		published_at: Date.now() - 4000
-	}
-	const dupEtf = await deduplicator.checkDuplicate(db, "TECH", etfLly, null, [...windowArticles, etfAvgo])
-	assert.strictEqual(dupEtf, null, "IDF-weighted cosine must downweight recurring template boilerplate across distinct entities")
-	const madlibs1 = {
-		id: "madlibs_dx",
-		title: "Here's How Much $10,000 in Dynex Capital Stock 10 Years Ago Would Be Worth Today",
-		content: "Investing $10,000 in Dynex Capital (DX) ten years ago would have compounded with dividends.",
-		published_at: Date.now() - 3000
-	}
-	const madlibs2 = {
-		id: "madlibs_glw",
-		title: "Here's How Much $10,000 in Corning (GLW) Stock 10 Years Ago Would Be Worth Today",
-		content: "Investing $10,000 in Corning (GLW) ten years ago would have compounded with dividends.",
-		published_at: Date.now() - 2000
-	}
-	const dupMadlibs = await deduplicator.checkDuplicate(db, "FINANCE", madlibs2, null, [madlibs1])
-	assert.strictEqual(dupMadlibs, null, "Disjoint parenthesized codes (DX vs GLW) must prevent rare Mad-Libs template collisions")
-	const oneSideCode1 = {
-		id: "apple_code",
-		title: "Apple (AAPL) Unveils Next-Generation Custom Modem Silicon for iPhone Lineup",
-		content: "Apple (NASDAQ: AAPL) announced its new custom cellular modem chip for upcoming iPhone models.",
-		published_at: Date.now() - 1500
-	}
-	const oneSideCode2 = {
-		id: "apple_nocode",
-		title: "Apple unveils next-generation custom modem chip for upcoming iPhone lineup - Reuters",
-		content: "Apple announced a new custom cellular modem silicon chip for its upcoming iPhone models.",
-		published_at: Date.now() - 1000
-	}
-	const dupOneSide = await deduplicator.checkDuplicate(db, "AAPL", oneSideCode2, null, [oneSideCode1])
-	assert.ok(dupOneSide && dupOneSide.isDuplicate, "One-sided parenthesized code must still match unparenthesized reprint of same story")
+	assert.equal(
+		normalizeTitle("[Wire] UPDATE: Amazon opens regional fulfillment center in Ohio - Reuters"),
+		"Amazon opens regional fulfillment center in Ohio"
+	)
+	const db = createDb(":memory:")
+	const now = Date.now()
+	const r1 = db.articles.insert({
+		id: "wire_1",
+		url: "https://example.com/wire-1",
+		title: "Amazon opens regional fulfillment center in Ohio",
+		content: "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring.",
+		published_at: now - 5000
+	})
+	assert.equal(r1.inserted, true)
+	const r2 = db.articles.insert({
+		id: "wire_2",
+		url: "https://example.com/wire-2",
+		title: "Amazon opens regional fulfillment center in Ohio - Reuters",
+		content: "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring.",
+		published_at: now - 4000
+	})
+	assert.equal(r2.inserted, false)
+	assert.equal(r2.reason, "duplicate_fingerprint")
+	assert.equal(r2.id, "wire_1")
+	const r3 = db.articles.insert({
+		id: "wire_3",
+		url: "https://example.com/wire-3",
+		title: "UPDATE: Amazon opens regional fulfillment center in Ohio",
+		content: "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring.",
+		published_at: now - 3000
+	})
+	assert.equal(r3.inserted, false)
+	assert.equal(r3.reason, "duplicate_fingerprint")
+	const fullBody = "Amazon opened a regional fulfillment warehouse in Ohio with marginal local hiring, adding automated robotics sorting lanes and parcel dispatch docks across a 650,000-square-foot facility near Columbus."
+	const rUpgrade = db.articles.insert({
+		id: "wire_4",
+		url: "https://example.com/wire-1",
+		title: "Amazon opens regional fulfillment center in Ohio",
+		content: fullBody,
+		published_at: now - 2000
+	})
+	assert.equal(rUpgrade.inserted, false)
+	assert.equal(rUpgrade.reason, "duplicate_url")
+	assert.equal(db.articles.get("wire_1").content, fullBody)
 	db.close()
 })
 
-test("Semantic Deduplication - Upgrades weak, zero-impact, or stub prior matches without double-counting and blocks retry chains", async function () {
+test("Deduplication - Post-Stage-1 dedup skips non-matches, Pass-2 score, and Stage-2 extract while catching zero-overlap & clock-skewed rewrites", async function () {
 	const db = createDb(":memory:")
+	db.topics.upsert({ id: "geopolitics", owner_id: "", name: "Geopolitics", match: "Match geopolitics", score: "Score geopolitics" })
+	db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", match: "Match Nvidia", score: "Score Nvidia" })
+	db.topics.upsert({ id: "UNRELATED_1", owner_id: "", name: "Unrelated 1", match: "Match u1", score: "Score u1" })
+	db.topics.upsert({ id: "UNRELATED_2", owner_id: "", name: "Unrelated 2", match: "Match u2", score: "Score u2" })
+	db.topics.upsert({ id: "UNRELATED_3", owner_id: "", name: "Unrelated 3", match: "Match u3", score: "Score u3" })
 	db.topics.upsert({
-		id: "NVDA",
+		id: "NYC_RE_PROJECTS",
 		owner_id: "",
-		name: "NVIDIA Corporation",
-		match: "Match NVDA news",
-		score: "Score NVDA developments"
+		name: "NYC Real Estate",
+		match: "Match NYC development projects",
+		extract: { project_name: "string", architect: "string" }
 	})
-	db.topics.upsert({
-		id: "TSLA",
-		owner_id: "",
-		name: "Tesla Inc.",
-		match: "Match TSLA news",
-		score: "Score TSLA developments"
-	})
-	db.topics.upsert({
-		id: "UNH",
-		owner_id: "",
-		name: "UnitedHealth Group",
-		match: "Match UNH news",
-		score: "Score UNH developments"
-	})
-	const verdicts = new Map([
-		["sec_stub", { match: true, score_delta: -0.185, confidence: 0.80, reason: "SEC inquiry reported" }],
-		["sec_full", { match: true, score_delta: -0.429, confidence: 0.96, reason: "SEC probing misleading investor disclosures" }],
-		["sec_followup_copy", { match: true, score_delta: -0.40, confidence: 0.90, reason: "Syndicated follow-up" }],
-		["zero_1", { match: true, score_delta: 0.0, confidence: 0.90, reason: "No concrete impact" }],
-		["zero_2", { match: true, score_delta: 0.0, confidence: 0.90, reason: "Still neutral" }],
-		["zero_3", { match: true, score_delta: 0.0, confidence: 0.90, reason: "Third neutral syndication" }],
-		["weak_1", { match: true, score_delta: 0.02, confidence: 0.35, reason: "Uncertain buried merger mention" }],
-		["weak_2", { match: true, score_delta: 0.16, confidence: 0.78, reason: "Board merger talks confirmed" }]
-	])
-	const mockProvider = {
-		evaluateArticleMultiTopic: async function (article, topicEntries) {
-			const map = new Map()
-			for (const entry of topicEntries) {
-				map.set(entry.qualifiedTopic, verdicts.get(article.id) || { match: false, score_delta: 0, confidence: 0.5 })
+	let verifyCalls = 0
+	let scorePassCalls = 0
+	let extractCalls = 0
+	let htmlFetchCalls = 0
+	const jev = new JevScorer("test-key", "jev-latest", {
+		articleFetch: async function () {
+			htmlFetchCalls++
+			return {
+				ok: true,
+				status: 200,
+				headers: new Headers({ "content-type": "text/html" }),
+				body: null,
+				text: async function () {
+					return `<html><body><article><p>${"Detailed architectural plans for 80 Pine Street by CetraRuddy. ".repeat(35)}</p></article></body></html>`
+				}
 			}
-			return map
+		},
+		geminiScorer: {
+			evaluateAnalysis: async function () {
+				extractCalls++
+				return {
+					match: true,
+					confidence: 0.95,
+					summary: "80 Pine Street residential conversion",
+					entities: { project_name: "Pearl & Pine", architect: "CetraRuddy" }
+				}
+			}
+		},
+		fetch: async function (_url, opts) {
+			const body = JSON.parse(opts.body)
+			const qKeys = Object.keys(body.questions)
+			if (qKeys[0].startsWith("dup_")) {
+				verifyCalls++
+				const ans = {}
+				for (const k of qKeys) ans[k] = { noul: 0.82 }
+				return { ok: true, json: async function () { return { answers: ans } } }
+			}
+			if (qKeys.some(function (k) { return k.endsWith("_score") })) {
+				scorePassCalls++
+			}
+			const answers = {}
+			for (const k of qKeys) {
+				const instr = body.questions[k].instructions
+				if (k.endsWith("_match")) {
+					if (instr.startsWith("UNRELATED")) answers[k] = { noul: 0.05 }
+					else if (instr.startsWith("NVDA")) answers[k] = { noul: body.state.includes("Nvidia") ? 0.94 : 0.02 }
+					else if (instr.startsWith("NYC_RE_PROJECTS")) answers[k] = { noul: body.state.includes("Pine") || body.state.includes("FiDi") ? 0.91 : 0.04 }
+					else if (instr.startsWith("geopolitics")) answers[k] = { noul: body.state.includes("China") || body.state.includes("Beijing") ? 0.93 : 0.03 }
+					else answers[k] = { noul: 0.05 }
+				} else if (k.endsWith("_score")) {
+					answers[k] = { score: 1.2, confidence: 0.85 }
+				}
+			}
+			return { ok: true, json: async function () { return { answers } } }
 		}
-	}
-	const deduplicator = new SemanticDeduplicator({ threshold: 0.78, lookbackMs: 86400000 })
-	const scorer = new Scorer(mockProvider, deduplicator)
+	})
+	const scorer = new Scorer(jev)
+	const allTopics = ["geopolitics", "NVDA", "UNRELATED_1", "UNRELATED_2", "UNRELATED_3", "NYC_RE_PROJECTS"]
 	const now = Date.now()
-	// 1. Stub (< 400 chars) followed by rich detailed report (> old + 150) upgrades cleanly without double-counting
-	const secStub = {
-		id: "sec_stub",
-		title: "SEC Looking Into Nvidia: Report",
-		content: "The Securities and Exchange Commission is investigating Nvidia, The Wall Street Journal reported on Tuesday afternoon.",
-		source: "Yahoo Finance",
+	const china1 = {
+		id: "cn_1",
+		url: "https://example.com/cn1",
+		title: "US warns companies of rising business risks in China",
+		content: "The administration warned American companies of asset seizures and travel restrictions in China.",
+		published_at: now - 60000
+	}
+	db.articles.insert(china1)
+	const res1 = await scorer.evaluateArticleAcrossTopics(db, china1, allTopics)
+	assert.equal(verifyCalls, 0, "First article on empty topic and rejected UNRELATED topics must make 0 verify calls")
+	assert.equal(scorePassCalls, 1)
+	const geoScoreAfterFirst = db.topicState.get("geopolitics", "").score
+	assert.ok(geoScoreAfterFirst < 0)
+	assert.equal(res1.find(function (r) { return r.topicId === "UNRELATED_1" }).match, false)
+	const noiseNonMatch = {
+		id: "noise_1",
+		url: "https://example.com/noise1",
+		title: "Local sports team wins championship game",
+		content: "Fans celebrated downtown after overtime victory.",
+		published_at: now - 45000
+	}
+	db.articles.insert(noiseNonMatch)
+	await scorer.evaluateArticleAcrossTopics(db, noiseNonMatch, allTopics)
+	assert.equal(verifyCalls, 0, "Articles rejected by Stage-1 match must never invoke verifyDuplicateCandidates")
+	assert.equal(scorePassCalls, 1)
+	const chinaParaphrase = {
+		id: "cn_2",
+		url: "https://example.com/cn2",
+		title: "White House cautions corporate executives over Beijing commercial exposure",
+		content: "Federal agencies issued an advisory highlighting legal perils for enterprises operating in Beijing.",
+		published_at: now - 180000
+	}
+	db.articles.insert(chinaParaphrase)
+	const res2 = await scorer.evaluateArticleAcrossTopics(db, chinaParaphrase, allTopics)
+	assert.equal(verifyCalls, 1, "Matched topic with prior history must verify candidate via System 1 even with -2m pubDate clock skew")
+	assert.equal(scorePassCalls, 1, "Duplicate caught after Pass-1 match must skip Pass-2 score rubric call")
+	const geoDupRes = res2.find(function (r) { return r.topicId === "geopolitics" })
+	assert.equal(geoDupRes.duplicate, true, "Zero-word-overlap paraphrase must be caught via post-match System-1 verification")
+	assert.equal(db.topicState.get("geopolitics", "").score, geoScoreAfterFirst, "Duplicate must not shift topic score")
+	assert.equal(db.logs.countMatchedArticlesInWindow("geopolitics", "", now - 300000, now + 1000), 1)
+	const dupLogs = db.logs.list({ articleId: "cn_2", event: "duplicate" })
+	assert.equal(dupLogs.length, 1)
+	assert.equal(dupLogs[0].score_delta, 0)
+	const chinaNvidiaAngle = {
+		id: "cn_3_nvda",
+		url: "https://example.com/cn3",
+		title: "Officials warn US companies of China risks amid Nvidia chip scrutiny",
+		content: "The advisory coincided with heightened scrutiny on Nvidia export controls.",
+		published_at: now - 25000
+	}
+	db.articles.insert(chinaNvidiaAngle)
+	const res3 = await scorer.evaluateArticleAcrossTopics(db, chinaNvidiaAngle, allTopics)
+	assert.equal(res3.find(function (r) { return r.topicId === "geopolitics" }).duplicate, true, "Follow-up angle remains duplicate on geopolitics")
+	const nvdaFirstMatch = res3.find(function (r) { return r.topicId === "NVDA" })
+	assert.equal(nvdaFirstMatch.duplicate, undefined, "Asymmetric follow-up must still score as first-time match on NVDA")
+	assert.ok(nvdaFirstMatch.score_delta < 0)
+	const re1 = {
+		id: "re_1",
+		url: "https://83.184.216.34/re1",
+		title: "80 Pine Street office-to-residential conversion launches leasing",
+		content: "Short RSS teaser about 80 Pine Street conversion.",
+		published_at: now - 20000
+	}
+	const re2 = {
+		id: "re_2",
+		url: "https://83.184.216.34/re2",
+		title: "Newly converted FiDi residential tower opens lottery applications",
+		content: "Short RSS teaser about FiDi residential conversion.",
 		published_at: now - 10000
 	}
-	const secFull = {
-		id: "sec_full",
-		title: "Nvidia faces SEC investigation as crisis deepens following Huang resignation",
-		content: "Investing.com -- Nvidia (NASDAQ: NVDA) is facing a Securities and Exchange Commission investigation into whether the company misled investors through its disclosures, adding to mounting scrutiny following the resignation of CEO Jensen Huang, The Wall Street Journal reported Tuesday afternoon, citing people familiar with the matter.",
-		source: "Yahoo Finance",
-		published_at: now - 5000
-	}
-	const secStubCopy = {
-		id: "sec_followup_copy",
-		title: "Nvidia faces SEC inquiry over investor disclosures",
-		content: "The SEC is investigating Nvidia disclosures following Huang exit.",
-		source: "Blog",
-		published_at: now - 1000
-	}
-	db.articles.insert(secStub)
-	const resStub1 = await scorer.evaluateArticle(db, "NVDA", secStub)
-	assert.strictEqual(resStub1.score_delta, -0.1829)
-	db.articles.insert(secFull)
-	const resStub2 = await scorer.evaluateArticle(db, "NVDA", secFull)
-	assert.strictEqual(resStub2.duplicate, undefined, "Detailed report must upgrade earlier thin SEC stub")
-	assert.strictEqual(resStub2.state.score, -0.4045, "Total latent score must match evaluating secFull alone (-0.429 raw => -0.4045 tanh) without double-counting")
-	assert.strictEqual(db.logs.get("sec_full", "NVDA", "", "analyzed").metadata_json.upgraded_from.old_raw_delta, -0.185)
-	db.articles.insert(secStubCopy)
-	const resStub3 = await scorer.evaluateArticle(db, "NVDA", secStubCopy)
-	assert.strictEqual(resStub3.duplicate, true, "Subsequent thinner summary must be deduped against full upgraded report")
-	// 2. Zero-impact cluster caps at 1 non-stub retry so 0.0 syndications do not chain infinitely
-	const zero1 = { id: "zero_1", title: "Elizabeth Warren Targets CVS, UnitedHealth and Cigna Over Pharmacy Rebates", content: "Senator Elizabeth Warren criticized major healthcare companies over drug pricing.", published_at: now - 10000 }
-	const zero2 = { id: "zero_2", title: "Sen. Elizabeth Warren Slams CVS, UnitedHealth and Cigna Over Drug Rebates", content: "Senator Warren criticized UnitedHealth and peers in comments Monday morning over rebates.", published_at: now - 5000 }
-	const zero3 = { id: "zero_3", title: "Elizabeth Warren Criticizes UnitedHealth, CVS and Cigna Over Pharmacy Rebates", content: "Senator Elizabeth Warren criticized UnitedHealth and peers in remarks Monday afternoon.", published_at: now - 1000 }
-	db.articles.insert(zero1)
-	await scorer.evaluateArticle(db, "UNH", zero1)
-	db.articles.insert(zero2)
-	const resZ2 = await scorer.evaluateArticle(db, "UNH", zero2)
-	assert.strictEqual(resZ2.duplicate, undefined, "Second article should get 1 upgrade attempt when prior matched score_delta === 0")
-	assert.strictEqual(db.logs.get("zero_2", "UNH", "", "analyzed").metadata_json.upgraded_from.article_id, "zero_1")
-	db.articles.insert(zero3)
-	const resZ3 = await scorer.evaluateArticle(db, "UNH", zero3)
-	assert.strictEqual(resZ3.duplicate, true, "Third neutral article must be deduped once cluster already used its 0.0 upgrade retry")
-	// 3. Low-confidence prior match upgrades with residual delta
-	const weak1 = { id: "weak_1", title: "Tesla (TSLA) Is Advancing Toward A $3.5 Trillion Merger", content: "Tesla plans software updates; merger discussions are also briefly noted by sources.", published_at: now - 10000 }
-	const weak2 = { id: "weak_2", title: "SpaceX, Tesla directors negotiate potential $3.5 trillion merger", content: "SpaceX and Tesla directors are negotiating terms of a $3.5 trillion corporate merger.", published_at: now - 5000 }
-	db.articles.insert(weak1)
-	const resW1 = await scorer.evaluateArticle(db, "TSLA", weak1)
-	assert.strictEqual(resW1.score_delta, 0.02)
-	db.articles.insert(weak2)
-	const resW2 = await scorer.evaluateArticle(db, "TSLA", weak2)
-	assert.strictEqual(resW2.duplicate, undefined, "Low-confidence prior match (0.35 < 0.65) must allow richer follow-up")
-	assert.strictEqual(resW2.state.score, 0.1587, "Low-confidence upgrade must bring total score cleanly to +0.16 latent (~0.1587 tanh) without double-counting")
-	// 4. Engine.recompute() parity on upgraded log preserves exact anti-double-counting score
-	const { Engine } = await import("../index.js")
-	const eng = new Engine({ db, scorer })
-	await eng.recompute({ topics: ["NVDA"], synthesize: false })
-	const recomputedScore = db.topicState.get("NVDA", "", { raw: true }).score
-	assert.ok(Math.abs(recomputedScore - -0.4045) < 0.003, `Engine.recompute() must stay aligned without double-counting (got ${recomputedScore})`)
-	eng.stop()
+	db.articles.insert(re1)
+	db.articles.insert(re2)
+	const reRes1 = await scorer.evaluateArticleAcrossTopics(db, re1, ["NYC_RE_PROJECTS"])
+	assert.equal(reRes1[0].duplicate, undefined)
+	assert.equal(extractCalls, 1)
+	const fetchesAfterRe1 = htmlFetchCalls
+	const reRes2 = await scorer.evaluateArticleAcrossTopics(db, re2, ["NYC_RE_PROJECTS"])
+	assert.equal(reRes2[0].duplicate, true, "Duplicate extraction article must be suppressed before Stage 2")
+	assert.equal(extractCalls, 1, "Duplicate extraction article must skip Gemini Stage-2 extraction")
+	assert.equal(htmlFetchCalls, fetchesAfterRe1, "Duplicate extraction article must skip lazy HTML fetch")
+	assert.equal(db.logs.list({ articleId: "re_2", event: "duplicate" })[0].score_delta, null)
 	db.close()
 })
 
-test("Semantic Deduplication - JevScorer verifyDuplicateCandidates rescues opposing-direction collisions and caches across topics", async function () {
-	const { JevScorer } = await import("../scorers/jev.js")
+test("Deduplication - Verifier rescues opposing moves, distinct events, and post-preview outcomes while batching across topics", async function () {
 	const db = createDb(":memory:")
 	db.topics.upsert({ id: "VIX", owner_id: "", name: "Volatility Index", match: "Match VIX", score: "Score VIX" })
 	db.topics.upsert({ id: "finance", owner_id: "", name: "Finance", match: "Match Finance", score: "Score Finance" })
 	let verifyCalls = 0
-	let evalCalls = 0
 	const jev = new JevScorer("test-key", "jev-latest", {
 		fetch: async function (_url, opts) {
 			const body = JSON.parse(opts.body)
 			const qKeys = Object.keys(body.questions)
 			if (qKeys[0].startsWith("dup_")) {
 				verifyCalls++
-				const isVixFlip = body.state.includes("Fear Gauge Rises") && body.state.includes("Fear Gauge Tumbles")
+				const incSeg = body.state.split("INCOMING ARTICLE:\n")[1] || ""
 				return {
 					ok: true,
 					json: async function () {
-						return { answers: { dup_0: { noul: isVixFlip ? 0.04 : 0.47 } } }
+						const ans = {}
+						for (let i = 0; i < qKeys.length; i++) {
+							const tag = qKeys.length === 1 ? "PRIOR ARTICLE:\n" : `PRIOR ARTICLE ${i}:\n`
+							const priorSeg = body.state.split(tag)[1]?.split(/\n\n(?:PRIOR|INCOMING)/)[0] || ""
+							const isSameRise = incSeg.includes("VIX climbs above 27") && priorSeg.includes("Fear Gauge Rises")
+							ans[qKeys[i]] = { noul: isSameRise ? 0.91 : 0.04 }
+						}
+						return { answers: ans }
 					}
 				}
 			}
-			evalCalls++
 			const answers = {}
 			for (const k of qKeys) {
 				if (k.endsWith("_match")) answers[k] = { noul: 0.92 }
 				if (k.endsWith("_score")) {
-					const scoreVal = body.state.includes("Fear Gauge Rises") ? 3.2 : 1.0
+					const scoreVal = (body.state.includes("Fear Gauge Rises") || body.state.includes("Signals Rate Cut")) ? 3.2 : (body.state.includes("Scheduled to Speak") ? 2.0 : 1.0)
 					answers[k] = { score: scoreVal, confidence: 0.88 }
 				}
 			}
 			return { ok: true, json: async function () { return { answers } } }
 		}
 	})
-	const scorer = new Scorer(jev, new SemanticDeduplicator({ threshold: 0.77, lookbackMs: 86400000 }))
+	const scorer = new Scorer(jev)
 	const now = Date.now()
 	const vixFall = {
 		id: "vix_fall",
 		title: "Wall Street’s Fear Gauge Tumbles But Volatility Remains High",
-		content: "Wall Street’s main volatility benchmark was retreating sharply this morning as stock futures rebound, signaling an immediate easing in near-term market panic.",
+		content: "Wall Street’s main volatility benchmark retreated sharply this morning as stock futures rebounded.",
 		published_at: now - 60000
 	}
 	const vixRise = {
 		id: "vix_rise",
 		title: "Market's Fear Gauge Rises",
-		content: "Wall Street’s so-called fear gauge is edging higher again Tuesday morning as tech futures pull back, with the Cboe Volatility Index rising 4.2% to 27.75 in premarket trading.",
-		published_at: now - 10000
+		content: "The Cboe Volatility Index rose 4.2% to 27.75 in premarket trading as tech futures pulled back.",
+		published_at: now - 50000
 	}
 	db.articles.insert(vixFall)
 	await scorer.evaluateArticleAcrossTopics(db, vixFall, ["VIX", "finance"])
-	assert.strictEqual(evalCalls, 1)
-	assert.strictEqual(verifyCalls, 0)
+	assert.equal(verifyCalls, 0)
 	db.articles.insert(vixRise)
 	const riseRes = await scorer.evaluateArticleAcrossTopics(db, vixRise, ["VIX", "finance"])
-	assert.strictEqual(verifyCalls, 1, "Pair verification must run once and cache across multiple topics for the same article pair")
-	assert.strictEqual(evalCalls, 2, "Opposing-direction VIX article rescued by Jev (0.04 < 0.35) must proceed to evaluation")
-	assert.strictEqual(riseRes.every(function (r) { return !r.duplicate && !r.duplicateUnmatched && r.score_delta > 0 }), true)
-	const cw1 = {
-		id: "cw_1",
-		title: "Cathie Wood Buys $87.8 Million in Anthropic Shares This Week",
-		content: "ARK Invest disclosed buying $87.8 million of Anthropic shares across its ETFs this week.",
-		published_at: now - 5000
+	assert.equal(verifyCalls, 1, "Candidate verification must run in one batched call across all matched topics")
+	assert.equal(riseRes.every(function (r) { return !r.duplicate && r.score_delta > 0 }), true)
+	const vixParaphrase = {
+		id: "vix_rise_dup",
+		title: "VIX climbs above 27 as equity futures slide ahead of open",
+		content: "Wall Street's volatility gauge advanced more than 4% before the opening bell amid tech weakness.",
+		published_at: now - 40000
 	}
-	const cw2 = {
-		id: "cw_2",
-		title: "Cathie Wood Just Bought $88 Million of Anthropic Stock",
-		content: "ARK Invest purchased nearly $88 million of Anthropic stock across its active funds this week.",
-		published_at: now - 1000
+	db.articles.insert(vixParaphrase)
+	const dupMultiRes = await scorer.evaluateArticleAcrossTopics(db, vixParaphrase, ["VIX", "finance"])
+	assert.equal(verifyCalls, 2, "Shared candidates across multiple matched topics must be verified in a single batched call")
+	assert.equal(dupMultiRes.length, 2)
+	assert.equal(dupMultiRes[0].duplicate, true, "First matched topic must suppress shared duplicate candidate")
+	assert.equal(dupMultiRes[1].duplicate, true, "Second matched topic must also suppress shared duplicate candidate despite fresh SQLite row hydration")
+	const previewStub = {
+		id: "fed_preview",
+		title: "Fed Chair Powell Scheduled to Speak at Noon",
+		content: "Watch live stream of remarks from Washington.",
+		published_at: now - 30000
 	}
-	db.articles.insert(cw1)
-	await scorer.evaluateArticleAcrossTopics(db, cw1, ["finance"])
-	db.articles.insert(cw2)
-	const cwRes = await scorer.evaluateArticleAcrossTopics(db, cw2, ["finance"])
-	assert.strictEqual(cwRes[0].duplicate, true, "True paraphrase scoring 0.47 (>= 0.35 dupVerifyThreshold) must stay deduplicated")
-	const multiVerdicts = await jev.verifyDuplicateCandidates(vixRise, [vixFall, cw1])
-	assert.strictEqual(multiVerdicts.size, 2)
+	const outcomeReport = {
+		id: "fed_outcome",
+		title: "Fed Chair Powell Signals Rate Cut in Noon Remarks",
+		content: "Jerome Powell signaled policymakers are prepared to lower rates by 25 bps next month.",
+		published_at: now - 20000
+	}
+	db.articles.insert(previewStub)
+	db.articles.insert(outcomeReport)
+	await scorer.evaluateArticleAcrossTopics(db, previewStub, ["finance"])
+	const outcomeRes = await scorer.evaluateArticleAcrossTopics(db, outcomeReport, ["finance"])
+	assert.equal(outcomeRes[0].duplicate, undefined, "Substantive outcome following empty schedule preview must be rescued by verifier")
+	assert.ok(outcomeRes[0].score_delta > 0)
+	let chunkCalls = 0
+	const chunkJev = new JevScorer("test-key", "jev-latest", {
+		maxDupCandidates: 5,
+		fetch: async function (_url, opts) {
+			chunkCalls++
+			const body = JSON.parse(opts.body)
+			const qKeys = Object.keys(body.questions)
+			const ans = {}
+			for (const k of qKeys) {
+				const idx = Number(k.split("_")[1])
+				const tag = qKeys.length === 1 ? "PRIOR ARTICLE:" : `PRIOR ARTICLE ${idx}:`
+				const seg = body.state.split(tag)[1]?.split(/\n\n(?:PRIOR|INCOMING)/)[0] || ""
+				if (seg.includes("Prior 12")) ans[k] = { noul: 0.88 }
+				else if (seg.includes("Prior 0")) ans[k] = {}
+				else ans[k] = { noul: 0.04 }
+			}
+			return { ok: true, json: async function () { return { answers: ans } } }
+		}
+	})
+	const thirteenCandidates = Array.from({ length: 13 }, function (_, idx) {
+		return { id: `c_${idx}`, title: `Prior ${idx}`, content: `Body ${idx}` }
+	})
+	const chunkVerdicts = await chunkJev.verifyDuplicateCandidates(vixRise, thirteenCandidates)
+	assert.equal(chunkCalls, 3, "Candidate sets exceeding maxDupCandidates must chunk cleanly without starving later topics")
+	assert.equal(chunkVerdicts.get(thirteenCandidates[12]), true, "Candidate in final chunk must be verified rather than silently dropped")
+	assert.equal(chunkVerdicts.get("c_12"), true, "Verdict map must also key by article ID for cross-topic lookup")
+	assert.equal(chunkVerdicts.get(thirteenCandidates[0]), false, "Missing noul field must fail open (false) rather than silently suppressing real articles")
 	db.close()
 })
 
-
+test("Deduplication - Sequential SQLite batch and >20-article FTS5 + recency retrieval surface relevant prior matches", async function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA Corp", match: "Match NVDA", score: "Score NVDA" })
+	db.topics.upsert({ id: "trade", owner_id: "", name: "Trade", match: "Match trade", score: "Score trade" })
+	let lastVerifyBatchSize = 0
+	let lastVerifyState = ""
+	const jev = new JevScorer("test-key", "jev-latest", {
+		fetch: async function (_url, opts) {
+			const body = JSON.parse(opts.body)
+			const qKeys = Object.keys(body.questions)
+			if (qKeys[0].startsWith("dup_")) {
+				lastVerifyBatchSize = qKeys.length
+				lastVerifyState = body.state
+				const answers = {}
+				for (let i = 0; i < qKeys.length; i++) {
+					const tag = qKeys.length === 1 ? "PRIOR ARTICLE:" : `PRIOR ARTICLE ${i}:`
+					const seg = body.state.split(tag)[1]?.split(/\n\n(?:PRIOR|INCOMING)/)[0] || ""
+					const isSameTariff = body.state.includes("Canada tariff pause") || body.state.includes("Canadian imports after deal")
+					const isSameBlackwell = seg.includes("NVL72") && body.state.includes("INCOMING ARTICLE:\nTitle: Blackwell Ultra NVL72:")
+					const isSameLatest = seg.includes("packaging update number 25") && body.state.includes("Taiwan substrate bottleneck")
+					answers[qKeys[i]] = { noul: (isSameTariff || isSameBlackwell || isSameLatest) ? 0.85 : 0.05 }
+				}
+				return { ok: true, json: async function () { return { answers } } }
+			}
+			const answers = {}
+			for (const k of qKeys) {
+				if (k.endsWith("_match")) answers[k] = { noul: 0.90 }
+				if (k.endsWith("_score")) answers[k] = { score: 2.8, confidence: 0.85 }
+			}
+			return { ok: true, json: async function () { return { answers } } }
+		}
+	})
+	const scorer = new Scorer(jev)
+	const now = Date.now()
+	const batch = [
+		{ id: "bf_1", title: "Trump pauses 50% tariffs on goods from Canada", content: "Planned 50% duties on Canadian goods were paused.", published_at: now - 50000 },
+		{ id: "bf_2", title: "Canada tariff pause announced as sides negotiate", content: "Officials confirmed temporary tariff relief during talks.", published_at: now - 49000 },
+		{ id: "bf_3", title: "US halts planned levies on Canadian imports after deal", content: "Cross-border tariff hike suspended following bilateral talks.", published_at: now - 48000 }
+	]
+	for (const art of batch) {
+		db.articles.insert(art)
+		await scorer.evaluateArticle(db, "trade", art)
+	}
+	assert.equal(db.logs.list({ topicId: "trade", ownerId: "", event: "analyzed" }).length, 1)
+	assert.equal(db.logs.list({ topicId: "trade", ownerId: "", event: "duplicate" }).length, 2)
+	const target = {
+		id: "nvda_target",
+		title: "Nvidia announces new AI supercomputing cluster Blackwell Ultra NVL72",
+		content: "Nvidia officially reveals the Blackwell Ultra NVL72 rack-scale system for hyperscale datacenter training.",
+		published_at: now - 3600000 * 20
+	}
+	db.articles.insert(target)
+	await scorer.evaluateArticle(db, "NVDA", target)
+	for (let i = 1; i <= 25; i++) {
+		const filler = {
+			id: `nvda_filler_${i}`,
+			title: `Semiconductor wafer packaging update number ${i}`,
+			content: `Foundry utilization commentary ${i} covering assembly capacity.`,
+			published_at: now - 3600000 * (20 - i * 0.5)
+		}
+		db.articles.insert(filler)
+		await scorer.evaluateArticle(db, "NVDA", filler)
+	}
+	const reprint = {
+		id: "nvda_reprint",
+		title: "Blackwell Ultra NVL72: \"NOT\" OR AND NEAR? AI supercomputing cluster unveiled by Nvidia",
+		content: "The chipmaker unveiled its rack-scale Blackwell Ultra NVL72 architecture for AI cloud operators.",
+		published_at: now - 2000
+	}
+	db.articles.insert(reprint)
+	const reprintRes = await scorer.evaluateArticle(db, "NVDA", reprint)
+	assert.equal(reprintRes.duplicate, true, "FTS5 retrieval must surface matching article from >20 articles ago into <=5 verifier batch")
+	assert.ok(lastVerifyBatchSize <= 5, "Per-topic verifier candidate batch must stay capped at <= 5")
+	assert.ok(lastVerifyState.includes("NVL72"))
+	const zeroOverlapRecent = {
+		id: "nvda_recent_paraphrase",
+		title: "Taiwan substrate bottleneck eases in latest check",
+		content: "Channel checks point to steadier backend throughput this quarter.",
+		published_at: now - 1000
+	}
+	db.articles.insert(zeroOverlapRecent)
+	const recentRes = await scorer.evaluateArticle(db, "NVDA", zeroOverlapRecent)
+	assert.equal(recentRes.duplicate, true, "Recency slot on busy topic must still catch back-to-back zero-overlap paraphrase")
+	db.close()
+})

@@ -20,6 +20,5 @@
 		"moderate": 0.08,
 		"low": 0.03
 	},
-	"semantic_dedup_threshold": 0.78,
 	"semantic_dedup_lookback_ms": 86400000
 }
