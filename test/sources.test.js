@@ -5,7 +5,7 @@ import { BaseSource } from "../sources/base.js"
 import { RssSource } from "../sources/rss.js"
 import { SecSource } from "../sources/sec.js"
 import { createFeeds } from "../db/feeds.js"
-import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex } from "../resolver.js"
+import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex, extractDomainDescriptors } from "../resolver.js"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 
@@ -1271,6 +1271,40 @@ test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and r
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, migratedArt, db), true, "Migrated legacy SEC article must still match NVDA")
 	assert.equal(isArticleSourceAllowedForTopic(db.topics.get("AAPL", ""), migratedArt, db), false, "Migrated NVDA SEC article must not leak into AAPL")
 	db.close()
+})
+
+test("extractDomainDescriptors and SubscriptionIndex respect multi-label public suffixes", function() {
+	assert.deepEqual(extractDomainDescriptors("https://feeds.bbci.co.uk/news/world/rss.xml"), ["feeds.bbci.co.uk", "bbci.co.uk"])
+	assert.deepEqual(extractDomainDescriptors("https://www.bbc.co.uk/news/world-123"), ["bbc.co.uk"])
+	assert.deepEqual(extractDomainDescriptors("https://www.ema.europa.eu/en/news.xml"), ["ema.europa.eu"])
+	assert.deepEqual(extractDomainDescriptors("https://www.ecb.europa.eu/rss/press.html"), ["ecb.europa.eu"])
+	assert.deepEqual(extractDomainDescriptors("https://news.abc.net.au/rss/justin.xml"), ["news.abc.net.au", "abc.net.au"])
+	assert.deepEqual(extractDomainDescriptors("co.uk"), [])
+	assert.deepEqual(extractDomainDescriptors("http://127.0.0.1/feed.xml"), [])
+	assert.deepEqual(extractDomainDescriptors("https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml"), ["rss.nytimes.com", "nytimes.com"])
+	const idx = new SubscriptionIndex()
+	const healthcare = { id: "healthcare", sources: ["https://www.ema.europa.eu/en/news.xml"] }
+	const monetary = { id: "monetary_policy", sources: ["https://www.ecb.europa.eu/rss/press.html"] }
+	const geopolitics = { id: "geopolitics", sources: ["https://feeds.bbci.co.uk/news/world/rss.xml"] }
+	idx.rebuild([healthcare, monetary, geopolitics], null)
+	assert.equal(idx.byDomain.has("co.uk"), false, "Public suffix co.uk must never be indexed in byDomain")
+	assert.equal(idx.byDomain.has("europa.eu"), false, "Multi-institution suffix europa.eu must never be indexed in byDomain")
+	const emaArt = {
+		id: "art_ema",
+		url: "https://www.ema.europa.eu/en/news/new-drug-approval",
+		source_instance: "https://www.ema.europa.eu/en/news.xml",
+		sources: ["https://www.ema.europa.eu/en/news.xml", "ema.europa.eu"]
+	}
+	assert.deepEqual(idx.matchArticle(emaArt).map(function(t) { return t.id }), ["healthcare"])
+	const otherUkArt = {
+		id: "art_other_uk",
+		url: "https://www.independent.co.uk/news/uk/story.html",
+		source_instance: "https://www.independent.co.uk/rss",
+		sources: ["https://www.independent.co.uk/rss", "independent.co.uk", "co.uk"]
+	}
+	assert.deepEqual(idx.matchArticle(otherUkArt), [])
+	assert.equal(isArticleSourceAllowedForTopic(geopolitics, otherUkArt), false)
+	assert.equal(isArticleSourceAllowedForTopic(monetary, emaArt), false)
 })
 
 
