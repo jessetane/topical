@@ -7,7 +7,7 @@ import { SecSource } from "./sources/sec.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
-import { needsSynthesis, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
+import { needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
@@ -570,7 +570,7 @@ export class Engine extends EventTarget {
 				const leafTopic = this.db.topics.get(leafParsed.id, leafParsed.owner_id)
 				const leafState = this.db.topicState.get(leafParsed.id, leafParsed.owner_id)
 				const effectiveLeaf = leafTopic ? resolveEffectiveTopic(leafTopic, this.db) : null
-				if (effectiveLeaf && leafState && effectiveLeaf.synthesize && needsSynthesis(leafState, effectiveConfig)) {
+				if (effectiveLeaf && leafState && effectiveLeaf.synthesize && needsSynthesis(leafState, effectiveConfig, resolveLeafSynthesisOptions(this.db, leafParsed, leafState))) {
 					const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, effectiveLeaf, leafState, "Leaf narrative synthesis")
 					if (synthRes && !synthRes.failed) {
 						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
@@ -681,6 +681,8 @@ export class Engine extends EventTarget {
 		if (isComp) {
 			synthOpts.factorAttribution = state.factor_attribution
 			synthOpts.baselineAttribution = this.db.logs?.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || state.factor_attribution || null
+		} else {
+			Object.assign(synthOpts, resolveLeafSynthesisOptions(this.db, parsed, state))
 		}
 		if (!needsSynthesis(state, effectiveConfig, synthOpts)) return state
 		if (isComp) {

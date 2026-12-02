@@ -69,6 +69,7 @@ export function createLogs (db, bundleRef = null) {
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getRecentBurstShifts: function(topicId, ownerId, eventTimeMs, lookbackMs) { return getRecentBurstShifts(db, topicId, ownerId, eventTimeMs, lookbackMs) },
 		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
+		getShiftTurnoverSinceSynthesis: function(topicId, ownerId, sinceMs, minMaterialDelta) { return getShiftTurnoverSinceSynthesis(db, topicId, ownerId, sinceMs, minMaterialDelta) },
 		getWindowShiftStats: function(topicId, ownerId, sinceMs, untilMs) { return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs) },
 		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
 		countMatchedArticlesInWindow: function(topicId, ownerId, sinceMs, untilMs) { return countMatchedArticlesInWindow(db, topicId, ownerId, sinceMs, untilMs) },
@@ -314,6 +315,40 @@ export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookb
 		LIMIT ?
 	`).all(parsed.owner_id, parsed.id, cutoff, limit)
 	return rows.map(hydrate)
+}
+
+export function getShiftTurnoverSinceSynthesis (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = null, minMaterialDelta = 0.05) {
+	const parsed = parseTopicRef(topicId, ownerId)
+	const latestSynth = getLatestSynthesized(db, parsed.id, parsed.owner_id)
+	const cutoff = sinceMs !== null && sinceMs !== undefined && !isNaN(Number(sinceMs))
+		? Number(sinceMs)
+		: (latestSynth?.created_at ?? null)
+	if (cutoff === null) {
+		return { turnover: 0, materialCount: 0, shiftCount: 0 }
+	}
+	const matMin = typeof minMaterialDelta === "number" && !isNaN(minMaterialDelta) ? Math.abs(minMaterialDelta) : 0.05
+	const useLogIdTiebreak = Boolean(latestSynth && latestSynth.created_at === cutoff && latestSynth.id)
+	const afterClause = useLogIdTiebreak
+		? "l.created_at >= ? AND (l.created_at > ? OR l.id > ?)"
+		: "l.created_at > ?"
+	const params = useLogIdTiebreak
+		? [matMin, parsed.owner_id, parsed.id, cutoff, cutoff, latestSynth.id]
+		: [matMin, parsed.owner_id, parsed.id, cutoff]
+	const row = db.prepare(`
+		SELECT COALESCE(SUM(ABS(l.score_delta)), 0) AS turnover,
+		       COALESCE(SUM(CASE WHEN ABS(l.score_delta) >= ? THEN 1 ELSE 0 END), 0) AS material_count,
+		       COUNT(*) AS shift_count
+		FROM logs l
+		WHERE l.owner_id = ? AND l.topic_id = ?
+		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
+		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND ${afterClause}
+	`).get(...params)
+	return {
+		turnover: Math.round(Number(row?.turnover || 0) * 10000) / 10000,
+		materialCount: Number(row?.material_count || 0),
+		shiftCount: Number(row?.shift_count || 0)
+	}
 }
 
 function hasIndex (db, name) {

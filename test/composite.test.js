@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, synthesizeAndPersistLeaf } from "../composite.js"
+import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { defaultEventHandlers } from "../notify.js"
@@ -1095,4 +1095,115 @@ test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on c
 	await engine.recompute({ topics: ["SHIFT_AFTER_SYNTH"], synthesize: false })
 	const sasAfterRecompute = db.topicState.get("SHIFT_AFTER_SYNTH", "", { raw: true })
 	assert.equal(sasAfterRecompute.synthesized_at, now, "Engine.recompute() must compare live decayed score against score_at_last_synthesis rather than invalidating valid decayed leaf syntheses")
+})
+
+test("Leaf synthesis triggers on opposing whipsaw shift turnover without re-firing on minor noise nibbles", async function(t) {
+	const now = Date.now()
+	const baseLeafState = {
+		score: 0.40,
+		score_at_last_synthesis: 0.40,
+		synthesized_at: now - 1000,
+		thesis: "Prior balanced climate outlook"
+	}
+	const defaultCfg = { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }
+	assert.equal(needsSynthesis(baseLeafState, defaultCfg, { shiftTurnover: 0.09, materialShiftCount: 1 }), false, "Single sub-threshold shift does not trigger turnover synthesis")
+	assert.equal(needsSynthesis(baseLeafState, defaultCfg, { shiftTurnover: 0.25, materialShiftCount: 0 }), false, "Sub-material micro-nibbles alone must not trigger turnover synthesis")
+	assert.equal(needsSynthesis(baseLeafState, defaultCfg, { shiftTurnover: 0.20, materialShiftCount: 1 }), false, "Single material shift plus tiny wobbles stays below 2-material-shift requirement")
+	assert.equal(needsSynthesis(baseLeafState, defaultCfg, { shiftTurnover: 0.1499, materialShiftCount: 2 }), false, "Two material shifts below 1.5x drift_threshold (0.15) do not trigger")
+	assert.equal(needsSynthesis(baseLeafState, defaultCfg, { shiftTurnover: 0.16, materialShiftCount: 2 }), true, "Two material opposing shifts totaling >= 0.15 trigger re-synthesis despite zero endpoint drift")
+	const higherCfg = { synthesizer: { drift_threshold: 0.20, ttl_ms: 86400000 } }
+	assert.equal(needsSynthesis(baseLeafState, higherCfg, { shiftTurnover: 0.25, materialShiftCount: 2 }), false, "Higher drift_threshold scales leaf turnover bar to 1.5 * 0.20 = 0.30")
+	assert.equal(needsSynthesis(baseLeafState, higherCfg, { shiftTurnover: 0.30, materialShiftCount: 2 }), true, "Reaching scaled 0.30 leaf turnover triggers synthesis")
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	db.topics.upsert({ id: "CLIMATE_WHIPSAW", owner_id: "", name: "Regional Climate Pulse", extends: "theme", score: "Score climate developments" })
+	db.articles.insert({ id: "cw_pre", title: "Pre-synth event", published_at: now - 5000 })
+	db.articles.insert({ id: "cw_post_1", title: "Post-synth event 1", published_at: now - 4000 })
+	db.articles.insert({ id: "cw_post_2", title: "Post-synth event 2", published_at: now - 3000 })
+	const tSameMs = now - 4000
+	db.logs.insert({ event: "analyzed", article_id: "cw_pre", topic_id: "CLIMATE_WHIPSAW", owner_id: "", old_score: 0.0, new_score: 0.20, score_delta: 0.20, created_at: tSameMs })
+	db.logs.insert({ event: "synthesized", topic_id: "CLIMATE_WHIPSAW", owner_id: "", old_score: 0.20, new_score: 0.20, score_delta: 0, created_at: tSameMs })
+	db.logs.insert({ event: "analyzed", article_id: "cw_post_1", topic_id: "CLIMATE_WHIPSAW", owner_id: "", old_score: 0.20, new_score: 0.28, score_delta: 0.08, created_at: tSameMs })
+	db.logs.insert({ event: "analyzed", article_id: "cw_post_2", topic_id: "CLIMATE_WHIPSAW", owner_id: "", old_score: 0.28, new_score: 0.20, score_delta: -0.08, created_at: now - 3000 })
+	const tiebreakStats = db.logs.getShiftTurnoverSinceSynthesis("CLIMATE_WHIPSAW", "", tSameMs, 0.05)
+	assert.equal(tiebreakStats.turnover, 0.16, "Same-millisecond post-synthesis shifts are included while pre-synthesis shift is excluded")
+	assert.equal(tiebreakStats.materialCount, 2)
+	db.close()
+	let cascadeSynthCalls = 0
+	let mockDelta = 0.02
+	const engine = new Engine({
+		dbPath: ":memory:",
+		engineConfig: {
+			lazy_synthesis: false,
+			synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 }
+		},
+		scorer: new Scorer({
+			name: "MockScorer",
+			evaluateAnalysis: async function() {
+				return { match: true, score_delta: mockDelta, confidence: 0.85, reason: "Verified shift" }
+			}
+		}),
+		synthesizer: {
+			synthesizeLeafTopic: async function() {
+				cascadeSynthCalls++
+				return { thesis: `Updated climate thesis #${cascadeSynthCalls}`, top_drivers: ["Divergent indicators"] }
+			}
+		}
+	})
+	t.after(function() {
+		engine.stop()
+	})
+	engine.db.topics.seedStandardTopics()
+	engine.db.topics.upsert({ id: "GRID_RESILIENCE", owner_id: "", name: "Grid Resilience", extends: "theme", score: "Score infrastructure resilience" })
+	engine.addWatchedTopic("GRID_RESILIENCE")
+	const baselineTs = now - 18 * 3600000
+	engine.db.topicState.upsert({
+		topic_id: "GRID_RESILIENCE",
+		owner_id: "",
+		score: 0.0,
+		confidence: 0.85,
+		score_at_last_synthesis: 0.0,
+		synthesized_at: baselineTs,
+		thesis: "Baseline neutral outlook",
+		top_drivers: ["Baseline"],
+		updated_at: baselineTs
+	})
+	engine.db.logs.insert({
+		event: "synthesized",
+		topic_id: "GRID_RESILIENCE",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.0,
+		score_delta: 0,
+		created_at: baselineTs
+	})
+	const scoreGridArticle = async function(id, title, delta, publishedAt) {
+		mockDelta = delta
+		const art = { id, title, content: title, source: "RSS", published_at: publishedAt }
+		engine.db.articles.insert(art)
+		return await engine.scorer.evaluateArticle(engine.db, "GRID_RESILIENCE", art)
+	}
+	for (let i = 0; i < 6; i++) {
+		await scoreGridArticle(`grid_noise_${i}`, `Minor grid note ${i}`, i % 2 === 0 ? 0.03 : -0.03, baselineTs + (i + 1) * 3600000)
+	}
+	await engine.executeCascadeRollupAndSynthesis(["GRID_RESILIENCE"])
+	assert.equal(cascadeSynthCalls, 0, "Cumulative minor noise wobbles (0.18 turnover, 0 material shifts) must not trigger leaf re-synthesis")
+	await scoreGridArticle("grid_mat_up", "Major clean transmission expansion", 0.08, now - 6 * 3600000)
+	await engine.executeCascadeRollupAndSynthesis(["GRID_RESILIENCE"])
+	assert.equal(cascadeSynthCalls, 0, "Single +0.08 material move stays below 0.10 drift and 2-material-shift bar")
+	await scoreGridArticle("grid_mat_down", "Severe regional substation failure", -0.085, now - 4 * 3600000)
+	await engine.executeCascadeRollupAndSynthesis(["GRID_RESILIENCE"])
+	assert.equal(cascadeSynthCalls, 1, "Opposing -0.085 shift triggers leaf whipsaw re-synthesis when turnover >= 0.15 across >= 2 material events")
+	const postCascadeState = engine.db.topicState.get("GRID_RESILIENCE", "")
+	assert.equal(postCascadeState.thesis, "Updated climate thesis #1")
+	assert.equal(needsSynthesis(postCascadeState, engine.engineConfig, resolveLeafSynthesisOptions(engine.db, "GRID_RESILIENCE", postCascadeState)), false, "Post-synthesis leaf state must not immediately re-trigger")
+	engine.engineConfig.lazy_synthesis = true
+	const lazyRes = await engine.ensureTopicSynthesized("GRID_RESILIENCE")
+	assert.equal(cascadeSynthCalls, 1, "Lazy ensureTopicSynthesized skips re-synthesis right after fresh turnover reset")
+	assert.equal(lazyRes.thesis, "Updated climate thesis #1")
+	await scoreGridArticle("grid_lazy_up", "Lazy positive shock", 0.08, now - 2 * 3600000)
+	await scoreGridArticle("grid_lazy_down", "Lazy negative shock", -0.085, now)
+	const lazyUpdated = await engine.ensureTopicSynthesized("GRID_RESILIENCE")
+	assert.equal(cascadeSynthCalls, 2, "Lazy on-read ensureTopicSynthesized detects offsetting leaf whipsaw via DB shift turnover")
+	assert.equal(lazyUpdated.thesis, "Updated climate thesis #2")
 })

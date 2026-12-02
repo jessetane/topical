@@ -138,11 +138,27 @@ export function computeConcentrationScale(factorAttribution) {
 	return Math.max(0.0, Math.min(1.0, Math.sqrt(hhi)))
 }
 
+export const LEAF_MATERIAL_SHIFT_MIN = 0.05
+export const LEAF_TURNOVER_MULTIPLIER = 1.5
+export const LEAF_MIN_MATERIAL_SHIFTS = 2
+
 export function resolveScaledThreshold(effectiveConfig = {}, factorAttribution = null) {
 	const baseThresh = effectiveConfig.synthesizer?.drift_threshold ?? effectiveConfig.llm_drift_threshold ?? 0.10
 	if (baseThresh <= 0) return 0.0
 	const scale = factorAttribution ? computeConcentrationScale(factorAttribution) : 1.0
 	return Math.max(0.01, Math.round(baseThresh * scale * 10000) / 10000)
+}
+
+export function resolveLeafSynthesisOptions(db, topicRef, state) {
+	if (!db?.logs?.getShiftTurnoverSinceSynthesis || !state) return {}
+	if (state.score_at_last_synthesis === null || state.score_at_last_synthesis === undefined) return {}
+	const parsed = parseTopicId(topicRef)
+	const cutoff = state.synthesized_at !== undefined && state.synthesized_at !== null ? state.synthesized_at : (state.updated_at || null)
+	const stats = db.logs.getShiftTurnoverSinceSynthesis(parsed.id, parsed.owner_id, cutoff, LEAF_MATERIAL_SHIFT_MIN)
+	return {
+		shiftTurnover: stats.turnover,
+		materialShiftCount: stats.materialCount
+	}
 }
 
 export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
@@ -160,7 +176,11 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	const driftThresh = resolveScaledThreshold(effectiveConfig, attrForScale)
 	const rotationThresh = Math.round(driftThresh * 2 * 10000) / 10000
 	const attributionShift = computeAttributionShift(nextAttr, baseAttr)
-	return isFirst || drift >= driftThresh || (rotationThresh > 0 && attributionShift >= rotationThresh) || isStale
+	const leafTurnoverThresh = Math.round(driftThresh * LEAF_TURNOVER_MULTIPLIER * 10000) / 10000
+	const leafTurnover = Math.round(Number(options.shiftTurnover || 0) * 10000) / 10000
+	const materialCount = Number(options.materialShiftCount || 0)
+	const crossedLeafTurnover = leafTurnoverThresh > 0 && leafTurnover >= leafTurnoverThresh && materialCount >= LEAF_MIN_MATERIAL_SHIFTS
+	return isFirst || drift >= driftThresh || (rotationThresh > 0 && attributionShift >= rotationThresh) || crossedLeafTurnover || isStale
 }
 
 export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis") {
