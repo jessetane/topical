@@ -2402,7 +2402,7 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	const vixSources = resolveTopicSources(vix)
 	assert.ok(vixSources.some(function(u) { return u.includes("cboe.com/insights/rss") }), "VIX must include Cboe Insights RSS feed")
 	assert.ok(vixSources.some(function(u) { return u.includes("spotgamma.substack.com/feed") }), "VIX must include SpotGamma Substack RSS feed")
-	assert.ok(vixSources.some(function(u) { return u.includes("spotgamma.com/feed") }), "VIX must include SpotGamma blog RSS feed")
+	assert.equal(vixSources.some(function(u) { return u.includes("spotgamma.com/feed") }), false, "VIX must not poll login-gated SpotGamma blog RSS feed")
 	const mp = topics.find(function(t) { return t.id === "monetary_policy" })
 	assert.ok(mp.match && mp.match.includes("market-implied policy rate expectations"), "monetary_policy match must cover market-implied rate expectations")
 	assert.ok(mp.match.includes("primary subject is non-monetary") && mp.score.includes("primary subject is non-monetary"), "monetary_policy match and score must exclude/neutralize non-monetary central bank speeches")
