@@ -1747,3 +1747,54 @@ test("JevScorer pre-score hydration: short/truncated RSS snippets hydrate consis
 	assert.equal(htmlFetches, 0, "RSS entries already >= 800 chars with clean sentence termination skip pre-score HTTP fetch")
 	db.close()
 })
+
+test("Stage-1 match prompts include domain-neutral noise exclusions and aligned technology, regulation, and equity filters", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const capturedBodies = []
+	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", {
+		fetch: async function(_url, opts) {
+			const parsed = JSON.parse(opts.body)
+			capturedBodies.push(parsed)
+			const answers = {}
+			for (const [k, q] of Object.entries(parsed.questions || {})) {
+				answers[k] = q.type === "noul" ? { noul: 0.1 } : { score: 2.0, confidence: 0.9 }
+			}
+			return { ok: true, json: async function() { return { answers } } }
+		}
+	}))
+	const sampleArticle = {
+		id: "art_match_prompt_check",
+		url: "https://example.com/wire-pr",
+		title: "Example alliance press release",
+		content: "This is a paid press release announcing a routine integration and panel schedule. ".repeat(15),
+		published_at: Date.now()
+	}
+	db.articles.insert(sampleArticle)
+	await scorer.evaluateArticleAcrossTopics(db, sampleArticle, ["technology", "regulation", "TSLA"])
+	assert.equal(capturedBodies.length, 1, "Single Stage-1 multi-topic call must capture all three match prompts")
+	const questions = capturedBodies[0].questions
+	const byPrefix = {}
+	for (const q of Object.values(questions)) {
+		if (q.type !== "noul") continue
+		if (q.instructions.startsWith("technology ")) byPrefix.technology = q.instructions
+		if (q.instructions.startsWith("regulation ")) byPrefix.regulation = q.instructions
+		if (q.instructions.startsWith("TSLA ")) byPrefix.TSLA = q.instructions
+	}
+	for (const [topicId, instructions] of Object.entries(byPrefix)) {
+		assert.ok(instructions.includes("broadcast video or podcast clip promo blurbs"), `${topicId} must include broadcast/video promo rejection`)
+		assert.ok(instructions.includes("paid promotional wire releases"), `${topicId} must include paid promotional wire rejection`)
+		assert.ok(instructions.includes("Continue Reading"), `${topicId} must include truncated stub rejection`)
+		assert.ok(instructions.includes("Can X Become"), `${topicId} must include rhetorical thesis essay rejection`)
+		assert.ok(instructions.includes("event schedules or panel rosters"), `${topicId} must include event/panel schedule rejection`)
+	}
+	assert.ok(byPrefix.technology.includes("hyperscaler or chipmaker capex/demand disclosures"), "technology match must preserve chipmaker/hyperscaler capex disclosures")
+	assert.ok(byPrefix.technology.includes("consumer app UI or content-moderation updates"), "technology match must reject consumer app UI/moderation noise")
+	assert.ok(byPrefix.technology.includes("single-company corporate governance or congressional compliance/scandal hearings"), "technology match must isolate single-company governance/hearing noise")
+	assert.ok(byPrefix.regulation.includes("federal or supranational antitrust enforcement"), "regulation match must scope to systemic antitrust/regulatory enforcement")
+	assert.ok(byPrefix.regulation.includes("state or local consumer vice/age rules"), "regulation match must reject localized state consumer vice/age rules")
+	assert.ok(byPrefix.regulation.includes("routine annual statistical or concentration reports"), "regulation match must reject routine annual statistical/concentration reports")
+	assert.ok(byPrefix.TSLA.includes("Stock Narrative"), "equity/TSLA match must reject Stock Narrative essays")
+	assert.ok(byPrefix.TSLA.includes("unconfirmed M&A rumors"), "equity/TSLA match must reject affiliate recaps on unconfirmed M&A rumors")
+	db.close()
+})
