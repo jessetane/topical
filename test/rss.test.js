@@ -221,7 +221,7 @@ test("resolveTopicSources correctly resolves defaults and topic overrides", asyn
 	// Template inheritance
 	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("cnbc.com") }))
 	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("sec.gov") }))
-	assert.ok(resolveTopicSources({ extends: "theme" }).some(function(s) { return s.includes("google.com") }))
+	assert.equal(resolveTopicSources({ extends: "theme" }).length, 0)
 	assert.equal(resolveTopicSources({ id: "CUSTOM" }).length, 0)
 
 	// Explicit override completely replaces defaults

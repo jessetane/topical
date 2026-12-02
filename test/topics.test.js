@@ -806,6 +806,12 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const themeTemplate = topics.find(function(t) { return t.id === "theme" })
 	assert.ok(themeTemplate)
 	assert.equal(themeTemplate.is_template, true)
+	assert.ok(!(themeTemplate.sources || []).some(function(s) { return (typeof s === "string" ? s : s.url).includes("news.google.com") }), "theme template must not default to headline-only Google News RSS")
+	assert.throws(function() {
+		validateTopicDefinition({ id: "BARE_CUSTOM_THEME", owner_id: "u1", extends: "theme", meta: { keywords: ["urbanism"] } })
+	}, /must specify at least one source or theme/)
+	assert.equal(validateTopicDefinition({ id: "SUBSCRIBED_THEME", owner_id: "u1", extends: "theme", meta: { keywords: ["urbanism"] }, themes: ["climate"] }), true)
+	assert.equal(validateTopicDefinition({ id: "SOURCED_THEME", owner_id: "u1", extends: "theme", meta: { keywords: ["urbanism"] }, sources: ["https://hyperallergic.com/latest/rss/"] }), true)
 })
 
 test("BaseScorer validates analysis output against boolean match, float confidence, and bounded score_delta", function() {
@@ -1409,6 +1415,7 @@ test("Template inheritance resolution in isScoredTopic, formatTopic, validateTop
 			owner_id: user.id,
 			extends: "theme",
 			meta: { keywords: ["liquidity"] },
+			themes: ["monetary_policy"],
 			match: "Custom match",
 			synthesize: "Custom synthesis prompt"
 		}, db)

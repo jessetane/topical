@@ -4,9 +4,6 @@
 	"description": "Base blueprint for thematic, cultural, scientific, policy, industry, and macroeconomic intelligence topics: primary developments, data releases, institutional actions, and intrinsic trajectory scoring.",
 	"is_template": true,
 	"is_public": true,
-	"sources": [
-		"https://news.google.com/rss/search?q={keywords}&hl=en-US&gl=US&ceid=US:en"
-	],
 	"match": "Focus on primary thematic, cultural, scientific, sector, policy, and systemic developments, official data or research releases, institutional actions, regulatory/legislative changes, and structural shifts directly advancing the theme. Reject secondary opinion pieces, promotional listicles, minor single-entity vendor/feature announcements, routine commercial integration or customer-win releases, localized private disputes lacking systemic relevance, human-interest or courtroom anecdotes, isolated single-entity recaps lacking broader thematic or domain-wide scope, and ex-post reaction wraps rehashing prior events without net-new data.",
 	"score": "Score intrinsically for the underlying thematic, cultural, scientific, industry, or systemic trajectory per the topic's rubric and scale: +1.0 indicates strong expansion, favorable momentum, or rising metric pressure; -1.0 indicates sharp contraction, severe disruption, or falling metric pressure.",
 	"synthesize": "Synthesize underlying thematic trajectory, primary developments, structural shifts, and domain-wide implications.",

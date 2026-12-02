@@ -163,7 +163,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "theme", meta: { keywords: ["oil"] } }] })
+		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "theme", sources: ["https://energy-weekly.example.com/rss.xml"], meta: { keywords: ["oil"] } }] })
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
 		assert.equal(articles[0].title, "Global crude oil prices stabilize after supply updates")
