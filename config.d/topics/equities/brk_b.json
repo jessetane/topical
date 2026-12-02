@@ -1,7 +1,7 @@
 {
 	"id": "BRK_B",
 	"name": "Berkshire Hathaway Inc.",
-	"description": "Diversified holding conglomerate operating property and casualty insurance (GEICO, Berkshire Reinsurance), freight rail transportation (BNSF), energy utilities (BHE), manufacturing, and substantial equity investment portfolios.",
+	"description": "Diversified holding conglomerate operating property and casualty insurance (GEICO, Berkshire Reinsurance), freight rail transportation (BNSF), energy utilities and fuel/travel centers (BHE, PacifiCorp, Pilot Travel Centers), aerospace/industrial manufacturing and consumer brands (Precision Castparts, Dairy Queen), and substantial equity investment portfolios.",
 	"is_public": true,
 	"extends": "equity",
 	"meta": {

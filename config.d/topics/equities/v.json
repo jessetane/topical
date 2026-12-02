@@ -1,7 +1,7 @@
 {
 	"id": "V",
 	"name": "Visa Inc.",
-	"description": "Global digital retail electronic payments network operating VisaNet transaction authorization, debit and credit transaction settlement, international cross-border payments, merchant payment gateways, and value-added fintech risk services.",
+	"description": "Global digital retail electronic payments network operating VisaNet transaction authorization, Visa DPS issuer processing, CyberSource and BioCatch fraud/risk services, debit and credit transaction settlement, international cross-border payments, and merchant payment gateways.",
 	"is_public": true,
 	"extends": "equity",
 	"meta": {

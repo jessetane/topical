@@ -1,7 +1,7 @@
 {
 	"id": "MSFT",
 	"name": "Microsoft Corporation",
-	"description": "Enterprise cloud computing infrastructure (Azure), productivity software (Office 365, Teams), Windows operating system, developer tools (GitHub), cybersecurity services, and OpenAI-partnered Copilot enterprise generative AI platforms.",
+	"description": "Enterprise cloud computing infrastructure (Azure), productivity software (Office 365, Teams), Windows operating system, professional networking (LinkedIn), gaming and interactive entertainment (Xbox, Activision Blizzard), developer tools (GitHub), cybersecurity services, and OpenAI-partnered Copilot enterprise generative AI platforms.",
 	"is_public": true,
 	"extends": "equity",
 	"meta": {

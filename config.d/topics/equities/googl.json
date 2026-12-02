@@ -1,7 +1,7 @@
 {
 	"id": "GOOGL",
 	"name": "Alphabet Inc.",
-	"description": "Online search advertising (Google Search), digital video streaming (YouTube), Google Cloud enterprise infrastructure, Android mobile OS, Gemini generative AI foundation models, and autonomous driving technology (Waymo).",
+	"description": "Online search advertising (Google Search), digital video streaming (YouTube), Google Cloud enterprise infrastructure, Android mobile OS, DeepMind AI research and Gemini generative AI foundation models, and autonomous driving technology (Waymo).",
 	"is_public": true,
 	"extends": "equity",
 	"meta": {

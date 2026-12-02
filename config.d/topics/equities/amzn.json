@@ -1,7 +1,7 @@
 {
 	"id": "AMZN",
 	"name": "Amazon.com Inc.",
-	"description": "E-commerce marketplace retail, Amazon Web Services (AWS) cloud computing infrastructure, Prime subscription ecosystem, retail logistics, digital advertising, and enterprise AI cloud services.",
+	"description": "E-commerce marketplace retail, Amazon Web Services (AWS) cloud computing infrastructure, Prime subscription ecosystem, grocery and retail logistics (Whole Foods Market), autonomous mobility (Zoox), live streaming and media (Twitch, MGM Studios), satellite broadband (Project Kuiper), digital advertising, and enterprise AI cloud services.",
 	"is_public": true,
 	"extends": "equity",
 	"meta": {

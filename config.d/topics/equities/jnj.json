@@ -1,7 +1,7 @@
 {
 	"id": "JNJ",
 	"name": "Johnson & Johnson",
-	"description": "Healthcare conglomerate focused on innovative pharmaceuticals (oncology, immunology, neuroscience) and medical technology devices (orthopedics, cardiovascular, general surgery).",
+	"description": "Healthcare conglomerate focused on innovative pharmaceuticals (Johnson & Johnson Innovative Medicine, Janssen Pharmaceuticals & Biotech across oncology, immunology, neuroscience) and medical technology devices (MedTech, DePuy Synthes, Ethicon, Abiomed, Shockwave Medical across orthopedics, cardiovascular, general surgery).",
 	"is_public": true,
 	"extends": "equity",
 	"meta": {
