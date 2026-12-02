@@ -2401,6 +2401,15 @@ test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and 
 	assert.equal(resolveTopicSources(mp).some(function(u) { return u.includes("%5EGSPC") }), false, "monetary_policy must not poll equity index ticker feeds")
 	const inf = topics.find(function(t) { return t.id === "inflation" })
 	assert.ok(inf.score.includes("modest/in-line readings") && inf.score.includes("Bucket 2 / 0.0"), "inflation score rubric must anchor modest/in-line prints to neutral Bucket 2 / 0.0")
+	assert.ok(equityTpl.match.includes("primary direct subject"), "equity template match must require company or consolidated subsidiaries to be a primary direct subject")
+	assert.ok(themeTpl.match.includes("human-interest or courtroom anecdotes"), "theme template match must reject anecdotes and minor commercial PRs")
+	for (const thId of ["technology", "finance", "real_estate", "healthcare", "climate"]) {
+		const th = topics.find(function(t) { return t.id === thId })
+		assert.ok(typeof th.match === "string" && th.match.length > 40, `Theme ${thId} must define focused Stage-1 match criteria`)
+	}
+	assert.ok(topics.find(function(t) { return t.id === "JNJ" }).description.includes("Janssen"), "JNJ description must include Janssen subsidiary")
+	assert.ok(topics.find(function(t) { return t.id === "AMZN" }).description.includes("Zoox"), "AMZN description must include Zoox subsidiary")
+	assert.ok(topics.find(function(t) { return t.id === "BRK_B" }).description.includes("Pilot Travel Centers"), "BRK_B description must include Pilot Travel Centers")
 })
 
 test("Domain-agnosticism mandate: AGENTS.md, ARCHITECTURE.md, OpenAPI/MCP instructions, global prompts, JEV guidance, and base theme.json stay free of financial jargon", async function() {

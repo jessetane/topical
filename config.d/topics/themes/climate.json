@@ -9,6 +9,7 @@
 		"https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_week.atom",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Climate.xml"
 	],
+	"match": "Focus on major extreme weather events, destructive natural disasters with human, infrastructure, or supply-chain impact, climate/emissions policy legislation, and global temperature or catastrophe trends. Reject minor or remote seismic telemetry alerts lacking populated damage or economic disruption, localized routine weather reports, and symbolic UN/NGO index rankings without policy or physical impact.",
 	"score": "Score intrinsically for global climate stability and weather resilience weighted by systemic economic or regional scale (major hurricanes, catastrophic wildfires/floods, grid-straining temperature extremes, or broad agricultural/insurance shocks command weight; localized routine weather reports must be scored as neutral Bucket 2 / 0.0): +1.0 indicates benign weather conditions, rapid disaster recovery, resilient grid/agricultural conditions, or mitigated catastrophe risk; -1.0 indicates severe weather disasters, catastrophic storm/wildfire/flood damage, extreme temperature grid strain, or acute climate-driven supply and insurance losses.",
 	"meta": {
 		"keywords": [
