@@ -241,17 +241,22 @@ export class Scorer {
 		const dupByTopic = new Map()
 		let filterCalled = false
 		const scorerRef = this
-		const filterMatchedTopics = async function(matchedTopicIds = []) {
-			filterCalled = true
+		const filterMatchedTopics = async function(matchedTopicIds = [], filterOptions = {}) {
+			const exactOnly = Boolean(filterOptions?.exactOnly)
+			if (!exactOnly) filterCalled = true
 			const suppressed = new Set()
 			if (!scorerRef.dedupEnabled || !Array.isArray(matchedTopicIds) || matchedTopicIds.length === 0) return suppressed
-			const hasPairVerifier = typeof scorerRef.provider?.verifyDuplicateCandidates === "function"
+			const hasPairVerifier = !exactOnly && typeof scorerRef.provider?.verifyDuplicateCandidates === "function"
 			const pendingByTopic = new Map()
 			const uniqueByKey = new Map()
 			const candidateKey = function(c) {
 				return c.id || `${c.title || ""}:${(c.content || "").slice(0, 100)}`
 			}
 			for (const qTopic of matchedTopicIds) {
+				if (dupByTopic.has(qTopic)) {
+					suppressed.add(qTopic)
+					continue
+				}
 				const entry = entryByTopic.get(qTopic)
 				if (!entry) continue
 				const candidates = findDuplicateCandidates(db, entry.parsed, article, {

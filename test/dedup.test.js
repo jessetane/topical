@@ -421,3 +421,100 @@ test("Deduplication - Sequential SQLite batch and >20-article FTS5 + recency ret
 	assert.equal(recentRes.duplicate, true, "Recency slot on busy topic must still catch back-to-back zero-overlap paraphrase")
 	db.close()
 })
+
+test("Deduplication - Semantic verifier defers until post-hydration, widens snippet to 1800 chars, and honors 0.7 threshold", async function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "INFRA", owner_id: "", name: "Grid Infrastructure", match: "Match grid updates", score: "Score grid updates" })
+	let verifyCalls = 0
+	let lastVerifyState = ""
+	let htmlFetches = 0
+	let nextHtmlBody = ""
+	const jev = new JevScorer("test-key", "jev-latest", {
+		articleFetch: async function () {
+			htmlFetches++
+			return {
+				ok: true,
+				status: 200,
+				headers: new Headers({ "content-type": "text/html" }),
+				text: async function () { return nextHtmlBody }
+			}
+		},
+		geminiScorer: { apiKey: "" },
+		fetch: async function (_url, opts) {
+			const body = JSON.parse(opts.body)
+			const qKeys = Object.keys(body.questions)
+			if (qKeys[0].startsWith("dup_")) {
+				verifyCalls++
+				lastVerifyState = body.state
+				const incSeg = body.state.split("INCOMING ARTICLE:\n")[1] || ""
+				const isHydratedDistinct = incSeg.includes("DISTINCT_TAIL_EVIDENCE_1200C")
+				const ans = {}
+				for (const k of qKeys) ans[k] = { noul: isHydratedDistinct ? 0.62 : 0.91 }
+				return { ok: true, json: async function () { return { answers: ans } } }
+			}
+			const answers = {}
+			for (const k of qKeys) {
+				if (k.endsWith("_match")) answers[k] = { noul: 0.93 }
+				if (k.endsWith("_score")) answers[k] = { score: 3.2, confidence: 0.9 }
+			}
+			return { ok: true, json: async function () { return { answers } } }
+		}
+	})
+	assert.equal(jev.dupVerifyThreshold, 0.7)
+	assert.equal(jev.dupSnippetChars, 1800)
+	const scorer = new Scorer(jev)
+	const now = Date.now()
+	const prior = {
+		id: "infra_prior",
+		url: "https://example.com/prior",
+		title: "Regional utility outlines capital plans across transmission lines",
+		content: "Broad sector commentary discussing grid reliability and briefly noting regional substation financing.",
+		published_at: now - 60000
+	}
+	db.articles.insert(prior)
+	await scorer.evaluateArticle(db, "INFRA", prior)
+	htmlFetches = 0
+	verifyCalls = 0
+	const exactStub = {
+		id: "infra_exact_stub",
+		url: "https://example.com/exact-stub",
+		title: "Regional utility outlines capital plans across transmission lines - Reuters",
+		content: "Broad sector commentary discussing grid reliability and briefly noting regional substation financing.",
+		published_at: now - 50000
+	}
+	const exactRes = await scorer.evaluateArticle(db, "INFRA", exactStub)
+	assert.equal(exactRes.duplicate, true, "Exact content duplicate still suppresses pre-hydration")
+	assert.equal(htmlFetches, 0, "Exact content duplicate skips HTTP hydration fetch")
+	assert.equal(verifyCalls, 0, "Exact content duplicate skips LLM verification")
+	nextHtmlBody = `<html><body><article><p>Paywall teaser</p></article></body></html>`
+	const unhydratableChopped = {
+		id: "infra_chopped",
+		url: "https://example.com/chopped",
+		title: "Update: Corridor utility secures project financing",
+		content: "(Updates with fourth paragraph details) Utility announce",
+		published_at: now - 40000
+	}
+	db.articles.insert(unhydratableChopped)
+	const choppedRes = await scorer.evaluateArticle(db, "INFRA", unhydratableChopped)
+	assert.equal(htmlFetches, 1)
+	assert.equal(verifyCalls, 0, "Unhydratable chopped stub must not trigger semantic duplicate verification")
+	assert.equal(choppedRes.match, false)
+	assert.equal(db.logs.list({ articleId: "infra_chopped", event: "duplicate" }).length, 0)
+	const padding = "Regional utility filings cover substation engineering details and timelines. ".repeat(14)
+	nextHtmlBody = `<html><body><article><p>${padding}DISTINCT_TAIL_EVIDENCE_1200C confirms a separate multi-party accord.</p></article></body></html>`
+	const deferredDistinct = {
+		id: "infra_deferred",
+		url: "https://example.com/deferred",
+		title: "Corridor utility signs separate multi-party grid accord",
+		content: "(Updates with fourth paragraph response) Regional substation fi",
+		published_at: now - 30000
+	}
+	db.articles.insert(deferredDistinct)
+	const deferredRes = await scorer.evaluateArticle(db, "INFRA", deferredDistinct)
+	assert.equal(htmlFetches, 2)
+	assert.equal(verifyCalls, 1, "Semantic verification must run once post-hydration rather than twice or pre-hydration")
+	assert.ok(lastVerifyState.includes("DISTINCT_TAIL_EVIDENCE_1200C"), "Verifier must receive content past 700 chars up to 1800 chars")
+	assert.equal(deferredRes.duplicate, undefined, "0.62 post-hydration noul below 0.7 threshold must not be falsely dropped")
+	assert.ok(deferredRes.score_delta > 0)
+	db.close()
+})

@@ -20,7 +20,7 @@ export const JEV_SCORE_CRITERIA = [
 	"transformative +1.0 pole shift with hard primary data per the Scoring Rubric (+1.0)"
 ]
 
-export const JEV_DUPLICATE_GUIDANCE = "Determine whether INCOMING ARTICLE covers the exact same underlying incident, official announcement, or directional move already reported in PRIOR ARTICLE (including paraphrased rewrites, re-syndications, minor numeric revisions, or fuller write-ups of the same incident). Return false if INCOMING ARTICLE reports an opposing direction/outcome (e.g. rise vs fall, expand vs shrink, gain vs loss), a new official counter-action or institutional response by another party, a subsequent concrete stage of an ongoing event (e.g. formal talks/agreement after an arrival, or substantive outcomes absent from an earlier preview/schedule notice), or a distinct event."
+export const JEV_DUPLICATE_GUIDANCE = "Determine whether INCOMING ARTICLE and PRIOR ARTICLE have the same primary subject and cover the same underlying incident, official announcement, or directional move (including paraphrased rewrites, re-syndications, minor numeric revisions, or fuller write-ups of the same incident). Return false if PRIOR ARTICLE only mentions the topic in passing within commentary, an interview, a digest, or a story centered on a different primary subject; if INCOMING ARTICLE reports an opposing direction/outcome (e.g. rise vs fall, expand vs shrink, gain vs loss), a new official counter-action or institutional response by another party, a subsequent concrete stage of an ongoing event (e.g. formal talks/agreement after an arrival, or substantive outcomes absent from an earlier preview/schedule notice), or a distinct event."
 
 export function mapJevScoreToDelta(rawScore) {
 	if (typeof rawScore !== "number" || isNaN(rawScore)) return 0.0
@@ -72,10 +72,10 @@ export class JevScorer extends BaseScorer {
 		this.maxTopicsPerCall = options.maxTopicsPerCall || cfg.scorer?.max_topics_per_call || 50
 		const rawThreshold = typeof options.threshold === "number" ? options.threshold : Number(cfg.scorer?.threshold ?? 0.5)
 		this.threshold = !isNaN(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 0.5
-		const rawDupThreshold = typeof options.dupVerifyThreshold === "number" ? options.dupVerifyThreshold : Number(cfg.scorer?.dedup_verify_threshold ?? 0.5)
-		this.dupVerifyThreshold = !isNaN(rawDupThreshold) && rawDupThreshold >= 0 ? rawDupThreshold : 0.5
+		const rawDupThreshold = typeof options.dupVerifyThreshold === "number" ? options.dupVerifyThreshold : Number(cfg.scorer?.dedup_verify_threshold ?? 0.7)
+		this.dupVerifyThreshold = !isNaN(rawDupThreshold) && rawDupThreshold >= 0 ? rawDupThreshold : 0.7
 		this.maxDupCandidates = options.maxDupCandidates || cfg.scorer?.max_dup_candidates || 12
-		this.dupSnippetChars = options.dupSnippetChars || cfg.scorer?.dup_snippet_chars || 700
+		this.dupSnippetChars = options.dupSnippetChars || cfg.scorer?.dup_snippet_chars || 1800
 		this.fetchTimeoutMs = options.fetchTimeoutMs || cfg.scorer?.timeout_ms || 30000
 		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
@@ -175,7 +175,7 @@ export class JevScorer extends BaseScorer {
 		const verdicts = new Map()
 		if (!article || !Array.isArray(candidates) || candidates.length === 0) return verdicts
 		const chunkSize = Math.max(1, this.maxDupCandidates || 12)
-		const snippetLimit = this.dupSnippetChars || 700
+		const snippetLimit = this.dupSnippetChars || 1800
 		const incBody = (article.content || "").trim().slice(0, snippetLimit)
 		const minNoul = this.dupVerifyThreshold
 		for (let offset = 0; offset < candidates.length; offset += chunkSize) {
@@ -295,6 +295,12 @@ export class JevScorer extends BaseScorer {
 		}
 		let suppressedTopics = new Set()
 		let unhydratableStub = false
+		const runDedupFilter = async function(ids, filterOpts) {
+			if (typeof options?.filterMatchedTopics !== "function" || ids.length === 0) return new Set()
+			const res = (await options.filterMatchedTopics(ids, filterOpts)) || new Set()
+			for (const qId of res) suppressedTopics.add(qId)
+			return res
+		}
 		if (!useTwoPass) {
 			for (let c = 0; c < specs.length; c += chunkSize) {
 				const specChunk = specs.slice(c, c + chunkSize)
@@ -307,12 +313,8 @@ export class JevScorer extends BaseScorer {
 				}
 				await postChunkQuestions(chunkQuestions)
 			}
-			if (typeof options?.filterMatchedTopics === "function") {
-				const matchedIds = specs.filter(function(s) { return resolveSpecNoul(s) >= s.threshold }).map(function(s) { return s.qualifiedTopic })
-				if (matchedIds.length > 0) {
-					suppressedTopics = (await options.filterMatchedTopics(matchedIds)) || new Set()
-				}
-			}
+			const matchedIds = specs.filter(function(s) { return resolveSpecNoul(s) >= s.threshold }).map(function(s) { return s.qualifiedTopic })
+			await runDedupFilter(matchedIds)
 		} else {
 			for (let c = 0; c < specs.length; c += chunkSize) {
 				const specChunk = specs.slice(c, c + chunkSize)
@@ -322,37 +324,34 @@ export class JevScorer extends BaseScorer {
 				}
 				await postChunkQuestions(matchChunkQuestions)
 			}
-			if (typeof options?.filterMatchedTopics === "function") {
-				const matchedIds = specs.filter(function(s) { return resolveSpecNoul(s) >= s.threshold }).map(function(s) { return s.qualifiedTopic })
-				if (matchedIds.length > 0) {
-					suppressedTopics = (await options.filterMatchedTopics(matchedIds)) || new Set()
-				}
-			}
+			const matchedIds = specs.filter(function(s) { return resolveSpecNoul(s) >= s.threshold }).map(function(s) { return s.qualifiedTopic })
+			await runDedupFilter(matchedIds, needsPreScoreHydration ? { exactOnly: true } : undefined)
 			let matchedScoreSpecs = specs.filter(function(spec) {
 				if (!allQuestions[spec.scoreKey] || suppressedTopics.has(spec.qualifiedTopic)) return false
 				return resolveSpecNoul(spec) >= spec.threshold
 			})
 			let scoreStateText = stateText
 			let hydratedUpgraded = false
-			if (matchedScoreSpecs.length > 0 && needsPreScoreHydration) {
-				const hydRes = await ensureHydrated()
-				hydratedUpgraded = hydRes.upgraded
-				if (hydratedUpgraded) {
-					scoreStateText = this._buildStateText(hydRes.article)
-					if (typeof options?.filterMatchedTopics === "function") {
-						const remainingIds = matchedScoreSpecs.map(function(s) { return s.qualifiedTopic })
-						const postHydrateSuppressed = (await options.filterMatchedTopics(remainingIds)) || new Set()
-						for (const qId of postHydrateSuppressed) {
-							suppressedTopics.add(qId)
-						}
-						matchedScoreSpecs = matchedScoreSpecs.filter(function(spec) {
-							return !suppressedTopics.has(spec.qualifiedTopic)
-						})
+			if (needsPreScoreHydration) {
+				if (matchedScoreSpecs.length > 0) {
+					const hydRes = await ensureHydrated()
+					hydratedUpgraded = hydRes.upgraded
+					if (hydratedUpgraded) {
+						scoreStateText = this._buildStateText(hydRes.article)
+					} else if (initiallyChoppedStub) {
+						unhydratableStub = true
+						matchedScoreSpecs = []
 					}
-				} else if (initiallyChoppedStub) {
-					unhydratableStub = true
-					matchedScoreSpecs = []
 				}
+				const remainingIds = specs
+					.filter(function(s) {
+						return !suppressedTopics.has(s.qualifiedTopic) && !(unhydratableStub && s.hasRubricScoring) && resolveSpecNoul(s) >= s.threshold
+					})
+					.map(function(s) { return s.qualifiedTopic })
+				await runDedupFilter(remainingIds)
+				matchedScoreSpecs = matchedScoreSpecs.filter(function(spec) {
+					return !suppressedTopics.has(spec.qualifiedTopic)
+				})
 			}
 			for (let c = 0; c < matchedScoreSpecs.length; c += chunkSize) {
 				const scoreSpecChunk = matchedScoreSpecs.slice(c, c + chunkSize)
