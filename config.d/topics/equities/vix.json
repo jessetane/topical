@@ -5,7 +5,8 @@
 	"is_public": true,
 	"sources": [
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EVIX&region=US&lang=en-US",
-		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=VXX&region=US&lang=en-US",
+		"https://spotgamma.substack.com/feed",
+		"https://spotgamma.com/feed/",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=SPY&region=US&lang=en-US",
 		"https://feeds.finance.yahoo.com/rss/2.0/headline?s=QQQ&region=US&lang=en-US",
