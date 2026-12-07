@@ -518,3 +518,85 @@ test("Deduplication - Semantic verifier defers until post-hydration, widens snip
 	assert.ok(deferredRes.score_delta > 0)
 	db.close()
 })
+
+test("Deduplication - Zero or negligible prior deltas on scored topics never semantically block substantive follow-ups while preserving exact reprint suppression", async function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "GRID_STATUS", owner_id: "", name: "Grid Status", match: "Match grid status", score: "Score grid status" })
+	let verifyCalls = 0
+	const jev = new JevScorer("test-key", "jev-latest", {
+		articleFetch: null,
+		fetch: async function (_url, opts) {
+			const body = JSON.parse(opts.body)
+			const qKeys = Object.keys(body.questions)
+			if (qKeys[0].startsWith("dup_")) {
+				verifyCalls++
+				const ans = {}
+				for (const k of qKeys) ans[k] = { noul: 0.92 }
+				return { ok: true, json: async function () { return { answers: ans } } }
+			}
+			const answers = {}
+			for (const k of qKeys) {
+				if (k.endsWith("_match")) answers[k] = { noul: 0.92 }
+				if (k.endsWith("_score")) {
+					if (body.state.includes("bulletin unchanged")) answers[k] = { score: 2.0, confidence: 0.5 }
+					else if (body.state.includes("marginal telemetry")) answers[k] = { score: 1.78, confidence: 0.45 }
+					else answers[k] = { score: 0.9, confidence: 0.92 }
+				}
+			}
+			return { ok: true, json: async function () { return { answers } } }
+		}
+	})
+	const scorer = new Scorer(jev)
+	const now = Date.now()
+	const zeroBulletin = {
+		id: "grid_zero_1",
+		title: "Agency releases routine monthly bulletin unchanged",
+		content: "Routine bulletin unchanged from prior monthly telemetry summary.",
+		published_at: now - 60000
+	}
+	db.articles.insert(zeroBulletin)
+	const zRes = await scorer.evaluateArticle(db, "GRID_STATUS", zeroBulletin)
+	assert.equal(zRes.score_delta, 0)
+	const exactReprint = {
+		id: "grid_zero_exact",
+		title: "Agency releases routine monthly bulletin unchanged - Wire",
+		content: "Routine bulletin unchanged from prior monthly telemetry summary.",
+		published_at: now - 55000
+	}
+	db.articles.insert(exactReprint)
+	const exactRes = await scorer.evaluateArticle(db, "GRID_STATUS", exactReprint)
+	assert.equal(exactRes.duplicate, true, "Exact content reprint of a 0.0 log must still suppress without LLM verification")
+	assert.equal(verifyCalls, 0)
+	const microTick = {
+		id: "grid_micro_1",
+		title: "Regional operator posts marginal telemetry note",
+		content: "Operator marginal telemetry note shows slight variance in output.",
+		published_at: now - 50000
+	}
+	db.articles.insert(microTick)
+	const microRes = await scorer.evaluateArticle(db, "GRID_STATUS", microTick)
+	assert.ok(Math.abs(microRes.score_delta) > 0 && Math.abs(microRes.score_delta) < 0.02, `Expected micro delta < 0.02, got ${microRes.score_delta}`)
+	assert.equal(verifyCalls, 0, "Zero-delta prior log must not trigger semantic dedup verification")
+	const substantiveWire = {
+		id: "grid_substantive_1",
+		title: "Regional grid suffers unexpected generation shortfall",
+		content: "Independent grid data revealed an unexpected generation shortfall far below seasonal forecasts.",
+		published_at: now - 40000
+	}
+	db.articles.insert(substantiveWire)
+	const subRes = await scorer.evaluateArticle(db, "GRID_STATUS", substantiveWire)
+	assert.equal(verifyCalls, 0, "Negligible (< 0.02) prior log must not semantically block substantive follow-up")
+	assert.equal(subRes.duplicate, undefined)
+	assert.ok(subRes.score_delta < -0.20, `Substantive follow-up must score freely (got ${subRes.score_delta})`)
+	const followOnRewrite = {
+		id: "grid_rewrite_1",
+		title: "Power shortfall hits regional grid below forecasts",
+		content: "Syndicated report summarizing the unexpected regional generation shortfall.",
+		published_at: now - 30000
+	}
+	db.articles.insert(followOnRewrite)
+	const dupRes = await scorer.evaluateArticle(db, "GRID_STATUS", followOnRewrite)
+	assert.equal(verifyCalls, 1, "Substantive scored log (|delta| >= 0.02) must enter semantic dedup pool")
+	assert.equal(dupRes.duplicate, true, "Syndicated rewrite after substantive shift must be suppressed as duplicate")
+	db.close()
+})

@@ -3,7 +3,7 @@ import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
 import { BaseScorer, normalizeEntities } from "./scorers/base.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, BURST_LOOKBACK_MS } from "./topic.js"
-import { findDuplicateCandidates, isExactContentMatch } from "./dedup.js"
+import { findDuplicateCandidates, isExactContentMatch, MIN_SEMANTIC_DEDUP_DELTA } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
 
 export function createDefaultScorerProvider(engineConfig = null) {
@@ -261,7 +261,9 @@ export class Scorer {
 				if (!entry) continue
 				const candidates = findDuplicateCandidates(db, entry.parsed, article, {
 					lookbackMs: scorerRef.dedupLookbackMs,
-					engineConfig: scorerRef.engineConfig
+					engineConfig: scorerRef.engineConfig,
+					exactOnly: exactOnly,
+					minAbsDelta: entry.hasScoring ? MIN_SEMANTIC_DEDUP_DELTA : 0
 				})
 				if (candidates.length === 0) continue
 				const exactHit = candidates.find(function(c) { return isExactContentMatch(article, c) })

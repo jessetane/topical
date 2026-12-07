@@ -1,7 +1,9 @@
 import { loadEngineConfig } from "./config.js"
 import { normalizeTitle, hydrateArticleRow } from "./db/articles.js"
+import { mapJevScoreToDelta } from "./scorers/jev.js"
 
 export const DEFAULT_DEDUP_LOOKBACK_MS = 86400000
+export const MIN_SEMANTIC_DEDUP_DELTA = 0.02
 const LOG_CREATED_GRACE_MS = 7 * 86400000
 
 const FTS_STOP_WORDS = new Set([
@@ -44,6 +46,24 @@ export function buildCandidateFtsQuery(article, maxTerms = 20) {
 	return terms.join(" OR ")
 }
 
+function resolvePriorImpactMagnitude(scoreDelta, metadataJson) {
+	let mag = Math.abs(Number(scoreDelta ?? 0)) || 0
+	if (!metadataJson) return mag
+	let meta = metadataJson
+	if (typeof metadataJson === "string") {
+		try { meta = JSON.parse(metadataJson) } catch { return mag }
+	}
+	if (!meta || typeof meta !== "object") return mag
+	if (typeof meta.effective_delta === "number" && !isNaN(meta.effective_delta)) {
+		mag = Math.max(mag, Math.abs(meta.effective_delta))
+	}
+	const rawScore = meta.jev?.raw_score ?? meta.jev?.score?.score
+	if (typeof rawScore === "number" && !isNaN(rawScore)) {
+		mag = Math.max(mag, Math.abs(mapJevScoreToDelta(rawScore)))
+	}
+	return mag
+}
+
 export function findDuplicateCandidates(db, parsedTopic, article, options = {}) {
 	if (!db?.sqlite || !parsedTopic?.id || !article) return []
 	const lookbackMs = typeof options.lookbackMs === "number"
@@ -52,6 +72,10 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 	const maxCandidates = typeof options.maxCandidates === "number" && options.maxCandidates > 0
 		? options.maxCandidates
 		: 5
+	const minAbsDelta = typeof options.minAbsDelta === "number" && options.minAbsDelta > 0
+		? options.minAbsDelta
+		: 0
+	const exactOnly = Boolean(options.exactOnly)
 	const rawTs = article.published_at || article.ingested_at || article.created_at
 	const parsedTs = rawTs ? (typeof rawTs === "number" ? rawTs : new Date(rawTs).getTime()) : Date.now()
 	const targetTime = (!isNaN(parsedTs) && parsedTs > 0) ? parsedTs : Date.now()
@@ -60,7 +84,7 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 	const minLogCreated = minPub - LOG_CREATED_GRACE_MS
 	const excludeId = article.id || null
 	const rows = db.sqlite.prepare(`
-		SELECT a.rowid AS seq, a.*
+		SELECT a.rowid AS seq, a.*, l.score_delta AS prior_score_delta, l.metadata_json AS prior_metadata_json
 		FROM logs l
 		JOIN articles a ON a.id = l.article_id
 		WHERE l.owner_id = ?
@@ -76,12 +100,24 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 	if (rows.length === 0) return []
 	const byId = new Map()
 	const prior = []
+	const seenIds = new Set()
 	for (const row of rows) {
-		if (!row?.id || byId.has(row.id)) continue
+		if (!row?.id || seenIds.has(row.id)) continue
+		seenIds.add(row.id)
+		const priorDelta = row.prior_score_delta
+		const priorMeta = row.prior_metadata_json
+		delete row.prior_score_delta
+		delete row.prior_metadata_json
 		const hydrated = hydrateArticleRow(row)
+		if (isExactContentMatch(article, hydrated)) {
+			return [hydrated]
+		}
+		if (exactOnly) continue
+		if (minAbsDelta > 0 && resolvePriorImpactMagnitude(priorDelta, priorMeta) < minAbsDelta) continue
 		byId.set(hydrated.id, hydrated)
 		prior.push(hydrated)
 	}
+	if (exactOnly || prior.length === 0) return []
 	if (prior.length <= maxCandidates) return prior
 	const selected = []
 	const selectedIds = new Set()
