@@ -1928,5 +1928,7 @@ test("geopolitics scopes match to strategic cross-border shifts and drops Guardi
 	assert.match(geo.match, /single-company corporate compliance or governance probes/, "geopolitics match must reject single-company hearing/probe floods")
 	assert.match(geo.match, /friendly-fire accidents\/investigations/, "geopolitics match must reject military mishaps and tactical attrition noise")
 	assert.match(geo.match, /maritime chokepoints/, "geopolitics match must preserve strategic chokepoint and trade infrastructure shocks")
+	const eg = db.topics.get("economic_growth", "")
+	assert.match(eg.score, /underlying numeric print rather than cautious agency boilerplate/, "economic_growth score rubric must evaluate official releases by numeric print over statistical boilerplate")
 	db.close()
 })
