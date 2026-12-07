@@ -1,7 +1,7 @@
 {
 	"id": "energy",
 	"name": "Global Energy Markets, Power Grid & Commodities",
-	"description": "Global energy markets, crude oil and natural gas pricing, power grid capacity, electricity generation, nuclear and renewable energy infrastructure, and OPEC+ supply policy.",
+	"description": "Global energy supply, crude oil and natural gas pricing, power grid capacity, electricity generation, nuclear and renewable energy infrastructure, and OPEC+ output policy.",
 	"is_public": true,
 	"extends": "theme",
 	"sources": [
@@ -10,7 +10,8 @@
 		"https://oilprice.com/rss/main",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19836768"
 	],
-	"score": "Score intrinsically for global energy and power price/supply pressure weighted by global commodity or grid scale (EIA inventory prints, OPEC+ output policy, benchmark crude/gas/LNG shocks, or regional power-grid deficits command weight; isolated single-well updates, minor single-company contract PRs, or routine single-producer earnings recaps must be scored as neutral Bucket 2 / 0.0): +1.0 indicates rising benchmark energy/fuel prices, OPEC+ production cuts, power grid deficits, or major supply disruptions; -1.0 indicates falling benchmark energy prices, OPEC+ output increases, oversupply, or major inventory builds.",
+	"match": "Focus on global benchmark crude oil, natural gas, LNG, and wholesale electricity price moves, EIA/IEA inventory and production releases, OPEC+ output decisions, major maritime chokepoint, pipeline, or refinery supply disruptions, and systemic power-grid capacity expansions or deficits. Reject isolated single-well updates, minor single-company contract or earnings recaps, routine localized policy debates or small-scale renewable/storage project announcements lacking regional grid or commodity impact, and speculative energy-transition commentary without concrete supply or capacity commitments.",
+	"score": "Score intrinsically for global energy supply abundance, grid resilience, and price relief weighted by global commodity or regional grid scale (EIA/IEA inventory prints, OPEC+ output policy, benchmark crude/gas/LNG shocks, maritime/pipeline/refinery disruptions, or systemic power-grid capacity shifts command weight; isolated single-well updates, minor single-company contract PRs, routine single-producer earnings recaps, or small-scale local project approvals must be scored as neutral Bucket 2 / 0.0): +1.0 indicates abundant energy supply, falling benchmark oil/gas/LNG/power prices, OPEC+ production increases, oversupply or major inventory builds, major new power-generation/nuclear/renewable/grid-storage capacity additions, or falling grid/fuel costs; -1.0 indicates energy supply disruptions (tanker, chokepoint, pipeline, or refinery attacks or outages), rising benchmark energy/fuel prices, OPEC+ production cuts, major inventory draws, or acute power-grid deficits and shortages.",
 	"meta": {
 		"keywords": [
 			"crude oil OPEC",

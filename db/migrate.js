@@ -42,6 +42,7 @@ import * as m038 from "./migrations/038_tier_platform_feed_intervals.js"
 import * as m039 from "./migrations/039_sec_submissions_api.js"
 import * as m040 from "./migrations/040_remove_primary_flag.js"
 import * as m041 from "./migrations/041_repair_synthesized_leaf_decay.js"
+import * as m042 from "./migrations/042_invert_energy_polarity.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -87,7 +88,8 @@ const BUILTIN_MIGRATIONS = [
 	["038_tier_platform_feed_intervals.js", m038],
 	["039_sec_submissions_api.js", m039],
 	["040_remove_primary_flag.js", m040],
-	["041_repair_synthesized_leaf_decay.js", m041]
+	["041_repair_synthesized_leaf_decay.js", m041],
+	["042_invert_energy_polarity.js", m042]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 

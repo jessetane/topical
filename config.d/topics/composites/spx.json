@@ -9,7 +9,7 @@
 		"inflation": -0.05,
 		"economic_growth": 0.05,
 		"geopolitics": 0.03,
-		"energy": -0.03,
+		"energy": 0.03,
 		"supply_chain": 0.02,
 		"regulation": 0.02,
 		"technology": 0.08,

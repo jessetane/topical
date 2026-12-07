@@ -1798,3 +1798,123 @@ test("Stage-1 match prompts include domain-neutral noise exclusions and aligned 
 	assert.ok(byPrefix.TSLA.includes("unconfirmed M&A rumors"), "equity/TSLA match must reject affiliate recaps on unconfirmed M&A rumors")
 	db.close()
 })
+
+test("energy aligns to abundance/price-relief polarity (+0.03 in SPX) and Migration 042 idempotently inverts legacy energy history", async function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const energy = db.topics.get("energy", "")
+	const spx = db.topics.get("SPX", "")
+	assert.equal(spx.dependencies.energy, 0.03, "SPX must weight energy positively (+0.03) under abundance/price-relief polarity")
+	assert.match(energy.score, /\+1\.0 indicates abundant energy supply, falling benchmark/, "energy +1.0 pole must anchor supply abundance, price relief, and capacity additions")
+	assert.match(energy.score, /-1\.0 indicates energy supply disruptions/, "energy -1.0 pole must anchor supply disruptions, rising prices, and grid deficits")
+	assert.match(energy.match, /small-scale renewable\/storage project announcements/, "energy match must reject small-scale local project noise")
+	const { up: up042, ENERGY_POLARITY_FLIP_CUTOFF_MS } = await import("../db/migrations/042_invert_energy_polarity.js")
+	const preTs = ENERGY_POLARITY_FLIP_CUTOFF_MS - 3600000
+	const postTs = ENERGY_POLARITY_FLIP_CUTOFF_MS + 3600000
+	db.articles.insert({ id: "en_pre_1", title: "OPEC+ cuts supply", published_at: preTs })
+	db.articles.insert({ id: "en_post_1", title: "US crude surplus grows", published_at: postTs })
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "en_pre_1",
+		topic_id: "energy",
+		owner_id: "",
+		old_score: 0.40,
+		new_score: 0.55,
+		score_delta: 0.15,
+		confidence: 0.90,
+		created_at: preTs,
+		metadata_json: {
+			effective_delta: 0.15,
+			jev: {
+				raw_score: 3.20,
+				score: {
+					score: 3.20,
+					probabilities: { "0": 0.01, "1": 0.04, "2": 0.10, "3": 0.60, "4": 0.25 }
+				}
+			}
+		}
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "en_post_1",
+		topic_id: "energy",
+		owner_id: "",
+		old_score: -0.55,
+		new_score: -0.40,
+		score_delta: 0.15,
+		confidence: 0.85,
+		created_at: postTs,
+		metadata_json: {
+			jev: {
+				raw_score: 2.80,
+				score: {
+					score: 2.80,
+					probabilities: { "0": 0.02, "1": 0.05, "2": 0.13, "3": 0.70, "4": 0.10 }
+				}
+			}
+		}
+	})
+	db.topicState.upsert({
+		topic_id: "energy",
+		owner_id: "",
+		score: 0.55,
+		confidence: 0.90,
+		score_at_last_shift: 0.55,
+		score_at_last_synthesis: 0.55,
+		synthesized_at: preTs,
+		thesis: "Old tight energy thesis",
+		updated_at: preTs
+	})
+	const preSpxAttr = {
+		energy: { norm_weight: -0.03, score: 0.55, confidence: 0.90, contribution: -0.0165, evaluated: true }
+	}
+	db.topicState.upsert({
+		topic_id: "SPX",
+		owner_id: "",
+		score: -0.0165,
+		confidence: 0.90,
+		score_at_last_shift: -0.0165,
+		factor_attribution: preSpxAttr,
+		updated_at: preTs
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "SPX",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: -0.0165,
+		score_delta: -0.0165,
+		confidence: 0.90,
+		created_at: preTs,
+		metadata_json: {
+			factor_attribution: preSpxAttr
+		}
+	})
+	up042({ sqlite: db.sqlite })
+	up042({ sqlite: db.sqlite })
+	const energyLogs = db.logs.list({ topicId: "energy", event: "analyzed", isAdmin: true })
+	const preLog = energyLogs.find(function(l) { return l.article_id === "en_pre_1" })
+	const postLog = energyLogs.find(function(l) { return l.article_id === "en_post_1" })
+	assert.equal(preLog.old_score, -0.40)
+	assert.equal(preLog.new_score, -0.55)
+	assert.equal(preLog.score_delta, -0.15)
+	assert.equal(preLog.metadata_json.effective_delta, -0.15)
+	assert.equal(preLog.metadata_json.jev.raw_score, 0.80)
+	assert.equal(preLog.metadata_json.jev.score.probabilities["0"], 0.25)
+	assert.equal(postLog.score_delta, 0.15, "Post-cutoff energy logs must remain untouched")
+	const rawEnergyState = db.topicState.get("energy", "", { raw: true })
+	assert.equal(rawEnergyState.score, -0.55)
+	assert.equal(rawEnergyState.score_at_last_shift, -0.55)
+	assert.equal(rawEnergyState.score_at_last_synthesis, null)
+	assert.equal(rawEnergyState.synthesized_at, null)
+	const rawSpxState = db.topicState.get("SPX", "", { raw: true })
+	assert.equal(rawSpxState.factor_attribution.energy.norm_weight, 0.03)
+	assert.equal(rawSpxState.factor_attribution.energy.score, -0.55)
+	assert.equal(rawSpxState.factor_attribution.energy.contribution, -0.0165)
+	const latestSpxRollup = db.logs.getLatestRollup("SPX", "")
+	assert.equal(latestSpxRollup.metadata_json.factor_attribution.energy.norm_weight, 0.03)
+	assert.equal(latestSpxRollup.metadata_json.factor_attribution.energy.score, -0.55)
+	assert.equal(latestSpxRollup.metadata_json.factor_attribution.energy.contribution, -0.0165)
+	db.close()
+})
