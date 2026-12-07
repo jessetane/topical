@@ -1,4 +1,4 @@
-import { parseTopicId, toQualifiedTopicId, parseDependencies } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, decayLeafState, isCompositeTopic } from "./topic.js"
 import { resolveTopicRef } from "./resolver.js"
 import Queue from "queue"
 
@@ -24,7 +24,8 @@ export function buildConstituentStateMap(compTopic, stateSource, db = null, opti
 		if (depState) {
 			const mappedState = {
 				score: depState.score,
-				confidence: depState.confidence
+				confidence: depState.confidence,
+				updated_at: depState.updated_at
 			}
 			constituentStateMap.set(depQualified, mappedState)
 			constituentStateMap.set(depRef, mappedState)
@@ -427,6 +428,83 @@ export function hydrateCompositeMath(db, compositeTopic, options = {}) {
 	return updatedState
 }
 
+export function computeDecayedRollupBaseline(compTopic, rollup, constituentMap, lastRollupLog, now, db = null) {
+	const baseAttr = lastRollupLog?.metadata_json?.factor_attribution
+	const baselineAt = Number(lastRollupLog?.created_at || 0)
+	if (!baseAttr || typeof baseAttr !== "object" || !(baselineAt > 0) || now <= baselineAt) {
+		return null
+	}
+	const rawDeps = parseDependencies(compTopic)
+	const depEntries = Object.entries(rawDeps)
+	let totalAbsWeight = 0.0
+	for (const [, rawWeight] of depEntries) {
+		totalAbsWeight += Math.abs(Number(rawWeight) || 0)
+	}
+	if (totalAbsWeight === 0.0) {
+		return { score: 0.0, factor_attribution: {} }
+	}
+	const elapsedMs = now - baselineAt
+	const ownerCtx = { id: compTopic.owner_id }
+	let baselineScore = 0.0
+	const decayedAttr = {}
+	for (const [depRef, rawWeight] of depEntries) {
+		const qualified = toQualifiedTopicId(depRef)
+		const weightNum = Number(rawWeight) || 0
+		const normWeight = weightNum / totalAbsWeight
+		const curAttr = rollup.factor_attribution?.[qualified]
+		const prevEntry = baseAttr[qualified]
+		const depParsed = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
+		const depQualified = toQualifiedTopicId(depParsed)
+		let depState = constituentMap.get(depQualified) || constituentMap.get(depRef)
+		if (!depState && compTopic && compTopic.owner_id && !String(depRef).includes("/")) {
+			depState = constituentMap.get(`${compTopic.owner_id}/${depRef}`)
+		}
+		const depUpdatedAt = Number(depState?.updated_at || 0)
+		const wasEvaluated = Boolean(prevEntry && prevEntry.evaluated !== false)
+		let baseScore = 0.0
+		let baseConfidence = 0.0
+		let evaluated = wasEvaluated
+		if (wasEvaluated && depState && depUpdatedAt > 0 && depUpdatedAt <= baselineAt) {
+			baseScore = Math.max(-1.0, Math.min(1.0, Number(depState.score) || 0.0))
+			baseConfidence = Math.max(0.0, Math.min(1.0, Number(depState.confidence) || 0.0))
+		} else if (wasEvaluated) {
+			const prevScore = Math.max(-1.0, Math.min(1.0, Number(prevEntry.score) || 0.0))
+			const prevConf = Math.max(0.0, Math.min(1.0, Number(prevEntry.confidence) || 0.0))
+			const depTopic = db?.topics?.get ? db.topics.get(depParsed.id, depParsed.owner_id) : null
+			if (depTopic && !isCompositeTopic(depTopic) && typeof db?.topicState?.resolveHalfLifeMs === "function") {
+				const halfLifeMs = db.topicState.resolveHalfLifeMs(depTopic, now)
+				if (halfLifeMs) {
+					const decayed = decayLeafState(prevScore, prevConf, elapsedMs, halfLifeMs)
+					baseScore = decayed.score
+					baseConfidence = decayed.confidence
+				} else {
+					baseScore = prevScore
+					baseConfidence = prevConf
+				}
+			} else {
+				baseScore = prevScore
+				baseConfidence = prevConf
+			}
+		} else if (!prevEntry && curAttr?.evaluated && depState && depUpdatedAt > 0 && depUpdatedAt <= baselineAt) {
+			evaluated = false
+		}
+		const contribution = normWeight * baseScore
+		baselineScore += contribution
+		decayedAttr[qualified] = {
+			norm_weight: Number(normWeight.toFixed(4)),
+			score: Number(baseScore.toFixed(4)),
+			confidence: Number(baseConfidence.toFixed(4)),
+			contribution: Number(contribution.toFixed(4)),
+			evaluated: evaluated
+		}
+	}
+	const finalBaselineScore = Math.max(-1.0, Math.min(1.0, baselineScore))
+	return {
+		score: Number(finalBaselineScore.toFixed(4)),
+		factor_attribution: decayedAttr
+	}
+}
+
 export async function rollupAndSynthesizeComposites({
 	db,
 	rankedComposites = [],
@@ -448,9 +526,10 @@ export async function rollupAndSynthesizeComposites({
 		const compTopic = compInfo.topic || compInfo
 		const parsed = parseTopicId(compInfo.id || compTopic)
 		const compQualified = toQualifiedTopicId(parsed)
+		const now = Date.now()
 		const previousState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
 		const oldScore = previousState ? previousState.score : 0.0
-		const constituentMap = buildConstituentStateMap(compTopic, stateMap, db)
+		const constituentMap = buildConstituentStateMap(compTopic, stateMap, db, { now })
 		const rollup = calculateTier1Rollup(compTopic, constituentMap)
 		if (rollup.coverage_ratio === 0 && !previousState) continue
 		const lastShiftScore = (previousState && previousState.score_at_last_shift !== null && previousState.score_at_last_shift !== undefined)
@@ -461,13 +540,15 @@ export async function rollupAndSynthesizeComposites({
 			: null
 		const effectivePriorAttribution = previousState?.factor_attribution || null
 		const lastRollupLog = typeof db.logs?.getLatestRollup === "function" ? db.logs.getLatestRollup(parsed.id, parsed.owner_id) : null
-		const lastShiftAttribution = lastRollupLog?.metadata_json?.factor_attribution || effectivePriorAttribution
+		const decayedBaseline = computeDecayedRollupBaseline(compTopic, rollup, constituentMap, lastRollupLog, now, db)
+		const baselineScore = decayedBaseline ? decayedBaseline.score : lastShiftScore
+		const baselineShiftAttribution = decayedBaseline ? decayedBaseline.factor_attribution : (lastRollupLog?.metadata_json?.factor_attribution || effectivePriorAttribution)
 		const compArticlesRaw = (articlesByComposite instanceof Map && articlesByComposite.has(compQualified))
 			? articlesByComposite.get(compQualified)
 			: fallbackArticles
 		const validCompArticles = (compArticlesRaw || []).filter(function(a) { return a && a.id })
-		const cumulativeDelta = Math.round((rollup.score - lastShiftScore) * 10000) / 10000
-		const attributionShift = computeAttributionShift(rollup.factor_attribution, lastShiftAttribution)
+		const cumulativeDelta = Math.round((rollup.score - baselineScore) * 10000) / 10000
+		const attributionShift = computeAttributionShift(rollup.factor_attribution, baselineShiftAttribution)
 		const resolvedShiftThreshold = (shiftThreshold !== undefined && shiftThreshold !== null)
 			? shiftThreshold
 			: resolveScaledThreshold(engineConfig, rollup.factor_attribution)
@@ -475,7 +556,6 @@ export async function rollupAndSynthesizeComposites({
 		const crossedNetShift = Math.abs(cumulativeDelta) >= resolvedShiftThreshold
 		const crossedRotationShift = resolvedShiftThreshold > 0 && attributionShift >= rotationThreshold
 		let scoreAtLastShift = lastShiftScore
-		const now = Date.now()
 		const triggerArticleIds = validCompArticles.map(function(a) { return a.id })
 		const triggerArticle = validCompArticles.length > 0 ? validCompArticles[validCompArticles.length - 1] : null
 		if (crossedNetShift || crossedRotationShift) {
@@ -485,7 +565,7 @@ export async function rollupAndSynthesizeComposites({
 				dispersion: rollup.dispersion,
 				attribution_shift: attributionShift,
 				factor_attribution: rollup.factor_attribution,
-				previous_factor_attribution: lastShiftAttribution
+				previous_factor_attribution: baselineShiftAttribution
 			}
 			if (triggerArticleIds.length > 0) {
 				shiftMeta.trigger_article_ids = triggerArticleIds
@@ -495,7 +575,7 @@ export async function rollupAndSynthesizeComposites({
 				article_id: null,
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
-				old_score: lastShiftScore,
+				old_score: baselineScore,
 				new_score: rollup.score,
 				score_delta: cumulativeDelta,
 				confidence: rollup.confidence,
@@ -510,7 +590,7 @@ export async function rollupAndSynthesizeComposites({
 				type: "rollup",
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
-				old_score: lastShiftScore,
+				old_score: baselineScore,
 				new_score: rollup.score,
 				score_delta: cumulativeDelta,
 				confidence: rollup.confidence,
@@ -521,7 +601,7 @@ export async function rollupAndSynthesizeComposites({
 				reason: null,
 				trigger_article_ids: triggerArticleIds.length > 0 ? triggerArticleIds : undefined,
 				factor_attribution: rollup.factor_attribution,
-				previous_factor_attribution: lastShiftAttribution,
+				previous_factor_attribution: baselineShiftAttribution,
 				created_at: now
 			}
 			allShifts.push(shift)

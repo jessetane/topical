@@ -1207,3 +1207,113 @@ test("Leaf synthesis triggers on opposing whipsaw shift turnover without re-firi
 	assert.equal(cascadeSynthCalls, 2, "Lazy on-read ensureTopicSynthesized detects offsetting leaf whipsaw via DB shift turnover")
 	assert.equal(lazyUpdated.thesis, "Updated climate thesis #2")
 })
+
+test("Composite rollups strip passive constituent time-decay from score_delta and attribution_shift while preserving real news and rotations", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	const eighteenHoursAgo = now - 18 * 3600000
+	db.topics.upsert({ id: "PORT_FLOW", owner_id: "", name: "Port Flow", score: "Score port throughput" })
+	db.topics.upsert({ id: "WATER_SUPPLY", owner_id: "", name: "Water Supply", score: "Score reservoir levels" })
+	db.topics.upsert({ id: "TRANSIT_LOAD", owner_id: "", name: "Transit Load", score: "Score transit capacity" })
+	db.topics.upsert({ id: "GRID_OUTPUT", owner_id: "", name: "Grid Output", score: "Score generation output" })
+	const comp = db.topics.upsert({
+		id: "REGIONAL_INDEX",
+		owner_id: "",
+		name: "Regional Infrastructure Index",
+		dependencies: {
+			"PORT_FLOW": 0.25,
+			"WATER_SUPPLY": 0.25,
+			"TRANSIT_LOAD": 0.25,
+			"GRID_OUTPUT": 0.25
+		}
+	})
+	for (const id of ["PORT_FLOW", "WATER_SUPPLY", "TRANSIT_LOAD", "GRID_OUTPUT"]) {
+		for (let i = 0; i < 40; i++) {
+			db.logs.insert({
+				event: "analyzed",
+				article_id: `${id}_hist_${i}`,
+				topic_id: id,
+				owner_id: "",
+				old_score: 0.0,
+				new_score: 0.1,
+				score_delta: 0.1,
+				confidence: 0.8,
+				created_at: eighteenHoursAgo - (i + 1) * 1800000
+			})
+		}
+	}
+	db.topicState.upsert({ topic_id: "PORT_FLOW", owner_id: "", score: -0.65, confidence: 0.9, updated_at: eighteenHoursAgo })
+	db.topicState.upsert({ topic_id: "WATER_SUPPLY", owner_id: "", score: -0.95, confidence: 0.9, updated_at: eighteenHoursAgo })
+	db.topicState.upsert({ topic_id: "TRANSIT_LOAD", owner_id: "", score: 0.25, confidence: 0.9, updated_at: eighteenHoursAgo })
+	db.topicState.upsert({ topic_id: "GRID_OUTPUT", owner_id: "", score: 0.20, confidence: 0.9, updated_at: eighteenHoursAgo })
+	const baseAttrAtT0 = {
+		"PORT_FLOW": { norm_weight: 0.25, score: -0.65, confidence: 0.9, contribution: -0.1625, evaluated: true },
+		"WATER_SUPPLY": { norm_weight: 0.25, score: -0.95, confidence: 0.9, contribution: -0.2375, evaluated: true },
+		"TRANSIT_LOAD": { norm_weight: 0.25, score: 0.25, confidence: 0.9, contribution: 0.0625, evaluated: true },
+		"GRID_OUTPUT": { norm_weight: 0.25, score: 0.20, confidence: 0.9, contribution: 0.05, evaluated: true }
+	}
+	db.topicState.upsert({
+		topic_id: "REGIONAL_INDEX",
+		owner_id: "",
+		score: -0.2875,
+		confidence: 0.9,
+		score_at_last_shift: -0.2875,
+		factor_attribution: baseAttrAtT0,
+		updated_at: eighteenHoursAgo
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: null,
+		topic_id: "REGIONAL_INDEX",
+		owner_id: "",
+		old_score: -0.2875,
+		new_score: -0.2875,
+		score_delta: 0.0,
+		confidence: 0.9,
+		metadata_json: {
+			gross_score: 0.5125,
+			conflict: 0.225,
+			dispersion: 0.50,
+			attribution_shift: 0.0,
+			factor_attribution: baseAttrAtT0
+		},
+		created_at: eighteenHoursAgo
+	})
+	const cfg = { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }
+	const portDecayedBefore = db.topicState.get("PORT_FLOW", "", { now }).score
+	assert.ok(Math.abs(portDecayedBefore) < 0.58, `Expected noticeable 18h decay on PORT_FLOW (${portDecayedBefore})`)
+	db.topicState.upsert({ topic_id: "PORT_FLOW", owner_id: "", score: Number((portDecayedBefore - 0.02).toFixed(4)), confidence: 0.9, updated_at: now })
+	const tinyRes = await rollupAndSynthesizeComposites({
+		db,
+		rankedComposites: [{ topic: comp, rank: 1 }],
+		articles: [{ id: "art_tiny_neg", title: "Minor port delay", published_at: now }],
+		engineConfig: cfg
+	})
+	assert.equal(tinyRes.shifts.length, 0, "Passive 18h decay across untouched constituents must not trip rotation/net threshold or emit an inverted positive rollup on a tiny -0.02 leaf tick")
+	db.topicState.upsert({ topic_id: "PORT_FLOW", owner_id: "", score: Number((portDecayedBefore - 0.30).toFixed(4)), confidence: 0.9, updated_at: now + 100 })
+	const realNegRes = await rollupAndSynthesizeComposites({
+		db,
+		rankedComposites: [{ topic: comp, rank: 1 }],
+		articles: [{ id: "art_real_neg", title: "Major port shutdown", published_at: now + 100 }],
+		engineConfig: cfg
+	})
+	assert.equal(realNegRes.shifts.length, 1, "Real -0.30 leaf drop (-0.075 composite impact >= 0.05 scaled threshold) must emit a rollup")
+	const negShift = realNegRes.shifts[0]
+	assert.ok(negShift.score_delta < -0.06 && negShift.score_delta > -0.09, `score_delta (${negShift.score_delta}) must reflect pure -0.075 news impact, not passive decay of untouched constituents`)
+	assert.equal(Number((negShift.old_score + negShift.score_delta).toFixed(4)), negShift.new_score, "Accounting identity old_score + score_delta === new_score must hold exactly")
+	assert.ok(Math.abs(negShift.attribution_shift - Math.abs(negShift.score_delta)) <= 0.001, `attribution_shift (${negShift.attribution_shift}) must exclude untouched decayed constituents`)
+	const waterLive = db.topicState.get("WATER_SUPPLY", "").score
+	const transitLive = db.topicState.get("TRANSIT_LOAD", "").score
+	db.topicState.upsert({ topic_id: "WATER_SUPPLY", owner_id: "", score: Number((waterLive + 0.35).toFixed(4)), confidence: 0.9, updated_at: Date.now() + 200 })
+	db.topicState.upsert({ topic_id: "TRANSIT_LOAD", owner_id: "", score: Number((transitLive - 0.35).toFixed(4)), confidence: 0.9, updated_at: Date.now() + 200 })
+	const rotRes = await rollupAndSynthesizeComposites({
+		db,
+		rankedComposites: [{ topic: comp, rank: 1 }],
+		articles: [{ id: "art_rot", title: "Offsetting regional shift", published_at: Date.now() + 200 }],
+		engineConfig: cfg
+	})
+	assert.equal(rotRes.shifts.length, 1, "Real offsetting news rotation (+0.0875 vs -0.0875 = 0.175 >= 0.10 rotation threshold) must still emit a rollup")
+	assert.ok(Math.abs(rotRes.shifts[0].score_delta) <= 0.002, `Offsetting news rotation must have ~0 net score_delta (got ${rotRes.shifts[0].score_delta})`)
+	assert.ok(rotRes.shifts[0].attribution_shift >= 0.17, `Offsetting news rotation attribution_shift must capture real rotation (got ${rotRes.shifts[0].attribution_shift})`)
+	db.close()
+})
