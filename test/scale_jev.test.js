@@ -1930,5 +1930,8 @@ test("geopolitics scopes match to strategic cross-border shifts and drops Guardi
 	assert.match(geo.match, /maritime chokepoints/, "geopolitics match must preserve strategic chokepoint and trade infrastructure shocks")
 	const eg = db.topics.get("economic_growth", "")
 	assert.match(eg.score, /underlying numeric print rather than cautious agency boilerplate/, "economic_growth score rubric must evaluate official releases by numeric print over statistical boilerplate")
+	const inf = db.topics.get("inflation", "")
+	assert.match(inf.match, /Reject retail-sales, GDP, employment/, "inflation match must reject non-inflation macro wraps mentioning cost-of-living in passing")
+	assert.match(inf.score, /actual monthly\/annualized numeric rate relative to the ~2% target/, "inflation score must anchor raw official BLS/BEA prints against the ~2% target")
 	db.close()
 })
