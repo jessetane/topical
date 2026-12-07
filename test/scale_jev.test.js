@@ -1479,6 +1479,7 @@ test("VIX Stage-2 finance cross-pollination, index/options RSS routing, and mark
 	})
 	engine.db.topics.seedStandardTopics()
 	engine.addWatchedTopic("SPX")
+	engine.addWatchedTopic("VIX")
 	const vixTopic = engine.db.topics.get("VIX", "")
 	assert.deepEqual(vixTopic.themes, ["finance"], "VIX must subscribe to finance theme for Stage-2 cross-pollination")
 	assert.ok(vixTopic.sources.some(function(s) { return s.includes("s=SPY") }), "VIX must include SPY options/index Yahoo RSS feed")
