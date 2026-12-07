@@ -1918,3 +1918,15 @@ test("energy aligns to abundance/price-relief polarity (+0.03 in SPX) and Migrat
 	assert.equal(latestSpxRollup.metadata_json.factor_attribution.energy.contribution, -0.0165)
 	db.close()
 })
+
+test("geopolitics scopes match to strategic cross-border shifts and drops Guardian world-news feed", function() {
+	const db = createDb(":memory:")
+	db.topics.seedStandardTopics()
+	const geo = db.topics.get("geopolitics", "")
+	assert.equal(geo.sources.includes("https://www.theguardian.com/world/rss"), false, "geopolitics must not subscribe to high-noise Guardian world feed")
+	assert.equal(geo.sources.includes("https://feeds.bbci.co.uk/news/world/rss.xml"), true, "geopolitics preserves BBC world wire coverage")
+	assert.match(geo.match, /single-company corporate compliance or governance probes/, "geopolitics match must reject single-company hearing/probe floods")
+	assert.match(geo.match, /friendly-fire accidents\/investigations/, "geopolitics match must reject military mishaps and tactical attrition noise")
+	assert.match(geo.match, /maritime chokepoints/, "geopolitics match must preserve strategic chokepoint and trade infrastructure shocks")
+	db.close()
+})
