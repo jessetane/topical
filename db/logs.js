@@ -426,52 +426,41 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 	}
 	const offset = rawOffset
 	const targetOwnerId = (ownerId !== null && ownerId !== undefined) ? ownerId : ((options && options.ownerId !== undefined) ? options.ownerId : null)
-	const conditions = ["l.score_delta IS NOT NULL", "(l.score_delta != 0 OR (l.event = 'analyzed' AND l.article_id IS NULL))"]
-	const params = []
-	let joinTopics = false
-	if (Array.isArray(options?.topics) && options.topics.length > 0) {
-		const orClauses = []
-		for (const item of options.topics) {
-			const parsed = parseTopicRef(item.id || item, item.owner_id !== undefined ? item.owner_id : targetOwnerId)
-			orClauses.push("(l.owner_id = ? AND l.topic_id = ?)")
-			params.push(parsed.owner_id, parsed.id)
-		}
-		conditions.push(`(${orClauses.join(" OR ")})`)
-	} else if (topicId) {
-		const parsed = parseTopicRef(topicId, targetOwnerId)
-		conditions.push("l.owner_id = ? AND l.topic_id = ?")
-		params.push(parsed.owner_id, parsed.id)
-	} else if (targetOwnerId !== null) {
-		conditions.push("l.owner_id = ?")
-		params.push(targetOwnerId)
-	} else if (!options || !options.isAdmin) {
-		const userId = (options && options.userId) || ""
-		joinTopics = true
-		conditions.push("(l.owner_id = '' OR l.owner_id = ? OR t.is_public = 1)")
-		params.push(userId)
-	}
+	const baseConditions = ["l.score_delta IS NOT NULL", "(l.score_delta != 0 OR (l.event = 'analyzed' AND l.article_id IS NULL))"]
+	const baseParams = []
 	if (hasAfterId) {
-		conditions.push("l.id > ?")
-		params.push(afterIdVal)
+		baseConditions.push("l.id > ?")
+		baseParams.push(afterIdVal)
 	}
 	if (untilIdVal !== null) {
-		conditions.push("l.id <= ?")
-		params.push(untilIdVal)
+		baseConditions.push("l.id <= ?")
+		baseParams.push(untilIdVal)
 	}
 	if (minDeltaVal !== null) {
 		const absMin = Math.abs(minDeltaVal)
-		conditions.push("(ABS(l.score_delta) >= ? OR (l.event = 'analyzed' AND l.article_id IS NULL AND COALESCE(CAST(json_extract(l.metadata_json, '$.attribution_shift') AS REAL), 0) >= ?))")
-		params.push(absMin, absMin * 2)
+		baseConditions.push("(ABS(l.score_delta) >= ? OR (l.event = 'analyzed' AND l.article_id IS NULL AND COALESCE(CAST(json_extract(l.metadata_json, '$.attribution_shift') AS REAL), 0) >= ?))")
+		baseParams.push(absMin, absMin * 2)
 	}
 	if (sinceVal !== null) {
-		conditions.push("l.created_at >= ?")
-		params.push(sinceVal)
+		baseConditions.push("l.created_at >= ?")
+		baseParams.push(sinceVal)
 	}
 	if (untilVal !== null) {
-		conditions.push("l.created_at <= ?")
-		params.push(untilVal)
+		baseConditions.push("l.created_at <= ?")
+		baseParams.push(untilVal)
 	}
-	params.push(parsedLimit, offset)
+	const uniqueTopics = []
+	if (Array.isArray(options?.topics) && options.topics.length > 0) {
+		const seenTopics = new Set()
+		for (const item of options.topics) {
+			const parsed = parseTopicRef(item.id || item, item.owner_id !== undefined ? item.owner_id : targetOwnerId)
+			const key = `${parsed.owner_id}\0${parsed.id}`
+			if (seenTopics.has(key)) continue
+			seenTopics.add(key)
+			uniqueTopics.push(parsed)
+		}
+	}
+	const usePerTopicUnion = !hasAfterId && uniqueTopics.length > 1 && uniqueTopics.length <= 100
 	const orderClause = hasAfterId ? "ORDER BY l.id ASC" : "ORDER BY l.created_at DESC, l.id DESC"
 	const needReason = !fieldsMap || fieldsMap.has("reason")
 	const needEntities = !fieldsMap || fieldsMap.has("entities")
@@ -499,15 +488,60 @@ export function getShifts (db, topicId = null, ownerId = null, limit = 20, optio
 		articleCols = `, ${artColList.join(", ")}`
 		articleJoin = "LEFT JOIN articles a ON l.article_id = a.id"
 	}
-	const rows = db.prepare(`
-		SELECT ${logCols.join(", ")}${articleCols}
-		FROM logs l
-		${joinTopics ? "LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id" : ""}
-		${articleJoin}
-		WHERE ${conditions.join(" AND ")}
-		${orderClause}
-		LIMIT ? OFFSET ?
-	`).all(...params)
+	let rows
+	if (usePerTopicUnion) {
+		const perTopicLimit = parsedLimit + offset
+		const sharedWhere = baseConditions.join(" AND ")
+		const branches = []
+		const unionParams = []
+		for (const parsed of uniqueTopics) {
+			branches.push(`SELECT id FROM (SELECT l.id FROM logs l WHERE l.owner_id = ? AND l.topic_id = ? AND ${sharedWhere} ORDER BY l.created_at DESC, l.id DESC LIMIT ?)`)
+			unionParams.push(parsed.owner_id, parsed.id, ...baseParams, perTopicLimit)
+		}
+		unionParams.push(parsedLimit, offset)
+		rows = db.prepare(`
+			SELECT ${logCols.join(", ")}${articleCols}
+			FROM (${branches.join(" UNION ALL ")}) c
+			JOIN logs l ON l.id = c.id
+			${articleJoin}
+			ORDER BY l.created_at DESC, l.id DESC
+			LIMIT ? OFFSET ?
+		`).all(...unionParams)
+	} else {
+		const conditions = [...baseConditions]
+		const params = [...baseParams]
+		let joinTopics = false
+		if (uniqueTopics.length > 0) {
+			const orClauses = []
+			for (const parsed of uniqueTopics) {
+				orClauses.push("(l.owner_id = ? AND l.topic_id = ?)")
+				params.push(parsed.owner_id, parsed.id)
+			}
+			conditions.push(`(${orClauses.join(" OR ")})`)
+		} else if (topicId) {
+			const parsed = parseTopicRef(topicId, targetOwnerId)
+			conditions.push("l.owner_id = ? AND l.topic_id = ?")
+			params.push(parsed.owner_id, parsed.id)
+		} else if (targetOwnerId !== null) {
+			conditions.push("l.owner_id = ?")
+			params.push(targetOwnerId)
+		} else if (!options || !options.isAdmin) {
+			const userId = (options && options.userId) || ""
+			joinTopics = true
+			conditions.push("(l.owner_id = '' OR l.owner_id = ? OR t.is_public = 1)")
+			params.push(userId)
+		}
+		params.push(parsedLimit, offset)
+		rows = db.prepare(`
+			SELECT ${logCols.join(", ")}${articleCols}
+			FROM logs l
+			${joinTopics ? "LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id" : ""}
+			${articleJoin}
+			WHERE ${conditions.join(" AND ")}
+			${orderClause}
+			LIMIT ? OFFSET ?
+		`).all(...params)
+	}
 	return rows.map(function (row) {
 		const h = hydrate(row)
 		if (includeArticle && subArt && h.article_id) {
