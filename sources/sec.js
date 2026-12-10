@@ -293,8 +293,11 @@ export class SecSource extends BaseSource {
 			const primaryDocUrl = (primaryDoc && (docLower.endsWith(".htm") || docLower.endsWith(".html") || docLower.endsWith(".txt")))
 				? `https://www.sec.gov/Archives/edgar/data/${cikInt}/${adshNoDash}/${primaryDoc}`
 				: null
-			const summary = formatSecItemsSummary(rawForm, recent.items?.[i])
-			const titleBase = `${rawForm} - ${recent.primaryDocDescription?.[i] && recent.primaryDocDescription[i].toUpperCase() !== rawForm ? recent.primaryDocDescription[i] : defaultFormLabel(rawForm)}`
+			const rawItems = recent.items?.[i]
+			const hasItems = Array.isArray(rawItems) ? rawItems.length > 0 : Boolean(rawItems && String(rawItems).trim())
+			const summary = formatSecItemsSummary(rawForm, rawItems)
+			const desc = recent.primaryDocDescription?.[i] && recent.primaryDocDescription[i].toUpperCase() !== rawForm ? recent.primaryDocDescription[i] : defaultFormLabel(rawForm)
+			const titleBase = hasItems ? `${rawForm} - ${summary}` : `${rawForm} - ${desc}`
 			const title = entityTicker && !titleBase.toUpperCase().includes(entityTicker)
 				? `[SEC: ${entityTicker}] ${titleBase}`
 				: titleBase
