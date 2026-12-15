@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { normalizeTitle } from "../db/articles.js"
+import { findDuplicateCandidates, rankPriorCandidates } from "../dedup.js"
 import { Scorer } from "../scorer.js"
 import { JevScorer } from "../scorers/jev.js"
 
@@ -598,5 +599,57 @@ test("Deduplication - Zero or negligible prior deltas on scored topics never sem
 	const dupRes = await scorer.evaluateArticle(db, "GRID_STATUS", followOnRewrite)
 	assert.equal(verifyCalls, 1, "Substantive scored log (|delta| >= 0.02) must enter semantic dedup pool")
 	assert.equal(dupRes.duplicate, true, "Syndicated rewrite after substantive shift must be suppressed as duplicate")
+	db.close()
+})
+
+test("Deduplication - In-memory IDF ranking skips articles_fts, down-weights stop words/years, and preserves recency slot", function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "CULTURE", owner_id: "", name: "Culture", match: "Match culture", score: "Score culture" })
+	const now = Date.now()
+	const target = {
+		id: "cult_target",
+		title: "Kunsthalle Zürich unveils retrospective of sculptor Giacometti",
+		content: "Curators unveiled new bronze galleries in the 2026 exhibition schedule.",
+		published_at: now - 3600000 * 10
+	}
+	db.articles.insert(target)
+	db.logs.insert({ event: "analyzed", article_id: target.id, topic_id: "CULTURE", owner_id: "", score_delta: 0.25, created_at: target.published_at })
+	for (let i = 1; i <= 12; i++) {
+		const isLatest = i === 12
+		const filler = {
+			id: `cult_filler_${i}`,
+			title: isLatest ? "Downtown symphony announces autumn program" : `The 2026 museum schedule and gallery guide for the season ${i}`,
+			content: isLatest ? "Orchestra conductors previewed chamber repertoire." : `This was a seasonal overview for the 2026 calendar and visitors in wing ${i}.`,
+			published_at: now - 3600000 * (9 - i * 0.5)
+		}
+		db.articles.insert(filler)
+		db.logs.insert({ event: "analyzed", article_id: filler.id, topic_id: "CULTURE", owner_id: "", score_delta: 0.2, created_at: filler.published_at })
+	}
+	const incoming = {
+		id: "cult_incoming",
+		title: "The 2026 retrospective for Giacometti sculptures opens at Kunsthalle",
+		content: "The exhibition schedule and galleries were announced for the 2026 season.",
+		published_at: now - 1000
+	}
+	const preparedSql = []
+	const origPrepare = db.sqlite.prepare.bind(db.sqlite)
+	db.sqlite.prepare = function (sql) {
+		preparedSql.push(sql)
+		return origPrepare(sql)
+	}
+	const candidates = findDuplicateCandidates(db, { id: "CULTURE", owner_id: "" }, incoming, { maxCandidates: 5 })
+	assert.equal(preparedSql.some(function (s) { return s.includes("articles_fts") }), false, "Candidate ranking must not query articles_fts")
+	assert.equal(candidates.length, 5)
+	assert.equal(candidates[0].id, "cult_target", "Rare entity + plural match must outrank stop-word/year overlap")
+	assert.equal(candidates[4].id, "cult_filler_12", "Newest prior article must be preserved in recency fallback slot")
+	const directRanked = rankPriorCandidates(
+		{ title: "Municipalities adopt strict water rules", content: "" },
+		[
+			{ id: "other", title: "The 2026 water update for the city", content: "" },
+			{ id: "plural_match", title: "Municipality unveils strict water rule", content: "" }
+		],
+		1
+	)
+	assert.equal(directRanked[0].id, "plural_match", "Simple plural normalization must match singular/plural variants")
 	db.close()
 })

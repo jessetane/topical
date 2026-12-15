@@ -6,7 +6,9 @@ export const DEFAULT_DEDUP_LOOKBACK_MS = 86400000
 export const MIN_SEMANTIC_DEDUP_DELTA = 0.02
 const LOG_CREATED_GRACE_MS = 7 * 86400000
 
-const FTS_STOP_WORDS = new Set([
+const STOP_WORDS = new Set([
+	"the", "and", "for", "are", "but", "not", "was", "has", "had", "can", "may", "its", "our", "out",
+	"you", "she", "him", "his", "her", "who", "how", "why", "per", "via",
 	"about", "after", "ahead", "amid", "also", "been", "before", "between", "both", "could", "daily",
 	"despite", "does", "down", "during", "each", "even", "following", "from", "have", "here", "into",
 	"just", "more", "most", "much", "near", "news", "next", "only", "other", "over", "report", "reportedly",
@@ -14,6 +16,85 @@ const FTS_STOP_WORDS = new Set([
 	"there", "these", "they", "this", "through", "today", "under", "very", "were", "what", "when", "where",
 	"which", "while", "with", "would", "year", "years"
 ])
+
+/**
+ * Normalize a token and collapse simple regular English plurals for overlap matching.
+ */
+function normalizeToken(word) {
+	if (word.length >= 6 && word.endsWith("ies")) return `${word.slice(0, -3)}y`
+	if (word.length >= 5 && word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is")) {
+		return word.slice(0, -1)
+	}
+	return word
+}
+
+/**
+ * Tokenize text into a deduplicated Set of normalized content terms.
+ */
+function tokenizeField(text, maxWords = 0) {
+	const rawText = maxWords > 0
+		? String(text || "").trim().split(/\s+/).slice(0, maxWords).join(" ")
+		: String(text || "")
+	const cleaned = rawText.toLowerCase().replace(/[^a-z0-9\s]/g, " ")
+	const tokens = new Set()
+	for (const raw of cleaned.split(/\s+/)) {
+		if (raw.length < 3 || STOP_WORDS.has(raw)) continue
+		const norm = normalizeToken(raw)
+		if (norm.length >= 3 && !STOP_WORDS.has(norm)) {
+			tokens.add(norm)
+		}
+	}
+	return tokens
+}
+
+/**
+ * Rank already-loaded prior candidate articles in memory using IDF-weighted title and lead overlap.
+ */
+export function rankPriorCandidates(article, prior = [], limit = 4) {
+	if (!article || !Array.isArray(prior) || prior.length === 0 || limit <= 0) return []
+	const qTitle = tokenizeField(normalizeTitle(article.title))
+	const qBody = tokenizeField(article.content, 60)
+	const queryWeights = new Map()
+	for (const t of qTitle) queryWeights.set(t, 2.0)
+	for (const t of qBody) {
+		if (!queryWeights.has(t)) queryWeights.set(t, 1.0)
+	}
+	if (queryWeights.size === 0) return []
+	const df = new Map()
+	const matched = []
+	for (let i = 0; i < prior.length; i++) {
+		const cand = prior[i]
+		const cTitle = tokenizeField(normalizeTitle(cand?.title))
+		const cBody = tokenizeField(cand?.content, 60)
+		let hasOverlap = false
+		for (const term of queryWeights.keys()) {
+			if (cTitle.has(term) || cBody.has(term)) {
+				df.set(term, (df.get(term) || 0) + 1)
+				hasOverlap = true
+			}
+		}
+		if (hasOverlap) {
+			matched.push({ article: cand, cTitle, cBody, index: i })
+		}
+	}
+	if (matched.length === 0) return []
+	const totalDocs = prior.length
+	for (const entry of matched) {
+		let score = 0
+		for (const [term, qWeight] of queryWeights.entries()) {
+			const docWeight = entry.cTitle.has(term) ? 5.0 : (entry.cBody.has(term) ? 1.0 : 0)
+			if (docWeight === 0) continue
+			const idf = Math.log((totalDocs + 1) / ((df.get(term) || 0) + 0.5))
+			score += idf * qWeight * docWeight
+		}
+		entry.score = score
+	}
+	matched.sort(function (a, b) {
+		if (b.score !== a.score) return b.score - a.score
+		return a.index - b.index
+	})
+	return matched.slice(0, limit).map(function (m) { return m.article })
+}
 
 export function getEffectiveDedupLookback(engineCfg = loadEngineConfig()) {
 	const val = engineCfg ? (engineCfg.semantic_dedup_lookback_ms ?? engineCfg.dedup_lookback_ms) : null
@@ -27,23 +108,6 @@ export function isExactContentMatch(a, b) {
 	const leadA = String(a?.content || "").trim().slice(0, 200).toLowerCase()
 	const leadB = String(b?.content || "").trim().slice(0, 200).toLowerCase()
 	return leadA === leadB
-}
-
-export function buildCandidateFtsQuery(article, maxTerms = 20) {
-	if (!article) return ""
-	const leadWords = String(article.content || "").trim().split(/\s+/).slice(0, 40).join(" ")
-	const raw = `${normalizeTitle(article.title)} ${leadWords}`
-		.toLowerCase()
-		.replace(/[^a-z0-9\s]/g, " ")
-	const seen = new Set()
-	const terms = []
-	for (const word of raw.split(/\s+/)) {
-		if (word.length < 3 || FTS_STOP_WORDS.has(word) || seen.has(word)) continue
-		seen.add(word)
-		terms.push(`"${word}"`)
-		if (terms.length >= maxTerms) break
-	}
-	return terms.join(" OR ")
 }
 
 function resolvePriorImpactMagnitude(scoreDelta, metadataJson) {
@@ -98,7 +162,6 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 		LIMIT 200
 	`).all(parsedTopic.owner_id || "", parsedTopic.id, minLogCreated, excludeId, excludeId, minPub, maxPub)
 	if (rows.length === 0) return []
-	const byId = new Map()
 	const prior = []
 	const seenIds = new Set()
 	for (const row of rows) {
@@ -114,34 +177,13 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 		}
 		if (exactOnly) continue
 		if (minAbsDelta > 0 && resolvePriorImpactMagnitude(priorDelta, priorMeta) < minAbsDelta) continue
-		byId.set(hydrated.id, hydrated)
 		prior.push(hydrated)
 	}
 	if (exactOnly || prior.length === 0) return []
 	if (prior.length <= maxCandidates) return prior
-	const selected = []
-	const selectedIds = new Set()
-	const ftsQuery = buildCandidateFtsQuery(article)
-	const ftsLimit = Math.max(1, maxCandidates - 1)
-	if (ftsQuery) {
-		const placeholders = prior.map(function () { return "?" }).join(", ")
-		const ftsRows = db.sqlite.prepare(`
-			SELECT a.id
-			FROM articles_fts
-			JOIN articles a ON a.rowid = articles_fts.rowid
-			WHERE articles_fts MATCH ?
-			  AND a.id IN (${placeholders})
-			ORDER BY bm25(articles_fts, 5.0, 1.0, 0.0) ASC
-			LIMIT ?
-		`).all(ftsQuery, ...prior.map(function (p) { return p.id }), ftsLimit)
-		for (const r of ftsRows) {
-			const hit = byId.get(r.id)
-			if (hit && !selectedIds.has(hit.id)) {
-				selectedIds.add(hit.id)
-				selected.push(hit)
-			}
-		}
-	}
+	const lexicalLimit = Math.max(1, maxCandidates - 1)
+	const selected = rankPriorCandidates(article, prior, lexicalLimit)
+	const selectedIds = new Set(selected.map(function (p) { return p.id }))
 	for (const p of prior) {
 		if (selected.length >= maxCandidates) break
 		if (!selectedIds.has(p.id)) {
