@@ -1605,8 +1605,16 @@ test("Engine: failed theme holds back only its subscribers, caught-up topics ski
 	}
 	engine.running = true
 	await engine.runPollCycle()
-	engine.stop()
 	assert.equal(capturedMaxArticles, engine.engineConfig.max_backfill_articles, "Scheduled poll backfill must use max_backfill_articles")
+	db.logs.getIncompleteArticlesForTopic = origGetIncomplete
+	db.topicState.setLastRoutedSeq("WATER_THEME", "", 0)
+	db.sqlite.prepare("DELETE FROM logs WHERE article_id = ? AND topic_id = ?").run("art_water_1", "WATER_THEME")
+	db.topics.upsert({ id: "LAGGING_SRC", owner_id: "", name: "Lagging Src", sources: ["rss://example.com/lag"], match: "Match lag", score: "Score lag" })
+	db.topicState.setLastRoutedSeq("CITY_INFRA", "", 2)
+	failTheme = true
+	await engine.backfillUnevaluatedArticles(["WATER_THEME", "CITY_INFRA", "LAGGING_SRC"])
+	assert.equal(Number(db.topicState.get("CITY_INFRA", "", { raw: true })?.last_routed_seq || 0), 2, "Caught-up subscriber must keep its watermark when another topic backfills a failing theme")
+	engine.stop()
 	db.close()
 })
 

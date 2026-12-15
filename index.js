@@ -905,7 +905,7 @@ export class Engine extends EventTarget {
 			const topicState = this.db.topicState.get(parsedTopic.id, parsedTopic.owner_id, { raw: true })
 			const lastRoutedSeq = topicState ? Number(topicState.last_routed_seq || 0) : 0
 			if (lastRoutedSeq >= maxArticleSeq) {
-				maxCandidateSeqByTopic.set(qualified, lastRoutedSeq)
+				maxCandidateSeqByTopic.set(qualified, 0)
 				continue
 			}
 			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified), subscriptionIndex: scopedIndex })
