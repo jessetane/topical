@@ -28,6 +28,7 @@ export class BaseSource {
 	constructor(name, options = {}) {
 		this.name = name
 		this.fetchTimeoutMs = options.fetchTimeoutMs || 15000
+		this.slowFetchMs = options.slowFetchMs !== undefined ? options.slowFetchMs : 3000
 		this.httpCache = new BoundedCache(1000) // url -> { etag, lastModified, lastFetchedAt }
 	}
 
@@ -55,7 +56,12 @@ export class BaseSource {
 		}
 		const { bypassCache: _bypassCache, ...fetchOpts } = options
 		const signal = fetchOpts.signal || AbortSignal.timeout(this.fetchTimeoutMs || 15000)
+		const fetchStart = Date.now()
 		const res = await fetch(url, { ...fetchOpts, headers, signal })
+		const fetchMs = Date.now() - fetchStart
+		if (this.slowFetchMs > 0 && fetchMs >= this.slowFetchMs) {
+			console.warn(`[${this.name}] Slow fetch (${fetchMs}ms, HTTP ${res.status}): ${url}`)
+		}
 		if (res.status === 304) {
 			if (res.body) await res.arrayBuffer().catch(function () {})
 			return { notModified: true, status: 304, response: res }
