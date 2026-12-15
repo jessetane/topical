@@ -202,10 +202,20 @@ addRoute("GET", "/api/health", {
 	schema: { type: "object", properties: {} },
 	handler: function (params, ctx) {
 		const appName = ctx.appName || process.env.APP_NAME || "Topical"
-		return {
+		const payload = {
 			status: "ok",
 			service: appName.toLowerCase().replace(/\s+/g, "-")
 		}
+		if (ctx.engine) {
+			payload.uptime_sec = Math.round(process.uptime())
+			if (ctx.engine._loopDelay) {
+				payload.loop_lag_max_ms = Math.round(ctx.engine._loopDelay.max / 1e6)
+			}
+			if (ctx.engine.lastSlowPoll) {
+				payload.last_slow_poll = ctx.engine.lastSlowPoll
+			}
+		}
+		return payload
 	}
 })
 

@@ -11,6 +11,7 @@ import { needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, 
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
+import { monitorEventLoopDelay } from "node:perf_hooks"
 import Queue from "queue"
 
 const engineConfig = loadEngineConfig()
@@ -41,6 +42,9 @@ export class Engine extends EventTarget {
 		this.failedEvaluations = new Map()
 		this.maxEvaluationRetries = options.maxEvaluationRetries !== undefined ? options.maxEvaluationRetries : 2
 		this.backfillRetryCooldownMs = options.backfillRetryCooldownMs !== undefined ? options.backfillRetryCooldownMs : 300000
+		this.slowPollMs = options.slowPollMs !== undefined ? options.slowPollMs : (this.engineConfig?.slow_poll_ms || 3000)
+		this._loopDelay = monitorEventLoopDelay({ resolution: 20 })
+		this.lastSlowPoll = null
 		this._pipelineLock = Promise.resolve()
 		this.loadActiveWatchlistTopics()
 	}
@@ -237,15 +241,19 @@ export class Engine extends EventTarget {
 	async _runPollCycle() {
 		if (!this.running) return
 		try {
+			this._loopDelay.reset()
 			const startTime = Date.now()
+			const startCpu = process.cpuUsage()
 			const { leafTopics: activeLeafTopics } = await this._getLiveLeafTopics()
 			if (!this.running || activeLeafTopics.length === 0) return
 			console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
 			const fetchedArticles = []
+			const sourceDurations = []
 			const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
 			for (const source of this.sources) {
 				pollQueue.push(async function() {
 					if (!this.running) return
+					const srcStart = Date.now()
 					try {
 						const articles = await source.fetchArticles({
 							db: this.db,
@@ -257,22 +265,51 @@ export class Engine extends EventTarget {
 						}
 					} catch (err) {
 						console.error(`[Engine] Error polling source ${source.name}:`, err.message)
+					} finally {
+						sourceDurations.push({ name: source.name, ms: Date.now() - srcStart })
 					}
 				}.bind(this))
 			}
+			const fetchStart = Date.now()
 			if (pollQueue.length > 0) {
 				await pollQueue.start()
 			}
+			const fetchMs = Date.now() - fetchStart
 			if (!this.running) return
+			let ingestMs = 0
 			if (fetchedArticles.length > 0) {
+				const ingestStart = Date.now()
 				await this._ingestArticles(fetchedArticles)
+				ingestMs = Date.now() - ingestStart
 			}
+			let backfillMs = 0
 			if (this.running) {
+				const backfillStart = Date.now()
 				const maxBackfill = Number(this.engineConfig?.max_backfill_articles) || 15
 				await this._backfillUnevaluatedArticles(activeLeafTopics, { notify: true, maxArticles: maxBackfill })
+				backfillMs = Date.now() - backfillStart
 			}
 			const elapsed = Date.now() - startTime
 			console.log(`[Engine] Poll cycle completed in ${elapsed}ms`)
+			if (this.slowPollMs > 0 && elapsed >= this.slowPollMs) {
+				const cpu = process.cpuUsage(startCpu)
+				const cpuMs = Math.round((cpu.user + cpu.system) / 1000)
+				await new Promise(function(r) { setTimeout(r, 0) })
+				const loopLagMaxMs = Math.round(this._loopDelay.max / 1e6)
+				const sourcesSummary = sourceDurations.map(function(s) { return `${s.name}:${s.ms}ms` }).join(", ")
+				this.lastSlowPoll = {
+					timestamp: Date.now(),
+					elapsed_ms: elapsed,
+					fetch_ms: fetchMs,
+					ingest_ms: ingestMs,
+					backfill_ms: backfillMs,
+					cpu_ms: cpuMs,
+					loop_lag_max_ms: loopLagMaxMs,
+					fetched: fetchedArticles.length,
+					sources: sourceDurations
+				}
+				console.warn(`[Engine] Slow poll (${elapsed}ms): fetch=${fetchMs}ms ingest=${ingestMs}ms backfill=${backfillMs}ms | cpu=${cpuMs}ms loopLagMax=${loopLagMaxMs}ms | fetched=${fetchedArticles.length} sources=[${sourcesSummary}]`)
+			}
 			this.broadcastEvent("poll_cycle_completed", { timestamp: Date.now() })
 		} finally {
 			if (this.running) this.scheduleNextPoll()
@@ -1243,6 +1280,7 @@ export class Engine extends EventTarget {
 
 	async start() {
 		this.running = true
+		this._loopDelay.enable()
 		try {
 			if (this.scorer && typeof this.scorer.init === "function") {
 				await this.scorer.init()
@@ -1257,6 +1295,7 @@ export class Engine extends EventTarget {
 
 	stop() {
 		this.running = false
+		this._loopDelay.disable()
 		if (this.timer) clearTimeout(this.timer)
 		if (this.scorer && typeof this.scorer.shutdown === "function") {
 			this.scorer.shutdown()

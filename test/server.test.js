@@ -28,6 +28,24 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const data = await res.json()
 		assert.equal(data.status, "ok")
 		assert.equal(data.service, "test-app")
+		const engineDb = createDb(":memory:")
+		const fakeEngine = {
+			_loopDelay: { max: 12_000_000 },
+			lastSlowPoll: { timestamp: 1794920000000, elapsed_ms: 4200, fetch_ms: 4100, ingest_ms: 50, backfill_ms: 50, cpu_ms: 40, loop_lag_max_ms: 12, fetched: 1, sources: [{ name: "RSS", ms: 4100 }] }
+		}
+		const engineServer = createServer({ db: engineDb, appName: "Test App", engine: fakeEngine, port: 0, host: "127.0.0.1" })
+		const engineListen = await engineServer.listen(0, "127.0.0.1")
+		try {
+			const eRes = await fetch(`http://127.0.0.1:${engineListen.port}/api/health`)
+			assert.equal(eRes.status, 200)
+			const eData = await eRes.json()
+			assert.equal(typeof eData.uptime_sec, "number")
+			assert.equal(eData.loop_lag_max_ms, 12)
+			assert.deepEqual(eData.last_slow_poll, fakeEngine.lastSlowPoll)
+		} finally {
+			await engineServer.close()
+			engineDb.close()
+		}
 	})
 	await t.test("Static files and SPA routes render with app variables", async function () {
 		const homeRes = await fetch(`${baseUrl}/`, { headers: { "accept": "text/html" } })
