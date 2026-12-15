@@ -941,5 +941,60 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	testDb.close()
 })
 
+test("db/logs getIncompleteArticlesForTopic uses idx_logs_article_topic_event covering index, candidate-scoped themes, and two-phase hydration + migration 043", async function () {
+	const testDb = createDb(":memory:")
+	const now = Date.now()
+	testDb.topics.upsert({ id: "CLIMATE_THEME", owner_id: "", name: "Climate Theme", extends: "theme", match: "Match climate", score: "Score climate" })
+	testDb.topics.upsert({ id: "GRID_POLICY", owner_id: "", name: "Grid Policy", themes: ["CLIMATE_THEME"], sources: ["rss://example.com/grid"], match: "Match grid", score: "Score grid" })
+	testDb.topics.upsert({ id: "OTHER_TOPIC", owner_id: "", name: "Other Topic", match: "Match other", score: "Score other" })
+	for (let i = 1; i <= 5; i++) {
+		const isThemeMatched = i === 2 || i === 4
+		const isSourceMatched = i === 3 || i === 5
+		testDb.articles.insert({
+			id: `art_inc_${i}`,
+			title: `Regional grid report ${i}`,
+			content: `Detailed engineering assessment ${i}.`,
+			url: isSourceMatched ? `https://example.com/grid/${i}` : `https://unrelated.example/item/${i}`,
+			sources: isSourceMatched ? ["rss://example.com/grid"] : ["rss://unrelated.example/feed"],
+			source_instance: isSourceMatched ? "rss://example.com/grid" : "rss://unrelated.example/feed",
+			published_at: now - (6 - i) * 60000,
+			raw: { index: i }
+		})
+		if (isThemeMatched) {
+			testDb.logs.insert({ event: "analyzed", article_id: `art_inc_${i}`, topic_id: "CLIMATE_THEME", owner_id: "", score_delta: 0.2, created_at: now - (6 - i) * 60000 })
+		}
+		testDb.logs.insert({ event: "analyzed", article_id: `art_inc_${i}`, topic_id: "OTHER_TOPIC", owner_id: "", score_delta: 0.1, created_at: now - (6 - i) * 60000 })
+	}
+	testDb.sqlite.exec("ANALYZE")
+	const capturedSql = []
+	const origPrepare = testDb.sqlite.prepare.bind(testDb.sqlite)
+	testDb.sqlite.prepare = function (sql) {
+		capturedSql.push(sql)
+		return origPrepare(sql)
+	}
+	const topicObj = testDb.topics.get("GRID_POLICY", "")
+	const resultsAsc = testDb.logs.getIncompleteArticlesForTopic(topicObj, { maxArticles: 2, lookbackCutoff: now - 86400000 })
+	const resultsRev = testDb.logs.getIncompleteArticlesForTopic(topicObj, { maxArticles: 2, lookbackCutoff: now - 86400000, ignoreWatermark: true })
+	testDb.sqlite.prepare = origPrepare
+	assert.deepEqual(resultsAsc.map(function (a) { return a.id }), ["art_inc_2", "art_inc_3"], "Watermark scan must return earliest maxArticles matching source or theme in ascending seq order")
+	assert.equal(resultsAsc[0].raw.index, 2, "Returned winning articles must be fully hydrated")
+	assert.deepEqual(resultsRev.map(function (a) { return a.id }), ["art_inc_4", "art_inc_5"], "ignoreWatermark must pick latest maxArticles matches and return chronological ascending order")
+	const mainSql = capturedSql.find(function (s) { return s.includes("LEFT JOIN logs r") })
+	const themeSql = capturedSql.find(function (s) { return s.includes("SELECT DISTINCT l.article_id") })
+	assert.ok(mainSql && themeSql, "Expected main LEFT JOIN query and candidate-scoped theme query")
+	const mainPlan = testDb.sqlite.prepare(`EXPLAIN QUERY PLAN ${mainSql}`).all("", "GRID_POLICY", 0, now - 86400000).map(function (r) { return r.detail }).join(" | ")
+	const themePlan = testDb.sqlite.prepare(`EXPLAIN QUERY PLAN ${themeSql}`).all("art_inc_1", "art_inc_2", "art_inc_3", "art_inc_4", "art_inc_5", "", "CLIMATE_THEME").map(function (r) { return r.detail }).join(" | ")
+	assert.ok(mainPlan.includes("idx_logs_article_topic_event"), `Expected idx_logs_article_topic_event in main plan, got: ${mainPlan}`)
+	assert.ok(themePlan.includes("idx_logs_article_topic_event"), `Expected idx_logs_article_topic_event in theme plan, got: ${themePlan}`)
+	testDb.sqlite.exec("DROP INDEX idx_logs_article_topic_event;")
+	const { up: up043 } = await import("../db/migrations/043_add_logs_article_topic_event_index.js")
+	up043({ sqlite: testDb.sqlite })
+	up043({ sqlite: testDb.sqlite })
+	const hasIndex = Boolean(testDb.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_article_topic_event'").get())
+	assert.equal(hasIndex, true, "Migration 043 must idempotently create idx_logs_article_topic_event")
+	testDb.close()
+})
+
+
 
 

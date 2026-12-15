@@ -21,6 +21,7 @@ export function init (db) {
 			created_at INTEGER NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_logs_article ON logs(article_id);
+		CREATE INDEX IF NOT EXISTS idx_logs_article_topic_event ON logs(article_id, owner_id, topic_id, event);
 		CREATE INDEX IF NOT EXISTS idx_logs_topic_created ON logs(owner_id, topic_id, created_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC, id DESC);
 		CREATE INDEX IF NOT EXISTS idx_logs_event_created ON logs(event, created_at DESC, id DESC);
@@ -691,43 +692,70 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 	const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	const lastRoutedSeq = (!ignoreWatermark && stateRow && stateRow.last_routed_seq) ? Number(stateRow.last_routed_seq) : 0
 	const orderClause = ignoreWatermark ? "ORDER BY a.published_at DESC" : "ORDER BY a.rowid ASC"
-	const raw = db.prepare(`
-		SELECT a.rowid AS seq, a.* FROM articles a
-		LEFT JOIN logs r ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'duplicate', 'error')
+	const candidates = db.prepare(`
+		SELECT a.rowid AS seq, a.id, a.url, a.sources, a.source_instance, a.source_template, a.published_at
+		FROM articles a
+		LEFT JOIN logs r INDEXED BY idx_logs_article_topic_event ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'duplicate', 'error')
 		WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
 		${orderClause}
 	`).all(parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff)
-	let articles = raw.map(hydrateArticleRow)
+	if (candidates.length === 0) return []
+	const chunkSize = 500
 	const themeMatchedArticleIds = new Set()
-	if (parsedThemes.length > 0 && articles.length > 0) {
-		const themeStmt = db.prepare(`
-			SELECT l.article_id
-			FROM logs l
-			LEFT JOIN articles a ON a.id = l.article_id
-			WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.article_id IS NOT NULL
-			  AND COALESCE(a.published_at, l.created_at) >= ?
-		`)
-		for (const pt of parsedThemes) {
-			const rows = themeStmt.all(pt.owner_id, pt.id, lookbackCutoff)
-			for (const r of rows) {
-				if (r.article_id) themeMatchedArticleIds.add(r.article_id)
+	if (parsedThemes.length > 0) {
+		for (let i = 0; i < candidates.length; i += chunkSize) {
+			const idChunk = candidates.slice(i, i + chunkSize).map(function(c) { return c.id })
+			const placeholders = idChunk.map(function() { return "?" }).join(", ")
+			const themeStmt = db.prepare(`
+				SELECT DISTINCT l.article_id
+				FROM logs l INDEXED BY idx_logs_article_topic_event
+				WHERE l.article_id IN (${placeholders}) AND l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
+			`)
+			for (const pt of parsedThemes) {
+				const rows = themeStmt.all(...idChunk, pt.owner_id, pt.id)
+				for (const r of rows) {
+					if (r.article_id) themeMatchedArticleIds.add(r.article_id)
+				}
 			}
 		}
 	}
 	const subscriptionIndex = (typeof options === "object" && options.subscriptionIndex) ? options.subscriptionIndex : null
 	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
-	articles = articles.filter(function(art) {
-		if (themeMatchedArticleIds.has(art.id) || isArticleSourceAllowedForTopic(effective, art, bundle)) return true
-		if (subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function") {
-			const s1 = subscriptionIndex.matchStage1(art)
-			return s1.some(function(cand) { return cand.id === parsed.id && (cand.owner_id || "") === parsed.owner_id })
+	const hasMatchStage1 = Boolean(subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function")
+	const selected = []
+	for (const cand of candidates) {
+		try {
+			cand.sources = JSON.parse(cand.sources || "[]")
+		} catch {
+			cand.sources = []
 		}
-		return isSubscribedTheme
-	})
-	if (ignoreWatermark) {
-		return articles.slice(0, maxArticles).reverse()
+		let allowed = themeMatchedArticleIds.has(cand.id) || isArticleSourceAllowedForTopic(effective, cand, bundle)
+		if (!allowed) {
+			if (hasMatchStage1) {
+				const s1 = subscriptionIndex.matchStage1(cand)
+				allowed = s1.some(function(entry) { return entry.id === parsed.id && (entry.owner_id || "") === parsed.owner_id })
+			} else {
+				allowed = isSubscribedTheme
+			}
+		}
+		if (allowed) {
+			selected.push(cand)
+			if (selected.length >= maxArticles) break
+		}
 	}
-	return articles.slice(0, maxArticles)
+	if (selected.length === 0) return []
+	if (ignoreWatermark) selected.reverse()
+	const fullById = new Map()
+	for (let i = 0; i < selected.length; i += chunkSize) {
+		const idChunk = selected.slice(i, i + chunkSize).map(function(c) { return c.id })
+		const placeholders = idChunk.map(function() { return "?" }).join(", ")
+		const fullRows = db.prepare(`SELECT rowid AS seq, * FROM articles WHERE id IN (${placeholders})`).all(...idChunk)
+		for (const row of fullRows) {
+			const hydrated = hydrateArticleRow(row)
+			if (hydrated && hydrated.id) fullById.set(hydrated.id, hydrated)
+		}
+	}
+	return selected.map(function(c) { return fullById.get(c.id) }).filter(Boolean)
 }
 
 export function getMatchedArticlesForTopic (db, topic, options = {}) {
