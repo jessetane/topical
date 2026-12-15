@@ -268,7 +268,8 @@ export class Engine extends EventTarget {
 				await this._ingestArticles(fetchedArticles)
 			}
 			if (this.running) {
-				await this._backfillUnevaluatedArticles(activeLeafTopics, { notify: true })
+				const maxBackfill = Number(this.engineConfig?.max_backfill_articles) || 15
+				await this._backfillUnevaluatedArticles(activeLeafTopics, { notify: true, maxArticles: maxBackfill })
 			}
 			const elapsed = Date.now() - startTime
 			console.log(`[Engine] Poll cycle completed in ${elapsed}ms`)
@@ -405,10 +406,18 @@ export class Engine extends EventTarget {
 					...stage1Candidates.map(toQualifiedTopicId),
 					...stage2Candidates.map(toQualifiedTopicId)
 				])
-				const anyThemeAttemptFailed = stage1Candidates.some(function(t) {
-					const qId = toQualifiedTopicId(t)
-					return Boolean(subIndex && subIndex.activeThemes && subIndex.activeThemes.has(qId)) && !succeededIds.has(qId)
-				})
+				const failedThemeSubscribers = new Set()
+				if (subIndex && subIndex.activeThemes && subIndex.subscribersByTheme) {
+					for (const t of stage1Candidates) {
+						const qId = toQualifiedTopicId(t)
+						if (subIndex.activeThemes.has(qId) && !succeededIds.has(qId)) {
+							const subs = subIndex.subscribersByTheme.get(qId)
+							if (subs) {
+								for (const subId of subs) failedThemeSubscribers.add(subId)
+							}
+						}
+					}
+				}
 				for (const topic of leafTopics) {
 					const qTopic = toQualifiedTopicId(topic)
 					if (targetSet && !targetSet.has(qTopic)) continue
@@ -427,7 +436,7 @@ export class Engine extends EventTarget {
 						} else if (!minFailedSeqByTopic.has(qTopic) || artSeq < minFailedSeqByTopic.get(qTopic)) {
 							minFailedSeqByTopic.set(qTopic, artSeq)
 						}
-					} else if (!anyThemeAttemptFailed) {
+					} else if (!failedThemeSubscribers.has(qTopic)) {
 						const prevMax = maxSeqByTopic.get(qTopic) || 0
 						if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
 						if (!minFailedSeqByTopic.has(qTopic)) {
@@ -883,6 +892,8 @@ export class Engine extends EventTarget {
 		}
 		const leafTopics = topicsToCheck.filter(function(t) { return !isCompositeTopic(t) && !t.is_template })
 		if (leafTopics.length === 0) return { evaluated: 0 }
+		const maxArticleSeq = this.db.articles.getMaxSeq()
+		if (maxArticleSeq <= 0) return { evaluated: 0 }
 		const scopedIndex = new SubscriptionIndex()
 		scopedIndex.rebuild(leafTopics, this.db)
 		const candidateById = new Map()
@@ -890,6 +901,13 @@ export class Engine extends EventTarget {
 		const now = Date.now()
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
+			const parsedTopic = parseTopicId(qualified)
+			const topicState = this.db.topicState.get(parsedTopic.id, parsedTopic.owner_id, { raw: true })
+			const lastRoutedSeq = topicState ? Number(topicState.last_routed_seq || 0) : 0
+			if (lastRoutedSeq >= maxArticleSeq) {
+				maxCandidateSeqByTopic.set(qualified, lastRoutedSeq)
+				continue
+			}
 			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified), subscriptionIndex: scopedIndex })
 			let maxTopicSeq = 0
 			for (const art of unanalyzed) {

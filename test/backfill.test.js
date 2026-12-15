@@ -1538,3 +1538,75 @@ test("reloadWatchlists batches newly activated cold leaves over 24h once (notify
 	}
 })
 
+test("Engine: failed theme holds back only its subscribers, caught-up topics skip incomplete query, and poll respects max_backfill_articles", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	db.topics.upsert({ id: "WATER_THEME", owner_id: "", name: "Water Policy", extends: "theme", match: "Match water policy", score: "Score water policy" })
+	db.topics.upsert({ id: "CITY_INFRA", owner_id: "", name: "City Infra", themes: ["WATER_THEME"], match: "Match infra", score: "Score infra" })
+	db.topics.upsert({ id: "MUSEUM_ARTS", owner_id: "", name: "Museum Arts", sources: ["rss://example.com/arts"], match: "Match arts", score: "Score arts" })
+	const art = db.articles.insert({
+		id: "art_water_1",
+		title: "Regional water council approves pipeline upgrades",
+		content: "Council voted on municipal reservoir standards.",
+		published_at: now - 1000
+	})
+	const insertedArt = { ...art, seq: 1 }
+	let failTheme = true
+	const engine = new Engine({
+		db,
+		sources: [],
+		topics: ["WATER_THEME", "CITY_INFRA", "MUSEUM_ARTS"],
+		backfillRetryCooldownMs: 0,
+		synthesizer: { synthesizeLeaf: async function() { return null }, synthesizeComposite: async function() { return null } }
+	})
+	engine.scorer.provider = {
+		name: "MockJev",
+		evaluateArticleMultiTopic: async function(article, list) {
+			const out = new Map()
+			for (const item of list) {
+				if (item.qualifiedTopic === "WATER_THEME" && failTheme) {
+					throw new Error("Simulated transient theme error")
+				}
+				out.set(item.qualifiedTopic, { match: true, score_delta: 0.25, confidence: 0.9 })
+			}
+			return out
+		}
+	}
+	await engine.routeArticles([insertedArt])
+	const themeStateAfterFail = db.topicState.get("WATER_THEME", "", { raw: true })
+	const subStateAfterFail = db.topicState.get("CITY_INFRA", "", { raw: true })
+	const unrelatedStateAfterFail = db.topicState.get("MUSEUM_ARTS", "", { raw: true })
+	assert.equal(Number(themeStateAfterFail?.last_routed_seq || 0), 0, "Failed theme must hold back last_routed_seq")
+	assert.equal(Number(subStateAfterFail?.last_routed_seq || 0), 0, "Subscriber of failed theme must hold back last_routed_seq")
+	assert.equal(Number(unrelatedStateAfterFail?.last_routed_seq || 0), 1, "Unrelated topic must advance last_routed_seq when another theme fails")
+	failTheme = false
+	await engine.backfillUnevaluatedArticles()
+	assert.equal(Number(db.topicState.get("WATER_THEME", "", { raw: true })?.last_routed_seq || 0), 1)
+	assert.equal(Number(db.topicState.get("CITY_INFRA", "", { raw: true })?.last_routed_seq || 0), 1)
+	assert.equal(Number(db.topicState.get("MUSEUM_ARTS", "", { raw: true })?.last_routed_seq || 0), 1)
+	let incompleteQueries = 0
+	const origGetIncomplete = db.logs.getIncompleteArticlesForTopic.bind(db.logs)
+	db.logs.getIncompleteArticlesForTopic = function(topic, opts) {
+		incompleteQueries++
+		return origGetIncomplete(topic, opts)
+	}
+	await engine.backfillUnevaluatedArticles()
+	assert.equal(incompleteQueries, 0, "Caught-up topics (last_routed_seq >= maxSeq) must skip getIncompleteArticlesForTopic")
+	const art2 = db.articles.insert({
+		id: "art_water_2",
+		title: "Reservoir expansion enters phase two",
+		content: "Municipal engineers confirmed schedule.",
+		published_at: now
+	})
+	let capturedMaxArticles = null
+	db.logs.getIncompleteArticlesForTopic = function(topic, opts) {
+		capturedMaxArticles = opts?.maxArticles
+		return origGetIncomplete(topic, opts)
+	}
+	engine.running = true
+	await engine.runPollCycle()
+	engine.stop()
+	assert.equal(capturedMaxArticles, engine.engineConfig.max_backfill_articles, "Scheduled poll backfill must use max_backfill_articles")
+	db.close()
+})
+
