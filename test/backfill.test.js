@@ -1618,3 +1618,37 @@ test("Engine: failed theme holds back only its subscribers, caught-up topics ski
 	db.close()
 })
 
+test("Engine: backfill holds last_routed_seq below cooldown-skipped articles when later articles succeed", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	db.topics.upsert({ id: "URBAN_TRANSIT", owner_id: "", name: "Urban Transit", sources: ["rss://example.com/transit"], match: "Match transit", score: "Score transit" })
+	db.articles.insert({ id: "art_cd_1", title: "Line one delayed", content: "Signal fault.", source_instance: "rss://example.com/transit", sources: ["rss://example.com/transit"], published_at: now - 2000 })
+	let failFirst = true
+	const engine = new Engine({
+		db,
+		sources: [],
+		topics: ["URBAN_TRANSIT"],
+		backfillRetryCooldownMs: 60000,
+		synthesizer: { synthesizeLeaf: async function() { return null }, synthesizeComposite: async function() { return null } }
+	})
+	engine.scorer.provider = {
+		name: "MockJev",
+		evaluateArticleMultiTopic: async function(article) {
+			if (article.id === "art_cd_1" && failFirst) throw new Error("Transient fail")
+			return new Map([["URBAN_TRANSIT", { match: true, score_delta: 0.2, confidence: 0.8 }]])
+		}
+	}
+	await engine.backfillUnevaluatedArticles(["URBAN_TRANSIT"])
+	assert.equal(Number(db.topicState.get("URBAN_TRANSIT", "", { raw: true })?.last_routed_seq || 0), 0)
+	db.articles.insert({ id: "art_cd_2", title: "New tram cars arrive", content: "Fleet delivery.", source_instance: "rss://example.com/transit", sources: ["rss://example.com/transit"], published_at: now - 1000 })
+	await engine.backfillUnevaluatedArticles(["URBAN_TRANSIT"])
+	assert.equal(Number(db.topicState.get("URBAN_TRANSIT", "", { raw: true })?.last_routed_seq || 0), 0, "Watermark must stay below seq 1 while art_cd_1 is in retry cooldown")
+	failFirst = false
+	engine.failedEvaluations.get("URBAN_TRANSIT:art_cd_1").lastAttemptAt = now - 120000
+	await engine.backfillUnevaluatedArticles(["URBAN_TRANSIT"])
+	assert.equal(Number(db.topicState.get("URBAN_TRANSIT", "", { raw: true })?.last_routed_seq || 0), 1, "Watermark advances once cooled-down article succeeds")
+	assert.equal(db.logs.list({ topicId: "URBAN_TRANSIT", event: "analyzed" }).length, 2, "Both articles must have analyzed logs without permanently skipping cooled-down seq 1")
+	engine.stop()
+	db.close()
+})
+

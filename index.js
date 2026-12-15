@@ -341,7 +341,7 @@ export class Engine extends EventTarget {
 			return idA < idB ? -1 : (idA > idB ? 1 : 0)
 		})
 		const maxSeqByTopic = new Map()
-		const minFailedSeqByTopic = new Map()
+		const minFailedSeqByTopic = options.minCooldownSeqByTopic ? new Map(options.minCooldownSeqByTopic) : new Map()
 		const maxSeqBeforeFailureByTopic = new Map()
 		const modifiedLeaves = new Set()
 		const shiftArticlesByLeaf = new Map()
@@ -429,7 +429,8 @@ export class Engine extends EventTarget {
 						if (succeededIds.has(qTopic)) {
 							const prevMax = maxSeqByTopic.get(qTopic) || 0
 							if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
-							if (!minFailedSeqByTopic.has(qTopic)) {
+							const prevFailSeq = minFailedSeqByTopic.get(qTopic)
+							if (prevFailSeq === undefined || artSeq < prevFailSeq) {
 								const prevSafe = maxSeqBeforeFailureByTopic.get(qTopic) || 0
 								if (artSeq > prevSafe) maxSeqBeforeFailureByTopic.set(qTopic, artSeq)
 							}
@@ -439,7 +440,8 @@ export class Engine extends EventTarget {
 					} else if (!failedThemeSubscribers.has(qTopic)) {
 						const prevMax = maxSeqByTopic.get(qTopic) || 0
 						if (artSeq > prevMax) maxSeqByTopic.set(qTopic, artSeq)
-						if (!minFailedSeqByTopic.has(qTopic)) {
+						const prevFailSeq = minFailedSeqByTopic.get(qTopic)
+						if (prevFailSeq === undefined || artSeq < prevFailSeq) {
 							const prevSafe = maxSeqBeforeFailureByTopic.get(qTopic) || 0
 							if (artSeq > prevSafe) maxSeqBeforeFailureByTopic.set(qTopic, artSeq)
 						}
@@ -898,6 +900,7 @@ export class Engine extends EventTarget {
 		scopedIndex.rebuild(leafTopics, this.db)
 		const candidateById = new Map()
 		const maxCandidateSeqByTopic = new Map()
+		const minCooldownSeqByTopic = new Map()
 		const now = Date.now()
 		for (const topic of leafTopics) {
 			const qualified = toQualifiedTopicId(topic)
@@ -911,10 +914,15 @@ export class Engine extends EventTarget {
 			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified), subscriptionIndex: scopedIndex })
 			let maxTopicSeq = 0
 			for (const art of unanalyzed) {
+				const artSeq = Number(art.seq || 0)
 				const failKey = `${qualified}:${art.id || ""}`
 				const failEntry = this.failedEvaluations.get(failKey)
-				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) continue
-				const artSeq = Number(art.seq || 0)
+				if (failEntry && (now - failEntry.lastAttemptAt) < this.backfillRetryCooldownMs) {
+					if (artSeq > 0 && (!minCooldownSeqByTopic.has(qualified) || artSeq < minCooldownSeqByTopic.get(qualified))) {
+						minCooldownSeqByTopic.set(qualified, artSeq)
+					}
+					continue
+				}
 				if (artSeq > maxTopicSeq) maxTopicSeq = artSeq
 				if (art && art.id && !candidateById.has(art.id)) {
 					candidateById.set(art.id, art)
@@ -924,7 +932,7 @@ export class Engine extends EventTarget {
 		}
 		const verifiedArticles = Array.from(candidateById.values())
 		if (verifiedArticles.length === 0) return { evaluated: 0 }
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, isBackfill: true, notify })
+		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, minCooldownSeqByTopic, isBackfill: true, notify })
 		if (modifiedLeaves.size > 0) {
 			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf })
 		}
