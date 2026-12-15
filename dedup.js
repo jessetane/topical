@@ -2,7 +2,7 @@ import { loadEngineConfig } from "./config.js"
 import { normalizeTitle, hydrateArticleRow } from "./db/articles.js"
 import { mapJevScoreToDelta } from "./scorers/jev.js"
 
-export const DEFAULT_DEDUP_LOOKBACK_MS = 86400000
+export const DEFAULT_DEDUP_LOOKBACK_MS = 259200000
 export const MIN_SEMANTIC_DEDUP_DELTA = 0.02
 const LOG_CREATED_GRACE_MS = 7 * 86400000
 
@@ -32,12 +32,17 @@ function normalizeToken(word) {
  * Tokenize text into a deduplicated Set of normalized content terms.
  */
 function tokenizeField(text, maxWords = 0) {
-	const rawText = maxWords > 0
-		? String(text || "").trim().split(/\s+/).slice(0, maxWords).join(" ")
-		: String(text || "")
-	const cleaned = rawText.toLowerCase().replace(/[^a-z0-9\s]/g, " ")
+	let rawText = String(text || "").trimStart()
+	if (maxWords > 0) {
+		rawText = rawText.slice(0, maxWords * 16)
+	}
+	const cleaned = rawText.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim()
+	if (!cleaned) return new Set()
+	const words = cleaned.split(/\s+/)
+	const end = maxWords > 0 ? Math.min(words.length, maxWords) : words.length
 	const tokens = new Set()
-	for (const raw of cleaned.split(/\s+/)) {
+	for (let i = 0; i < end; i++) {
+		const raw = words[i]
 		if (raw.length < 3 || STOP_WORDS.has(raw)) continue
 		const norm = normalizeToken(raw)
 		if (norm.length >= 3 && !STOP_WORDS.has(norm)) {
@@ -159,28 +164,28 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 		  AND COALESCE(a.published_at, l.created_at) >= ?
 		  AND COALESCE(a.published_at, l.created_at) <= ?
 		ORDER BY l.created_at DESC, l.id DESC
-		LIMIT 200
+		LIMIT 1000
 	`).all(parsedTopic.owner_id || "", parsedTopic.id, minLogCreated, excludeId, excludeId, minPub, maxPub)
 	if (rows.length === 0) return []
+	const finalizeRow = function (row) {
+		delete row.prior_score_delta
+		delete row.prior_metadata_json
+		return hydrateArticleRow(row)
+	}
 	const prior = []
 	const seenIds = new Set()
 	for (const row of rows) {
 		if (!row?.id || seenIds.has(row.id)) continue
 		seenIds.add(row.id)
-		const priorDelta = row.prior_score_delta
-		const priorMeta = row.prior_metadata_json
-		delete row.prior_score_delta
-		delete row.prior_metadata_json
-		const hydrated = hydrateArticleRow(row)
-		if (isExactContentMatch(article, hydrated)) {
-			return [hydrated]
+		if (isExactContentMatch(article, row)) {
+			return [finalizeRow(row)]
 		}
 		if (exactOnly) continue
-		if (minAbsDelta > 0 && resolvePriorImpactMagnitude(priorDelta, priorMeta) < minAbsDelta) continue
-		prior.push(hydrated)
+		if (minAbsDelta > 0 && resolvePriorImpactMagnitude(row.prior_score_delta, row.prior_metadata_json) < minAbsDelta) continue
+		prior.push(row)
 	}
 	if (exactOnly || prior.length === 0) return []
-	if (prior.length <= maxCandidates) return prior
+	if (prior.length <= maxCandidates) return prior.map(finalizeRow)
 	const lexicalLimit = Math.max(1, maxCandidates - 1)
 	const selected = rankPriorCandidates(article, prior, lexicalLimit)
 	const selectedIds = new Set(selected.map(function (p) { return p.id }))
@@ -192,5 +197,5 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 			break
 		}
 	}
-	return selected
+	return selected.map(finalizeRow)
 }

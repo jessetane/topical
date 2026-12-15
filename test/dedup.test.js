@@ -697,3 +697,34 @@ test("Deduplication - findDuplicateCandidates forces idx_logs_topic_event and om
 	assert.equal(planDetails.includes("TEMP B-TREE"), false, `Unexpected TEMP B-TREE sort in plan: ${planDetails}`)
 	db.close()
 })
+
+test("Deduplication - 72h lookback and 1k cap surface matches beyond 200 newer rows", function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "SCIENCE", owner_id: "", name: "Science", match: "Match science", score: "Score science" })
+	const now = Date.now()
+	const targetTs = now - 48 * 3600000
+	db.articles.insert({
+		id: "sci_48h_old",
+		title: "Observatory confirms exoplanet atmospheric biosignature candidates",
+		content: "Spectrographs recorded distinct methane signatures around the dwarf star. " + "filler ".repeat(400),
+		sources: [{ name: "Journal", url: "https://example.com/sci" }],
+		published_at: targetTs
+	})
+	db.logs.insert({ event: "analyzed", article_id: "sci_48h_old", topic_id: "SCIENCE", owner_id: "", score_delta: 0.25, created_at: targetTs })
+	for (let i = 0; i < 250; i++) {
+		const ts = now - (250 - i) * 60000
+		db.articles.insert({ id: `sci_new_${i}`, title: `Routine telescope calibration bulletin ${i}`, content: "Standard calibration log.", published_at: ts })
+		db.logs.insert({ event: "analyzed", article_id: `sci_new_${i}`, topic_id: "SCIENCE", owner_id: "", score_delta: 0.0, created_at: ts })
+	}
+	const candidates = findDuplicateCandidates(db, { id: "SCIENCE", owner_id: "" }, {
+		id: "sci_incoming",
+		title: "Astronomers report biosignature methane signatures from dwarf star",
+		content: "New telescope readings replicate the observatory spectrograph findings.",
+		published_at: now
+	}, { minAbsDelta: 0.02, maxCandidates: 5 })
+	assert.equal(candidates.length, 1)
+	assert.equal(candidates[0].id, "sci_48h_old")
+	assert.ok(Array.isArray(candidates[0].sources) && candidates[0].sources[0].name === "Journal")
+	assert.equal(candidates[0].prior_score_delta, undefined, "Internal prior_score_delta column must be stripped from returned candidates")
+	db.close()
+})
