@@ -691,20 +691,31 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 	})
 	const stateRow = db.prepare("SELECT last_routed_seq FROM topic_state WHERE owner_id = ? AND topic_id = ?").get(parsed.owner_id, parsed.id)
 	const lastRoutedSeq = (!ignoreWatermark && stateRow && stateRow.last_routed_seq) ? Number(stateRow.last_routed_seq) : 0
+	const usePublishedIndex = !ignoreWatermark && lastRoutedSeq <= 0
+	const fromClause = usePublishedIndex ? "FROM articles a INDEXED BY idx_articles_published" : "FROM articles a"
+	const seqPredicate = usePublishedIndex ? "" : "a.rowid > ? AND "
 	const orderClause = ignoreWatermark ? "ORDER BY a.published_at DESC" : "ORDER BY a.rowid ASC"
+	const params = usePublishedIndex
+		? [parsed.owner_id, parsed.id, lookbackCutoff]
+		: [parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff]
 	const candidates = db.prepare(`
 		SELECT a.rowid AS seq, a.id, a.url, a.sources, a.source_instance, a.source_template, a.published_at
-		FROM articles a
+		${fromClause}
 		LEFT JOIN logs r INDEXED BY idx_logs_article_topic_event ON a.id = r.article_id AND r.owner_id = ? AND r.topic_id = ? AND r.event IN ('analyzed', 'duplicate', 'error')
-		WHERE a.rowid > ? AND a.published_at >= ? AND r.id IS NULL
+		WHERE ${seqPredicate}a.published_at >= ? AND r.id IS NULL
 		${orderClause}
-	`).all(parsed.owner_id, parsed.id, lastRoutedSeq, lookbackCutoff)
+	`).all(...params)
 	if (candidates.length === 0) return []
 	const chunkSize = 500
-	const themeMatchedArticleIds = new Set()
-	if (parsedThemes.length > 0) {
-		for (let i = 0; i < candidates.length; i += chunkSize) {
-			const idChunk = candidates.slice(i, i + chunkSize).map(function(c) { return c.id })
+	const subscriptionIndex = (typeof options === "object" && options.subscriptionIndex) ? options.subscriptionIndex : null
+	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
+	const hasMatchStage1 = Boolean(subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function")
+	const selected = []
+	for (let i = 0; i < candidates.length && selected.length < maxArticles; i += chunkSize) {
+		const chunk = candidates.slice(i, i + chunkSize)
+		const themeMatchedIds = new Set()
+		if (parsedThemes.length > 0) {
+			const idChunk = chunk.map(function(c) { return c.id })
 			const placeholders = idChunk.map(function() { return "?" }).join(", ")
 			const themeStmt = db.prepare(`
 				SELECT DISTINCT l.article_id
@@ -714,33 +725,29 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 			for (const pt of parsedThemes) {
 				const rows = themeStmt.all(...idChunk, pt.owner_id, pt.id)
 				for (const r of rows) {
-					if (r.article_id) themeMatchedArticleIds.add(r.article_id)
+					if (r.article_id) themeMatchedIds.add(r.article_id)
 				}
 			}
 		}
-	}
-	const subscriptionIndex = (typeof options === "object" && options.subscriptionIndex) ? options.subscriptionIndex : null
-	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
-	const hasMatchStage1 = Boolean(subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function")
-	const selected = []
-	for (const cand of candidates) {
-		try {
-			cand.sources = JSON.parse(cand.sources || "[]")
-		} catch {
-			cand.sources = []
-		}
-		let allowed = themeMatchedArticleIds.has(cand.id) || isArticleSourceAllowedForTopic(effective, cand, bundle)
-		if (!allowed) {
-			if (hasMatchStage1) {
-				const s1 = subscriptionIndex.matchStage1(cand)
-				allowed = s1.some(function(entry) { return entry.id === parsed.id && (entry.owner_id || "") === parsed.owner_id })
-			} else {
-				allowed = isSubscribedTheme
+		for (const cand of chunk) {
+			try {
+				cand.sources = JSON.parse(cand.sources || "[]")
+			} catch {
+				cand.sources = []
 			}
-		}
-		if (allowed) {
-			selected.push(cand)
-			if (selected.length >= maxArticles) break
+			let allowed = themeMatchedIds.has(cand.id) || isArticleSourceAllowedForTopic(effective, cand, bundle)
+			if (!allowed) {
+				if (hasMatchStage1) {
+					const s1 = subscriptionIndex.matchStage1(cand)
+					allowed = s1.some(function(entry) { return entry.id === parsed.id && (entry.owner_id || "") === parsed.owner_id })
+				} else {
+					allowed = isSubscribedTheme
+				}
+			}
+			if (allowed) {
+				selected.push(cand)
+				if (selected.length >= maxArticles) break
+			}
 		}
 	}
 	if (selected.length === 0) return []
