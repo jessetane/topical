@@ -148,8 +148,8 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 	const minLogCreated = minPub - LOG_CREATED_GRACE_MS
 	const excludeId = article.id || null
 	const rows = db.sqlite.prepare(`
-		SELECT a.rowid AS seq, a.*, l.score_delta AS prior_score_delta, l.metadata_json AS prior_metadata_json
-		FROM logs l
+		SELECT a.rowid AS seq, a.id, a.url, a.url_hash, a.fingerprint, a.title, a.content, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at, l.score_delta AS prior_score_delta, l.metadata_json AS prior_metadata_json
+		FROM logs l INDEXED BY idx_logs_topic_event
 		JOIN articles a ON a.id = l.article_id
 		WHERE l.owner_id = ?
 		  AND l.topic_id = ?
