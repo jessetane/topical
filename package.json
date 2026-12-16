@@ -2,7 +2,7 @@
 	"name": "topical",
 	"version": "0.1.0",
 	"type": "module",
-	"description": "Unified Topic & Narrative Intelligence Engine",
+	"description": "A general-purpose, domain-agnostic intelligence engine",
 	"scripts": {
 		"start": "node bin/cli --serve",
 		"daemon": "node bin/cli --daemon",
