@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { isSecSubmissionsSourceUrl } from "./sec.js"
+import { resolveUserAgent } from "../config.js"
 import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
 import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 import { decodeHtmlEntities, stripCdata, cleanHtmlText, isGoogleNewsUrl, extractArticleText, fetchArticleText } from "./article_text.js"
@@ -41,8 +42,7 @@ export class RssSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("RSS_News")
 		this.maxAgeMs = 24 * 60 * 60 * 1000
-		const currentAppName = process.env.APP_NAME || "Topical"
-		this.userAgent = userAgent || process.env.RSS_USER_AGENT || `${currentAppName}/1.0 (admin@example.com)`
+		this.userAgent = resolveUserAgent(userAgent, { envVar: "RSS_USER_AGENT" })
 		this.govUserAgent = process.env.SEC_USER_AGENT || this.userAgent
 		this.concurrency = 20
 		this.maxPerDomain = 2

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
-import { loadSourceConfig } from "../config.js"
+import { loadSourceConfig, resolveUserAgent } from "../config.js"
 import { decodeHtmlEntities, cleanHtmlText } from "./rss.js"
 import { resolveTopicSourceEntries, interpolateTopicTemplate } from "../resolver.js"
 import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
@@ -114,8 +114,7 @@ export class SecSource extends BaseSource {
 	constructor(userAgent = null) {
 		super("SEC_EDGAR")
 		this.maxAgeMs = 24 * 60 * 60 * 1000
-		const currentAppName = process.env.APP_NAME || "Topical"
-		this.userAgent = userAgent || process.env.SEC_USER_AGENT || secConfig.user_agent || `${currentAppName}/1.0 (admin@example.com)`
+		this.userAgent = resolveUserAgent(userAgent, { envVar: "SEC_USER_AGENT", configValue: secConfig.user_agent })
 		this.tickersUrl = secConfig.company_tickers_url || "https://www.sec.gov/files/company_tickers.json"
 		this.watchedForms = new Set(
 			(Array.isArray(secConfig.watched_forms) && secConfig.watched_forms.length > 0 ? secConfig.watched_forms : ["8-K", "10-Q", "10-K", "SC 13D", "6-K"])

@@ -34,6 +34,16 @@ export function loadSourceConfig (name, configDir = CONFIG_DIR) {
 	return JSON.parse(readFileSync(filePath, "utf-8"))
 }
 
+export function resolveUserAgent (explicit = null, { envVar = "RSS_USER_AGENT", configValue = null } = {}) {
+	if (explicit) return explicit
+	if (process.env[envVar]) return process.env[envVar]
+	if (process.env.USER_AGENT) return process.env.USER_AGENT
+	if (configValue) return configValue
+	const appName = process.env.APP_NAME || "Topical"
+	const contactEmail = process.env.APP_CONTACT_EMAIL
+	return contactEmail ? `${appName}/1.0 (${contactEmail})` : `${appName}/1.0`
+}
+
 export function getSourceConfig (sourceName, configDir = CONFIG_DIR) {
 	if (!sourceName) return {}
 	const normalized = String(sourceName).toLowerCase().trim()

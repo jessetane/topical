@@ -105,6 +105,7 @@ bin/cli --templates
 
 * `APP_NAME`: Display name for the instance (default: `Topical`).
 * `APP_URL`: Base HTTP URL (default: `http://localhost:8080`).
+* `APP_CONTACT_EMAIL`, `RSS_USER_AGENT`, `SEC_USER_AGENT`: Contact email and HTTP `User-Agent` strings used for outbound feed/SEC polling.
 * `ADMIN_API_KEY`: Master API key for administrative operations.
 * `TYPESAFE_API_KEY`: API key for TypeSafe AI's `Jev` System 1 evaluator (`https://api.typesafe.ai/v1/systemone`).
 * `GEMINI_API_KEY`: API key for Gemini structured entity extraction (`extract`) and narrative synthesis (`Synthesizer`).

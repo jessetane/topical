@@ -1,7 +1,7 @@
 import { BaseScorer } from "./base.js"
 import { GeminiScorer } from "./gemini.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic, resolveEffectiveTopic, evaluateFormula } from "../topic.js"
-import { loadEngineConfig } from "../config.js"
+import { loadEngineConfig, resolveUserAgent } from "../config.js"
 import { fetchArticleText } from "../sources/article_text.js"
 
 const engineConfig = loadEngineConfig()
@@ -83,7 +83,7 @@ export class JevScorer extends BaseScorer {
 		this.articleFetchImpl = options.articleFetch !== undefined
 			? options.articleFetch
 			: (options.fetch ? null : globalThis.fetch)
-		this.articleUserAgent = options.articleUserAgent || process.env.RSS_USER_AGENT || `${process.env.APP_NAME || "Topical"}/1.0 (admin@example.com)`
+		this.articleUserAgent = resolveUserAgent(options.articleUserAgent, { envVar: "RSS_USER_AGENT" })
 		this.extractMinContentChars = typeof options.extractMinContentChars === "number" ? options.extractMinContentChars : 1500
 		this.scoreHydrationMinChars = typeof options.scoreHydrationMinChars === "number" ? options.scoreHydrationMinChars : 800
 		this.extractMaxChars = typeof options.extractMaxChars === "number" ? options.extractMaxChars : 6000

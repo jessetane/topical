@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises"
 import { isIP } from "node:net"
+import { resolveUserAgent } from "../config.js"
 
-const DEFAULT_USER_AGENT = `${process.env.APP_NAME || "Topical"}/1.0 (admin@example.com)`
 const BINARY_PATH_EXTENSIONS = [".pdf", ".zip", ".xlsx", ".xls", ".csv", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp3", ".mp4", ".mov", ".avi", ".doc", ".docx", ".ppt", ".pptx"]
 const BLOCKED_BOT_SHELL_PATTERNS = [
 	/<title[^>]*>\s*Just a moment\.\.\.\s*<\/title>/i,
@@ -379,7 +379,7 @@ async function fetchSafeHtml(articleUrl, options = {}) {
 	const maxBytes = typeof options.maxBytes === "number" ? options.maxBytes : (2 * 1024 * 1024)
 	const timeoutMs = typeof options.timeoutMs === "number" ? options.timeoutMs : 10000
 	const headers = {
-		"User-Agent": options.userAgent || DEFAULT_USER_AGENT,
+		"User-Agent": resolveUserAgent(options.userAgent, { envVar: "RSS_USER_AGENT" }),
 		"Accept": "text/html,application/xhtml+xml,text/plain"
 	}
 	let currentUrl = articleUrl

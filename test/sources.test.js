@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { BaseSource } from "../sources/base.js"
+import { resolveUserAgent } from "../config.js"
 import { RssSource } from "../sources/rss.js"
 import { SecSource } from "../sources/sec.js"
 import { createFeeds } from "../db/feeds.js"
@@ -1305,6 +1306,37 @@ test("extractDomainDescriptors and SubscriptionIndex respect multi-label public 
 	assert.deepEqual(idx.matchArticle(otherUkArt), [])
 	assert.equal(isArticleSourceAllowedForTopic(geopolitics, otherUkArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(monetary, emaArt), false)
+})
+
+test("resolveUserAgent honors explicit override, env vars, config value, and APP_CONTACT_EMAIL", function() {
+	const saved = {
+		APP_NAME: process.env.APP_NAME,
+		APP_CONTACT_EMAIL: process.env.APP_CONTACT_EMAIL,
+		USER_AGENT: process.env.USER_AGENT,
+		RSS_USER_AGENT: process.env.RSS_USER_AGENT,
+		SEC_USER_AGENT: process.env.SEC_USER_AGENT
+	}
+	try {
+		delete process.env.RSS_USER_AGENT
+		delete process.env.SEC_USER_AGENT
+		delete process.env.USER_AGENT
+		delete process.env.APP_CONTACT_EMAIL
+		process.env.APP_NAME = "DemoApp"
+		assert.equal(resolveUserAgent(), "DemoApp/1.0")
+		process.env.APP_CONTACT_EMAIL = "ops@example.com"
+		assert.equal(resolveUserAgent(), "DemoApp/1.0 (ops@example.com)")
+		assert.equal(resolveUserAgent(null, { envVar: "SEC_USER_AGENT", configValue: "SecCfg/1.0" }), "SecCfg/1.0")
+		process.env.USER_AGENT = "GlobalUA/1.0"
+		assert.equal(resolveUserAgent(null, { envVar: "SEC_USER_AGENT", configValue: "SecCfg/1.0" }), "GlobalUA/1.0")
+		process.env.SEC_USER_AGENT = "SecEnv/1.0"
+		assert.equal(resolveUserAgent(null, { envVar: "SEC_USER_AGENT", configValue: "SecCfg/1.0" }), "SecEnv/1.0")
+		assert.equal(resolveUserAgent("Explicit/1.0", { envVar: "SEC_USER_AGENT", configValue: "SecCfg/1.0" }), "Explicit/1.0")
+	} finally {
+		for (const [k, v] of Object.entries(saved)) {
+			if (v === undefined) delete process.env[k]
+			else process.env[k] = v
+		}
+	}
 })
 
 

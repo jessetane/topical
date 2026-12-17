@@ -7,6 +7,5 @@
 	"company_tickers_url": "https://www.sec.gov/files/company_tickers.json",
 	"max_interval_ms": 120000,
 	"is_public": true,
-	"user_agent": "Topical/1.0 (admin@example.com)",
 	"watched_forms": ["8-K", "10-Q", "10-K", "SC 13D", "6-K"]
 }
