@@ -1211,8 +1211,9 @@ test("Adaptive feed polling: max_interval_ms overrides, 304 conditional caps, Ca
 		],
 		match: "Match user blog"
 	})
-	await rss.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true })
-	await sec.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true })
+	const sources = [sec, rss]
+	await rss.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true, sources })
+	await sec.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true, sources })
 	const ppiFeed = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
 	const wsjFeed = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
 	const secNvdaFeed = db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json")

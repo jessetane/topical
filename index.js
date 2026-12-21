@@ -2,8 +2,7 @@ import { createDb } from "./db/index.js"
 import { Scorer } from "./scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
 import { DAGResolver, resolveActiveWatchlistTopicRefs } from "./dag.js"
-import { RssSource } from "./sources/rss.js"
-import { SecSource } from "./sources/sec.js"
+import { createDefaultSources } from "./sources/index.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
@@ -25,10 +24,7 @@ export class Engine extends EventTarget {
 		this.synthesizer = options.synthesizer || createDefaultSynthesizer(this.engineConfig)
 		this.dagResolver = options.dagResolver || new DAGResolver()
 		this.subscriptionIndex = new SubscriptionIndex()
-		this.sources = options.sources || [
-			new SecSource(),
-			new RssSource()
-		]
+		this.sources = options.sources || createDefaultSources()
 		this.pollIntervalMs = options.pollIntervalMs || this.engineConfig.poll_interval_ms || 10000
 		this.pollConcurrency = options.pollConcurrency || this.engineConfig.poll_concurrency || 2
 		this.scoringConcurrency = (this.scorer && this.scorer.provider && typeof this.scorer.provider.concurrency === "number")
@@ -258,7 +254,8 @@ export class Engine extends EventTarget {
 						const articles = await source.fetchArticles({
 							db: this.db,
 							leafTopics: activeLeafTopics,
-							respectSchedule: true
+							respectSchedule: true,
+							sources: this.sources
 						})
 						if (this.running && articles && articles.length > 0) {
 							fetchedArticles.push(...articles)

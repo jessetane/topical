@@ -1,10 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { BaseSource } from "../sources/base.js"
+import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, createDefaultSources, expandTopicSources } from "../sources/index.js"
 import { resolveUserAgent } from "../config.js"
-import { RssSource } from "../sources/rss.js"
-import { SecSource } from "../sources/sec.js"
 import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex, extractDomainDescriptors } from "../resolver.js"
 import { createDb } from "../db/index.js"
@@ -1337,6 +1335,68 @@ test("resolveUserAgent honors explicit override, env vars, config value, and APP
 			else process.env[k] = v
 		}
 	}
+})
+
+test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, and isolates peer feed schedules", async function () {
+	class CustomSchemeSource extends BaseSource {
+		static sourceId = "CUSTOM"
+		static allowDomainMatch = false
+		static matchesUrl (url) {
+			return typeof url === "string" && url.trim().toLowerCase().startsWith("custom://")
+		}
+		constructor () {
+			super("Custom", { sourceId: CustomSchemeSource.sourceId })
+		}
+	}
+	const orderedTypes = [CustomSchemeSource, SecSource, RssSource]
+	assert.equal(matchSourceType("custom://actor/feed", orderedTypes), CustomSchemeSource)
+	assert.equal(matchSourceType("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), SecSource)
+	assert.equal(matchSourceType("https://www.sec.gov/news/pressreleases.rss", orderedTypes), RssSource)
+	assert.equal(allowsDomainMatch("custom://actor/feed", orderedTypes), false)
+	assert.equal(allowsDomainMatch("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), false)
+	assert.equal(allowsDomainMatch("https://www.sec.gov/news/pressreleases.rss", orderedTypes), true)
+	assert.deepEqual(createDefaultSources().map(function (s) { return s.sourceId }), ["SEC", "RSS"])
+	const customTopic = {
+		id: "MIXED",
+		owner_id: "",
+		sources: [
+			"custom://alice/posts",
+			"https://www.sec.gov/news/pressreleases.rss",
+			"https://data.sec.gov/submissions/CIKNVDA.json"
+		]
+	}
+	assert.deepEqual(expandTopicSources(customTopic, null, { types: orderedTypes, sourceId: "CUSTOM" }), ["custom://alice/posts"])
+	assert.deepEqual(expandTopicSources(customTopic, null, { types: orderedTypes, sourceId: "SEC" }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
+	assert.deepEqual(expandTopicSources(customTopic, null, { types: orderedTypes, sourceId: "RSS" }), ["https://www.sec.gov/news/pressreleases.rss"])
+	const idx = new SubscriptionIndex()
+	const concrete = idx.rebuild([customTopic], null)
+	assert.ok(concrete.includes("custom://alice/posts"))
+	assert.equal(idx.byDomain.has("data.sec.gov"), false)
+	assert.equal(idx.byDomain.has("sec.gov"), true)
+	const customArt = {
+		id: "art_custom_1",
+		url: "custom://alice/posts/1",
+		source_instance: "custom://alice/posts",
+		sources: ["custom://alice/posts"]
+	}
+	assert.deepEqual(idx.matchArticle(customArt).map(function (t) { return t.id }), ["MIXED"])
+	const db = createDb(":memory:")
+	const sec = new SecSource()
+	const rss = new RssSource()
+	const custom = new CustomSchemeSource()
+	const peers = [custom, sec, rss]
+	assert.equal(matchSource("https://www.sec.gov/news/pressreleases.rss", peers), rss)
+	assert.equal(matchSource("https://data.sec.gov/submissions/CIKNVDA.json", peers), sec)
+	const rssPlan = rss.collectScheduledFeeds({ db, leafTopics: [customTopic], respectSchedule: true, sources: peers })
+	const secPlan = sec.collectScheduledFeeds({ db, leafTopics: [customTopic], respectSchedule: true, sources: peers })
+	const customPlan = custom.collectScheduledFeeds({ db, leafTopics: [customTopic], respectSchedule: true, sources: peers })
+	assert.deepEqual(rssPlan.dueSpecs.map(function (s) { return s.url }), ["https://www.sec.gov/news/pressreleases.rss"])
+	assert.deepEqual(secPlan.dueSpecs.map(function (s) { return s.url }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
+	assert.deepEqual(customPlan.dueSpecs.map(function (s) { return s.url }), ["custom://alice/posts"])
+	assert.equal(db.feeds.get("https://www.sec.gov/news/pressreleases.rss").source_id, "RSS")
+	assert.equal(db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json").source_id, "SEC")
+	assert.equal(db.feeds.get("custom://alice/posts").source_id, "CUSTOM")
+	db.close()
 })
 
 

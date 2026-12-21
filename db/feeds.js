@@ -1,4 +1,4 @@
-import { extractDomainDescriptors } from "../resolver.js"
+import { extractDomainDescriptors, isSourceUri } from "../sources/url.js"
 
 export const MIN_INTERVAL_MS = 60000
 export const CONDITIONAL_PLATFORM_MAX_INTERVAL_MS = 120000
@@ -99,7 +99,7 @@ export function createFeeds (db) {
 export function upsert (db, feed) {
 	if (!feed || !feed.url) return null
 	const url = String(feed.url).trim()
-	const sourceId = feed.source_id || (/sec\.gov/i.test(url) ? "SEC" : "RSS")
+	const sourceId = feed.source_id || "RSS"
 	const domain = feed.domain || extractPrimaryDomain(url)
 	const existing = get(db, url)
 	const maxIntervalMs = (feed.max_interval_ms !== undefined || feed.maxIntervalMs !== undefined)
@@ -171,7 +171,7 @@ export function syncUrls (db, urls = [], defaultSourceId = "RSS") {
 		const rawUrl = typeof rawItem === "string" ? rawItem : rawItem.url
 		if (!rawUrl || typeof rawUrl !== "string") continue
 		const url = rawUrl.trim()
-		if (!url.startsWith("http://") && !url.startsWith("https://")) continue
+		if (!isSourceUri(url)) continue
 		const maxMs = resolveMaxIntervalMs(typeof rawItem === "object" ? rawItem : {})
 		const prev = deduped.get(url)
 		if (prev === undefined || maxMs < prev) {
@@ -183,7 +183,7 @@ export function syncUrls (db, urls = [], defaultSourceId = "RSS") {
 	try {
 		for (const [url, maxIntervalMs] of deduped.entries()) {
 			const existed = Boolean(existsStmt.get(url))
-			const sourceId = /sec\.gov/i.test(url) ? "SEC" : defaultSourceId
+			const sourceId = defaultSourceId
 			const domain = extractPrimaryDomain(url)
 			const initialAvg = Math.min(DEFAULT_INTERVAL_MS, maxIntervalMs)
 			insertStmt.run(url, sourceId, domain, initialAvg, maxIntervalMs, now, now)
@@ -210,7 +210,7 @@ export function recordFetchResult (db, url, result = {}) {
 	if (!url) return null
 	const now = result.now || Date.now()
 	const existing = get(db, url)
-	const sourceId = result.source_id || existing?.source_id || (/sec\.gov/i.test(url) ? "SEC" : "RSS")
+	const sourceId = result.source_id || existing?.source_id || "RSS"
 	const domain = existing?.domain || extractPrimaryDomain(url)
 	const status = result.status !== undefined ? Number(result.status) : 200
 	const isError = Boolean(result.error) || (status !== 200 && status !== 304)
@@ -317,7 +317,7 @@ export function clear (db, url) {
 	db.prepare("DELETE FROM feeds WHERE url = ?").run(String(url).trim())
 }
 
-export function pruneOrphans (db, activeUrls = [], sourceIds = ["RSS", "SEC"]) {
+export function pruneOrphans (db, activeUrls = [], sourceIds = []) {
 	if (!Array.isArray(sourceIds) || sourceIds.length === 0) return 0
 	const keepSet = new Set()
 	for (const u of (Array.isArray(activeUrls) ? activeUrls : [])) {

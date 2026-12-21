@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { loadSourceConfig, resolveUserAgent } from "../config.js"
-import { decodeHtmlEntities, cleanHtmlText } from "./rss.js"
-import { resolveTopicSourceEntries, interpolateTopicTemplate } from "../resolver.js"
-import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
+import { decodeHtmlEntities, cleanHtmlText } from "./article_text.js"
 import Queue from "queue"
 
 const secConfig = loadSourceConfig("sec")
@@ -58,10 +56,6 @@ export function extractSecSymbolFromUrl(rawUrl) {
 	return null
 }
 
-export function isSecSubmissionsSourceUrl(rawUrl) {
-	return extractSecSymbolFromUrl(rawUrl) !== null
-}
-
 export function extractSecDocumentText(rawHtml, skipToItem = false, maxChars = 2000) {
 	if (!rawHtml || typeof rawHtml !== "string") return ""
 	const stripped = rawHtml
@@ -111,8 +105,15 @@ export function formatSecItemsSummary(form, rawItems) {
 }
 
 export class SecSource extends BaseSource {
+	static sourceId = "SEC"
+	static allowDomainMatch = false
+
+	static matchesUrl (rawUrl) {
+		return extractSecSymbolFromUrl(rawUrl) !== null
+	}
+
 	constructor(userAgent = null) {
-		super("SEC_EDGAR")
+		super("SEC_EDGAR", { sourceId: SecSource.sourceId })
 		this.maxAgeMs = 24 * 60 * 60 * 1000
 		this.userAgent = resolveUserAgent(userAgent, { envVar: "SEC_USER_AGENT", configValue: secConfig.user_agent })
 		this.tickersUrl = secConfig.company_tickers_url || "https://www.sec.gov/files/company_tickers.json"
@@ -317,72 +318,18 @@ export class SecSource extends BaseSource {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
 		const db = options.db || null
-		const now = Date.now()
-		const effectiveMaxAge = options.maxAgeMs || (options.respectSchedule ? this.maxAgeMs : (options.lookbackMs || this.maxAgeMs))
-		const cutoff = now - effectiveMaxAge
+		const forceFetch = Boolean(options.forceFetch)
 		const batch = this.createBatchContext()
 		const articles = []
-		const instanceMap = new Map()
-		for (const topic of leafTopics) {
-			const entries = resolveTopicSourceEntries(topic, db)
-			for (const entry of entries) {
-				const rawUrl = entry?.url ? String(entry.url).trim() : ""
-				if (!isSecSubmissionsSourceUrl(rawUrl)) continue
-				const entryMaxMs = resolveMaxIntervalMs(entry)
-				const expanded = interpolateTopicTemplate(rawUrl, topic)
-				for (const concreteUrl of expanded) {
-					if (!concreteUrl) continue
-					let spec = instanceMap.get(concreteUrl)
-					if (!spec) {
-						spec = {
-							instanceUrl: concreteUrl,
-							symbol: extractSecSymbolFromUrl(concreteUrl),
-							maxIntervalMs: entryMaxMs,
-							templates: new Set()
-						}
-						instanceMap.set(concreteUrl, spec)
-					} else if (entryMaxMs < spec.maxIntervalMs) {
-						spec.maxIntervalMs = entryMaxMs
-					}
-					spec.templates.add(rawUrl.toLowerCase())
-				}
+		const { dueSpecs, now, cutoff, isLiveScheduledPoll } = this.collectScheduledFeeds(options)
+		if (dueSpecs.length === 0) return []
+		const specsToFetch = dueSpecs.map(function (spec) {
+			return {
+				...spec,
+				instanceUrl: spec.url,
+				symbol: extractSecSymbolFromUrl(spec.url)
 			}
-		}
-		if (instanceMap.size === 0) return []
-		const allInstanceUrls = Array.from(instanceMap.keys())
-		const forceFetch = Boolean(options.forceFetch)
-		const respectSchedule = Boolean(options.respectSchedule)
-		if (db?.feeds && typeof db.feeds.syncUrls === "function") {
-			db.feeds.syncUrls(
-				Array.from(instanceMap.values()).map(function(s) { return { url: s.instanceUrl, maxIntervalMs: s.maxIntervalMs } }),
-				"SEC"
-			)
-		}
-		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
-			db.feeds.pruneOrphans(allInstanceUrls, ["SEC"])
-		}
-		const isLiveScheduledPoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds)
-		const specsToFetch = []
-		for (const spec of instanceMap.values()) {
-			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(spec.instanceUrl) : null
-			spec.lastFetchedAt = row?.last_fetched_at || null
-			spec.maxIntervalMs = Number(row?.max_interval_ms || spec.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
-			spec.watermarkAt = isLiveScheduledPoll
-				? (Number(row?.watermark_at) || ((!row || !row.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * spec.maxIntervalMs)) : 0))
-				: 0
-			if (row && !this.httpCache.has(spec.instanceUrl) && (row.etag || row.last_modified)) {
-				this.httpCache.set(spec.instanceUrl, {
-					etag: row.etag || null,
-					lastModified: row.last_modified || null,
-					lastFetchedAt: row.last_fetched_at || now
-				})
-			}
-			if (respectSchedule && !forceFetch && row && row.last_fetched_at && row.next_fetch_at > now) {
-				continue
-			}
-			specsToFetch.push(spec)
-		}
-		if (specsToFetch.length === 0) return []
+		})
 		const needsTickerResolution = specsToFetch.some(function(s) { return s.symbol && !isDigitsOnly(s.symbol) })
 		if (needsTickerResolution) {
 			await this.ensureTickerMap(db)
@@ -399,7 +346,7 @@ export class SecSource extends BaseSource {
 			if (!cik10) {
 				const errMsg = `Unresolved SEC ticker/CIK: ${spec.symbol || spec.instanceUrl}`
 				console.warn(`[SecSource] ${errMsg}`)
-				if (db?.feeds) db.feeds.recordFetchResult(spec.instanceUrl, { now, source_id: "SEC", status: 404, watermark_at: spec.watermarkAt || undefined, error: errMsg })
+				if (db?.feeds) db.feeds.recordFetchResult(spec.instanceUrl, { now, source_id: this.sourceId, status: 404, watermark_at: spec.watermarkAt || undefined, error: errMsg })
 				continue
 			}
 			const submissionsUrl = `https://data.sec.gov/submissions/CIK${cik10}.json`
@@ -421,7 +368,7 @@ export class SecSource extends BaseSource {
 					if (notModified) {
 						const cc = res?.headers?.get?.("cache-control") || null
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 304, newItems: 0, watermark_at: sp.watermarkAt || undefined, cache_control: cc })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: 304, newItems: 0, watermark_at: sp.watermarkAt || undefined, cache_control: cc })
 						}
 						return
 					}
@@ -430,7 +377,7 @@ export class SecSource extends BaseSource {
 						const recordErrMsg = `HTTP ${httpStatus} (${res?.statusText || "Unknown"})`
 						console.error(`[SecSource] Error fetching [${submissionsUrl}]: ${recordErrMsg}`)
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: httpStatus, watermark_at: sp.watermarkAt || undefined, error: recordErrMsg })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: httpStatus, watermark_at: sp.watermarkAt || undefined, error: recordErrMsg })
 						}
 						return
 					}
@@ -442,13 +389,7 @@ export class SecSource extends BaseSource {
 						allInstances.push(sp.instanceUrl.toLowerCase())
 						for (const t of sp.templates) allTemplates.add(t)
 					}
-					let primaryTemplate = primarySpec.instanceUrl
-					for (const t of primarySpec.templates) {
-						if (t.startsWith("http://") || t.startsWith("https://")) {
-							primaryTemplate = t
-							break
-						}
-					}
+					const primaryTemplate = primarySpec.primaryTemplate || primarySpec.instanceUrl
 					const originSources = Array.from(new Set([
 						...allInstances,
 						submissionsUrl.toLowerCase(),
@@ -496,7 +437,7 @@ export class SecSource extends BaseSource {
 						if (db?.feeds) {
 							db.feeds.recordFetchResult(sp.instanceUrl, {
 								now,
-								source_id: "SEC",
+								source_id: this.sourceId,
 								status: 200,
 								newItems: newItemCount,
 								watermark_at: sp.watermarkAt || undefined,
@@ -509,7 +450,7 @@ export class SecSource extends BaseSource {
 				} catch (err) {
 					console.error(`[SecSource] Exception fetching [${submissionsUrl}]:`, err.stack || err.message)
 					for (const sp of specs) {
-						if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: "SEC", status: 0, watermark_at: sp.watermarkAt || undefined, error: err.message })
+						if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: 0, watermark_at: sp.watermarkAt || undefined, error: err.message })
 					}
 				}
 			}.bind(this))

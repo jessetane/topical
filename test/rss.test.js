@@ -179,19 +179,19 @@ test("BaseScorer validateAnalysisOutput normalizes scores and delta bounds deter
 	assert.equal(llmOutput.confidence, 0.85)
 })
 
-test("expandTopicRssFeeds expands ticker, template, and static feeds accurately", async function() {
-	const { expandTopicRssFeeds } = await import("../sources/rss.js")
-	// 1. Topic inheriting EQUITY defaults
+test("expandTopicSources expands ticker, template, and static feeds by source adapter", async function() {
+	const { expandTopicSources } = await import("../sources/index.js")
 	const equityTopic = {
 		id: "NVDA",
 		name: "NVIDIA Corp.",
 		extends: "equity",
 		meta: { tickers: ["NVDA"] }
 	}
-	const equityFeeds = expandTopicRssFeeds(equityTopic)
-	assert.ok(equityFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA") }))
-
-	// 2. Custom topic with explicit static feeds
+	const equityRssFeeds = expandTopicSources(equityTopic, null, { sourceId: "RSS" })
+	assert.ok(equityRssFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=NVDA") }))
+	assert.equal(equityRssFeeds.some(function(f) { return f.includes("data.sec.gov/submissions") }), false)
+	const equitySecFeeds = expandTopicSources(equityTopic, null, { sourceId: "SEC" })
+	assert.deepEqual(equitySecFeeds, ["https://data.sec.gov/submissions/CIKNVDA.json"])
 	const customTopic = {
 		id: "NYC_CONSTRUCTION",
 		sources: [
@@ -199,19 +199,17 @@ test("expandTopicRssFeeds expands ticker, template, and static feeds accurately"
 			"https://www.brownstoner.com/feed/"
 		]
 	}
-	const customFeeds = expandTopicRssFeeds(customTopic)
+	const customFeeds = expandTopicSources(customTopic, null, { sourceId: "RSS" })
 	assert.equal(customFeeds.length, 2)
 	assert.equal(customFeeds[0], "https://newyorkyimby.com/feed")
 	assert.equal(customFeeds[1], "https://www.brownstoner.com/feed/")
-
-	// 3. Topic with multiple tickers
 	const multiTickerTopic = {
 		id: "GOOGL",
 		name: "Google LLC",
 		extends: "equity",
 		meta: { tickers: ["GOOGL", "GOOG"] }
 	}
-	const multiFeeds = expandTopicRssFeeds(multiTickerTopic)
+	const multiFeeds = expandTopicSources(multiTickerTopic, null, { sourceId: "RSS" })
 	assert.ok(multiFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=GOOGL") }))
 	assert.ok(multiFeeds.some(function(f) { return f.includes("feeds.finance.yahoo.com/rss/2.0/headline?s=GOOG") }))
 })

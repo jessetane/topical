@@ -65,7 +65,8 @@ export async function fetchAndIngestFromSources(options = {}) {
 				db,
 				leafTopics,
 				lookbackMs,
-				forceFetch
+				forceFetch,
+				sources
 			})
 			let srcInserted = 0
 			let srcDups = 0

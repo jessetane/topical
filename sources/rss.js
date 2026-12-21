@@ -1,13 +1,9 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
-import { isSecSubmissionsSourceUrl } from "./sec.js"
 import { resolveUserAgent } from "../config.js"
-import { resolveTopicSources, resolveTopicSourceEntries, extractDomainDescriptors, interpolateTopicTemplate } from "../resolver.js"
-import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
-import { decodeHtmlEntities, stripCdata, cleanHtmlText, isGoogleNewsUrl, extractArticleText, fetchArticleText } from "./article_text.js"
+import { extractDomainDescriptors, isHttpUrl } from "./url.js"
+import { stripCdata, cleanHtmlText, isGoogleNewsUrl, extractArticleText, fetchArticleText } from "./article_text.js"
 import Queue from "queue"
-
-export { decodeHtmlEntities, stripCdata, cleanHtmlText }
 
 const MAX_RSS_CONTENT_CHARS = 6000
 
@@ -22,25 +18,16 @@ function pickRicherFeedText(...candidates) {
 	return best
 }
 
-export function expandTopicRssFeeds(topic, db = null) {
-	const sources = resolveTopicSources(topic, db)
-	const feedUrls = []
-	for (const src of sources) {
-		if (typeof src !== "string") continue
-		const rawUrl = src.trim()
-		if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) continue
-		if (isSecSubmissionsSourceUrl(rawUrl)) continue
-		const expanded = interpolateTopicTemplate(rawUrl, topic)
-		for (const u of expanded) {
-			if (u && !feedUrls.includes(u)) feedUrls.push(u)
-		}
-	}
-	return feedUrls
-}
-
 export class RssSource extends BaseSource {
+	static sourceId = "RSS"
+	static allowDomainMatch = true
+
+	static matchesUrl (rawUrl) {
+		return isHttpUrl(rawUrl)
+	}
+
 	constructor(userAgent = null) {
-		super("RSS_News")
+		super("RSS_News", { sourceId: RssSource.sourceId })
 		this.maxAgeMs = 24 * 60 * 60 * 1000
 		this.userAgent = resolveUserAgent(userAgent, { envVar: "RSS_USER_AGENT" })
 		this.govUserAgent = process.env.SEC_USER_AGENT || this.userAgent
@@ -183,81 +170,15 @@ export class RssSource extends BaseSource {
 	async fetchArticles(options = {}) {
 		const leafTopics = options.leafTopics || []
 		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
-		const topicsToSearch = leafTopics
 		const db = options.db || null
-		const now = Date.now()
-		const effectiveMaxAge = options.maxAgeMs || (options.respectSchedule ? this.maxAgeMs : (options.lookbackMs || this.maxAgeMs))
-		const cutoff = now - effectiveMaxAge
+		const forceFetch = Boolean(options.forceFetch)
 		const batch = this.createBatchContext()
 		const articles = []
-		const uniqueFeeds = new Set()
-		const platformFeeds = new Set()
-		const feedSyncSpecs = new Map()
-		const feedToOriginTemplates = new Map()
-		for (const topic of topicsToSearch) {
-			const entries = resolveTopicSourceEntries(topic, db)
-			for (const entry of entries) {
-				const src = entry?.url
-				if (typeof src !== "string") continue
-				let rawUrl = src.trim()
-				if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) {
-					console.warn(`[RssSource] Unrecognized pull source or non-HTTP URL "${src}" for topic "${topic.id || topic}". Skipping.`)
-					continue
-				}
-				if (isSecSubmissionsSourceUrl(rawUrl)) continue
-				const entryMaxMs = resolveMaxIntervalMs(entry)
-				const isPlatformFeed = Boolean(entry.isPlatform)
-				const expanded = interpolateTopicTemplate(rawUrl, topic)
-				if (expanded.length === 0) {
-					console.warn(`[RssSource] Template interpolation produced no URLs for template "${rawUrl}" on topic "${topic.id || topic}".`)
-				}
-				for (const u of expanded) {
-					if (!u) continue
-					uniqueFeeds.add(u)
-					if (isPlatformFeed) platformFeeds.add(u)
-					const prevSpec = feedSyncSpecs.get(u)
-					if (!prevSpec) {
-						feedSyncSpecs.set(u, { url: u, maxIntervalMs: entryMaxMs })
-					} else if (entryMaxMs < prevSpec.maxIntervalMs) {
-						prevSpec.maxIntervalMs = entryMaxMs
-					}
-					if (!feedToOriginTemplates.has(u)) feedToOriginTemplates.set(u, new Set())
-					feedToOriginTemplates.get(u).add(rawUrl.toLowerCase())
-					if (src) feedToOriginTemplates.get(u).add(src.toLowerCase())
-				}
-			}
-		}
+		const { dueSpecs, now, cutoff } = this.collectScheduledFeeds(options)
+		if (dueSpecs.length === 0) return []
 		const userAgent = this.userAgent
 		const govUserAgent = this.govUserAgent
 		const parseXml = this.parseXml.bind(this)
-		const forceFetch = Boolean(options.forceFetch)
-		const respectSchedule = Boolean(options.respectSchedule)
-		const allFeedUrls = Array.from(uniqueFeeds)
-		if (db?.feeds && typeof db.feeds.syncUrls === "function" && allFeedUrls.length > 0) {
-			db.feeds.syncUrls(Array.from(feedSyncSpecs.values()), "RSS")
-		}
-		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
-			db.feeds.pruneOrphans(allFeedUrls, ["RSS"])
-		}
-		const feedsToFetch = []
-		const feedRowMap = new Map()
-		for (const u of allFeedUrls) {
-			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(u) : null
-			if (row) {
-				feedRowMap.set(u, row)
-				if (!this.httpCache.has(u) && (row.etag || row.last_modified)) {
-					this.httpCache.set(u, {
-						etag: row.etag || null,
-						lastModified: row.last_modified || null,
-						lastFetchedAt: row.last_fetched_at || now
-					})
-				}
-			}
-			if (respectSchedule && !forceFetch && row && row.last_fetched_at && row.next_fetch_at > now) {
-				continue
-			}
-			feedsToFetch.push(u)
-		}
 		const maxResponseBytes = 2 * 1024 * 1024
 		const maxPerDomain = this.maxPerDomain || 2
 		const domainQueues = new Map()
@@ -265,7 +186,8 @@ export class RssSource extends BaseSource {
 			concurrency: this.concurrency,
 			autostart: false
 		})
-		for (const feedUrl of feedsToFetch) {
+		for (const spec of dueSpecs) {
+			const feedUrl = spec.url
 			feedQueue.push(async function() {
 				let hostKey = "default"
 				try {
@@ -286,12 +208,7 @@ export class RssSource extends BaseSource {
 					const headers = isGovFeed
 						? { "User-Agent": govUserAgent, "Accept": "application/atom+xml, application/xml, text/xml" }
 						: { "User-Agent": userAgent }
-					const feedRow = feedRowMap.get(feedUrl)
-					const feedMaxIntervalMs = Number(feedRow?.max_interval_ms || feedSyncSpecs.get(feedUrl)?.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
-					const isLiveScheduledPoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds)
-					const effectiveWatermarkAt = isLiveScheduledPoll
-						? (Number(feedRow?.watermark_at) || ((!feedRow || !feedRow.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * feedMaxIntervalMs)) : 0))
-						: 0
+					const effectiveWatermarkAt = spec.watermarkAt || 0
 					const watermarkOpt = effectiveWatermarkAt > 0 ? effectiveWatermarkAt : undefined
 					try {
 						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers, bypassCache: forceFetch })
@@ -299,7 +216,7 @@ export class RssSource extends BaseSource {
 							if (db?.feeds) {
 								db.feeds.recordFetchResult(feedUrl, {
 									now,
-									source_id: "RSS",
+									source_id: this.sourceId,
 									status: 304,
 									newItems: 0,
 									watermark_at: watermarkOpt,
@@ -315,7 +232,7 @@ export class RssSource extends BaseSource {
 							const recordErrMsg = `HTTP ${httpStatus} (${statusText})`
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
 							console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]: ${fullErrMsg}`)
-							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: httpStatus, watermark_at: watermarkOpt, error: recordErrMsg })
+							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: this.sourceId, status: httpStatus, watermark_at: watermarkOpt, error: recordErrMsg })
 							return
 						}
 						const rawText = await res.text()
@@ -326,24 +243,18 @@ export class RssSource extends BaseSource {
 						}
 						let newItemCount = 0
 						const feedCutoff = effectiveWatermarkAt > 0 ? Math.max(cutoff, effectiveWatermarkAt) : cutoff
+						const templates = Array.from(spec.templates)
+						const primaryTemplate = spec.primaryTemplate || feedUrl
 						for (const item of parsed) {
 							if (item.publishedAt < feedCutoff) continue
 							if (this.isLowContent(item)) continue
 							const normalizedUrl = this.normalizeUrl(item.url, feedUrl)
 							const domainDescs = extractDomainDescriptors(feedUrl)
-							const templates = feedToOriginTemplates.get(feedUrl) ? Array.from(feedToOriginTemplates.get(feedUrl)) : []
 							const originSources = Array.from(new Set([
 								feedUrl.toLowerCase(),
 								...domainDescs,
 								...templates
 							]))
-							let primaryTemplate = feedUrl
-							for (const t of templates) {
-								if (t.startsWith("http://") || t.startsWith("https://")) {
-									primaryTemplate = t
-									break
-								}
-							}
 							const isGoogleNews = isGoogleNewsUrl(feedUrl)
 							let sourceName = "RSS News"
 							if (isGoogleNews) {
@@ -369,7 +280,7 @@ export class RssSource extends BaseSource {
 								raw: item
 							}
 							if (this.isDuplicate(art, db, batch)) continue
-							if (platformFeeds.has(feedUrl) && !isGoogleNews && normalizedUrl) {
+							if (spec.isPlatform && !isGoogleNews && normalizedUrl) {
 								const descTrim = (item.description || "").trim()
 								const titleTrim = (item.title || "").trim()
 								const isOfficialHost = isGovFeed || hostKey.endsWith(".eu") || hostKey.endsWith(".int")
@@ -387,7 +298,7 @@ export class RssSource extends BaseSource {
 							const cachedEntry = this.httpCache.get(feedUrl)
 							db.feeds.recordFetchResult(feedUrl, {
 								now,
-								source_id: "RSS",
+								source_id: this.sourceId,
 								status: 200,
 								newItems: newItemCount,
 								watermark_at: watermarkOpt,
@@ -398,7 +309,7 @@ export class RssSource extends BaseSource {
 						}
 					} catch (err) {
 						console.error(`[RssSource] Exception fetching RSS feed [${feedUrl}]:`, err.stack || err.message)
-						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: "RSS", status: 0, watermark_at: watermarkOpt, error: err.message })
+						if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: this.sourceId, status: 0, watermark_at: watermarkOpt, error: err.message })
 					}
 				} finally {
 					dq.active--
