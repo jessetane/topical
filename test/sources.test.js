@@ -1454,5 +1454,3 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	assert.equal(customIdx.byDomain.has("sec.gov"), false)
 	db.close()
 })
-
-

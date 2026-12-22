@@ -42,7 +42,7 @@ export class BaseSource {
 	static sourceId = null
 	static allowDomainMatch = true
 
-	static matchesUrl () {
+	static matchesUrl() {
 		return false
 	}
 
@@ -55,15 +55,15 @@ export class BaseSource {
 		this.httpCache = new BoundedCache(1000) // url -> { etag, lastModified, lastFetchedAt }
 	}
 
-	get allowDomainMatch () {
+	get allowDomainMatch() {
 		return this.constructor.allowDomainMatch !== false
 	}
 
-	matchesUrl (url) {
+	matchesUrl(url) {
 		return this.constructor.matchesUrl(url)
 	}
 
-	prepareDueSpecs (specs = [], options = {}) {
+	prepareDueSpecs(specs = [], options = {}) {
 		const db = options.db || null
 		const now = options.now || Date.now()
 		const forceFetch = Boolean(options.forceFetch)
@@ -105,7 +105,7 @@ export class BaseSource {
 	// Conditional HTTP Fetch Helper
 	// Injects If-None-Match (ETag) and If-Modified-Since (Last-Modified) headers
 	// and cleanly short-circuits on HTTP 304 Not Modified without downloading or parsing payloads
-	async fetchWithConditionalCache (url, options = {}) {
+	async fetchWithConditionalCache(url, options = {}) {
 		const cached = this.httpCache.get(url)
 		const headers = { ...(options.headers || {}) }
 		if (cached && !options.bypassCache) {
