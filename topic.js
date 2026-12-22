@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isSourceUri } from "./sources/url.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_TOPICS_DIR = join(__dirname, "config.d", "topics")
@@ -429,13 +430,13 @@ export function validateTopicSource(src) {
 		throw new Error(`Invalid source entry: "${src}". Each source must be a non-empty string or { url, max_interval_ms } object.`)
 	}
 	const s = src.trim()
-	if (s.startsWith("http://") || s.startsWith("https://")) {
+	if (isSourceUri(s)) {
 		return true
 	}
 	if (/^[A-Za-z0-9_./:-]+$/i.test(s)) {
 		return true
 	}
-	throw new Error(`Invalid source: "${src}". All sources must be a valid URL (http/https) or registered source ID.`)
+	throw new Error(`Invalid source: "${src}". All sources must be a valid source URI or registered source ID.`)
 }
 
 export function validateTopicDefinition(topic, db = null) {

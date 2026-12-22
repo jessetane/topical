@@ -461,6 +461,8 @@ test("Topic source validation enforces valid URLs or recognized source IDs", asy
 	assert.equal(validateTopicSource("https://newyorkyimby.com/feed/"), true)
 	assert.equal(validateTopicSource("http://example.com/rss"), true)
 	assert.equal(validateTopicSource("https://news.google.com/rss/search?q={keywords}"), true)
+	assert.equal(validateTopicSource("at://did:plc:abc123/app.bsky.feed.post?q={keywords}"), true)
+	assert.equal(validateTopicSource("jetstream://jetstream.example.com/subscribe?wantedCollections=app.bsky.feed.post"), true)
 
 	// validateTopicDefinition integration
 	assert.ok(validateTopicDefinition({

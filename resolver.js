@@ -1,6 +1,6 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
-import { isSourceUri, extractDomainDescriptors, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources } from "./sources/url.js"
-import { allowsDomainMatch } from "./sources/index.js"
+import { isSourceUri, extractDomainDescriptors } from "./sources/url.js"
+import { allowsDomainMatch, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources } from "./sources/index.js"
 import { isAdmin } from "./db/users.js"
 
 export { isSourceUri, extractDomainDescriptors, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources }
