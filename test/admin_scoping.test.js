@@ -105,7 +105,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		score_delta: -0.20,
 		created_at: Date.now()
 	})
-		testDb.topics.upsert({
+	testDb.topics.upsert({
 		id: "BOB_PUBLIC_MACRO",
 		owner_id: bobUser.id,
 		name: "Bob Public Macro",
@@ -119,7 +119,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		created_at: Date.now()
 	})
 	const mcpHandler = createMcpHandler({ db: testDb, appName: "Test App", appUrl: baseUrl })
-	await t.test("Topics listing scoping (API & MCP & HTTP)", async function () {
+	await t.test("Topics listing scoping (API, MCP & HTTP)", async function () {
 		// 1. Normal user (Alice) default list -> sees own + public topics
 		const aliceList = api.topics.list({ db: testDb, actor: aliceUser })
 		const aliceTopicIds = aliceList.map(function (t) { return t.id })
@@ -180,7 +180,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		const httpAdminAllData = await httpAdminAll.json()
 		assert.ok(httpAdminAllData.some(function (t) { return t.id === "BOB_ALPHA" }))
 	})
-	await t.test("Watchlists listing & getting scoping (API & MCP & HTTP)", async function () {
+	await t.test("Watchlists listing & getting scoping (API & MCP)", async function () {
 		// 1. Normal user (Alice) default list -> only Alice's watchlists
 		const aliceWatchlists = api.watchlists.list({ db: testDb, actor: aliceUser })
 		assert.equal(aliceWatchlists.length, 1)
@@ -233,7 +233,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		const mcpAliceWl = JSON.parse(mcpAdminGetAliceWl.result.content[0].text)
 		assert.equal(mcpAliceWl.id, aliceWatchlist.id)
 	})
-	await t.test("Sessions listing scoping (API & MCP & HTTP)", async function () {
+	await t.test("Sessions listing scoping (API)", async function () {
 		// 1. Normal user default list -> own session
 		const aliceSess = api.sessions.list({ db: testDb, actor: aliceUser })
 		assert.equal(aliceSess.length, 1)
@@ -257,7 +257,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			api.sessions.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
 		}, /Forbidden/)
 	})
-	await t.test("Logs and Shifts listing scoping (API & MCP & HTTP)", async function () {
+	await t.test("Logs and Shifts listing scoping (API)", async function () {
 		// 1. Admin default shifts -> only admin's own shifts + public
 		const adminDefaultShifts = api.shifts.list({ db: testDb, actor: adminUser })
 		const adminDefShiftTopics = adminDefaultShifts.map(function (s) { return s.topic })

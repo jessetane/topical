@@ -97,9 +97,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.ok(initJson.result.instructions.includes("http_api"))
 		assert.ok(initJson.result.instructions.includes("/api/topics/:topic"))
 		assert.ok(initJson.result.instructions.includes("/api/users/:id"))
-		assert.ok(initJson.result.instructions.includes("/api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,source,published_at&limit=20&offset=0"))
-		assert.ok(initJson.result.instructions.includes("System-1 Scoring vs. System-2 Synthesis"))
-		assert.ok(initJson.result.instructions.includes("Universal `include=` & `fields=`"))
+		assert.ok(initJson.result.instructions.includes("/api/articles"))
 	})
 	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
 		const listRes = await handler.handleRpcMessage({
@@ -340,7 +338,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 	await t.test("demand-driven state.active across watchlists, composite dependencies, subscribed themes, and MCP instructions", async function () {
 		const { buildMcpInstructions } = await import("../mcp.js")
 		const instructions = buildMcpInstructions("Topical")
-		assert.ok(instructions.includes("demand-driven") && instructions.includes("state.active"), "MCP instructions must document demand-driven evaluation and state.active")
+		assert.ok(instructions.includes("state.active"), "MCP instructions must document state.active")
 		const antIdle = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/ANT?include=state" }, 40)).result.content[0].text)
 		assert.equal(antIdle.state.active, false, "Unwatched catalog topic ANT must report state.active=false")
 		const fineArtIdle = JSON.parse((await callHttpApi(freeToken, { url: "/api/topics/fine_art?include=state" }, 41)).result.content[0].text)

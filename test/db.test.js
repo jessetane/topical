@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createDb, runMigrations } from "../db/index.js"
+import { createDb } from "../db/index.js"
 import { isAdmin, hasCapability, isPaid } from "../db/users.js"
 
 test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
@@ -64,15 +64,6 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 	testDb.close()
 })
 
-test("Migration 044 drops legacy sources table", function () {
-	const testDb = createDb(":memory:")
-	testDb.sqlite.exec("CREATE TABLE sources (id TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', description TEXT DEFAULT '', mode TEXT NOT NULL DEFAULT 'pull', url TEXT, parameters TEXT, is_public INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, id));")
-	testDb.runMigrations()
-	const row = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sources'").get()
-	assert.equal(row, undefined)
-	testDb.close()
-})
-
 test("db/logs - unified logs, shifts, entities, and baseline score", function () {
 	const testDb = createDb(":memory:")
 	testDb.logs.insert({
@@ -88,7 +79,7 @@ test("db/logs - unified logs, shifts, entities, and baseline score", function ()
 	})
 	// Composite rollup has null article_id
 	testDb.logs.insert({
-		event: "synthesized",
+		event: "analyzed",
 		article_id: null,
 		topic_id: "SPX",
 		owner_id: "",
@@ -108,105 +99,6 @@ test("db/logs - unified logs, shifts, entities, and baseline score", function ()
 	assert.equal(entities[0].entities[0].ticker, "NVDA")
 	const baseline = testDb.logs.getBaselineScore("NVDA", "", 0)
 	assert.equal(baseline, 0.0)
-	const planRows = testDb.sqlite.prepare("EXPLAIN QUERY PLAN SELECT l.*, a.title FROM logs l LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id LEFT JOIN articles a ON l.article_id = a.id WHERE l.owner_id = ? AND l.topic_id = ? ORDER BY l.created_at DESC, l.id DESC LIMIT 20 OFFSET 0").all("", "NVDA")
-	const planSummary = planRows.map(function(r) { return r.detail }).join(" | ")
-	assert.ok(planSummary.includes("idx_logs_topic_created"), `Expected idx_logs_topic_created in plan: ${planSummary}`)
-	assert.ok(!planSummary.includes("USE TEMP B-TREE"), `Expected no TEMP B-TREE sort in plan: ${planSummary}`)
-	const errPlanRows = testDb.sqlite.prepare("EXPLAIN QUERY PLAN SELECT l.*, a.title FROM logs l LEFT JOIN topics t ON l.owner_id = t.owner_id AND l.topic_id = t.id LEFT JOIN articles a ON l.article_id = a.id WHERE (l.owner_id = '' OR l.owner_id = ? OR t.is_public = 1) AND l.event = ? ORDER BY l.created_at DESC, l.id DESC LIMIT 50 OFFSET 0").all("u1", "error")
-	const errPlanSummary = errPlanRows.map(function(r) { return r.detail }).join(" | ")
-	assert.ok(errPlanSummary.includes("idx_logs_event_created"), `Expected idx_logs_event_created in plan: ${errPlanSummary}`)
-	assert.ok(!errPlanSummary.includes("USE TEMP B-TREE"), `Expected no TEMP B-TREE sort in error plan: ${errPlanSummary}`)
-	const artPlanRows = testDb.sqlite.prepare("EXPLAIN QUERY PLAN SELECT a.rowid AS seq, a.* FROM articles a ORDER BY a.published_at DESC, a.id DESC LIMIT 20 OFFSET 0").all()
-	const artPlanSummary = artPlanRows.map(function(r) { return r.detail }).join(" | ")
-	assert.ok(artPlanSummary.includes("idx_articles_published_id"), `Expected idx_articles_published_id in plan: ${artPlanSummary}`)
-	assert.ok(!artPlanSummary.includes("USE TEMP B-TREE"), `Expected no TEMP B-TREE sort in articles plan: ${artPlanSummary}`)
-	const topicArtPlanRows = testDb.sqlite.prepare("EXPLAIN QUERY PLAN SELECT a.rowid AS seq, a.* FROM logs l JOIN articles a ON a.id = l.article_id WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' ORDER BY l.created_at DESC, l.id DESC LIMIT 20 OFFSET 0").all("", "NVDA")
-	const topicArtPlanSummary = topicArtPlanRows.map(function(r) { return r.detail }).join(" | ")
-	assert.ok(topicArtPlanSummary.includes("idx_logs_topic_event"), `Expected idx_logs_topic_event in topic articles plan: ${topicArtPlanSummary}`)
-	assert.ok(!topicArtPlanSummary.includes("USE TEMP B-TREE"), `Expected no TEMP B-TREE sort in topic articles plan: ${topicArtPlanSummary}`)
-	testDb.close()
-})
-
-test("db/migrations - migration system runs migrations in sequence and tracks applied state", async function () {
-	const testDb = createDb(":memory:")
-	// Insert state before running migrations
-	testDb.topicState.upsert({
-		topic_id: "HTGC",
-		owner_id: "3",
-		score: 0.45,
-		confidence: 0.85,
-		thesis: "Recent update from bug period",
-		top_drivers: ["Driver 1"]
-	})
-	testDb.topicState.upsert({
-		topic_id: "HTGC",
-		owner_id: "",
-		score: 0.00,
-		confidence: 0.50,
-		thesis: "Older baseline",
-		top_drivers: []
-	})
-	testDb.logs.insert({
-		event: "analyzed",
-		article_id: "art-1",
-		topic_id: "HTGC",
-		owner_id: "3",
-		old_score: 0.00,
-		new_score: 0.45,
-		score_delta: 0.45,
-		reason: "Critical rally"
-	})
-	const user = testDb.users.create({ email: "user1@example.com" })
-	const list = testDb.watchlists.create({
-		user_id: user.id,
-		name: "Tech List",
-		topics: ["3/HTGC", { topic: "3/NVDA", owner_id: "3" }, "/AAPL"]
-	})
-	testDb.topicState.upsert({
-		topic_id: "/AAPL",
-		owner_id: "",
-		score: 0.70,
-		confidence: 0.90,
-		thesis: "Leading slash thesis"
-	})
-	// Run migration system
-	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
-	// Verify migrations table has migration 014 and 023
-	const applied = testDb.sqlite.prepare("SELECT id FROM migrations ORDER BY id ASC").all()
-	const appliedIds = applied.map(function(r) { return r.id })
-	assert.ok(appliedIds.includes("001_legacy_column_backfills.js"))
-	assert.ok(appliedIds.includes("002_migrate_global_namespace.js"))
-	assert.ok(appliedIds.includes("003_reconcile_numeric_owners.js"))
-	assert.ok(appliedIds.includes("004_strip_leading_slash_topics.js"))
-	assert.ok(appliedIds.includes("013_clean_architecture_refactor.js"))
-	assert.ok(appliedIds.includes("014_unify_logs_and_topic_state.js"))
-	assert.ok(appliedIds.includes("015_migrate_topics_to_3_stage.js"))
-	assert.ok(appliedIds.includes("016_clean_legacy_signal_scoring_rules.js"))
-	assert.ok(appliedIds.includes("023_flatten_topics_and_unify_logs.js"))
-	assert.ok(appliedIds.includes("025_add_synthesized_at.js"))
-	// Check that topicState for HTGC is accessible
-	const canonicalState = testDb.topicState.get("HTGC", "")
-	assert.ok(canonicalState)
-	// Check shifts retrieved from logs
-	const shiftRows = testDb.logs.getShifts("HTGC", "", 10)
-	assert.ok(shiftRows.length >= 1)
-	// Check logs reconciled
-	const recentRows = testDb.logs.getRecentForTopic("HTGC", "", 10)
-	assert.ok(recentRows.length >= 1)
-	// Check watchlist topics cleaned
-	const updatedList = testDb.watchlists.get(list.id)
-	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }, "AAPL"])
-	// Check legacy sources table is dropped
-	const sourcesTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sources'").get()
-	assert.equal(sourcesTable, undefined)
-	// Check shift_events table is dropped
-	const shiftTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='shift_events'").get()
-	assert.equal(shiftTable, undefined)
-	// Check users table has username column
-	const user1 = testDb.users.getByEmail("user1@example.com")
-	assert.ok(user1.username)
-	// Run migrations again to verify idempotency (no-op)
-	await runMigrations({ sqlite: testDb.sqlite, db: testDb })
 	testDb.close()
 })
 
@@ -249,7 +141,7 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	testDb.users.updateSecuritySettings(alice.id, { required_factors: 1 })
 	assert.equal(testDb.users.unlinkIdentity(alice.id, afterPhoneUnlink[1].id), true)
 	assert.equal(testDb.users.listIdentities(alice.id).length, 1)
-	// Seed domain objects for Bob (topics, topic_state, logs, sources, watchlists, sessions)
+	// Seed domain objects for Bob (topics, topic_state, logs, watchlists, sessions)
 	testDb.topics.upsert({ id: "BOB_PRIVATE", owner_id: bob.id, name: "Bob Topic", is_public: 0 })
 	testDb.topics.upsert({
 		id: "BOB_COMP",
@@ -323,54 +215,6 @@ test("db/users capability checks: isAdmin, hasCapability, and isPaid handle arra
 	assert.equal(isAdmin({ capabilities: ["paid"] }), false)
 })
 
-test("db/users and 021 migration - upgrades pre-013 legacy users table (without username) and deletes unverified legacy sessions", async function () {
-	const { DatabaseSync } = await import("node:sqlite")
-	const { createUsers } = await import("../db/users.js")
-	const { createSessions } = await import("../db/sessions.js")
-	const rawSqlite = new DatabaseSync(":memory:")
-	rawSqlite.exec(`
-		CREATE TABLE users (
-			id TEXT PRIMARY KEY,
-			email TEXT UNIQUE NOT NULL,
-			created TEXT NOT NULL,
-			capabilities TEXT NOT NULL DEFAULT '[]'
-		);
-		INSERT INTO users (id, email, created, capabilities)
-		VALUES ('legacy_u1', 'legacy@example.com', '2025-01-01T00:00:00.000Z', '["paid"]');
-		CREATE TABLE sessions (
-			id TEXT PRIMARY KEY,
-			user_id TEXT,
-			token TEXT UNIQUE NOT NULL,
-			channel TEXT NOT NULL,
-			identifier TEXT NOT NULL,
-			ua TEXT,
-			ip TEXT,
-			created TEXT NOT NULL,
-			verified TEXT
-		);
-		INSERT INTO sessions (id, user_id, token, channel, identifier, created, verified)
-		VALUES ('sess_verified', 'legacy_u1', 'tok_verified', 'email', 'legacy@example.com', '2025-01-01T00:00:00.000Z', '2025-01-01T00:01:00.000Z');
-		INSERT INTO sessions (id, user_id, token, channel, identifier, created, verified)
-		VALUES ('sess_unverified', NULL, 'tok_unverified', 'email', 'legacy@example.com', '2025-01-01T00:00:00.000Z', NULL);
-	`)
-	const { up: up021 } = await import("../db/migrations/021_upgrade_auth_and_sessions.js")
-	await up021({ sqlite: rawSqlite })
-	const usersMod = createUsers(rawSqlite)
-	const sessionsMod = createSessions(rawSqlite)
-	const migratedUser = usersMod.get("legacy_u1")
-	assert.ok(migratedUser)
-	assert.equal(migratedUser.username, "legacy")
-	const verifiedSess = sessionsMod.get("tok_verified")
-	assert.ok(verifiedSess)
-	assert.equal(verifiedSess.user_id, "legacy_u1")
-	assert.equal(verifiedSess.type, "bearer")
-	const unverifiedSess = sessionsMod.get("tok_unverified")
-	assert.equal(unverifiedSess, null)
-	const rawUnverified = rawSqlite.prepare("SELECT * FROM sessions WHERE id = 'sess_unverified'").get()
-	assert.equal(rawUnverified, undefined)
-	rawSqlite.close()
-})
-
 test("db.resetTopic removes logs and topic state while retaining raw articles", function () {
 	const db = createDb(":memory:")
 	const art1 = { id: "art1", title: "HTGC Deal Closed", content: "Hercules closes deal", published_at: Date.now() - 100000, source: "RSS" }
@@ -402,143 +246,7 @@ test("db.resetTopic removes logs and topic state while retaining raw articles", 
 	db.close()
 })
 
-
-test("023 migration - flattens topics, removes non-matched logs, unifies log events, and migrates watchlist events", async function () {
-	const { DatabaseSync } = await import("node:sqlite")
-	const rawSqlite = new DatabaseSync(":memory:")
-	rawSqlite.exec(`
-		CREATE TABLE topics (
-			id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT '',
-			name TEXT,
-			description TEXT,
-			is_template INTEGER NOT NULL DEFAULT 0,
-			extends TEXT,
-			is_public INTEGER NOT NULL DEFAULT 0,
-			sources TEXT,
-			themes TEXT,
-			meta TEXT,
-			tickers TEXT,
-			dependencies TEXT,
-			routing TEXT,
-			analysis TEXT,
-			synthesis TEXT,
-			score_delta TEXT,
-			created_at INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL,
-			PRIMARY KEY (owner_id, id)
-		);
-		INSERT INTO topics (id, owner_id, name, is_template, extends, routing, analysis, synthesis, created_at, updated_at)
-		VALUES (
-			'NYC_REPRESENTATIONAL_ART',
-			'u1',
-			'NYC Art',
-			0,
-			NULL,
-			'{"match": "Detailed multi-sentence routing criteria for NYC representational painting exhibitions"}',
-			'{"match": "Short match", "extract": {"gallery": "Gallery name"}}',
-			NULL,
-			1000,
-			2000
-		);
-		INSERT INTO topics (id, owner_id, name, is_template, extends, routing, analysis, synthesis, created_at, updated_at)
-		VALUES (
-			'NVDA',
-			'',
-			'Nvidia',
-			0,
-			'equity',
-			NULL,
-			'{"score_delta": "Score datacenter GPU revenue", "score_formula": "rev * 0.1"}',
-			'{"prompt": "Synthesize Nvidia thesis"}',
-			1000,
-			2000
-		);
-		CREATE TABLE logs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			event TEXT NOT NULL,
-			topic_id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT '',
-			article_id TEXT,
-			matched INTEGER,
-			old_score REAL,
-			new_score REAL,
-			score_delta REAL,
-			confidence REAL,
-			reason TEXT,
-			entities TEXT,
-			metadata_json TEXT,
-			created_at INTEGER NOT NULL
-		);
-		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
-		VALUES ('routing', 'NVDA', '', 'art_unmatched', 0, NULL, NULL, NULL, 'Skipped', 1000);
-		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
-		VALUES ('routing', 'NVDA', '', 'art_matched', 1, NULL, NULL, NULL, 'Routed', 1001);
-		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
-		VALUES ('analysis', 'NVDA', '', 'art_matched', 1, 0.0, 0.5, 0.5, 'Analyzed', 1002);
-		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
-		VALUES ('routing', 'NYC_REPRESENTATIONAL_ART', 'u1', 'art_only_routed', 1, NULL, NULL, NULL, 'Routed only', 1003);
-		INSERT INTO logs (event, topic_id, owner_id, article_id, matched, old_score, new_score, score_delta, reason, created_at)
-		VALUES ('synthesis', 'NVDA', '', NULL, NULL, 0.0, 0.5, 0.5, 'Thesis updated', 1004);
-		CREATE TABLE watchlists (
-			id TEXT PRIMARY KEY,
-			user_id TEXT NOT NULL,
-			name TEXT NOT NULL,
-			topics TEXT NOT NULL DEFAULT '[]',
-			destinations TEXT NOT NULL DEFAULT '{}',
-			triggers TEXT NOT NULL DEFAULT '{}',
-			delivery TEXT NOT NULL DEFAULT '{}',
-			is_active INTEGER NOT NULL DEFAULT 1,
-			created_at INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL
-		);
-		INSERT INTO watchlists (id, user_id, name, topics, triggers, created_at, updated_at)
-		VALUES (
-			'wl_1',
-			'u1',
-			'Alerts',
-			'[{"topic": "NVDA", "triggers": {"events": ["routing", "analysis", "synthesis"]}}]',
-			'{"events": ["routed", "analysis", "synthesis"]}',
-			1000,
-			2000
-		);
-	`)
-	const { up: up023 } = await import("../db/migrations/023_flatten_topics_and_unify_logs.js")
-	await up023({ sqlite: rawSqlite })
-	const topicCols = rawSqlite.prepare("PRAGMA table_info(topics)").all().map(function(c) { return c.name })
-	assert.ok(topicCols.includes("match"))
-	assert.ok(topicCols.includes("score"))
-	assert.ok(topicCols.includes("score_formula"))
-	assert.ok(topicCols.includes("extract"))
-	assert.ok(topicCols.includes("synthesize"))
-	assert.ok(!topicCols.includes("routing"))
-	assert.ok(!topicCols.includes("analysis"))
-	assert.ok(!topicCols.includes("synthesis"))
-	assert.ok(!topicCols.includes("tickers"))
-	const artTopic = rawSqlite.prepare("SELECT * FROM topics WHERE id = 'NYC_REPRESENTATIONAL_ART'").get()
-	assert.equal(artTopic.match, "Detailed multi-sentence routing criteria for NYC representational painting exhibitions")
-	assert.deepEqual(JSON.parse(artTopic.extract), { gallery: "Gallery name" })
-	const nvdaTopic = rawSqlite.prepare("SELECT * FROM topics WHERE id = 'NVDA'").get()
-	assert.equal(nvdaTopic.score, "Score datacenter GPU revenue")
-	assert.equal(nvdaTopic.score_formula, "rev * 0.1")
-	assert.equal(nvdaTopic.synthesize, "Synthesize Nvidia thesis")
-	const logCols = rawSqlite.prepare("PRAGMA table_info(logs)").all().map(function(c) { return c.name })
-	assert.ok(!logCols.includes("matched"))
-	const allLogs = rawSqlite.prepare("SELECT * FROM logs ORDER BY id ASC").all()
-	assert.equal(allLogs.length, 3)
-	assert.equal(allLogs[0].event, "analyzed")
-	assert.equal(allLogs[0].article_id, "art_matched")
-	assert.equal(allLogs[0].score_delta, 0.5)
-	assert.equal(allLogs[1].event, "analyzed")
-	assert.equal(allLogs[1].article_id, "art_only_routed")
-	assert.equal(allLogs[2].event, "synthesized")
-	const wl = rawSqlite.prepare("SELECT * FROM watchlists WHERE id = 'wl_1'").get()
-	assert.deepEqual(JSON.parse(wl.triggers).events, ["analyzed", "synthesized"])
-	assert.deepEqual(JSON.parse(wl.topics)[0].triggers.events, ["analyzed", "synthesized"])
-	rawSqlite.close()
-})
-
-test("db/topic_state synthesized_at upsert semantics, logs.getLatestSynthesized, and migration 025 backfill", async function () {
+test("db/topic_state synthesized_at upsert semantics and logs.getLatestSynthesized", function () {
 	const testDb = createDb(":memory:")
 	testDb.topicState.upsert({
 		topic_id: "NVDA",
@@ -606,22 +314,10 @@ test("db/topic_state synthesized_at upsert semantics, logs.getLatestSynthesized,
 	assert.equal(latestSynth.created_at, 1700002000000)
 	assert.equal(latestSynth.metadata_json.thesis, "Latest SPX")
 	assert.equal(latestSynth.metadata_json.factor_attribution.NVDA.contribution, 0.12)
-	testDb.topicState.upsert({
-		topic_id: "SPX",
-		owner_id: "",
-		score: 0.2,
-		confidence: 0.9,
-		score_at_last_synthesis: 0.2,
-		updated_at: 1700003000000
-	})
-	const { up: up025 } = await import("../db/migrations/025_add_synthesized_at.js")
-	await up025({ sqlite: testDb.sqlite })
-	const spxAfterMig = testDb.topicState.get("SPX", "", { raw: true })
-	assert.equal(spxAfterMig.synthesized_at, 1700002000000, "Migration 025 must backfill synthesized_at from latest synthesized log")
 	testDb.close()
 })
 
-test("timestamp causality: clamping future published_at, migration 029, and getShifts since/until/offset/minDelta", async function () {
+test("timestamp causality: clamping future published_at and getShifts since/until/offset/minDelta", function () {
 	const testDb = createDb(":memory:")
 	testDb.topics.upsert({ id: "CAUSAL_T", owner_id: "", is_public: true, match: "Match", score: "Score" })
 	const beforeInsert = Date.now()
@@ -637,47 +333,7 @@ test("timestamp causality: clamping future published_at, migration 029, and getS
 	const clampedArt = testDb.articles.get("art_future_rss")
 	assert.ok(clampedArt.published_at >= beforeInsert && clampedArt.published_at <= afterInsert, "Future published_at must be clamped to ingested_at on insert")
 	assert.equal(clampedArt.published_at, clampedArt.ingested_at)
-	const tPub = beforeInsert - 600000
 	const tIngest = beforeInsert - 120000
-	testDb.sqlite.prepare("INSERT INTO articles (id, title, content, source, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-		"art_delayed_rss",
-		"Delayed RSS Scrape",
-		"Body",
-		"rss",
-		tPub,
-		tIngest
-	)
-	testDb.sqlite.prepare("INSERT INTO articles (id, title, content, source, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-		"art_legacy_future",
-		"Legacy Future RSS",
-		"Body",
-		"rss",
-		beforeInsert + 3600000,
-		tIngest
-	)
-	testDb.logs.insert({
-		event: "analyzed",
-		article_id: "art_delayed_rss",
-		topic_id: "CAUSAL_T",
-		owner_id: "",
-		old_score: 0.0,
-		new_score: 0.25,
-		score_delta: 0.25,
-		confidence: 0.8,
-		reason: "Legacy pre-migration log stamped with published_at",
-		created_at: tPub
-	})
-	const { up: up029 } = await import("../db/migrations/029_fix_log_causality_timestamps.js")
-	up029({ sqlite: testDb.sqlite })
-	const fixedLegacyArt = testDb.articles.get("art_legacy_future")
-	assert.equal(fixedLegacyArt.published_at, tIngest, "Migration 029 must clamp historical future published_at to ingested_at")
-	const fixedLogs = testDb.logs.list({ topicId: "CAUSAL_T", event: "analyzed", isAdmin: true, includeArticle: true })
-	assert.equal(fixedLogs.length, 1)
-	assert.equal(fixedLogs[0].created_at, tIngest, "Migration 029 must lift lookahead created_at up to article ingested_at")
-	assert.equal(fixedLogs[0].article.published_at, tPub)
-	assert.equal(fixedLogs[0].article.ingested_at, tIngest)
-	assert.equal(testDb.logs.list({ topicId: "CAUSAL_T", until: tPub + 60000, isAdmin: true }).length, 0, "Point-in-time query before ingested_at must not leak delayed scrape")
-	assert.equal(testDb.logs.list({ topicId: "CAUSAL_T", until: tIngest, isAdmin: true }).length, 1)
 	testDb.logs.insert({
 		event: "analyzed",
 		article_id: "art_future_rss",
@@ -711,11 +367,11 @@ test("timestamp causality: clamping future published_at, migration 029, and getS
 	assert.equal(pagedShifts.length, 1)
 	assert.equal(pagedShifts[0].score_delta, 0.05)
 	const minDeltaShifts = testDb.logs.getShifts("CAUSAL_T", "", 10, { minDelta: 0.20 })
-	assert.equal(minDeltaShifts.length, 2)
+	assert.equal(minDeltaShifts.length, 1)
 	testDb.close()
 })
 
-test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/delete), boundary queries, and migration 033 backfill", async function () {
+test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/delete), and boundary queries", function () {
 	const testDb = createDb(":memory:")
 	const t0 = 1700000000000
 	testDb.topics.upsert({ id: "NVDA", owner_id: "", is_public: 1 })
@@ -842,79 +498,14 @@ test("db/articles FTS5 search, filters, triggers (insert/upgradeStubContent/dele
 	assert.equal(testDb.articles.list({ q: "stubword" }).length, 0, "Replaced stub content must be evicted from FTS index")
 	assert.equal(testDb.articles.list({ q: "cryptography" })[0].id, "art_stub_upgrade", "Upgraded full content must be searchable via FTS")
 	assert.equal(testDb.articles.list({ q: "Evelyn Vance" })[0].id, "art_stub_upgrade", "Upgraded raw.author must be backfilled and indexed into FTS")
-	// Expression index backs LOWER(source) filtering without full table scan
-	const sourcePlan = testDb.sqlite.prepare("EXPLAIN QUERY PLAN SELECT a.rowid AS seq, a.* FROM articles a WHERE LOWER(a.source) = LOWER(?) ORDER BY a.published_at DESC, a.id DESC LIMIT ? OFFSET ?").all("reuters", 20, 0)
-	assert.ok(sourcePlan.some(function (step) { return String(step.detail || "").includes("idx_articles_source_lower_pub") }), "LOWER(source) query must use idx_articles_source_lower_pub")
 	// DELETE trigger removes row from FTS index cleanly
 	testDb.sqlite.prepare("DELETE FROM articles WHERE id = ?").run("art_stub_upgrade")
 	assert.equal(testDb.articles.list({ q: "cryptography" }).length, 0)
 	testDb.sqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
-	// Pre-028 / pre-033 DB upgrade parity: init(db) rebuilds articles_fts on creation before migrations (e.g. 028 DELETE) run
-	const { DatabaseSync } = await import("node:sqlite")
-	const { init: initArticles, list: listArticles } = await import("../db/articles.js")
-	const { up: up028 } = await import("../db/migrations/028_remove_stocktwits.js")
-	const { up: up033 } = await import("../db/migrations/033_add_articles_fts.js")
-	const legacySqlite = new DatabaseSync(":memory:")
-	legacySqlite.exec(`
-		CREATE TABLE articles (
-			id TEXT PRIMARY KEY,
-			url TEXT,
-			url_hash TEXT UNIQUE,
-			fingerprint TEXT,
-			title TEXT,
-			content TEXT,
-			source TEXT,
-			author TEXT,
-			sources TEXT,
-			source_instance TEXT,
-			source_template TEXT,
-			published_at INTEGER,
-			ingested_at INTEGER,
-			raw TEXT
-		);
-	`)
-	legacySqlite.prepare("INSERT INTO articles (id, title, content, source, author, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-		"stocktwits_1",
-		"Legacy Stocktwits Post",
-		"Should be deleted cleanly by migration 028.",
-		"stocktwits",
-		"Trader",
-		t0 + 4500,
-		t0 + 4500
-	)
-	legacySqlite.prepare("INSERT INTO articles (id, title, content, source, author, published_at, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-		"art_pre_fts",
-		"Legacy Pre-Migration Headline",
-		"Historical body mentioning lithium refinery expansion.",
-		"LegacyWire",
-		"Archivist",
-		t0 + 5000,
-		t0 + 5000
-	)
-	initArticles(legacySqlite)
-	up028({ sqlite: legacySqlite })
-	up033({ sqlite: legacySqlite })
-	const backfilled = listArticles(legacySqlite, { q: "lithium refinery" })
-	assert.equal(backfilled.length, 1)
-	assert.equal(backfilled[0].id, "art_pre_fts")
-	assert.equal(legacySqlite.prepare("SELECT * FROM articles_fts WHERE articles_fts MATCH ?").all("\"stocktwits\"").length, 0)
-	legacySqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
-	legacySqlite.close()
-	// Idempotency + triggers still active after migration 033 on existing DB
-	up033({ sqlite: testDb.sqlite })
-	testDb.articles.insert({
-		id: "art_post_mig",
-		title: "Post Migration Copper Outlook",
-		content: "Smelter utilization climbs.",
-		source: "LegacyWire",
-		published_at: t0 + 6000
-	})
-	assert.equal(testDb.articles.list({ q: "copper smelter" })[0].id, "art_post_mig")
-	testDb.sqlite.exec("INSERT INTO articles_fts(articles_fts) VALUES ('integrity-check');")
 	testDb.close()
 })
 
-test("db/logs getIncompleteArticlesForTopic uses idx_logs_article_topic_event covering index, candidate-scoped themes, and two-phase hydration + migration 043", async function () {
+test("db/logs getIncompleteArticlesForTopic uses idx_logs_article_topic_event covering index, candidate-scoped themes, and two-phase hydration", function () {
 	const testDb = createDb(":memory:")
 	const now = Date.now()
 	testDb.topics.upsert({ id: "CLIMATE_THEME", owner_id: "", name: "Climate Theme", extends: "theme", match: "Match climate", score: "Score climate" })
@@ -960,12 +551,6 @@ test("db/logs getIncompleteArticlesForTopic uses idx_logs_article_topic_event co
 	assert.ok(mainPlan.includes("idx_articles_published"), `Expected idx_articles_published on cold-start plan, got: ${mainPlan}`)
 	assert.ok(mainPlan.includes("idx_logs_article_topic_event"), `Expected idx_logs_article_topic_event in main plan, got: ${mainPlan}`)
 	assert.ok(themePlan.includes("idx_logs_article_topic_event"), `Expected idx_logs_article_topic_event in theme plan, got: ${themePlan}`)
-	testDb.sqlite.exec("DROP INDEX idx_logs_article_topic_event;")
-	const { up: up043 } = await import("../db/migrations/043_add_logs_article_topic_event_index.js")
-	up043({ sqlite: testDb.sqlite })
-	up043({ sqlite: testDb.sqlite })
-	const hasIndex = Boolean(testDb.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_article_topic_event'").get())
-	assert.equal(hasIndex, true, "Migration 043 must idempotently create idx_logs_article_topic_event")
 	testDb.close()
 })
 

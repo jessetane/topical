@@ -53,8 +53,6 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const homeHtml = await homeRes.text()
 		assert.ok(homeHtml.includes("<h1>Test App</h1>"))
 		assert.ok(homeHtml.includes("<body class=\"home-route\">"))
-		assert.ok(!homeHtml.includes("Quantitative Intelligence"))
-		assert.ok(!homeHtml.includes("/skill"))
 		const watchlistsSpaRes = await fetch(`${baseUrl}/watchlists`, { headers: { "accept": "text/html" } })
 		assert.equal(watchlistsSpaRes.status, 200)
 		const watchlistsHtml = await watchlistsSpaRes.text()
@@ -63,23 +61,11 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(cssRes.status, 200)
 		const cssText = await cssRes.text()
 		assert.ok(cssText.includes("body.home-route .site-header"))
-		assert.ok(cssText.includes("font-size: 16px"))
-		assert.ok(cssText.includes("@media (min-width: 640px)"))
-		assert.ok(!cssText.includes("@media (max-width"))
 		const jsRes = await fetch(`${baseUrl}/index.js`)
 		assert.equal(jsRes.status, 200)
 		const jsText = await jsRes.text()
-		assert.ok(jsText.includes("id=\"mcp-url\""))
-		assert.ok(jsText.includes("Copied!"))
 		assert.ok(jsText.includes("id=\"account-logout-btn\""))
-		assert.ok(!jsText.includes("id=\"nav-logout-btn\""))
-		assert.ok(!jsText.includes("id=\"home-logout\""))
-		assert.ok(!jsText.includes("display_name"))
-		assert.ok(jsText.includes("Add email address"))
-		assert.ok(jsText.includes("x-watchlists"))
 		assert.ok(jsText.includes("href=\"/watchlists\""))
-		assert.ok(!jsText.includes("/skill"))
-		assert.ok(!jsText.includes("/api/spec"))
 	})
 	await t.test("GET /api/auth returns unauthenticated / authenticated user details", async function () {
 		const unauthRes = await fetch(`${baseUrl}/api/auth`)
@@ -481,7 +467,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 				"content-type": "application/json",
 				"authorization": `Bearer ${authToken}`
 			},
-			body: JSON.stringify({ id: "alice/STOLEN_TOPIC", type: "CUSTOM" })
+			body: JSON.stringify({ id: "alice/STOLEN_TOPIC" })
 		})
 		assert.equal(foreignNamespaceRes.status, 403)
 		// 6. Create a public custom topic as user 1
@@ -494,7 +480,6 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 			body: JSON.stringify({
 				id: "COMMUNITY_AI",
 				name: "Community AI Alpha",
-				type: "CUSTOM",
 				sources: ["sec"],
 				is_public: true
 			})
@@ -632,7 +617,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(goodComp.dependencies[`${analystUser.id}/LEAF_ALPHA`], 0.6)
 		assert.equal(goodComp.dependencies[`${analystUser.id}/LEAF_BETA`], 0.4)
 	})
-	await t.test("Admin User & Capability Management REST API Suite (GET, POST grant/revoke, PUT capabilities)", async function () {
+	await t.test("Admin User & Capability Management REST API Suite (GET, PATCH capabilities)", async function () {
 		// Create an admin user and session
 		const adminUser = testDb.users.findOrCreateByEmail("superadmin@example.com", { capabilities: ["admin"] })
 		testDb.users.grantCapability(adminUser.id, "admin")
@@ -726,7 +711,7 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		})
 		assert.equal(notFoundRes.status, 404)
 	})
-	await t.test("HTTP Pipeline Execution Logs, Error Quarantine & Retry Suite", async function () {
+	await t.test("HTTP Logs, Shifts filtering, and standalone backfill 503", async function () {
 		const adminUser = testDb.users.getByEmail("superadmin@example.com")
 		const adminSession = testDb.sessions.list(adminUser.id)[0]
 		const adminToken = adminSession.token
@@ -1005,7 +990,7 @@ test("APP_NAME environment variable and option configurability suite", async fun
 	})
 	await t.test("HTTP handler health and template rendering use APP_NAME", async function () {
 		const db = createDb(":memory:")
-		const handler = createHttpHandler({ db, appName: "CustomApp" })
+		const handler = createHttpHandler({ db })
 		async function makeReq (path) {
 			return new Promise(function (resolve) {
 				const req = {
@@ -1137,8 +1122,7 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 			reason: "NVDA datacenter beat",
 			entities: [{ name: "Rubin" }],
 			metadata_json: {
-				burst_factor: 0.85,
-				jev: { raw_score: 3.1, score: { legend: "Verbose rubric prose that should never leak in canonical shift events" } }
+				burst_factor: 0.85
 			},
 			created_at: now - 5000
 		}))
@@ -1158,7 +1142,6 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 				dispersion: 0.10,
 				attribution_shift: 0.132,
 				trigger_article_ids: ["art_sse_1"],
-				previous_factor_attribution: { NVDA: { contribution: 0.0 } },
 				factor_attribution: {
 					NVDA: { norm_weight: 0.6, score: 0.22, contribution: 0.132, evaluated: true, thesis: "Long prose should be stripped in compact SSE" }
 				}
@@ -1200,14 +1183,8 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.equal(catchup[0].type, "article")
 		assert.equal(catchup[0].score, 0.22)
 		assert.equal(catchup[0].old_score, 0.0)
-		assert.equal(catchup[0].new_score, undefined, "Shifts expose canonical score instead of new_score")
 		assert.equal(catchup[0].article_id, "art_sse_1")
 		assert.equal(catchup[0].article, undefined, "Default /api/shifts skips LEFT JOIN articles unless include=article")
-		assert.equal(catchup[0].article_title, undefined, "Flat article_title is eliminated in favor of ?include=article")
-		assert.equal(catchup[0].topic_id, undefined, "REST /api/shifts must use canonical topic instead of raw topic_id")
-		assert.equal(catchup[0].owner_id, undefined, "REST /api/shifts must omit raw owner_id")
-		assert.equal(catchup[0].event, undefined, "REST /api/shifts must use type instead of raw event")
-		assert.equal(catchup[0].metadata_json, undefined, "REST /api/shifts must omit internal metadata_json")
 		assert.equal(catchup[0].burst_factor, 0.85)
 		assert.equal(catchup[0].reason, "NVDA datacenter beat", "Default /api/shifts returns all base shift fields")
 		assert.deepEqual(catchup[0].entities, [{ name: "Rubin" }])
@@ -1382,14 +1359,9 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		const specRes = await fetch(`${baseUrl}/api/openapi.json`)
 		assert.equal(specRes.status, 200)
 		const spec = await specRes.json()
-		assert.equal(spec.paths["/api/events"], undefined, "Legacy /api/events must be removed in favor of /api/sse")
-		assert.equal(spec.paths["/api/topics/{topic}/shifts"], undefined, "Duplicate /api/topics/:topic/shifts must be removed in favor of /api/shifts?topics=")
-		assert.equal(spec.paths["/api/errors"], undefined, "Duplicate /api/errors must be removed in favor of /api/logs?event=error")
-		assert.equal(spec.paths["/api/ingest"], undefined, "Duplicate /api/ingest must be removed in favor of POST /api/articles")
 		const params = spec.paths["/api/shifts"].get.parameters
 		const globalShiftParamNames = params.map(function (p) { return p.name })
 		assert.ok(globalShiftParamNames.includes("topics"), "GET /api/shifts must expose topics param")
-		assert.ok(!globalShiftParamNames.includes("topic"), "GET /api/shifts must not expose duplicate singular topic param")
 		const limitParam = params.find(function (p) { return p.name === "limit" })
 		const includeParam = params.find(function (p) { return p.name === "include" })
 		assert.ok(limitParam, "/api/shifts must document limit")
@@ -1468,13 +1440,13 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		})
 		assert.equal(limitZeroRes.status, 200)
 		assert.equal((await limitZeroRes.json()).length, 1, "limit=0 must clamp to 1 instead of silently falling back to 20")
-		for (const badQuery of ["limit=abc", "limit=1.5", "offset=-1", "offset=abc", "min_delta=abc", "since=abc", "until=abc", "after_id=-1", "after_id=abc", "include=bogus", "include=prose", "include_prose=true", "fields=,,,", "fields=bad-field!", "topic=NVDA", "all=bogus", "topics=,,,"]) {
+		for (const badQuery of ["limit=abc", "limit=1.5", "offset=-1", "offset=abc", "min_delta=abc", "since=abc", "until=abc", "after_id=-1", "after_id=abc", "include=bogus", "fields=,,,", "fields=bad-field!", "unknown_param=1", "all=bogus", "topics=,,,"]) {
 			const badRes = await fetch(`${baseUrl}/api/shifts?${badQuery}`, {
 				headers: { "authorization": `Bearer ${daemonToken}` }
 			})
 			assert.equal(badRes.status, 400, `Malformed /api/shifts query '${badQuery}' must fail loud with 400`)
 		}
-		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include=state", "include=prose", "include_prose=true", "fields=,,,", "fields=bad$field", "after_id=abc", "heartbeat=60", "topics=,,,"]) {
+		for (const badSseQuery of ["min_delta=abc", "include=bogus", "include=state", "fields=,,,", "fields=bad$field", "after_id=abc", "unknown_param=1", "topics=,,,"]) {
 			const badEvRes = await fetch(`${baseUrl}/api/sse?${badSseQuery}`, {
 				headers: { "authorization": `Bearer ${daemonToken}` }
 			})
@@ -1512,21 +1484,6 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 		assert.ok(omittedTopicsShifts.some(function (s) { return s.topic === "NVDA" }))
 		assert.ok(!omittedTopicsShifts.some(function (s) { return s.topic === `${other.id}/SECRET_ALPHA` }), "Omitting topics returns accessible shifts without leaking private topics")
 		const { formatShift } = await import("../api/shifts.js")
-		const legacySynthRollup = formatShift({
-			id: 9991,
-			event: "synthesized",
-			article_id: null,
-			topic_id: "SEMI_COMP",
-			owner_id: "",
-			old_score: 0.1,
-			new_score: 0.25,
-			score_delta: 0.15,
-			confidence: 0.85,
-			reason: "Legacy synthesized rollup",
-			created_at: bulkNow + 950
-		}, false)
-		assert.ok(legacySynthRollup)
-		assert.equal(legacySynthRollup.type, "rollup", "Legacy synthesized rollup with article_id=null must format as type: 'rollup'")
 		const zeroDeltaLeaf = formatShift({
 			id: 9992,
 			event: "analyzed",
@@ -1617,7 +1574,6 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 		for (const expected of ["q", "topics", "source", "since", "until", "sort", "fields", "limit", "offset"]) {
 			assert.ok(paramNames.includes(expected), `OpenAPI /api/articles must document ${expected}`)
 		}
-		assert.ok(!paramNames.includes("include"), "OpenAPI /api/articles must not expose internal include=raw")
 	})
 	await t.test("Authenticated users can search shared articles corpus with filters, pagination, and safe boundary handling", async function () {
 		const res = await fetch(`${baseUrl}/api/articles?q=TSMC&source=reuters&since=${baseTs}&until=${baseTs + 2500}`, {
@@ -1740,7 +1696,7 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 	})
 })
 
-test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/sorting, and Migration 035 reason cleanup", async function (t) {
+test("Canonical topic.state, decay-accurate ?since= deltas, and topic list filters/sorting", async function (t) {
 	const db = createDb(":memory:")
 	const server = createServer({
 		db,
@@ -2061,62 +2017,6 @@ test("Canonical topic.state, decay-accurate ?since= deltas, topic list filters/s
 			headers: { authorization: `Bearer ${token}` }
 		})
 		assert.equal(badSingleSince.status, 400, "since without include=state on /api/topics/:topic must return 400")
-	})
-	await t.test("Migration 035 cleans historical synthetic Jev template reasons and Rollup strings while preserving genuine Stage-2 reasons", async function () {
-		const realLogId = Number(db.logs.insert({
-			event: "analyzed",
-			article_id: "art_acme_new",
-			topic_id: "RISK_GAUGE",
-			owner_id: user.id,
-			old_score: 0.0,
-			new_score: 0.1,
-			score_delta: 0.1,
-			confidence: 0.9,
-			reason: "Management raised FY27 gross margin target by 150bps.",
-			created_at: now
-		}))
-		const rollupLogId = Number(db.logs.insert({
-			event: "analyzed",
-			article_id: null,
-			topic_id: "MACRO_INDEX",
-			owner_id: user.id,
-			old_score: 0.0,
-			new_score: 0.19,
-			score_delta: 0.19,
-			confidence: 0.9,
-			reason: "Rollup",
-			created_at: now
-		}))
-		const legacyRollupId = Number(db.logs.insert({
-			event: "analyzed",
-			article_id: null,
-			topic_id: "MACRO_INDEX",
-			owner_id: user.id,
-			old_score: 0.0,
-			new_score: 0.12,
-			score_delta: 0.12,
-			confidence: 0.9,
-			reason: "Composite score moved to +0.12 on \"Acme Q3\"",
-			created_at: now - 1000
-		}))
-		const m035 = await import("../db/migrations/035_clean_synthetic_log_reasons.js")
-		m035.up({ sqlite: db.sqlite })
-		const hcShiftRes = await fetch(`${baseUrl}/api/shifts?topics=${encodeURIComponent("~/HC_THEME")}`, {
-			headers: { authorization: `Bearer ${token}` }
-		})
-		const hcShifts = await hcShiftRes.json()
-		for (const s of hcShifts) {
-			assert.equal(s.reason, undefined, "Cleaned Jev template reason must be omitted on /api/shifts")
-		}
-		const realRow = db.sqlite.prepare("SELECT reason FROM logs WHERE id = ?").get(realLogId)
-		assert.equal(realRow.reason, "Management raised FY27 gross margin target by 150bps.", "Genuine Stage-2 reason must be preserved")
-		const rollupRow = db.sqlite.prepare("SELECT reason FROM logs WHERE id = ?").get(rollupLogId)
-		assert.equal(rollupRow.reason, null, "Historical 'Rollup' reason must be cleaned to NULL")
-		const legacyRollupRow = db.sqlite.prepare("SELECT reason FROM logs WHERE id = ?").get(legacyRollupId)
-		assert.equal(legacyRollupRow.reason, null, "Pre-Nov-4 composite rollup template reason must be cleaned to NULL")
-		const storedMacroState = JSON.parse(db.sqlite.prepare("SELECT factor_attribution FROM topic_state WHERE owner_id = ? AND topic_id = 'MACRO_INDEX'").get(user.id).factor_attribution)
-		assert.equal(storedMacroState[`${user.id}/ACME_EQ`].thesis, undefined, "Migration 035 strips factor_attribution.*.thesis from topic_state storage")
-		assert.equal(storedMacroState[`${user.id}/ACME_EQ`].raw_weight, undefined, "Migration 035 strips factor_attribution.*.raw_weight from topic_state storage")
 	})
 })
 

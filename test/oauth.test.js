@@ -470,10 +470,13 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 				jsonrpc: "2.0",
 				id: 12,
 				method: "tools/call",
-				params: { name: "account", arguments: { action: "get" } }
+				params: { name: "http_api", arguments: { url: "/api/account" } }
 			})
 		})
 		assert.equal(agyMcpRes.status, 200)
+		const agyMcpData = await agyMcpRes.json()
+		assert.equal(agyMcpData.result.isError, false)
+		assert.equal(JSON.parse(agyMcpData.result.content[0].text).email, "oauth_user@example.com")
 		// 11. client_secret_basic authentication on POST /oauth/token
 		const secretRegRes = await fetch(`${baseUrl}/oauth/register`, {
 			method: "POST",
