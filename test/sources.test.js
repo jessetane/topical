@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, createDefaultSources, expandTopicSources, partitionTopicSources, syncFeedSchedules, interpolateTopicTemplate } from "../sources/index.js"
+import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, getDomainMatchDescriptors, createDefaultSources, expandTopicSources, partitionTopicSources, syncFeedSchedules, interpolateTopicTemplate } from "../sources/index.js"
 import { extractDomainDescriptors } from "../sources/url.js"
 import { resolveUserAgent } from "../config.js"
 import { createFeeds } from "../db/feeds.js"
@@ -1436,7 +1436,14 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	const migratedRow = db.feeds.get("https://www.sec.gov/news/pressreleases.rss")
 	assert.ok(migratedRow, "Migrated feed row must survive single-pass sync + prune")
 	assert.equal(migratedRow.source_id, "OVERRIDE")
+	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", orderedTypes), ["sec.gov"])
+	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss?foo=1", orderedTypes), [])
+	assert.deepEqual(getDomainMatchDescriptors("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), [])
 	assert.equal(migratedRow.etag, "\"keep-etag\"")
+	// Custom HTTP adapter with allowDomainMatch=false suppresses byDomain bleed in SubscriptionIndex
+	const customIdx = new SubscriptionIndex()
+	customIdx.rebuild([customTopic], null, [override, sec, rss])
+	assert.equal(customIdx.byDomain.has("sec.gov"), false)
 	db.close()
 })
 

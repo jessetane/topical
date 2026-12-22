@@ -170,7 +170,7 @@ export class Engine extends EventTarget {
 			if (topic) leafObjects.push(topic)
 		}
 		if (this.subscriptionIndex) {
-			this.subscriptionIndex.rebuild(leafObjects, this.db)
+			this.subscriptionIndex.rebuild(leafObjects, this.db, this.sources)
 		}
 		return leafObjects
 	}
@@ -182,7 +182,7 @@ export class Engine extends EventTarget {
 		}
 		const liveLeaves = allLeaves.filter(function(t) { return !this.warmingTopics.has(toQualifiedTopicId(t)) }.bind(this))
 		const liveIndex = new SubscriptionIndex()
-		liveIndex.rebuild(liveLeaves, this.db)
+		liveIndex.rebuild(liveLeaves, this.db, this.sources)
 		return { leafTopics: liveLeaves, subscriptionIndex: liveIndex }
 	}
 
@@ -397,7 +397,7 @@ export class Engine extends EventTarget {
 				stage1Candidates = subIndex.matchStage1(art)
 			} else {
 				stage1Candidates = leafTopics.filter(function(t) {
-					return isArticleSourceAllowedForTopic(t, art, this.db)
+					return isArticleSourceAllowedForTopic(t, art, this.db, this.sources)
 				}.bind(this))
 			}
 			const stage1Results = await this._evaluateArticleCandidates(art, stage1Candidates, maxSeqByTopic, minFailedSeqByTopic, baseEvalOptions)
@@ -776,7 +776,7 @@ export class Engine extends EventTarget {
 			totalInserted = fetchRes.totalInserted
 		}
 		const scopedIndex = new SubscriptionIndex()
-		scopedIndex.rebuild(leafTopics, this.db)
+		scopedIndex.rebuild(leafTopics, this.db, this.sources)
 		const maxSeqAtBackfill = this.db.articles.getMaxSeq()
 		const candidateById = new Map()
 		const suppressNotifyPairs = new Set()
@@ -935,7 +935,7 @@ export class Engine extends EventTarget {
 		const maxArticleSeq = this.db.articles.getMaxSeq()
 		if (maxArticleSeq <= 0) return { evaluated: 0 }
 		const scopedIndex = new SubscriptionIndex()
-		scopedIndex.rebuild(leafTopics, this.db)
+		scopedIndex.rebuild(leafTopics, this.db, this.sources)
 		const candidateById = new Map()
 		const maxCandidateSeqByTopic = new Map()
 		const minCooldownSeqByTopic = new Map()

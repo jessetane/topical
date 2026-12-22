@@ -1,7 +1,7 @@
 import { BaseSource, BoundedCache, matchSource } from "./base.js"
 import { SecSource } from "./sec.js"
 import { RssSource } from "./rss.js"
-import { isSourceUri } from "./url.js"
+import { isSourceUri, extractDomainDescriptors } from "./url.js"
 import { resolveEffectiveTopic, extractSourceSpec } from "../topic.js"
 import { loadSourceConfig } from "../config.js"
 import { resolveMaxIntervalMs } from "../db/feeds.js"
@@ -160,13 +160,30 @@ export function resolveTopicSources (topic, db = null) {
 	return resolveTopicSourceEntries(topic, db).map(function (e) { return e.url })
 }
 
+function resolveSourceTypes (types) {
+	if (!Array.isArray(types) || types.length === 0) return SOURCE_TYPES
+	const matchable = types.filter(function (s) { return s && typeof s.matchesUrl === "function" })
+	return matchable.length > 0 ? matchable : SOURCE_TYPES
+}
+
 export function matchSourceType (url, types = SOURCE_TYPES) {
-	return matchSource(url, types)
+	return matchSource(url, resolveSourceTypes(types))
 }
 
 export function allowsDomainMatch (url, types = SOURCE_TYPES) {
 	const matched = matchSourceType(url, types)
 	return Boolean(matched && matched.allowDomainMatch !== false)
+}
+
+export function getDomainMatchDescriptors (url, types = SOURCE_TYPES) {
+	if (!isSourceUri(url) || !allowsDomainMatch(url, types)) return []
+	try {
+		const u = new URL(url)
+		if (u.search) return []
+		return extractDomainDescriptors(url)
+	} catch {
+		return []
+	}
 }
 
 export function createDefaultSources () {

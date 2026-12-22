@@ -1,6 +1,6 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
 import { isSourceUri, extractDomainDescriptors } from "./sources/url.js"
-import { allowsDomainMatch, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources } from "./sources/index.js"
+import { getDomainMatchDescriptors, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources } from "./sources/index.js"
 import { isAdmin } from "./db/users.js"
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
@@ -220,7 +220,7 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 	return out
 }
 
-export function isArticleSourceAllowedForTopic(topic, article, db = null) {
+export function isArticleSourceAllowedForTopic(topic, article, db = null, sourceTypes = undefined) {
 	if (!topic || !article) return false
 	const effective = resolveEffectiveTopic(topic, db)
 	const topicSources = resolveTopicSources(effective, db)
@@ -251,17 +251,10 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null) {
 		if (sourceTemplate && sourceTemplate === s) return true
 		if (sourceInstance && sourceInstance === s) return true
 		if (articleSources.includes(s)) return true
-		if (isSourceUri(s) && !s.includes("{") && allowsDomainMatch(s)) {
-			try {
-				const u = new URL(s)
-				if (!u.search) {
-					const domains = extractDomainDescriptors(s)
-					for (const d of domains) {
-						const dLower = d.toLowerCase().trim()
-						if (domainDescriptors.includes(dLower) || articleSources.includes(dLower)) return true
-					}
-				}
-			} catch {}
+		const domains = getDomainMatchDescriptors(s, sourceTypes)
+		for (const d of domains) {
+			const dLower = d.toLowerCase().trim()
+			if (domainDescriptors.includes(dLower) || articleSources.includes(dLower)) return true
 		}
 	}
 	return false
@@ -276,6 +269,7 @@ export class SubscriptionIndex {
 		this.subscribersByTheme = new Map()
 		this.activeThemes = new Set()
 		this.db = null
+		this.sourceTypes = undefined
 	}
 
 	_addMapEntry(map, key, val) {
@@ -286,7 +280,7 @@ export class SubscriptionIndex {
 		map.get(k).add(val)
 	}
 
-	rebuild(leafTopics = [], db = null) {
+	rebuild(leafTopics = [], db = null, sourceTypes = undefined) {
 		this.byInstance.clear()
 		this.byDomain.clear()
 		this.topicsById.clear()
@@ -294,6 +288,7 @@ export class SubscriptionIndex {
 		this.subscribersByTheme.clear()
 		this.activeThemes.clear()
 		this.db = db
+		this.sourceTypes = sourceTypes
 		const concreteUrls = new Set()
 		for (const rawTopic of (leafTopics || [])) {
 			if (!rawTopic) continue
@@ -336,16 +331,8 @@ export class SubscriptionIndex {
 				this._addMapEntry(this.byInstance, sLower, qId)
 				if (isSourceUri(s)) {
 					concreteUrls.add(s)
-					if (allowsDomainMatch(s)) {
-						try {
-							const u = new URL(s)
-							if (!u.search) {
-								const domains = extractDomainDescriptors(s)
-								for (const d of domains) {
-									this._addMapEntry(this.byDomain, d, qId)
-								}
-							}
-						} catch {}
+					for (const d of getDomainMatchDescriptors(s, sourceTypes)) {
+						this._addMapEntry(this.byDomain, d, qId)
 					}
 				}
 			}
@@ -470,7 +457,7 @@ export class SubscriptionIndex {
 		const results = []
 		for (const qId of candidateIds) {
 			const topic = this.topicsById.get(qId)
-			if (topic && isArticleSourceAllowedForTopic(topic, article, this.db)) {
+			if (topic && isArticleSourceAllowedForTopic(topic, article, this.db, this.sourceTypes)) {
 				results.push(topic)
 			}
 		}
