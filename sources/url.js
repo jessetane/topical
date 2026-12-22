@@ -48,6 +48,7 @@ export function extractDomainDescriptors (urlOrDomain) {
 			host = raw.split("/")[0].split(":")[0].toLowerCase()
 		}
 	} catch {
+		if (isSourceUri(raw)) return []
 		host = raw.toLowerCase()
 	}
 	host = host.replace(/^www\./, "").replace(/\.$/, "")

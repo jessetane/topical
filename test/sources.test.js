@@ -1440,6 +1440,14 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss?foo=1", orderedTypes), [])
 	assert.deepEqual(getDomainMatchDescriptors("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), [])
 	assert.equal(migratedRow.etag, "\"keep-etag\"")
+	assert.deepEqual(extractDomainDescriptors("https://example.com:bad/feed"), [])
+	assert.deepEqual(extractDomainDescriptors("https://{host}/feed.xml"), [])
+	// Inherited template meta defaults interpolate during source expansion and partitioning
+	db.topics.upsert({ id: "tpl_news", owner_id: "", name: "Template News", is_template: 1, sources: ["https://example.com/{tag}.xml"], meta: { tag: "default-tag" } })
+	const childTopic = { id: "CHILD_NEWS", owner_id: "", extends: "tpl_news" }
+	assert.deepEqual(expandTopicSources(childTopic, db, { sourceId: "RSS" }), ["https://example.com/default-tag.xml"])
+	const childPart = partitionTopicSources([childTopic], [rss], db)
+	assert.deepEqual(childPart.get(rss).map(function (s) { return s.url }), ["https://example.com/default-tag.xml"])
 	// Custom HTTP adapter with allowDomainMatch=false suppresses byDomain bleed in SubscriptionIndex
 	const customIdx = new SubscriptionIndex()
 	customIdx.rebuild([customTopic], null, [override, sec, rss])

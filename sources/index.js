@@ -198,7 +198,8 @@ export function partitionTopicSources (leafTopics = [], sources = SOURCE_TYPES, 
 		if (source) specsBySource.set(source, new Map())
 	}
 	for (const topic of leafTopics) {
-		const entries = resolveTopicSourceEntries(topic, db)
+		const effective = resolveEffectiveTopic(topic, db)
+		const entries = resolveTopicSourceEntries(effective, db)
 		for (const entry of entries) {
 			const rawUrl = entry?.url ? String(entry.url).trim() : ""
 			if (!rawUrl) continue
@@ -207,7 +208,7 @@ export function partitionTopicSources (leafTopics = [], sources = SOURCE_TYPES, 
 			const specMap = specsBySource.get(owner)
 			const entryMaxMs = resolveMaxIntervalMs(entry)
 			const isPlatform = Boolean(entry.isPlatform)
-			const expanded = interpolateTopicTemplate(rawUrl, topic)
+			const expanded = interpolateTopicTemplate(rawUrl, effective)
 			for (const concreteUrl of expanded) {
 				if (!concreteUrl) continue
 				let spec = specMap.get(concreteUrl)
@@ -272,7 +273,8 @@ export function syncFeedSchedules (db, partitioned, options = {}) {
 export function expandTopicSources (topic, db = null, options = {}) {
 	const types = Array.isArray(options.types) && options.types.length > 0 ? options.types : SOURCE_TYPES
 	const targetSourceId = options.sourceId || null
-	const sources = resolveTopicSources(topic, db)
+	const effective = resolveEffectiveTopic(topic, db)
+	const sources = resolveTopicSources(effective, db)
 	const urls = []
 	for (const src of sources) {
 		if (typeof src !== "string") continue
@@ -280,7 +282,7 @@ export function expandTopicSources (topic, db = null, options = {}) {
 		const owner = matchSourceType(rawUrl, types)
 		if (!owner) continue
 		if (targetSourceId && owner.sourceId !== targetSourceId) continue
-		for (const u of interpolateTopicTemplate(rawUrl, topic)) {
+		for (const u of interpolateTopicTemplate(rawUrl, effective)) {
 			if (u && !urls.includes(u)) urls.push(u)
 		}
 	}

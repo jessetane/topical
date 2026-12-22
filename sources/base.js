@@ -79,15 +79,15 @@ export class BaseSource {
 			spec.watermarkAt = isLiveScheduledPoll
 				? (Number(row?.watermark_at) || ((!row || !row.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * spec.maxIntervalMs)) : 0))
 				: 0
+			if (respectSchedule && !forceFetch && row && row.last_fetched_at && row.next_fetch_at > now) {
+				continue
+			}
 			if (row && !this.httpCache.has(spec.url) && (row.etag || row.last_modified)) {
 				this.httpCache.set(spec.url, {
 					etag: row.etag || null,
 					lastModified: row.last_modified || null,
 					lastFetchedAt: row.last_fetched_at || now
 				})
-			}
-			if (respectSchedule && !forceFetch && row && row.last_fetched_at && row.next_fetch_at > now) {
-				continue
 			}
 			dueSpecs.push(spec)
 		}
