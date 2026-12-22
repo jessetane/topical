@@ -971,7 +971,7 @@ addRoute("POST", "/api/articles", {
 	schema: {
 		type: "object",
 		properties: {
-			source: { type: "string", description: "Registered push-mode source ID" },
+			source: { type: "string", description: "Registered source ID" },
 			title: { type: "string", description: "Article headline" },
 			content: { type: "string", description: "Article body text" },
 			url: { type: "string", description: "Article URL" },
