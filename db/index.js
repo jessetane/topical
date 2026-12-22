@@ -9,7 +9,6 @@ import * as topicsModule from "./topics.js"
 import * as topicStateModule from "./topic_state.js"
 import * as articlesModule from "./articles.js"
 import * as logsModule from "./logs.js"
-import * as sourcesModule from "./sources.js"
 import * as kvModule from "./kv.js"
 import * as watchlistsModule from "./watchlists.js"
 import * as feedsModule from "./feeds.js"
@@ -34,7 +33,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 	const topicState = topicStateModule.createTopicState(sqlite)
 	const articles = articlesModule.createArticles(sqlite)
 	const logs = logsModule.createLogs(sqlite)
-	const sources = sourcesModule.createSources(sqlite)
 	const kv = kvModule.createKV(sqlite)
 	const watchlists = watchlistsModule.createWatchlists(sqlite)
 	const feeds = feedsModule.createFeeds(sqlite)
@@ -64,7 +62,6 @@ export function createDb (dbPath = process.env.DB_PATH || "var/data.db") {
 		topicState,
 		articles,
 		logs,
-		sources,
 		kv,
 		watchlists,
 		feeds,

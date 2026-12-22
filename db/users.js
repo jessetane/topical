@@ -510,13 +510,6 @@ export function mergeUsers (db, sourceUserId, targetUserId) {
 			`).run(sourceUserId, targetUserId)
 			db.prepare("UPDATE logs SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
 		}
-		if (tables.includes("sources")) {
-			db.prepare(`
-				DELETE FROM sources
-				WHERE owner_id = ? AND id IN (SELECT id FROM sources WHERE owner_id = ?)
-			`).run(sourceUserId, targetUserId)
-			db.prepare("UPDATE sources SET owner_id = ? WHERE owner_id = ?").run(targetUserId, sourceUserId)
-		}
 		if (tables.includes("watchlists")) {
 			db.prepare("UPDATE watchlists SET user_id = ? WHERE user_id = ?").run(targetUserId, sourceUserId)
 			const allWatchlists = db.prepare("SELECT id, topics, topic_state FROM watchlists").all()
