@@ -848,98 +848,30 @@ addRoute("DELETE", "/api/watchlists/:id", {
 // 9. Sources
 addRoute("GET", "/api/sources", {
 	public: true,
-	description: "List configured news/data ingestion sources.",
+	description: "List built-in platform source shorthands configured in config.d/sources.",
 	schema: {
 		type: "object",
 		properties: {
-			mode: { type: "string", description: "'pull' or 'push'" },
-			is_public: { type: "boolean" },
-			all: { type: "boolean" },
-			owner_id: { type: "string" }
+			mode: { type: "string", description: "Optional filter: 'pull' or 'push'" }
 		}
 	},
-	handler: function (params, ctx) {
-		return sources.list({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-addRoute("POST", "/api/sources", {
-	public: false,
-	description: "Register a stateful ingestion source (e.g. push webhook or authenticated feed).",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "Unique source ID" },
-			name: { type: "string", description: "Display name" },
-			description: { type: "string" },
-			mode: { type: "string", enum: ["pull", "push"] },
-			url: { type: "string" },
-			max_interval_ms: { type: "number", description: "Maximum adaptive poll interval in milliseconds" },
-			parameters: { type: "object" },
-			is_public: { type: "boolean" }
-		},
-		required: ["id", "name"]
-	},
-	handler: function (params, ctx) {
-		const res = sources.create({ db: ctx.db, actor: ctx.actor, data: params, owner_id: params.owner_id })
-		if (ctx.res) ctx.res.statusCode = 201
-		return res
+	handler: function (params) {
+		return sources.list({ mode: params.mode })
 	}
 })
 
 addRoute("GET", "/api/sources/:id", {
 	public: true,
-	description: "Get an ingestion source configuration by ID.",
+	description: "Get a built-in platform source configuration by ID.",
 	schema: {
 		type: "object",
 		properties: {
-			id: { type: "string", description: "Source ID" },
-			owner_id: { type: "string" }
+			id: { type: "string", description: "Source ID" }
 		},
 		required: ["id"]
 	},
-	handler: function (params, ctx) {
-		return sources.get({ db: ctx.db, actor: ctx.actor, ...params })
-	}
-})
-
-const SOURCE_UPDATE_ROUTE = {
-	public: false,
-	description: "Update an existing ingestion source configuration.",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "Source ID" },
-			name: { type: "string" },
-			description: { type: "string" },
-			mode: { type: "string", enum: ["pull", "push"] },
-			url: { type: ["string", "null"] },
-			max_interval_ms: { type: ["number", "null"] },
-			parameters: { type: "object" },
-			is_public: { type: "boolean" }
-		},
-		required: ["id"]
-	},
-	handler: function (params, ctx) {
-		return sources.update({ db: ctx.db, actor: ctx.actor, id: params.id, data: params, owner_id: params.owner_id })
-	}
-}
-addRoute("PUT", "/api/sources/:id", SOURCE_UPDATE_ROUTE)
-addRoute("PATCH", "/api/sources/:id", SOURCE_UPDATE_ROUTE)
-
-addRoute("DELETE", "/api/sources/:id", {
-	public: false,
-	description: "Delete an ingestion source configuration by ID.",
-	schema: {
-		type: "object",
-		properties: {
-			id: { type: "string", description: "Source ID" },
-			owner_id: { type: "string" }
-		},
-		required: ["id"]
-	},
-	handler: function (params, ctx) {
-		return sources.remove({ db: ctx.db, actor: ctx.actor, id: params.id, owner_id: params.owner_id })
+	handler: function (params) {
+		return sources.get({ id: params.id })
 	}
 })
 
@@ -967,11 +899,11 @@ addRoute("GET", "/api/articles", {
 
 addRoute("POST", "/api/articles", {
 	public: false,
-	description: "Admin only: ingest one or more news articles or CloudEvents/JSON Feed items into the shared article pool for a registered source.",
+	description: "Admin only: ingest one or more news articles or CloudEvents/JSON Feed items into the shared article pool.",
 	schema: {
 		type: "object",
 		properties: {
-			source: { type: "string", description: "Registered source ID" },
+			source: { type: "string", description: "Source ID or label" },
 			title: { type: "string", description: "Article headline" },
 			content: { type: "string", description: "Article body text" },
 			url: { type: "string", description: "Article URL" },

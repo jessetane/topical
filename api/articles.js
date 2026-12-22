@@ -65,27 +65,8 @@ async function create ({ db, engine, actor, article, articles, data } = {}) {
 		if (!rawSource) {
 			throw createError("Article source is required.", 400)
 		}
-		let sourceUrl = null
-		if (db && db.sources) {
-			let foundSource = db.sources.get(rawSource, actor.id)
-			if (!foundSource) {
-				foundSource = db.sources.get(rawSource, "")
-			}
-			if (!foundSource && typeof db.sources.list === "function") {
-				const allWithId = db.sources.list().filter(function (s) { return s.id === rawSource })
-				if (allWithId.length === 1) {
-					foundSource = allWithId[0]
-				} else if (allWithId.length > 1) {
-					throw createError(`Forbidden: Ambiguous source '${rawSource}' across multiple owners.`, 403)
-				}
-			}
-			if (!foundSource) {
-				throw createError(`Forbidden: Source '${rawSource}' is not registered. Please register the source via POST /api/sources before pushing.`, 403)
-			}
-			sourceUrl = foundSource.url || null
-		}
-		const sourceInstance = a.source_instance || sourceUrl || rawSource
-		const sourceTemplate = a.source_template || sourceUrl || rawSource
+		const sourceInstance = a.source_instance || rawSource
+		const sourceTemplate = a.source_template || rawSource
 		normalizedArticles.push({
 			id: a.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
 			title: a.title || "",
