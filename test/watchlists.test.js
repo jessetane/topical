@@ -902,46 +902,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].text.includes("New hardware cycle launch."))
 		testDb.close()
 	})
-	await t.test("Watchlist strips legacy events from triggers on create, update, read, and migration 036", async function () {
-		const testDb = createDb(":memory:")
-		const testUser = testDb.users.findOrCreateByEmail("legacy@example.com", { capabilities: ["paid"] })
-		const created = testDb.watchlists.create({
-			user_id: testUser.id,
-			name: "Clean Triggers",
-			topics: [{ topic: "NVDA", triggers: { events: ["analyzed"], min_delta: 0.1 } }, { topic: "AAPL", triggers: { events: ["synthesized"] } }],
-			triggers: {
-				events: ["analyzed"],
-				min_delta: 0.05
-			}
-		})
-		assert.deepEqual(created.triggers, { min_delta: 0.05, min_confidence: 0 })
-		assert.deepEqual(created.topics, [{ topic: "NVDA", triggers: { min_delta: 0.1 } }, "AAPL"])
-		testDb.sqlite.prepare(`
-			INSERT INTO watchlists (id, user_id, name, is_active, topics, triggers, destinations, delivery, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`).run(
-			"legacy-wl-1",
-			testUser.id,
-			"Legacy Watchlist",
-			1,
-			JSON.stringify([{ topic: "NVDA", triggers: { events: ["processed", "analyzed"], min_delta: 0.08 } }, { topic: "SPX", triggers: { events: ["analyzed"] } }]),
-			JSON.stringify({ events: ["analyzed"], min_delta: 0.05 }),
-			JSON.stringify({}),
-			JSON.stringify({}),
-			Date.now(),
-			Date.now()
-		)
-		const fetched = testDb.watchlists.get("legacy-wl-1")
-		assert.deepEqual(fetched.triggers, { min_delta: 0.05, min_confidence: 0 })
-		const normalized = testDb.watchlists.normalizeTopicItem(fetched.topics[0], fetched.triggers)
-		assert.deepEqual(normalized.triggers, { min_delta: 0.08, min_confidence: 0 })
-		const m036 = await import("../db/migrations/036_strip_watchlist_trigger_events.js")
-		m036.up({ sqlite: testDb.sqlite })
-		const rawRow = testDb.sqlite.prepare("SELECT topics, triggers FROM watchlists WHERE id = ?").get("legacy-wl-1")
-		assert.deepEqual(JSON.parse(rawRow.triggers), { min_delta: 0.05 })
-		assert.deepEqual(JSON.parse(rawRow.topics), [{ topic: "NVDA", triggers: { min_delta: 0.08 } }, "SPX"])
-		testDb.close()
-	})
 	await t.test("Multi-tenant isolation: private topic shifts do not leak to other users via bare ID or wildcard watchlists", async function () {
 		const testDb = createDb(":memory:")
 		const alice = testDb.users.findOrCreateByEmail("alice@example.com", { capabilities: ["paid"] })

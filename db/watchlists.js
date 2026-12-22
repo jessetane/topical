@@ -5,18 +5,6 @@ import { hydrateCompositeMath } from "../composite.js"
 
 export const MAX_TOPICS_PER_WATCHLIST = 100
 
-function sanitizeTopicItem (item) {
-	if (!item || typeof item !== "object" || Array.isArray(item) || !item.triggers || typeof item.triggers !== "object") {
-		return item
-	}
-	const { events: _events, ...restTriggers } = item.triggers
-	if (Object.keys(restTriggers).length === 0) {
-		const { triggers: _trig, ...restItem } = item
-		return Object.keys(restItem).length === 1 && typeof restItem.topic === "string" ? restItem.topic : restItem
-	}
-	return { ...item, triggers: restTriggers }
-}
-
 export function init (db) {
 	db.exec(`
 		CREATE TABLE IF NOT EXISTS watchlists (
@@ -75,9 +63,6 @@ export function hydrate (row) {
 	if (!row) return null
 	const out = { ...row }
 	try { out.topics = JSON.parse(row.topics || "[]") } catch (e) { out.topics = [] }
-	if (Array.isArray(out.topics)) {
-		out.topics = out.topics.map(sanitizeTopicItem)
-	}
 	try { out.triggers = JSON.parse(row.triggers || "{}") } catch (e) { out.triggers = {} }
 	try { out.destinations = JSON.parse(row.destinations || "{}") } catch (e) { out.destinations = {} }
 	try { out.delivery = JSON.parse(row.delivery || "{}") } catch (e) { out.delivery = {} }
@@ -160,8 +145,7 @@ export function create (db, data, bundle = null) {
 	}
 	const id = data.id || randomUUID()
 	const now = Date.now()
-	const cleanTopics = rawTopics.map(sanitizeTopicItem)
-	const topicsStr = JSON.stringify(cleanTopics)
+	const topicsStr = JSON.stringify(rawTopics)
 	const rawTrig = data.triggers || {}
 	const triggers = {
 		min_delta: rawTrig.min_delta !== undefined && rawTrig.min_delta !== null ? Number(rawTrig.min_delta) : 0,
@@ -215,7 +199,7 @@ export function update (db, id, data, bundle = null) {
 	if (data.name !== undefined && !name) {
 		throw new Error("Watchlist name cannot be empty")
 	}
-	const nextTopics = data.topics !== undefined ? (Array.isArray(data.topics) ? data.topics.map(sanitizeTopicItem) : []) : existing.topics
+	const nextTopics = data.topics !== undefined ? (Array.isArray(data.topics) ? data.topics : []) : existing.topics
 	let topicsStr = JSON.stringify(existing.topics)
 	if (data.topics !== undefined) {
 		if (nextTopics.length > MAX_TOPICS_PER_WATCHLIST) {
