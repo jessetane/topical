@@ -7,7 +7,7 @@ import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { BaseScorer, normalizeEntities, buildResponseJsonSchema } from "../scorers/base.js"
 import { GeminiScorer } from "../scorers/gemini.js"
 import { MockScorer } from "../scorers/mock.js"
-import { JevScorer, JEV_MIN_DELTA } from "../scorers/jev.js"
+import { JevScorer, JEV_MIN_DELTA, mapJevScoreToDelta } from "../scorers/jev.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { createMcpHandler } from "../mcp.js"
 
@@ -300,17 +300,17 @@ test("JevScorer maps Jev System 1 score rubric via quadratic curve, directional 
 			score: { score: 3.5, confidence: 0.88 }
 		}
 	})
-	assert.equal(scorer._mapJevScoreToDelta(2.0), 0.0)
-	assert.equal(scorer._mapJevScoreToDelta(2.19), 0.0)
-	assert.equal(scorer._mapJevScoreToDelta(1.81), 0.0)
-	assert.equal(scorer._mapJevScoreToDelta(2.2), 0.01)
-	assert.equal(scorer._mapJevScoreToDelta(1.8), -0.01)
-	assert.equal(scorer._mapJevScoreToDelta(2.3), 0.0225)
-	assert.equal(scorer._mapJevScoreToDelta(1.7), -0.0225)
-	assert.equal(scorer._mapJevScoreToDelta(3.0), 0.25)
-	assert.equal(scorer._mapJevScoreToDelta(1.0), -0.25)
-	assert.equal(scorer._mapJevScoreToDelta(4.0), 1.0)
-	assert.equal(scorer._mapJevScoreToDelta(0.0), -1.0)
+	assert.equal(mapJevScoreToDelta(2.0), 0.0)
+	assert.equal(mapJevScoreToDelta(2.19), 0.0)
+	assert.equal(mapJevScoreToDelta(1.81), 0.0)
+	assert.equal(mapJevScoreToDelta(2.2), 0.01)
+	assert.equal(mapJevScoreToDelta(1.8), -0.01)
+	assert.equal(mapJevScoreToDelta(2.3), 0.0225)
+	assert.equal(mapJevScoreToDelta(1.7), -0.0225)
+	assert.equal(mapJevScoreToDelta(3.0), 0.25)
+	assert.equal(mapJevScoreToDelta(1.0), -0.25)
+	assert.equal(mapJevScoreToDelta(4.0), 1.0)
+	assert.equal(mapJevScoreToDelta(0.0), -1.0)
 	const splitBucketScorer = new JevScorer("test-key", "jev-latest", {
 		fetch: async function() {
 			return {
@@ -939,7 +939,7 @@ test("Watermark clamping & Poison Pill Quarantine: persistent evaluation errors 
 	await engine.backfillUnevaluatedArticles(["AAPL"], { lookbackMs: 86400000 })
 	assert.equal(processAttempts, 3)
 	const mcp = createMcpHandler({ db, engine, adminKey: "admin-secret-key" })
-	const listRes = await mcp.handleRpcMessage({
+	const listRes = await mcp({
 		jsonrpc: "2.0",
 		id: 1,
 		method: "tools/call",

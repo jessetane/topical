@@ -1,4 +1,4 @@
-export const ENERGY_POLARITY_FLIP_CUTOFF_MS = Date.parse("2026-12-07T04:00:00Z")
+const ENERGY_POLARITY_FLIP_CUTOFF_MS = Date.parse("2026-12-07T04:00:00Z")
 
 function negateNum (val) {
 	if (typeof val !== "number" || isNaN(val)) return val

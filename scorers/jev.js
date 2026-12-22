@@ -126,10 +126,6 @@ export class JevScorer extends BaseScorer {
 		return { article, upgraded: true }
 	}
 
-	_mapJevScoreToDelta(rawScore) {
-		return mapJevScoreToDelta(rawScore)
-	}
-
 	_buildStateText(article) {
 		const content = (article?.content || "").trim()
 		const lines = [
@@ -393,7 +389,7 @@ export class JevScorer extends BaseScorer {
 			let rawScore = null
 			if (spec.hasRubricScoring) {
 				rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
-				scoreDelta = this._mapJevScoreToDelta(rawScore)
+				scoreDelta = mapJevScoreToDelta(rawScore)
 				confidence = deriveJevConfidence(scoreAns, noul, scoreDelta)
 			}
 			let entities = null
