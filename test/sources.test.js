@@ -624,7 +624,7 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	assert.equal(isArticleSourceAllowedForTopic(equityAapl, sndkSecArt), false)
 })
 
-test("api.articles.create: enforces source registration, push-mode, and ownership", async function() {
+test("api.articles.create: enforces admin capability and source registration", async function() {
 	const db = createDb(":memory:")
 	const alice = db.users.create({ email: "alice@test.com", capabilities: ["paid"] })
 	const bob = db.users.create({ email: "bob@test.com", capabilities: ["paid"] })
@@ -636,18 +636,50 @@ test("api.articles.create: enforces source registration, push-mode, and ownershi
 		mode: "push"
 	})
 	db.sources.create({
-		id: "alice_pull_feed",
+		id: "shared_name",
 		owner_id: alice.id,
-		name: "Alice Pull Feed",
-		mode: "pull",
-		url: "https://example.com/rss"
+		name: "Alice Shared Name",
+		mode: "push"
+	})
+	db.sources.create({
+		id: "shared_name",
+		owner_id: bob.id,
+		name: "Bob Shared Name",
+		mode: "push"
 	})
 	const { create } = await import("../api/articles.js")
 	await assert.rejects(
 		async function() {
 			await create({
 				db,
+				actor: null,
+				article: { title: "Anonymous", source: "alice_feed" }
+			})
+		},
+		function(err) {
+			assert.equal(err.status, 401)
+			return true
+		}
+	)
+	await assert.rejects(
+		async function() {
+			await create({
+				db,
 				actor: alice,
+				article: { title: "Non-Admin Push", source: "alice_feed" }
+			})
+		},
+		function(err) {
+			assert.equal(err.status, 403)
+			assert.ok(err.message.includes("admin capability required"))
+			return true
+		}
+	)
+	await assert.rejects(
+		async function() {
+			await create({
+				db,
+				actor: admin,
 				article: { title: "Unregistered", source: "random_source" }
 			})
 		},
@@ -661,37 +693,16 @@ test("api.articles.create: enforces source registration, push-mode, and ownershi
 		async function() {
 			await create({
 				db,
-				actor: alice,
-				article: { title: "Pull Push Attempt", source: "alice_pull_feed" }
+				actor: admin,
+				article: { title: "Ambiguous", source: "shared_name" }
 			})
 		},
 		function(err) {
 			assert.equal(err.status, 403)
-			assert.ok(err.message.includes("Cannot push to pull-mode source"))
+			assert.ok(err.message.includes("Ambiguous source"))
 			return true
 		}
 	)
-	await assert.rejects(
-		async function() {
-			await create({
-				db,
-				actor: bob,
-				article: { title: "Bob Spoofing Alice", source: "alice_feed" }
-			})
-		},
-		function(err) {
-			assert.equal(err.status, 403)
-			assert.ok(err.message.includes("Access denied"))
-			return true
-		}
-	)
-	const aliceSuccess = await create({
-		db,
-		actor: alice,
-		article: { title: "Alice Valid Post", source: "alice_feed", content: "Valid content" }
-	})
-	assert.equal(aliceSuccess.ok, true)
-	assert.equal(aliceSuccess.count, 1)
 	const adminSuccess = await create({
 		db,
 		actor: admin,

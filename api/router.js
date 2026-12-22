@@ -967,7 +967,7 @@ addRoute("GET", "/api/articles", {
 
 addRoute("POST", "/api/articles", {
 	public: false,
-	description: "Ingest one or more news articles or CloudEvents/JSON Feed items for a registered push-mode source.",
+	description: "Admin only: ingest one or more news articles or CloudEvents/JSON Feed items into the shared article pool for a registered source.",
 	schema: {
 		type: "object",
 		properties: {

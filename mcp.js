@@ -64,7 +64,7 @@ export function buildMcpInstructions (appName = "Topical") {
 		"  - `GET /api/watchlists` (admin: `?all=true&owner_id=`) | `POST /api/watchlists` | `GET|PUT|PATCH|DELETE /api/watchlists/:id`.",
 		"- **Sources & Articles**:",
 		"  - `GET /api/sources` (`?mode=push|pull`) | `POST /api/sources` (`{ id, name, mode: \"push\"|\"pull\", url, max_interval_ms, is_public }`) | `GET|PUT|PATCH|DELETE /api/sources/:id`.",
-		"  - `GET /api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,source,published_at&limit=20&offset=0`) | `POST /api/articles` (`{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
+		"  - `GET /api/articles` (`?q=&topics=SPX,NVDA&source=&since=7d&until=&sort=relevance|recent&fields=id,title,url,source,published_at&limit=20&offset=0`) | `POST /api/articles` (admin: `{ source, title, content, url, published_at }` or `{ articles: [...] }`).",
 		"- **Shifts, Execution Logs & Live SSE**:",
 		"  - `GET /api/shifts` (`?topics=fine_art,climate,SPX&after_id=&min_delta=0.05&since=16h&until=&include=article&fields=id,topic,type,score,old_score,score_delta,confidence,article_id,article.published_at,article.title,created_at&limit=20&offset=0`, admin: `&all=true&owner_id=`) — Up to `limit=5000` (`500` when `include=article` includes `article.content`).",
 		"  - `GET /api/logs` (`?topics=fine_art,climate,SPX&event=all|analyzed|synthesized|duplicate|error&article_id=&has_entities=true&min_delta=&since=7d&until=&include=article&fields=...&limit=50&offset=0`, admin: `&all=true&owner_id=`).",

@@ -206,7 +206,21 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		}, 20)
 		assert.equal(srcCreate.result.isError, false)
 		assert.equal(JSON.parse(srcCreate.result.content[0].text).id, "custom_wire")
-		const ingestRes = await callHttpApi(analystToken, {
+		const forbiddenIngest = await callHttpApi(analystToken, {
+			method: "POST",
+			url: "/api/articles",
+			body: [
+				{
+					source: "custom_wire",
+					title: "Unauthorized Push",
+					content: "Should require admin capability.",
+					url: "https://example.com/unauth-push"
+				}
+			]
+		}, 210)
+		assert.equal(forbiddenIngest.result.isError, true)
+		assert.match(forbiddenIngest.result.content[0].text, /403|Forbidden/)
+		const ingestRes = await callHttpApi(adminToken, {
 			method: "POST",
 			url: "/api/articles",
 			body: [

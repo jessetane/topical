@@ -1,4 +1,4 @@
-import { createError, hasCapability, isPaid, resolveAccessibleTopics } from "./errors.js"
+import { createError, hasCapability, resolveAccessibleTopics } from "./errors.js"
 import { formatArticle } from "../db/articles.js"
 import { parseFieldsOption } from "../db/options.js"
 
@@ -33,8 +33,8 @@ async function create ({ db, engine, actor, article, articles, data } = {}) {
 	if (!actor) {
 		throw createError("Unauthorized.", 401)
 	}
-	if (!isPaid(actor)) {
-		throw createError("Forbidden: Write operations require a paid account", 403)
+	if (!hasCapability(actor, "admin")) {
+		throw createError("Forbidden: admin capability required", 403)
 	}
 	let rawArticles = []
 	const payload = data !== undefined ? data : (articles !== undefined ? articles : article)
@@ -59,7 +59,6 @@ async function create ({ db, engine, actor, article, articles, data } = {}) {
 	if (rawArticles.length === 0) {
 		throw createError("No articles found in payload", 400)
 	}
-	const isAdmin = hasCapability(actor, "admin")
 	const normalizedArticles = []
 	for (const a of rawArticles) {
 		const rawSource = a.source ? String(a.source).trim() : ""
@@ -82,13 +81,6 @@ async function create ({ db, engine, actor, article, articles, data } = {}) {
 			}
 			if (!foundSource) {
 				throw createError(`Forbidden: Source '${rawSource}' is not registered. Please register the source via POST /api/sources before pushing.`, 403)
-			}
-			if (foundSource.mode !== "push" && !isAdmin) {
-				throw createError(`Forbidden: Cannot push to pull-mode source '${rawSource}'. Push ingestion is only supported for sources configured with mode: 'push'.`, 403)
-			}
-			const isOwner = foundSource.owner_id === actor.id || isAdmin
-			if (!isOwner) {
-				throw createError(`Forbidden: Access denied to source '${rawSource}'.`, 403)
 			}
 			sourceUrl = foundSource.url || null
 		}
