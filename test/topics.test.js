@@ -224,14 +224,12 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 	assert.deepEqual(activeLeaves.sort(), ["MSFT", "NVDA", "monetary_policy", "geopolitics"].sort())
 })
 
-test("DAGResolver: cycle detection rejects recursive loops", function() {
-	const dag = new DAGResolver()
+test("validateAndQualifyDependencies: cycle detection rejects recursive loops", function() {
 	const topics = new Map([
 		["A", { id: "A", owner_id: "", dependencies: { "B": 0.5 } }],
 		["B", { id: "B", owner_id: "", dependencies: { "C": 0.5 } }],
 		["C", { id: "C", owner_id: "", dependencies: { "A": 0.5 } }]
 	])
-
 	const mockDb = {
 		topics: {
 			get: function(id, owner = "") {
@@ -240,36 +238,32 @@ test("DAGResolver: cycle detection rejects recursive loops", function() {
 			}
 		}
 	}
-
 	assert.throws(function() {
-		dag.validateRegistration(topics.get("A"), mockDb, "")
+		validateAndQualifyDependencies({ "B": 0.5 }, { id: "" }, mockDb, topics.get("A"))
 	}, /Cyclic dependency detected/)
 })
 
-test("DAGResolver: rejects unauthorized dependencies on private topics", function() {
-	const dag = new DAGResolver()
+test("validateAndQualifyDependencies: rejects unauthorized dependencies on private topics", function() {
 	const topics = new Map([
 		["bob/PRIVATE_ALPHA", { id: "PRIVATE_ALPHA", owner_id: "bob", is_public: 0 }],
 		["PUBLIC_MACRO", { id: "PUBLIC_MACRO", owner_id: "", is_public: 1 }]
 	])
-
 	const mockDb = {
 		topics: {
 			get: function(id, owner) {
-				return topics.get(`${owner}/${id}`) || null
+				const key = owner ? `${owner}/${id}` : id
+				return topics.get(key) || null
 			}
 		}
 	}
-
 	const aliceTopic = {
 		id: "ALICE_PORTFOLIO",
 		owner_id: "alice",
 		dependencies: { "bob/PRIVATE_ALPHA": 0.5, "PUBLIC_MACRO": 0.5 }
 	}
-
 	assert.throws(function() {
-		dag.validateRegistration(aliceTopic, mockDb, "alice")
-	}, /Unauthorized dependency/)
+		validateAndQualifyDependencies(aliceTopic.dependencies, { id: "alice" }, mockDb, aliceTopic)
+	}, /Forbidden: Access to private topic denied/)
 })
 
 test("Composite Math: deterministic rollup, normalization, and coverage discounting", function() {

@@ -43,30 +43,6 @@ export class DAGResolver {
 		return null
 	}
 
-	validateRegistration (newTopic, db, callerOwnerId = DEFAULT_OWNER) {
-		const parsedNew = parseTopicId(newTopic)
-		const newQualified = toQualifiedTopicId(parsedNew)
-		const deps = parseDependencies(newTopic)
-		const ownerCtx = { id: parsedNew.owner_id || callerOwnerId }
-		for (const [depRef] of Object.entries(deps)) {
-			const parsedDep = (db ? resolveTopicRef(depRef, ownerCtx, db) : null) || parseTopicId(depRef)
-			const depQualified = toQualifiedTopicId(parsedDep)
-			if (depQualified === newQualified) {
-				throw new Error(`Self-referential dependency detected: ${newQualified} cannot depend on itself`)
-			}
-			const depTopic = this.resolveTopic(depQualified, db, ownerCtx)
-			if (!depTopic) {
-				throw new Error(`Dependent topic "${depQualified}" does not exist`)
-			}
-			if (depTopic.is_public === 0 && depTopic.owner_id !== parsedNew.owner_id) {
-				throw new Error(`Unauthorized dependency: Topic "${newQualified}" cannot depend on private topic "${depQualified}" owned by "${depTopic.owner_id}"`)
-			}
-		}
-		this.checkAcyclic(newQualified, deps, db, [newQualified], ownerCtx)
-		this.clearCache()
-		return true
-	}
-
 	checkAcyclic (targetQualified, currentDeps, db, path = [targetQualified], ownerCtx = null) {
 		checkAcyclicDependencies(targetQualified, currentDeps, db, ownerCtx, path)
 	}
