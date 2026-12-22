@@ -7,7 +7,7 @@
 		"start": "node bin/cli --serve",
 		"daemon": "node bin/cli --daemon",
 		"server": "node bin/cli --serve --no-engine",
-		"test": "NODE_ENV=test DB_PATH=:memory: SCORER_PROVIDER=mock SYNTHESIZER_PROVIDER=mock node --test --test-reporter=dot --test-concurrency=1 test/*.test.js"
+		"test": "NODE_ENV=test DB_PATH=:memory: node --test --test-reporter=dot --test-concurrency=1 test/*.test.js"
 	},
 	"dependencies": {
 		"@google/genai": "^2.16.0",

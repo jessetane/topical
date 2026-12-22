@@ -17,6 +17,6 @@ Topical is a **general-purpose, domain-agnostic intelligence engine**. It powers
 
 ## 2. Verification & Repository Conventions
 
-* **Run the Test Suite:** Run `npm test` (offline and in-memory via `NODE_ENV=test DB_PATH=:memory: SCORER_PROVIDER=mock SYNTHESIZER_PROVIDER=mock node --test --test-reporter=dot --test-concurrency=1 test/*.test.js`) before concluding any change. Run a single file with `NODE_ENV=test DB_PATH=:memory: SCORER_PROVIDER=mock SYNTHESIZER_PROVIDER=mock node --test test/<file>.test.js`.
+* **Run the Test Suite:** Run `npm test` (`NODE_ENV=test DB_PATH=:memory: node --test --test-reporter=dot --test-concurrency=1 test/*.test.js`) before concluding any change.
 * **Preserve Non-Financial Prompt Hygiene:** Verify that changes to `scorers/*`, `config.d/prompts/*`, or `config.d/topics/templates/theme.json` do not inject financial jargon into non-financial topics (such as `fine_art` or custom scientific/cultural topics).
 * **Architecture Reference:** See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the evaluation pipeline, two-stage subscription/theme index, state decay/burst math, and SQLite schema, and [`README.md`](./README.md) for topic configuration ergonomics.

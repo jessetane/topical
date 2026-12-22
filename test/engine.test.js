@@ -259,21 +259,15 @@ test("db.articles.insert gracefully handles duplicate IDs without throwing error
 })
 
 test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when configured", function() {
-	const prevProvider = process.env.SCORER_PROVIDER
-	delete process.env.SCORER_PROVIDER
-	try {
-		const jevCfg = { scorer: { provider: "jev", endpoint: "https://api.typesafe.ai/v1/systemone", model: "jev-latest" } }
-		const provider = createDefaultScorerProvider(jevCfg)
-		assert.equal(provider.name, "JevScorer")
-		assert.equal(provider.endpoint, "https://api.typesafe.ai/v1/systemone")
-		assert.equal(provider.model, "jev-latest")
+	const jevCfg = { scorer: { provider: "jev", endpoint: "https://api.typesafe.ai/v1/systemone", model: "jev-latest" } }
+	const provider = createDefaultScorerProvider(jevCfg)
+	assert.equal(provider.name, "JevScorer")
+	assert.equal(provider.endpoint, "https://api.typesafe.ai/v1/systemone")
+	assert.equal(provider.model, "jev-latest")
 
-		const geminiCfg = { scorer: { provider: "gemini" }, default_model: "gemini-3.1-flash-lite" }
-		const gemProvider = createDefaultScorerProvider(geminiCfg)
-		assert.equal(gemProvider.name, "GeminiScorer")
-	} finally {
-		if (prevProvider !== undefined) process.env.SCORER_PROVIDER = prevProvider
-	}
+	const geminiCfg = { scorer: { provider: "gemini" }, default_model: "gemini-3.1-flash-lite" }
+	const gemProvider = createDefaultScorerProvider(geminiCfg)
+	assert.equal(gemProvider.name, "GeminiScorer")
 })
 
 test("JevScorer maps Jev System 1 score rubric via quadratic curve, directional bucket confidence, and JEV_MIN_DELTA floor", async function() {
