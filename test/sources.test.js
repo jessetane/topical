@@ -627,36 +627,17 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	assert.equal(isArticleSourceAllowedForTopic(equityAapl, sndkSecArt), false)
 })
 
-test("api.articles.create: enforces admin capability and source registration", async function() {
+test("api.articles.create: enforces admin capability and required source", async function() {
 	const db = createDb(":memory:")
 	const alice = db.users.create({ email: "alice@test.com", capabilities: ["paid"] })
-	const bob = db.users.create({ email: "bob@test.com", capabilities: ["paid"] })
 	const admin = db.users.create({ email: "admin@test.com", capabilities: ["admin", "paid"] })
-	db.sources.create({
-		id: "alice_feed",
-		owner_id: alice.id,
-		name: "Alice Feed",
-		mode: "push"
-	})
-	db.sources.create({
-		id: "shared_name",
-		owner_id: alice.id,
-		name: "Alice Shared Name",
-		mode: "push"
-	})
-	db.sources.create({
-		id: "shared_name",
-		owner_id: bob.id,
-		name: "Bob Shared Name",
-		mode: "push"
-	})
 	const { create } = await import("../api/articles.js")
 	await assert.rejects(
 		async function() {
 			await create({
 				db,
 				actor: null,
-				article: { title: "Anonymous", source: "alice_feed" }
+				article: { title: "Anonymous", source: "wire_a" }
 			})
 		},
 		function(err) {
@@ -669,7 +650,7 @@ test("api.articles.create: enforces admin capability and source registration", a
 			await create({
 				db,
 				actor: alice,
-				article: { title: "Non-Admin Push", source: "alice_feed" }
+				article: { title: "Non-Admin Push", source: "wire_a" }
 			})
 		},
 		function(err) {
@@ -683,36 +664,26 @@ test("api.articles.create: enforces admin capability and source registration", a
 			await create({
 				db,
 				actor: admin,
-				article: { title: "Unregistered", source: "random_source" }
+				article: { title: "Missing Source" }
 			})
 		},
 		function(err) {
-			assert.equal(err.status, 403)
-			assert.ok(err.message.includes("is not registered"))
-			return true
-		}
-	)
-	await assert.rejects(
-		async function() {
-			await create({
-				db,
-				actor: admin,
-				article: { title: "Ambiguous", source: "shared_name" }
-			})
-		},
-		function(err) {
-			assert.equal(err.status, 403)
-			assert.ok(err.message.includes("Ambiguous source"))
+			assert.equal(err.status, 400)
+			assert.ok(err.message.includes("source is required"))
 			return true
 		}
 	)
 	const adminSuccess = await create({
 		db,
 		actor: admin,
-		article: { title: "Admin Post", source: "alice_feed", content: "Admin content" }
+		article: { title: "Admin Post", source: "wire_a", content: "Admin content" }
 	})
 	assert.equal(adminSuccess.ok, true)
 	assert.equal(adminSuccess.count, 1)
+	const stored = db.articles.list({ source: "wire_a", limit: 1 })
+	assert.equal(stored.length, 1)
+	assert.equal(stored[0].source_instance, "wire_a")
+	assert.equal(stored[0].source_template, "wire_a")
 	db.close()
 })
 
@@ -1012,9 +983,15 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 	}
 })
 
-test("Migration 028 removes stocktwits source, feed health, topic references, and legacy articles via runMigrations", function () {
+function initLegacySourcesTable (sqlite) {
+	sqlite.exec("CREATE TABLE IF NOT EXISTS sources (id TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', description TEXT DEFAULT '', mode TEXT NOT NULL DEFAULT 'pull', url TEXT, parameters TEXT, is_public INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, id));")
+}
+
+test("Migration 028 removes stocktwits source, feed health, topic references, and legacy articles", async function () {
+	const { up: up028 } = await import("../db/migrations/028_remove_stocktwits.js")
 	const db = createDb(":memory:")
-	db.sources.create({ id: "stocktwits", name: "StockTwits", mode: "push", is_public: 1 })
+	initLegacySourcesTable(db.sqlite)
+	db.sqlite.prepare("INSERT INTO sources (id, owner_id, name, mode, is_public) VALUES ('stocktwits', '', 'StockTwits', 'push', 1)").run()
 	db.feeds.recordFetchResult("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json", { source_id: "StockTwits", status: 429, error: "HTTP 429" })
 	db.kv.set("stocktwits_lastId_NVDA", 12345)
 	db.topics.upsert({ id: "CUSTOM_EQ", owner_id: "", name: "Custom Eq", sources: ["stocktwits", "https://example.com/rss"] })
@@ -1022,8 +999,8 @@ test("Migration 028 removes stocktwits source, feed health, topic references, an
 	db.articles.insert({ id: "rss_real_1", url: "https://finance.yahoo.com/1", title: "[NVDA] Real report", content: "real", source: "RSS", published_at: Date.now() })
 	db.logs.insert({ event: "analyzed", article_id: "stocktwits_999", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0 })
 	db.logs.insert({ event: "duplicate", article_id: "rss_real_1", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0, reason: "Duplicate coverage of \"[StockTwits: NVDA] noise\" (similarity: 0.91)" })
-	db.runMigrations()
-	assert.equal(db.sources.get("stocktwits", ""), null)
+	up028({ sqlite: db.sqlite })
+	assert.equal(db.sqlite.prepare("SELECT 1 FROM sources WHERE owner_id = '' AND id = 'stocktwits'").get(), undefined)
 	assert.equal(db.feeds.get("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json"), null)
 	assert.equal(db.kv.get("stocktwits_lastId_NVDA", null), null)
 	assert.deepEqual(db.topics.get("CUSTOM_EQ", "").sources, ["https://example.com/rss"])
@@ -1051,7 +1028,8 @@ test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references
 	const { up: up037 } = await import("../db/migrations/037_remove_finnhub.js")
 	const db = createDb(":memory:")
 	db.topics.seedStandardTopics()
-	db.sources.create({ id: "finnhub_general", name: "Finnhub General", mode: "push", url: "https://finnhub.io/api/v1/news?category=general", is_public: 1 })
+	initLegacySourcesTable(db.sqlite)
+	db.sqlite.prepare("INSERT INTO sources (id, owner_id, name, mode, url, is_public) VALUES ('finnhub_general', '', 'Finnhub General', 'push', 'https://finnhub.io/api/v1/news?category=general', 1)").run()
 	db.feeds.recordFetchResult("https://finnhub.io/api/v1/news?category=general", { source_id: "Finnhub", status: 200, newItems: 3 })
 	db.kv.set("finnhub_lastMinId", 8776000)
 	db.kv.set("finnhub_company_lastPub_NVDA", 1795000000000)
@@ -1080,7 +1058,7 @@ test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references
 		metadata_json: { trigger_article_ids: ["finnhub_8776078", "rss_keep_1"], gross_score: 0.30 }
 	}))
 	up037({ sqlite: db.sqlite })
-	assert.equal(db.sources.get("finnhub_general", ""), null)
+	assert.equal(db.sqlite.prepare("SELECT 1 FROM sources WHERE owner_id = '' AND id = 'finnhub_general'").get(), undefined)
 	assert.equal(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), null)
 	assert.equal(db.kv.get("finnhub_lastMinId", null), null)
 	assert.equal(db.kv.get("finnhub_company_lastPub_NVDA", null), null)
@@ -1245,7 +1223,8 @@ test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and r
 	db.runMigrations()
 	const { up: up039 } = await import("../db/migrations/039_sec_submissions_api.js")
 	db.topics.seedStandardTopics()
-	db.sqlite.prepare("UPDATE sources SET url = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom' WHERE owner_id = '' AND id = 'sec'").run()
+	initLegacySourcesTable(db.sqlite)
+	db.sqlite.prepare("INSERT INTO sources (id, owner_id, url) VALUES ('sec', '', 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom')").run()
 	db.feeds.recordFetchResult("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom", { source_id: "SEC", status: 0, error: "Timeout" })
 	db.feeds.recordFetchResult("https://www.sec.gov/news/pressreleases.rss", { source_id: "RSS", status: 200, newItems: 1 })
 	db.topics.upsert({
@@ -1270,7 +1249,7 @@ test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and r
 	)
 	assert.ok(db.sqlite.prepare("SELECT 1 FROM migrations WHERE id = '039_sec_submissions_api.js'").get(), "039 must be registered in BUILTIN_MIGRATIONS")
 	up039({ sqlite: db.sqlite })
-	assert.equal(db.sources.get("sec", "").url, "https://data.sec.gov/submissions/CIK{tickers}.json")
+	assert.equal(db.sqlite.prepare("SELECT url FROM sources WHERE owner_id = '' AND id = 'sec'").get().url, "https://data.sec.gov/submissions/CIK{tickers}.json")
 	assert.equal(db.topics.get("SNDK", "").sources, null, "SNDK custom CIK override must be cleared so it inherits equity template")
 	assert.equal(db.feeds.get("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom"), null)
 	assert.ok(db.feeds.get("https://www.sec.gov/news/pressreleases.rss"), "SEC press releases RSS feed must not be deleted")

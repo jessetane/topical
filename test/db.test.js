@@ -64,35 +64,12 @@ test("db/topics and db/topic_state - topic lifecycle & state tracking", function
 	testDb.close()
 })
 
-test("db/sources - source registration and CRUD operations", function () {
+test("Migration 044 drops legacy sources table", function () {
 	const testDb = createDb(":memory:")
-	const src = testDb.sources.create({
-		id: "sec_filings_custom",
-		name: "Custom SEC Filings",
-		description: "Pulls 8-K filings directly",
-		mode: "pull",
-		url: "https://example.com/sec/{tickers}",
-		parameters: { forms: ["8-K"] },
-		is_public: 1
-	})
-	assert.equal(src.id, "sec_filings_custom")
-	assert.equal(src.mode, "pull")
-	assert.equal(src.is_public, true)
-	assert.deepEqual(src.parameters, { forms: ["8-K"] })
-	const fetched = testDb.sources.get("sec_filings_custom", "")
-	assert.ok(fetched)
-	assert.equal(fetched.name, "Custom SEC Filings")
-	const updated = testDb.sources.update("sec_filings_custom", "", {
-		name: "Updated SEC Filings",
-		mode: "push"
-	})
-	assert.equal(updated.name, "Updated SEC Filings")
-	assert.equal(updated.mode, "push")
-	const list = testDb.sources.list({ isPublic: true })
-	assert.ok(list.length >= 1)
-	const deleted = testDb.sources.delete("sec_filings_custom", "")
-	assert.equal(deleted, true)
-	assert.equal(testDb.sources.get("sec_filings_custom", ""), null)
+	testDb.sqlite.exec("CREATE TABLE sources (id TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', description TEXT DEFAULT '', mode TEXT NOT NULL DEFAULT 'pull', url TEXT, parameters TEXT, is_public INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, id));")
+	testDb.runMigrations()
+	const row = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sources'").get()
+	assert.equal(row, undefined)
 	testDb.close()
 })
 
@@ -219,11 +196,9 @@ test("db/migrations - migration system runs migrations in sequence and tracks ap
 	// Check watchlist topics cleaned
 	const updatedList = testDb.watchlists.get(list.id)
 	assert.deepEqual(updatedList.topics, ["HTGC", { topic: "NVDA", owner_id: "" }, "AAPL"])
-	// Check sources table seeded
-	const seededSources = testDb.sources.list({ isPublic: true })
-	assert.ok(seededSources.find(function(s) { return s.id === "sec" }))
-	assert.equal(seededSources.find(function(s) { return s.id === "finnhub_general" }), undefined)
-	assert.equal(seededSources.find(function(s) { return s.id === "finnhub_company" }), undefined)
+	// Check legacy sources table is dropped
+	const sourcesTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='sources'").get()
+	assert.equal(sourcesTable, undefined)
 	// Check shift_events table is dropped
 	const shiftTable = testDb.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='shift_events'").get()
 	assert.equal(shiftTable, undefined)
@@ -301,7 +276,6 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	testDb.topics.upsert({ id: "COLLIDE_T", owner_id: bob.id, name: "Bob Collide" })
 	testDb.logs.insert({ event: "analyzed", article_id: "art_alice_collide", topic_id: "COLLIDE_T", owner_id: alice.id, score_delta: 0.3 })
 	testDb.logs.insert({ event: "analyzed", article_id: "art_bob_collide", topic_id: "COLLIDE_T", owner_id: bob.id, score_delta: -0.4 })
-	testDb.sources.create({ id: "bob_push", owner_id: bob.id, name: "Bob Push", mode: "push" })
 	const bobWl = testDb.watchlists.create({
 		user_id: bob.id,
 		name: "Bob WL",
@@ -323,7 +297,6 @@ test("db/users multi-identity, MFA required_factors, and mergeUsers domain migra
 	assert.ok(testDb.topicState.get("BOB_PRIVATE", alice.id))
 	const migratedCompState = testDb.topicState.get("BOB_COMP", alice.id, { raw: true })
 	assert.ok(migratedCompState.factor_attribution[`${alice.id}/BOB_PRIVATE`])
-	assert.ok(testDb.sources.get("bob_push", alice.id))
 	const migratedWl = testDb.watchlists.get(bobWl.id)
 	assert.equal(migratedWl.user_id, alice.id)
 	assert.equal(migratedWl.topics[0], `${alice.id}/BOB_PRIVATE`)

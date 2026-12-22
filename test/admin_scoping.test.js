@@ -64,31 +64,6 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		name: "Public Macro Topic",
 		is_public: 1
 	})
-	// Seed Sources
-	testDb.sources.create({
-		id: "admin_feed",
-		owner_id: adminUser.id,
-		name: "Admin Private Feed",
-		is_public: 0
-	})
-	testDb.sources.create({
-		id: "alice_feed",
-		owner_id: aliceUser.id,
-		name: "Alice Private Feed",
-		is_public: 0
-	})
-	testDb.sources.create({
-		id: "bob_feed",
-		owner_id: bobUser.id,
-		name: "Bob Private Feed",
-		is_public: 0
-	})
-	testDb.sources.create({
-		id: "shared_public_feed",
-		owner_id: aliceUser.id,
-		name: "Shared Public Feed",
-		is_public: 1
-	})
 	// Seed Watchlists
 	const aliceWatchlist = testDb.watchlists.create({
 		id: "wl_alice_1",
@@ -204,55 +179,6 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		assert.equal(httpAdminAll.status, 200)
 		const httpAdminAllData = await httpAdminAll.json()
 		assert.ok(httpAdminAllData.some(function (t) { return t.id === "BOB_ALPHA" }))
-	})
-	await t.test("Sources listing scoping & get source (API & MCP & HTTP)", async function () {
-		// 1. Normal user default list -> own + public
-		const aliceSources = api.sources.list({ db: testDb, actor: aliceUser })
-		const aliceSrcIds = aliceSources.map(function (s) { return s.id })
-		assert.ok(aliceSrcIds.includes("alice_feed"))
-		assert.ok(aliceSrcIds.includes("shared_public_feed"))
-		assert.ok(!aliceSrcIds.includes("admin_feed"))
-		assert.ok(!aliceSrcIds.includes("bob_feed"))
-		// 2. Admin default list -> own + public
-		const adminDefaultSources = api.sources.list({ db: testDb, actor: adminUser })
-		const adminDefSrcIds = adminDefaultSources.map(function (s) { return s.id })
-		assert.ok(adminDefSrcIds.includes("admin_feed"))
-		assert.ok(adminDefSrcIds.includes("shared_public_feed"))
-		assert.ok(!adminDefSrcIds.includes("alice_feed"))
-		assert.ok(!adminDefSrcIds.includes("bob_feed"))
-		// 3. Admin list with all: true -> all sources
-		const adminAllSources = api.sources.list({ db: testDb, actor: adminUser, all: true })
-		const adminAllSrcIds = adminAllSources.map(function (s) { return s.id })
-		assert.ok(adminAllSrcIds.includes("admin_feed"))
-		assert.ok(adminAllSrcIds.includes("alice_feed"))
-		assert.ok(adminAllSrcIds.includes("bob_feed"))
-		assert.ok(adminAllSrcIds.includes("shared_public_feed"))
-		// 4. Admin list with owner_id filter
-		const adminBobSources = api.sources.list({ db: testDb, actor: adminUser, owner_id: bobUser.id })
-		const adminBobSrcIds = adminBobSources.map(function (s) { return s.id })
-		assert.ok(adminBobSrcIds.includes("bob_feed"))
-		assert.ok(adminBobSrcIds.includes("shared_public_feed"))
-		assert.ok(!adminBobSrcIds.includes("alice_feed"))
-		// 4b. Admin list with owner_id and explicit is_public: false
-		const adminBobPrivateSources = api.sources.list({ db: testDb, actor: adminUser, owner_id: bobUser.id, is_public: false })
-		const adminBobPrivSrcIds = adminBobPrivateSources.map(function (s) { return s.id })
-		assert.ok(adminBobPrivSrcIds.includes("bob_feed"))
-		assert.ok(!adminBobPrivSrcIds.includes("shared_public_feed"))
-		// 5. Non-admin forbidden from all / other owner
-		assert.throws(function () {
-			api.sources.list({ db: testDb, actor: aliceUser, all: true })
-		}, /Forbidden/)
-		assert.throws(function () {
-			api.sources.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
-		}, /Forbidden/)
-		// 6. Admin get_source for another user's private source
-		const adminGetAliceSrc = api.sources.get({ db: testDb, actor: adminUser, id: "alice_feed" })
-		assert.equal(adminGetAliceSrc.id, "alice_feed")
-		assert.equal(adminGetAliceSrc.owner_id, aliceUser.id)
-		// 7. Non-admin cannot get another user's private source
-		assert.throws(function () {
-			api.sources.get({ db: testDb, actor: bobUser, id: "alice_feed" })
-		}, /Forbidden|not found/i)
 	})
 	await t.test("Watchlists listing & getting scoping (API & MCP & HTTP)", async function () {
 		// 1. Normal user (Alice) default list -> only Alice's watchlists

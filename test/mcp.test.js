@@ -195,17 +195,25 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.equal(JSON.parse(delRes.result.content[0].text).ok, true)
 	})
 	await t.test("http_api sources, articles/ingest, watchlists, and logs/shifts/entities", async function () {
-		const srcCreate = await callHttpApi(analystToken, {
-			method: "POST",
-			url: "/api/sources",
-			body: {
-				id: "custom_wire",
-				name: "Custom Push Wire",
-				mode: "push"
-			}
+		const srcList = await callHttpApi(analystToken, {
+			method: "GET",
+			url: "/api/sources"
 		}, 20)
-		assert.equal(srcCreate.result.isError, false)
-		assert.equal(JSON.parse(srcCreate.result.content[0].text).id, "custom_wire")
+		assert.equal(srcList.result.isError, false)
+		const listBody = JSON.parse(srcList.result.content[0].text)
+		assert.ok(listBody.some(function (s) { return s.id === "sec" }))
+		const srcGet = await callHttpApi(analystToken, {
+			method: "GET",
+			url: "/api/sources/sec"
+		}, 201)
+		assert.equal(srcGet.result.isError, false)
+		assert.equal(JSON.parse(srcGet.result.content[0].text).id, "sec")
+		const srcTraversal = await callHttpApi(analystToken, {
+			method: "GET",
+			url: "/api/sources/..%2Fengine"
+		}, 202)
+		assert.equal(srcTraversal.result.isError, true)
+		assert.match(srcTraversal.result.content[0].text, /404|not found/i)
 		const forbiddenIngest = await callHttpApi(analystToken, {
 			method: "POST",
 			url: "/api/articles",
