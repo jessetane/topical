@@ -1445,6 +1445,7 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	assert.ok(migratedRow, "Migrated feed row must survive single-pass sync + prune")
 	assert.equal(migratedRow.source_id, "OVERRIDE")
 	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", orderedTypes), ["sec.gov"])
+	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", []), [])
 	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss?foo=1", orderedTypes), [])
 	assert.deepEqual(getDomainMatchDescriptors("https://example.com/{section}/feed.xml", orderedTypes), [])
 	assert.deepEqual(getDomainMatchDescriptors("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), [])

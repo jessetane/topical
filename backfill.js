@@ -68,7 +68,6 @@ export async function fetchAndIngestFromSources(options = {}) {
 			const articles = await source.fetchArticles({
 				db,
 				specs: partitioned.get(source) || [],
-				leafTopics,
 				lookbackMs,
 				forceFetch
 			})

@@ -257,7 +257,6 @@ export class Engine extends EventTarget {
 						const articles = await source.fetchArticles({
 							db: this.db,
 							specs: partitioned.get(source) || [],
-							leafTopics: activeLeafTopics,
 							respectSchedule: true,
 							now: pollNow
 						})

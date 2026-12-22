@@ -160,14 +160,8 @@ export function resolveTopicSources (topic, db = null) {
 	return resolveTopicSourceEntries(topic, db).map(function (e) { return e.url })
 }
 
-function resolveSourceTypes (types) {
-	if (!Array.isArray(types) || types.length === 0) return SOURCE_TYPES
-	const matchable = types.filter(function (s) { return s && typeof s.matchesUrl === "function" })
-	return matchable.length > 0 ? matchable : SOURCE_TYPES
-}
-
 export function matchSourceType (url, types = SOURCE_TYPES) {
-	return matchSource(url, resolveSourceTypes(types))
+	return matchSource(url, types)
 }
 
 export function allowsDomainMatch (url, types = SOURCE_TYPES) {
@@ -253,7 +247,9 @@ export function syncFeedSchedules (db, partitioned, options = {}) {
 	const allActiveUrls = []
 	const managedSourceIds = []
 	for (const [source, specs] of partitioned.entries()) {
-		if (!source?.sourceId || typeof source.matchesUrl !== "function") continue
+		if (!source || !source.sourceId || typeof source.matchesUrl !== "function") {
+			throw new TypeError("Source adapter must define sourceId and matchesUrl(url)")
+		}
 		managedSourceIds.push(source.sourceId)
 		if (Array.isArray(specs) && specs.length > 0) {
 			for (const spec of specs) allActiveUrls.push(spec.url)
