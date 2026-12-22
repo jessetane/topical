@@ -176,7 +176,7 @@ export function allowsDomainMatch (url, types = SOURCE_TYPES) {
 }
 
 export function getDomainMatchDescriptors (url, types = SOURCE_TYPES) {
-	if (!isSourceUri(url) || !allowsDomainMatch(url, types)) return []
+	if (!isSourceUri(url) || url.includes("{") || !allowsDomainMatch(url, types)) return []
 	try {
 		const u = new URL(url)
 		if (u.search) return []
