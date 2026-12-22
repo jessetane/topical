@@ -74,10 +74,10 @@ export class BaseSource {
 		const dueSpecs = []
 		for (const spec of specs) {
 			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(spec.url) : null
-			spec.lastFetchedAt = row?.last_fetched_at || null
-			spec.maxIntervalMs = Number(row?.max_interval_ms || spec.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
-			spec.watermarkAt = isLiveScheduledPoll
-				? (Number(row?.watermark_at) || ((!row || !row.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * spec.maxIntervalMs)) : 0))
+			const lastFetchedAt = row?.last_fetched_at || null
+			const maxIntervalMs = Number(row?.max_interval_ms || spec.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
+			const watermarkAt = isLiveScheduledPoll
+				? (Number(row?.watermark_at) || ((!row || !row.last_fetched_at) ? (now - Math.min(effectiveMaxAge, 2 * maxIntervalMs)) : 0))
 				: 0
 			if (respectSchedule && !forceFetch && row && row.last_fetched_at && row.next_fetch_at > now) {
 				continue
@@ -89,7 +89,7 @@ export class BaseSource {
 					lastFetchedAt: row.last_fetched_at || now
 				})
 			}
-			dueSpecs.push(spec)
+			dueSpecs.push({ ...spec, lastFetchedAt, maxIntervalMs, watermarkAt })
 		}
 		return { dueSpecs, now, cutoff, effectiveMaxAge, isLiveScheduledPoll }
 	}

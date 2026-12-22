@@ -1403,7 +1403,15 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	syncFeedSchedules(db, partitioned, { prune: true })
 	const rssPlan = rss.prepareDueSpecs(partitioned.get(rss), { db, respectSchedule: true })
 	const secPlan = sec.prepareDueSpecs(partitioned.get(sec), { db, respectSchedule: true })
-	const customPlan = custom.prepareDueSpecs(partitioned.get(custom), { db, respectSchedule: true })
+	const customSpec = partitioned.get(custom)[0]
+	const prevMaxIntervalMs = customSpec.maxIntervalMs
+	db.feeds.recordFetchResult(customSpec.url, { source_id: "CUSTOM", status: 200 })
+	const customPlan = custom.prepareDueSpecs([customSpec], { db, respectSchedule: true, forceFetch: true })
+	assert.notEqual(customPlan.dueSpecs[0], customSpec)
+	assert.equal(customSpec.lastFetchedAt, null)
+	assert.equal(customSpec.watermarkAt, 0)
+	assert.equal(customSpec.maxIntervalMs, prevMaxIntervalMs)
+	assert.equal(customPlan.dueSpecs[0].lastFetchedAt > 0, true)
 	assert.deepEqual(rssPlan.dueSpecs.map(function (s) { return s.url }), ["https://www.sec.gov/news/pressreleases.rss"])
 	assert.deepEqual(secPlan.dueSpecs.map(function (s) { return s.url }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
 	assert.deepEqual(customPlan.dueSpecs.map(function (s) { return s.url }), ["custom://alice/posts"])
