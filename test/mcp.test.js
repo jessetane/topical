@@ -58,7 +58,7 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		adminKey: "secret-mcp-admin-key"
 	})
 	async function callHttpApi (token, args, id = 100) {
-		return await handler.handleRpcMessage({
+		return await handler({
 			jsonrpc: "2.0",
 			id,
 			method: "tools/call",
@@ -100,14 +100,14 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 		assert.ok(initJson.result.instructions.includes("/api/articles"))
 	})
 	await t.test("MCP tools/list exposes only the unified http_api tool and rejects unknown tool names", async function () {
-		const listRes = await handler.handleRpcMessage({
+		const listRes = await handler({
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/list"
 		}, analystToken)
 		const toolNames = listRes.result.tools.map(function (tool) { return tool.name })
 		assert.deepEqual(toolNames, ["http_api"])
-		const unknownRes = await handler.handleRpcMessage({
+		const unknownRes = await handler({
 			jsonrpc: "2.0",
 			id: 3,
 			method: "tools/call",

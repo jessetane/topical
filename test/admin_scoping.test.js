@@ -156,7 +156,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			api.topics.list({ db: testDb, actor: aliceUser, owner_id: bobUser.id })
 		}, /Forbidden/)
 		// 6. MCP http_api GET /api/topics
-		const mcpAdminDefault = await mcpHandler.handleRpcMessage({
+		const mcpAdminDefault = await mcpHandler({
 			jsonrpc: "2.0",
 			id: 1,
 			method: "tools/call",
@@ -164,7 +164,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		}, adminSessToken)
 		const mcpAdminDefTopics = JSON.parse(mcpAdminDefault.result.content[0].text)
 		assert.ok(!mcpAdminDefTopics.some(function (t) { return t.id === "BOB_ALPHA" }))
-		const mcpAdminAll = await mcpHandler.handleRpcMessage({
+		const mcpAdminAll = await mcpHandler({
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/call",
@@ -216,7 +216,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 			api.watchlists.get({ db: testDb, actor: bobUser, id: aliceWatchlist.id })
 		}, /not found/i)
 		// 8. MCP http_api watchlists list & get
-		const mcpAdminAllWl = await mcpHandler.handleRpcMessage({
+		const mcpAdminAllWl = await mcpHandler({
 			jsonrpc: "2.0",
 			id: 3,
 			method: "tools/call",
@@ -224,7 +224,7 @@ test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async fu
 		}, adminSessToken)
 		const mcpWlData = JSON.parse(mcpAdminAllWl.result.content[0].text)
 		assert.equal(mcpWlData.length, 3)
-		const mcpAdminGetAliceWl = await mcpHandler.handleRpcMessage({
+		const mcpAdminGetAliceWl = await mcpHandler({
 			jsonrpc: "2.0",
 			id: 4,
 			method: "tools/call",

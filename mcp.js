@@ -257,6 +257,5 @@ export function createMcpHandler (options = {}) {
 			}
 		})
 	}
-	handleMcpJsonRpc.handleRpcMessage = handleMcpJsonRpc
 	return handleMcpJsonRpc
 }
