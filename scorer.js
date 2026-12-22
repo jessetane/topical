@@ -9,7 +9,7 @@ import { loadEngineConfig } from "./config.js"
 export function createDefaultScorerProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.SCORER_PROVIDER
-	let providerName = (envProvider || cfg.scorer?.provider || (process.env.TYPESAFE_API_KEY ? "jev" : "jev")).toLowerCase().trim()
+	let providerName = (envProvider || cfg.scorer?.provider || "jev").toLowerCase().trim()
 	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !engineConfig) {
 		providerName = "mock"
 	}
@@ -25,7 +25,7 @@ export function createDefaultScorerProvider(engineConfig = null) {
 export class Scorer {
 	constructor(provider = createDefaultScorerProvider(), options = {}) {
 		this.provider = provider
-		this.dedupEnabled = options !== null && options?.dedup !== false
+		this.dedupEnabled = options.dedup !== false
 		this.dedupLookbackMs = typeof options?.lookbackMs === "number" ? options.lookbackMs : null
 		this.engineConfig = options?.engineConfig || provider?.engineConfig || loadEngineConfig()
 	}

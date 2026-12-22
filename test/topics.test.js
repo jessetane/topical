@@ -1515,7 +1515,7 @@ test("Scorer applies temporal elasticity / decay and symmetric additive score de
 			return map
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	const t1 = t0 + (14 * 86400000)
 	const art1 = {
 		id: "art_1",
@@ -1710,7 +1710,7 @@ test("Negative scores decay toward 0 (neutral) and apply symmetric additive delt
 			return map
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	const t1 = t0 + (14 * 86400000)
 	const art1 = {
 		id: "art_bearish_1",
@@ -1802,7 +1802,7 @@ test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluati
 			return map
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	const now = Date.now()
 	const articles = [
 		{ id: "art_1", title: "NVIDIA expands datacenter clusters", content: "New cluster announced", published_at: now - 3000 },
@@ -2053,7 +2053,7 @@ test("applyLeafShift attenuates out-of-order late arrivals and preserves exact S
 	}
 	const engine = new Engine({
 		dbPath: ":memory:",
-		scorer: new Scorer(mockProvider, null),
+		scorer: new Scorer(mockProvider, { dedup: false }),
 		engineConfig: { lazy_synthesis: true }
 	})
 	engine.db.topics.seedStandardTopics()
@@ -2107,7 +2107,7 @@ test("Live routeArticles attenuates late-arriving articles against commitNow eve
 	}
 	const engine = new Engine({
 		dbPath: ":memory:",
-		scorer: new Scorer(mockProvider, null),
+		scorer: new Scorer(mockProvider, { dedup: false }),
 		engineConfig: { lazy_synthesis: true }
 	})
 	engine.db.topics.seedStandardTopics()

@@ -598,7 +598,7 @@ test("Engine: composite rollup and synthesis operate on pure absolute score diff
 				}
 				return map
 			}
-		}, null),
+		}, { dedup: false }),
 		synthesizer: {
 			synthesizeLeafTopic: async function() {
 				leafSynthCalls++
@@ -805,7 +805,7 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 				}
 				return map
 			}
-		}, null)
+		}, { dedup: false })
 	})
 	engine.addEventListener("analyzed", function(ev) { shiftEvents.push(ev.detail || ev) })
 	engine.addWatchedTopic("BULL_LEAF")

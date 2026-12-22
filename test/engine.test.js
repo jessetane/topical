@@ -129,7 +129,7 @@ test("Scorer skips state mutation and decay but persists analyzed log on zero-de
 			}
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	const res = await scorer.evaluateArticle(db, "ABNB", {
 		id: "art_noise_airtag",
 		title: "Airbnb Minor Local Regulatory Commentary",
@@ -174,7 +174,7 @@ test("db.logs.reconstructStateBefore and db.logs.getScoreAt ignore zero-delta an
 			return { match: true, score_delta: 0.0, confidence: 0.55, reason: "Immaterial commentary" }
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	db.articles.insert({ id: "art_shift", title: "Apple Beat", content: "Beat", source: "sec", published_at: tShift })
 	db.articles.insert({ id: "art_zero_after", title: "Apple Noise 1", content: "Noise", source: "sec", published_at: tZeroAfter })
 	db.articles.insert({ id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", source: "sec", published_at: tZeroBefore })
@@ -212,7 +212,7 @@ test("Scorer enforces monotonic topic_state.updated_at and attenuates out-of-ord
 			return { match: true, score_delta: 0.2, confidence: 0.9, reason: "Newest catalyst" }
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newer", title: "Newer", content: "C1", published_at: tNewer })
 	const state1 = db.topicState.get("NVDA", "", { raw: true })
 	assert.equal(state1.score, 0.4621)
@@ -440,7 +440,7 @@ test("Scorer sets isShift false when topic score is already at asymptotic rail b
 			}
 		}
 	}
-	const scorer = new Scorer(mockProvider, null)
+	const scorer = new Scorer(mockProvider, { dedup: false })
 	const art = {
 		id: "art_cvx_neg",
 		title: "Chevron Faces Additional Liabilities",

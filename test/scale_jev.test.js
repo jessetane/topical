@@ -984,7 +984,7 @@ test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawi
 	}
 	const engine = new Engine({
 		dbPath: ":memory:",
-		scorer: new Scorer(mockProvider, null),
+		scorer: new Scorer(mockProvider, { dedup: false }),
 		engineConfig: { lazy_synthesis: true }
 	})
 	const now = Date.now()
