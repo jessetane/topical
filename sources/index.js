@@ -115,29 +115,13 @@ export function resolveTopicSourceEntries (topic, db = null) {
 		let resolvedUrl = null
 		let sourceMaxIntervalMs = null
 		let fromPlatformSource = false
-		if (db && db.sources && typeof db.sources.get === "function") {
-			let sourceRow = db.sources.get(s, ownerId)
-			if (!sourceRow && ownerId) {
-				sourceRow = db.sources.get(s, "")
-			}
-			if (sourceRow) {
-				fromPlatformSource = !sourceRow.owner_id
-				if (sourceRow.url) resolvedUrl = sourceRow.url
-				const p = sourceRow.parameters && typeof sourceRow.parameters === "object" ? sourceRow.parameters : null
-				const rawMax = sourceRow.max_interval_ms ?? p?.max_interval_ms
-				if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
-					sourceMaxIntervalMs = Math.round(Number(rawMax))
-				}
-			}
-		} else {
-			const cfg = loadSourceConfig(s)
-			if (cfg && Object.keys(cfg).length > 0) {
-				fromPlatformSource = !cfg.owner_id
-				if (cfg.url) resolvedUrl = cfg.url
-				const rawMax = cfg.max_interval_ms ?? cfg.parameters?.max_interval_ms
-				if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
-					sourceMaxIntervalMs = Math.round(Number(rawMax))
-				}
+		const cfg = loadSourceConfig(s)
+		if (cfg && Object.keys(cfg).length > 0) {
+			fromPlatformSource = !cfg.owner_id
+			if (cfg.url) resolvedUrl = cfg.url
+			const rawMax = cfg.max_interval_ms ?? cfg.parameters?.max_interval_ms
+			if (rawMax !== undefined && rawMax !== null && Number.isFinite(Number(rawMax)) && Number(rawMax) > 0) {
+				sourceMaxIntervalMs = Math.round(Number(rawMax))
 			}
 		}
 		const mergedMax = isPlatformTopic

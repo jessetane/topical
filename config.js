@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -29,9 +29,22 @@ export function loadPromptTemplate (name, configDir = CONFIG_DIR) {
 }
 
 export function loadSourceConfig (name, configDir = CONFIG_DIR) {
+	if (!name || typeof name !== "string" || /[\/\\]|\.\./.test(name)) return {}
 	const filePath = join(configDir, "sources", `${name}.json`)
 	if (!existsSync(filePath)) return {}
 	return JSON.parse(readFileSync(filePath, "utf-8"))
+}
+
+export function listSourceConfigs (configDir = CONFIG_DIR) {
+	const sourcesDir = join(configDir, "sources")
+	if (!existsSync(sourcesDir)) return []
+	const files = readdirSync(sourcesDir).filter(function (f) { return f.endsWith(".json") }).sort()
+	const out = []
+	for (const file of files) {
+		const content = JSON.parse(readFileSync(join(sourcesDir, file), "utf-8"))
+		if (content && content.id && content.name) out.push(content)
+	}
+	return out
 }
 
 export function resolveUserAgent (explicit = null, { envVar = "RSS_USER_AGENT", configValue = null } = {}) {
