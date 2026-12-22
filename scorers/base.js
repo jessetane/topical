@@ -121,7 +121,7 @@ export class BaseScorer {
 	buildAnalysisPrompt(topicRef, currentThesis, articles, context = {}, config = engineConfig) {
 		const parsed = parseTopicId(topicRef)
 		const qualifiedTopic = toQualifiedTopicId(parsed)
-		const rawTopic = context.topic || context.metadata || { id: parsed.id, name: parsed.id }
+		const rawTopic = context.topic || { id: parsed.id, name: parsed.id }
 		const topic = (rawTopic && rawTopic.extends) ? resolveEffectiveTopic(rawTopic, context.db || null) : rawTopic
 		const topicLabel = topic && topic.name ? `${qualifiedTopic} (${topic.name})` : qualifiedTopic
 		const topicDesc = (topic?.description || "").trim()
@@ -275,7 +275,6 @@ export class BaseScorer {
 			const qTopic = toQualifiedTopicId(item.topicRef || item.topic)
 			const res = await this.evaluateAnalysis(item.topicRef || qTopic, item.currentState || null, article, item.topic || {}, {
 				topic: item.topic,
-				metadata: { name: item.topic?.name },
 				db: item.db || null
 			})
 			resultsMap.set(qTopic, res)

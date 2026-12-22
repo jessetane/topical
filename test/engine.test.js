@@ -11,7 +11,7 @@ import { JevScorer, JEV_MIN_DELTA, mapJevScoreToDelta } from "../scorers/jev.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { createMcpHandler } from "../mcp.js"
 
-test("Scorer passes metadata context and applies symmetric additive score_delta", async function() {
+test("Scorer passes topic context and applies symmetric additive score_delta", async function() {
 	const db = createDb(":memory:")
 	const now = Date.now()
 	db.topics.upsert({
@@ -83,7 +83,7 @@ test("Scorer passes metadata context and applies symmetric additive score_delta"
 	assert.ok(result.state)
 	assert.equal(result.state.score, 0.3803)
 	assert.ok(capturedContext)
-	assert.equal(capturedContext.metadata.name, "Apple Inc.")
+	assert.equal(capturedContext.topic.name, "Apple Inc.")
 	assert.equal(capturedContext.recentLogs, undefined)
 	const logsAfter = db.logs.getRecentForTopic("AAPL", "", 3)
 	assert.equal(logsAfter.length, 2)

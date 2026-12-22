@@ -455,7 +455,7 @@ export class JevScorer extends BaseScorer {
 		if (!article) return currentThesis
 		const parsed = parseTopicId(topicRef)
 		const qualified = toQualifiedTopicId(parsed)
-		const topic = context.topic || { id: parsed.id, owner_id: parsed.owner_id, name: context.metadata?.name || parsed.id, ...analysisConfig }
+		const topic = context.topic || { id: parsed.id, owner_id: parsed.owner_id, name: parsed.id, ...analysisConfig }
 		const map = await this.evaluateArticleMultiTopic(article, [{
 			topicRef: qualified,
 			topic: topic,
