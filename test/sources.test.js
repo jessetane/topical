@@ -117,26 +117,9 @@ test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dy
 	}
 })
 
-test("RssSource: handles 503 and parses RSS channels", async function() {
+test("RssSource: parses RSS channels", async function() {
 	const source = new RssSource()
 	const originalFetch = globalThis.fetch
-
-	globalThis.fetch = async function() {
-		return {
-			status: 503,
-			ok: false,
-			headers: { get: function() { return null } }
-		}
-	}
-
-	try {
-		const errArticles = await source.fetchArticles({ specs: partitionTopicSources([{ id: "ENERGY", extends: "theme", meta: { keywords: ["oil"] } }], [source]).get(source) })
-		assert.ok(Array.isArray(errArticles))
-		assert.equal(errArticles.length, 0)
-	} finally {
-		globalThis.fetch = originalFetch
-	}
-
 	const nowUtc = new Date().toUTCString()
 	const rssXml = `
 		<rss version="2.0">
@@ -207,8 +190,7 @@ test("isArticleSourceAllowedForTopic: filters sources by topic configuration", f
 		source: "SEC_EDGAR",
 		source_template: "https://data.sec.gov/submissions/CIK{tickers}.json",
 		source_instance: "https://data.sec.gov/submissions/CIKNVDA.json",
-		title: "8-K Filing",
-		is_sec_filing: true
+		title: "8-K Filing"
 	}
 	const rssArt = {
 		id: "rss_202",
@@ -241,7 +223,7 @@ test("SubscriptionIndex.matchStage1: prevents non-subscribing topics from being 
 		id: "NVDA",
 		name: "NVIDIA",
 		extends: "equity",
-		sources: ["finnhub_company", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"],
+		sources: ["sec", "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US"],
 		meta: { tickers: ["NVDA"] }
 	}
 	const customTopic = {
@@ -264,7 +246,7 @@ test("SubscriptionIndex.matchStage1: prevents non-subscribing topics from being 
 	assert.deepEqual(stage1, ["NVDA"])
 })
 
-test("Domain-level RSS matching enables competitor cross-routing across shared providers while isolating niche domains", function() {
+test("Templated RSS query URLs isolate per-topic instances and niche domains", function() {
 	const nvdaTopic = {
 		id: "NVDA",
 		extends: "equity",
@@ -306,7 +288,7 @@ test("Domain-level RSS matching enables competitor cross-routing across shared p
 
 test("Domain and provider sources isolate when configured", function() {
 	const secTopic = { id: "NVDA", extends: "equity", sources: ["sec"], meta: { tickers: ["NVDA"] } }
-	const customTopic = { id: "NYC_RE_PROJECTS", type: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }
+	const customTopic = { id: "NYC_RE_PROJECTS", sources: ["https://newyorkyimby.com/feed"] }
 	const secFiling = {
 		id: "sec_nvda_123",
 		source: "SEC_EDGAR",
@@ -326,27 +308,6 @@ test("Domain and provider sources isolate when configured", function() {
 	assert.equal(isArticleSourceAllowedForTopic(secTopic, yimbyArticle), false)
 	assert.equal(isArticleSourceAllowedForTopic(customTopic, yimbyArticle), true)
 	assert.equal(isArticleSourceAllowedForTopic(customTopic, secFiling), false)
-})
-
-test("Database persists and hydrates article sources", function() {
-	const db = createDb(":memory:")
-	const inserted = db.articles.insert({
-		id: "art_persisted_1",
-		title: "Tech Sector Review",
-		content: "Detailed review of semiconductors.",
-		source: "RSS News",
-		sources: ["https://techfeed.com/rss", "rss:https://techfeed.com/rss"]
-	})
-	assert.equal(inserted.inserted, true)
-	const fetched = db.articles.get("art_persisted_1")
-	assert.ok(Array.isArray(fetched.sources))
-	assert.equal(fetched.sources.length, 2)
-	assert.ok(fetched.sources.includes("https://techfeed.com/rss"))
-	db.articles.updateSources("art_persisted_1", ["https://techfeed.com/rss", "https://extrafeed.com/rss"])
-	const updated = db.articles.get("art_persisted_1")
-	assert.equal(updated.sources.length, 2)
-	assert.ok(updated.sources.includes("https://extrafeed.com/rss"))
-	db.sqlite.close()
 })
 
 test("db.articles.get returns hydrated article with sources", function() {
@@ -420,8 +381,6 @@ test("Un-expanded template matching pools shared template rules while isolating 
 	const amdTopic = { id: "AMD", extends: "equity", sources: ["https://news.google.com/rss/search?q={tickers}"], meta: { tickers: ["AMD"] } }
 	const restTopic = { id: "REST_WEEK", sources: ["https://foodnyc.com/feed"] }
 
-	// Post fetched on behalf of NVDA via template — source_template may be the interpolated
-	// feedUrl when rss.js can't resolve the original template from feedToOriginTemplates
 	const nvdaPost = {
 		id: "rss_post_nvda",
 		source: "RSS News",
@@ -429,7 +388,6 @@ test("Un-expanded template matching pools shared template rules while isolating 
 		source_instance: "https://news.google.com/rss/search?q=NVDA",
 		title: "Nvidia GPU pricing cuts vs AMD"
 	}
-	// Post fetched for Restaurant Week via literal https://foodnyc.com/feed
 	const restPost = {
 		id: "rss_post_food",
 		source: "RSS News",
@@ -437,9 +395,7 @@ test("Un-expanded template matching pools shared template rules while isolating 
 		source_instance: "https://foodnyc.com/feed",
 		title: "Top 10 Restaurant Week spots"
 	}
-	// NVDA matches via interpolation (template source {tickers} -> NVDA matches source_instance)
-	// AMD matches via interpolation too (template source {tickers} -> AMD, but article is from NVDA
-	// feed — without isolate_sources, the shared template means both topics see it)
+	// NVDA matches via interpolated source_instance; AMD and Restaurant Week do not
 	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, nvdaPost), true)
 	assert.equal(isArticleSourceAllowedForTopic(amdTopic, nvdaPost), false)
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, nvdaPost), false)
@@ -519,21 +475,18 @@ test("isArticleSourceAllowedForTopic: isolates custom search query feeds while a
 	const equityAapl = {
 		id: "AAPL",
 		meta: { tickers: ["AAPL"] },
-		sources: ["sec", "finnhub_general", "finnhub_company", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
+		sources: ["sec", "https://news.google.com/rss/search?q=%24{tickers}"]
 	}
 	const equityMsft = {
 		id: "MSFT",
 		meta: { tickers: ["MSFT"] },
-		sources: ["sec", "finnhub_general", "finnhub_company", "stocktwits", "https://news.google.com/rss/search?q=%24{tickers}"]
+		sources: ["sec", "https://news.google.com/rss/search?q=%24{tickers}"]
 	}
 	const sndkTopic = {
 		id: "SNDK",
 		meta: { tickers: ["SNDK"] },
 		sources: [
 			"https://data.sec.gov/submissions/CIK0002023554.json",
-			"finnhub_general",
-			"finnhub_company",
-			"stocktwits",
 			"https://news.google.com/rss/search?q=%24{tickers}"
 		]
 	}

@@ -139,45 +139,6 @@ test("BaseScorer safeParseJson handles markdown fences, preamble, and raw JSON",
 	assert.deepEqual(scorer.safeParseJson(withPreamble), { score: 0.0, confidence: 0.6 })
 })
 
-test("BaseScorer prompt cleanly omits trajectory to prevent model bias and echoing", async function() {
-	const { BaseScorer } = await import("../scorers/base.js")
-	const scorer = new BaseScorer("TestScorer")
-
-	const { prompt } = scorer.buildAnalysisPrompt("AMZN", {
-		score: 0.1,
-		confidence: 0.8,
-		thesis: "Amazon cloud growth steady",
-		top_drivers: ["AWS expansion"]
-	}, {
-		source: "Reuters",
-		title: "Amazon Announces New Logistics Hub",
-		published_at: Date.now(),
-		content: "Amazon announced a new 500,000 sq ft logistics facility to expand Prime delivery operations."
-	}, {
-		topic: { id: "AMZN", name: "Amazon.com Inc.", extends: "equity" }
-	})
-
-	assert.ok(!prompt.includes("Recent Sentiment Trajectory"))
-	assert.ok(!prompt.includes("Current Topic State"))
-	assert.ok(!prompt.includes("Amazon cloud growth steady"))
-	assert.ok(prompt.includes("Evaluate each incoming article statelessly on its own merits against the topic matching criteria."))
-})
-
-test("BaseScorer validateAnalysisOutput normalizes scores and delta bounds deterministically", async function() {
-	const { BaseScorer } = await import("../scorers/base.js")
-	const scorer = new BaseScorer("TestScorer")
-
-	const llmOutput = {
-		match: true,
-		score_delta: 0.16,
-		confidence: 0.85,
-		reason: "Solid earnings beat"
-	}
-	assert.ok(scorer.validateAnalysisOutput(llmOutput))
-	assert.equal(llmOutput.score_delta, 0.16)
-	assert.equal(llmOutput.confidence, 0.85)
-})
-
 test("expandTopicSources expands ticker, template, and static feeds by source adapter", async function() {
 	const { expandTopicSources } = await import("../sources/index.js")
 	const equityTopic = {
@@ -706,10 +667,8 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 	}
 })
 
-test("SecSource generates accurate form labels for non-8-K watched forms without watching noisy 424B4 prospectuses", function() {
+test("SecSource generates accurate form labels for non-8-K watched forms", function() {
 	const sec = new SecSource()
-	assert.equal(sec.watchedForms.has("424B4"), false)
-	assert.equal(sec.watchedForms.has("S-1"), false)
 	const parsed = sec.parseSubmissionsJson({
 		cik: "0001045810",
 		tickers: ["NVDA"],

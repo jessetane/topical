@@ -1501,7 +1501,6 @@ test("reloadWatchlists batches newly activated cold leaves over 24h once (notify
 		}
 	}
 	try {
-		const { RssSource } = await import("../sources/rss.js")
 		const coldAnalyzedEvents = []
 		const engine = new Engine({
 			db,

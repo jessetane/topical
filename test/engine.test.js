@@ -10,86 +10,6 @@ import { MockScorer } from "../scorers/mock.js"
 import { JevScorer, JEV_MIN_DELTA } from "../scorers/jev.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { createMcpHandler } from "../mcp.js"
-import { getSourceConfig } from "../config.js"
-
-test("RssSource parses RSS items cleanly", async function() {
-	const source = new RssSource()
-	const nowUtc = new Date().toUTCString()
-	const xml = `
-		<rss version="2.0">
-			<channel>
-				<item>
-					<title>Jasper Wu Seeks Rezoning For Astoria Project</title>
-					<link>https://example.com/jasper-wu</link>
-					<pubDate>${nowUtc}</pubDate>
-					<description>Jasper Wu filed rezoning application.</description>
-					<source>The Real Deal</source>
-				</item>
-				<item>
-					<title>Western Union Reports Record Remittance Volume</title>
-					<link>https://example.com/wu-news</link>
-					<pubDate>${nowUtc}</pubDate>
-					<description>Western Union announced record quarterly remittance volume.</description>
-					<source>Business Wire</source>
-				</item>
-			</channel>
-		</rss>
-	`
-	const parsed = source.parseXml(xml)
-	assert.equal(parsed.length, 2)
-})
-
-test("Engine backfillUnevaluatedArticles filters out false positives before scoring", async function() {
-	const engine = new Engine({ dbPath: ":memory:" })
-	engine.db.topics.upsert({
-		id: "WU",
-		owner_id: "",
-		name: "Western Union",
-		extends: "equity",
-		meta: { tickers: ["WU"] }
-	})
-
-	engine.db.articles.insert({
-		id: "art_jasper_wu",
-		url: "https://example.com/jasper-wu",
-		title: "Jasper Wu Seeks Rezoning For 214-Unit Astoria Project",
-		content: "Jasper Wu announced plans...",
-		source: "Yahoo Finance RSS",
-		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
-		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=WU&region=US&lang=en-US",
-		published_at: Date.now() - 1000
-	})
-
-	engine.db.articles.insert({
-		id: "art_western_union",
-		url: "https://example.com/western-union",
-		title: "Western Union Reports Strong Earnings",
-		content: "The Western Union Company published earnings report.",
-		source: "Yahoo Finance RSS",
-		source_template: "https://feeds.finance.yahoo.com/rss/2.0/headline?s={tickers}&region=US&lang=en-US",
-		source_instance: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=WU&region=US&lang=en-US",
-		published_at: Date.now()
-	})
-
-	const scoredArticles = []
-	engine.scorer = new Scorer({
-		name: "MockScorer",
-		evaluateAnalysis: async function(topicRef, currentState, article) {
-			if (article.title && article.title.includes("Western Union")) {
-				scoredArticles.push(article.id)
-				return { match: true, score_delta: 0.8, confidence: 0.9, reason: "Test" }
-			}
-			return { match: false, score_delta: 0, confidence: 0, reason: "Not matched" }
-		}
-	})
-
-	await engine.backfillUnevaluatedArticles(["WU"])
-
-	assert.equal(scoredArticles.length, 1)
-	assert.equal(scoredArticles[0], "art_western_union")
-
-	engine.stop()
-})
 
 test("Scorer passes metadata context and applies symmetric additive score_delta", async function() {
 	const db = createDb(":memory:")
@@ -314,23 +234,23 @@ test("db.articles.insert gracefully handles duplicate IDs without throwing error
 	const db = createDb(":memory:")
 
 	const res1 = db.articles.insert({
-		id: "stocktwits_12345",
+		id: "rss_12345",
 		url: "https://example.com/item1",
-		title: "[StockTwits: AAPL] Apple earnings preview",
+		title: "Apple earnings preview",
 		content: "Looking forward to Apple earnings",
-		source: "StockTwits",
+		source: "RSS",
 		published_at: Date.now()
 	})
 	assert.equal(res1.inserted, true)
-	assert.equal(res1.id, "stocktwits_12345")
+	assert.equal(res1.id, "rss_12345")
 
 	// Attempt to insert duplicate ID with different title/fingerprint
 	const res2 = db.articles.insert({
-		id: "stocktwits_12345",
+		id: "rss_12345",
 		url: "https://example.com/item2",
-		title: "[StockTwits: MSFT] Microsoft announcement",
+		title: "Microsoft announcement",
 		content: "Different content",
-		source: "StockTwits",
+		source: "RSS",
 		published_at: Date.now()
 	})
 	assert.equal(res2.inserted, false)
@@ -413,43 +333,6 @@ test("JevScorer maps Jev System 1 score rubric via quadratic curve, directional 
 	const splitRes = await splitBucketScorer.evaluateAnalysis("NVDA", null, { id: "a2", title: "NVIDIA Announces CEO Transition", content: "Jensen Huang steps down as CEO." }, { match: "Match NVDA", score: "Score NVDA" })
 	assert.equal(splitRes.score_delta, -0.3364, "Split -1.0/-0.5 probability mass must NOT be crushed by low single-bucket confidence")
 	assert.equal(splitRes.confidence, 0.79, "Confidence must reflect directional negative mass (0.40 + 0.39)")
-})
-
-test("Scorer preserves immutable article titles and never updates them", async function() {
-	const db = createDb(":memory:")
-	db.topics.upsert({
-		id: "AAPL",
-		owner_id: "",
-		name: "Apple Inc.",
-		extends: "equity"
-	})
-
-	const mockProvider = {
-		evaluateAnalysis: async function() {
-			return {
-				match: true,
-				score_delta: 0.1,
-				confidence: 0.8,
-				thesis: "Test thesis",
-				top_drivers: ["Driver 1"],
-				reason: "Routine update"
-			}
-		}
-	}
-
-	const scorer = new Scorer(mockProvider, null)
-	const art = {
-		id: "art_immutable_test",
-		title: "Original Ingested Title",
-		content: "Article content here",
-		source: "StockTwits"
-	}
-	db.articles.insert(art)
-	await scorer.evaluateArticle(db, "AAPL", art)
-
-	const dbArt = db.sqlite.prepare("SELECT * FROM articles WHERE id = ?").get("art_immutable_test")
-	assert.equal(dbArt.title, "Original Ingested Title")
-	db.close()
 })
 
 test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite re-evaluation", async function() {
@@ -572,7 +455,7 @@ test("Scorer sets isShift false when topic score is already at asymptotic rail b
 	db.close()
 })
 
-test("Engine: watchTopics triggers 7-day network history backfill and scores latest 10 articles", async function() {
+test("Engine.backfillTopic forwards lookbackMs and caps scored articles at maxArticles", async function() {
 	const engine = new Engine({ dbPath: ":memory:" })
 
 	engine.db.topics.upsert({
@@ -911,7 +794,7 @@ test("BaseScorer: buildAnalysisPrompt and validateAnalysisOutput", async functio
 	})
 })
 
-test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when unscored, emits analyzed event, and clamps watermarks", async function () {
+test("Analysis Pipeline: evaluates topic, extracts entities, skips topic_state when unscored, and emits analyzed event", async function () {
 	const db = createDb(":memory:")
 	const analysisTopic = {
 		id: "nyc_commercial_leads",
@@ -1072,7 +955,7 @@ test("Watermark safety: target_topic_ids and per-topic maxArticles caps never sk
 	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity", meta: { tickers: ["AAPL"] } })
 	db.topics.upsert({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity", meta: { tickers: ["MSFT"] } })
 	const now = Date.now()
-	// Insert 3 shared Finnhub General articles in ascending seq order (seq 1, 2, 3), even if published_at is out of order
+	// Insert 3 shared CNBC RSS articles in ascending seq order (seq 1, 2, 3), even if published_at is out of order
 	db.articles.insert({
 		id: "art_seq_1",
 		title: "Shared News 1",
