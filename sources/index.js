@@ -186,7 +186,7 @@ export function createDefaultSources () {
 	})
 }
 
-export function partitionTopicSources (leafTopics = [], sources = SOURCE_TYPES, db = null) {
+export function partitionTopicSources (leafTopics = [], sources = [], db = null) {
 	const specsBySource = new Map()
 	for (const source of sources) {
 		if (source) specsBySource.set(source, new Map())
