@@ -1,7 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, getDomainMatchDescriptors, createDefaultSources, expandTopicSources, partitionTopicSources, syncFeedSchedules, interpolateTopicTemplate } from "../sources/index.js"
+import { BaseSource, RssSource, SecSource, matchSource, allowsDomainMatch, getDomainMatchDescriptors, createDefaultSources, partitionTopicSources, syncFeedSchedules, interpolateTopicTemplate } from "../sources/index.js"
+import { extractArticleText } from "../sources/article_text.js"
 import { extractDomainDescriptors } from "../sources/url.js"
 import { resolveUserAgent } from "../config.js"
 import { createFeeds } from "../db/feeds.js"
@@ -1039,7 +1040,7 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 		const pdfSkip = await rss.fetchPrimaryReleaseSnippet("https://www.ecb.europa.eu/press/key/date/2026/html/ecb.sp261118.en.pdf", rss.userAgent)
 		assert.equal(pdfSkip, "", "Binary PDF URLs on primary feeds must be skipped without fetching")
 		assert.ok(!fetchedUrls.some(function (u) { return u.endsWith(".pdf") }))
-		assert.equal(rss.extractPrimaryReleaseText("<html><body><app-root>The Earthquake Event Page application supports most recent browsers</app-root></body></html>"), "", "JS SPA shells without an article container must return empty rather than boilerplate")
+		assert.equal(extractArticleText("<html><body><app-root>The Earthquake Event Page application supports most recent browsers</app-root></body></html>", 3500), "", "JS SPA shells without an article container must return empty rather than boilerplate")
 	} finally {
 		globalThis.fetch = originalFetch
 	}
@@ -1142,27 +1143,22 @@ const MIXED_SOURCE_TOPIC = {
 	]
 }
 
-test("matchSourceType, allowsDomainMatch, and createDefaultSources dispatch URLs by priority", function () {
+test("matchSource, allowsDomainMatch, and createDefaultSources dispatch URLs by priority", function () {
 	const orderedTypes = [CustomSchemeSource, SecSource, RssSource]
-	assert.equal(matchSourceType("custom://actor/feed", orderedTypes), CustomSchemeSource)
-	assert.equal(matchSourceType("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), SecSource)
-	assert.equal(matchSourceType("https://www.sec.gov/news/pressreleases.rss", orderedTypes), RssSource)
+	assert.equal(matchSource("custom://actor/feed", orderedTypes), CustomSchemeSource)
+	assert.equal(matchSource("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), SecSource)
+	assert.equal(matchSource("https://www.sec.gov/news/pressreleases.rss", orderedTypes), RssSource)
 	assert.equal(allowsDomainMatch("custom://actor/feed", orderedTypes), false)
 	assert.equal(allowsDomainMatch("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), false)
 	assert.equal(allowsDomainMatch("https://www.sec.gov/news/pressreleases.rss", orderedTypes), true)
 	assert.deepEqual(createDefaultSources().map(function (s) { return s.sourceId }), ["SEC", "RSS"])
 })
 
-test("expandTopicSources filters by sourceId and interpolates inherited template meta", function () {
-	const orderedTypes = [CustomSchemeSource, SecSource, RssSource]
-	assert.deepEqual(expandTopicSources(MIXED_SOURCE_TOPIC, null, { types: orderedTypes, sourceId: "CUSTOM" }), ["custom://alice/posts"])
-	assert.deepEqual(expandTopicSources(MIXED_SOURCE_TOPIC, null, { types: orderedTypes, sourceId: "SEC" }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
-	assert.deepEqual(expandTopicSources(MIXED_SOURCE_TOPIC, null, { types: orderedTypes, sourceId: "RSS" }), ["https://www.sec.gov/news/pressreleases.rss"])
+test("partitionTopicSources interpolates inherited template meta", function () {
 	const db = createDb(":memory:")
 	const rss = new RssSource()
 	db.topics.upsert({ id: "tpl_news", owner_id: "", name: "Template News", is_template: 1, sources: ["https://example.com/{tag}.xml"], meta: { tag: "default-tag" } })
 	const childTopic = { id: "CHILD_NEWS", owner_id: "", extends: "tpl_news" }
-	assert.deepEqual(expandTopicSources(childTopic, db, { sourceId: "RSS" }), ["https://example.com/default-tag.xml"])
 	const childPart = partitionTopicSources([childTopic], [rss], db)
 	assert.deepEqual(childPart.get(rss).map(function (s) { return s.url }), ["https://example.com/default-tag.xml"])
 	db.close()

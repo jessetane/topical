@@ -144,12 +144,8 @@ export function resolveTopicSources (topic, db = null) {
 	return resolveTopicSourceEntries(topic, db).map(function (e) { return e.url })
 }
 
-export function matchSourceType (url, types = SOURCE_TYPES) {
-	return matchSource(url, types)
-}
-
 export function allowsDomainMatch (url, types = SOURCE_TYPES) {
-	const matched = matchSourceType(url, types)
+	const matched = matchSource(url, types)
 	return Boolean(matched && matched.allowDomainMatch !== false)
 }
 
@@ -248,23 +244,4 @@ export function syncFeedSchedules (db, partitioned, options = {}) {
 	if (shouldPrune && managedSourceIds.length > 0 && typeof db.feeds.pruneOrphans === "function") {
 		db.feeds.pruneOrphans(allActiveUrls, managedSourceIds)
 	}
-}
-
-export function expandTopicSources (topic, db = null, options = {}) {
-	const types = Array.isArray(options.types) && options.types.length > 0 ? options.types : SOURCE_TYPES
-	const targetSourceId = options.sourceId || null
-	const effective = resolveEffectiveTopic(topic, db)
-	const sources = resolveTopicSources(effective, db)
-	const urls = []
-	for (const src of sources) {
-		if (typeof src !== "string") continue
-		const rawUrl = src.trim()
-		const owner = matchSourceType(rawUrl, types)
-		if (!owner) continue
-		if (targetSourceId && owner.sourceId !== targetSourceId) continue
-		for (const u of interpolateTopicTemplate(rawUrl, effective)) {
-			if (u && !urls.includes(u)) urls.push(u)
-		}
-	}
-	return urls
 }

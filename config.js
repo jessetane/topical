@@ -56,12 +56,3 @@ export function resolveUserAgent (explicit = null, { envVar = "RSS_USER_AGENT", 
 	const contactEmail = process.env.APP_CONTACT_EMAIL
 	return contactEmail ? `${appName}/1.0 (${contactEmail})` : `${appName}/1.0`
 }
-
-export function getSourceConfig (sourceName, configDir = CONFIG_DIR) {
-	if (!sourceName) return {}
-	const normalized = String(sourceName).toLowerCase().trim()
-	const rootId = normalized.split(/[:\s\(_]/)[0]
-	const direct = loadSourceConfig(rootId, configDir)
-	if (direct && Object.keys(direct).length > 0) return direct
-	return loadSourceConfig(normalized, configDir)
-}

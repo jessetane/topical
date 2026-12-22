@@ -155,10 +155,6 @@ export class RssSource extends BaseSource {
 		return false
 	}
 
-	extractPrimaryReleaseText(rawHtml, maxChars = 3500, isFomcMinutes = false) {
-		return extractArticleText(rawHtml, maxChars, { isFomcMinutes })
-	}
-
 	async fetchPrimaryReleaseSnippet(articleUrl, userAgent) {
 		return fetchArticleText(articleUrl, {
 			userAgent: userAgent || this.userAgent,
