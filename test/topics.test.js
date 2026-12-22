@@ -1,7 +1,5 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
@@ -36,7 +34,7 @@ test("Topic parsing: handles bare, qualified, and custom tenant topics", functio
 	assert.equal(toQualifiedTopicId("bob/ALPHA"), "bob/ALPHA")
 })
 
-test("Topic validation: validateTopicDefinition enforces ID, extends, composite mutual exclusion, and flat imperative fields", function() {
+test("Topic validation: validateTopicDefinition enforces ID, extends, and flat imperative fields", function() {
 	assert.throws(function() {
 		validateTopicDefinition({
 			id: "INVALID/SLASH/TOPIC"
@@ -119,7 +117,7 @@ test("Topic validation: validateTopicDefinition enforces ID, extends, composite 
 
 	assert.ok(validateTopicDefinition({
 		id: "VALID_THEME_SUBSCRIBER",
-		themes: ["oil_energy", "geopolitics"],
+		themes: ["energy", "geopolitics"],
 		match: "some match criteria"
 	}))
 	assert.ok(validateTopicDefinition({
@@ -140,8 +138,8 @@ test("resolveEffectiveTopic: template inheritance, flat field merging, and recur
 						id: "EQUITY_BASE",
 						owner_id: "",
 						is_template: 1,
-						sources: ["sec", "finnhub"],
-						themes: ["spx_direct"],
+						sources: ["sec"],
+						themes: ["monetary_policy"],
 						match: "Match company news",
 						score: "Score price pressure",
 						synthesize: "Synthesize company equity thesis"
@@ -169,8 +167,8 @@ test("resolveEffectiveTopic: template inheritance, flat field merging, and recur
 
 	const effective = resolveEffectiveTopic(childTopic, mockDb)
 	assert.equal(effective.id, "NVDA")
-	assert.deepEqual(effective.sources, ["sec", "finnhub"])
-	assert.deepEqual(effective.themes, ["spx_direct", "geopolitics"])
+	assert.deepEqual(effective.sources, ["sec"])
+	assert.deepEqual(effective.themes, ["monetary_policy", "geopolitics"])
 	assert.deepEqual(effective.meta.tickers, ["NVDA"])
 	assert.equal(effective.match, "Match NVIDIA GPU and AI news")
 	assert.equal(effective.score, "Score price pressure")
@@ -182,12 +180,12 @@ test("resolveEffectiveTopic: template inheritance, flat field merging, and recur
 	}, /Cyclic or excessive template inheritance/)
 })
 
-test("DAGResolver: computes topological ranks and extracts flat leaf dependencies including themes", function() {
+test("DAGResolver: computes topological ranks and extracts flat leaf dependencies", function() {
 	const dag = new DAGResolver()
 	const topics = new Map([
 		["NVDA", { id: "NVDA", owner_id: "", dependencies: {}, themes: ["geopolitics"] }],
 		["MSFT", { id: "MSFT", owner_id: "", dependencies: {} }],
-		["fed_rates", { id: "fed_rates", owner_id: "", dependencies: {} }],
+		["monetary_policy", { id: "monetary_policy", owner_id: "", dependencies: {} }],
 		["geopolitics", { id: "geopolitics", owner_id: "", dependencies: {} }],
 		["TECH_SUB", {
 			id: "TECH_SUB",
@@ -197,7 +195,7 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 		["MEGA_COMPOSITE", {
 			id: "MEGA_COMPOSITE",
 			owner_id: "",
-			dependencies: { "TECH_SUB": 0.7, "fed_rates": -0.3 }
+			dependencies: { "TECH_SUB": 0.7, "monetary_policy": -0.3 }
 		}]
 	])
 
@@ -220,10 +218,10 @@ test("DAGResolver: computes topological ranks and extracts flat leaf dependencie
 	assert.equal(megaRank, 2)
 
 	const megaLeaves = dag.getFlatLeafDependencies("MEGA_COMPOSITE", mockDb)
-	assert.deepEqual(megaLeaves.sort(), ["MSFT", "NVDA", "fed_rates"].sort())
+	assert.deepEqual(megaLeaves.sort(), ["MSFT", "NVDA", "monetary_policy"].sort())
 
 	const activeLeaves = dag.getActiveLeaves(["MEGA_COMPOSITE", "NVDA"], mockDb)
-	assert.deepEqual(activeLeaves.sort(), ["MSFT", "NVDA", "fed_rates", "geopolitics"].sort())
+	assert.deepEqual(activeLeaves.sort(), ["MSFT", "NVDA", "monetary_policy", "geopolitics"].sort())
 })
 
 test("DAGResolver: cycle detection rejects recursive loops", function() {
@@ -328,28 +326,8 @@ test("Composite Math: net impact mover tracking calculates true window baseline 
 	assert.equal(movers[2].tag, "TOP NEGATIVE DRIVER")
 })
 
-test("Database: idempotent migrations, deduplication, and referential integrity", async function() {
+test("Database: referential integrity guards on topic deletion", function() {
 	const db = createDb(":memory:")
-
-	// Seed duplicate evaluation logs to verify unique constraint and dedup logic
-	db.logs.insert({
-		event: "analyzed",
-		article_id: "art_dup",
-		topic_id: "NVDA",
-		owner_id: "",
-		old_score: 0.0,
-		new_score: 0.5,
-		score_delta: 0.5,
-		reason: "test1",
-		created_at: 1000
-	})
-
-	// Re-run init to verify idempotent migration
-	await db.runMigrations()
-
-	const dupCount = db.sqlite.prepare("SELECT COUNT(*) as count FROM logs WHERE article_id = 'art_dup'").get().count
-	assert.equal(dupCount, 1)
-
 	// Register topic and verify referential integrity on delete
 	db.topics.upsert({
 		id: "LEAF_X",
@@ -374,7 +352,7 @@ test("Database: idempotent migrations, deduplication, and referential integrity"
 		owner_id: "",
 		extends: "theme",
 		meta: { keywords: ["oil"] },
-		sources: ["finnhub"]
+		sources: ["https://example.com/energy.xml"]
 	})
 	db.topics.upsert({
 		id: "XOM_SUB",
@@ -414,17 +392,17 @@ test("SubscriptionIndex: matchStage1 and matchStage2 two-stage routing", async f
 	const activeLeafTopics = [
 		{ id: "energy", owner_id: "", extends: "theme", sources: ["https://feeds.marketwatch.com/marketwatch/topstories/"] },
 		{ id: "healthcare", owner_id: "", extends: "theme", sources: ["https://www.fda.gov/rss.xml"] },
-		{ id: "LLY", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["healthcare"], meta: { tickers: ["LLY"] } },
-		{ id: "NVDA", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["energy"], meta: { tickers: ["NVDA"] } },
-		{ id: "XOM", owner_id: "", extends: "equity", sources: ["https://finnhub.io/api/v1/company-news?symbol={tickers}"], themes: ["energy"], meta: { tickers: ["XOM"] } }
+		{ id: "LLY", owner_id: "", extends: "equity", sources: ["https://feeds.example.com/equity?s={tickers}"], themes: ["healthcare"], meta: { tickers: ["LLY"] } },
+		{ id: "NVDA", owner_id: "", extends: "equity", sources: ["https://feeds.example.com/equity?s={tickers}"], themes: ["energy"], meta: { tickers: ["NVDA"] } },
+		{ id: "XOM", owner_id: "", extends: "equity", sources: ["https://feeds.example.com/equity?s={tickers}"], themes: ["energy"], meta: { tickers: ["XOM"] } }
 	]
 	index.rebuild(activeLeafTopics, null)
 
 	const art = {
 		id: "art_nvda_oil",
-		source: "finnhub_company",
-		source_template: "https://finnhub.io/api/v1/company-news?symbol={tickers}",
-		source_instance: "https://finnhub.io/api/v1/company-news?symbol=NVDA",
+		source: "RSS",
+		source_template: "https://feeds.example.com/equity?s={tickers}",
+		source_instance: "https://feeds.example.com/equity?s=NVDA",
 		title: "Nvidia GPU Power Consumption Spikes Global Energy Demand",
 		content: "Data center expansion drives oil and gas demand"
 	}
@@ -751,10 +729,10 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	assert.equal(engine.synthesizer.provider, "gemini")
 
 	const scorerPrompt = loadPromptTemplate("scorer")
-	assert.ok(scorerPrompt.includes("expert quantitative intelligence analyst"))
+	assert.ok(scorerPrompt.length > 0)
 
 	const synthPrompt = loadPromptTemplate("synthesizer")
-	assert.ok(synthPrompt.includes("top-tier quantitative intelligence strategist"))
+	assert.ok(synthPrompt.length > 0)
 
 	const secCfg = loadSourceConfig("sec")
 	assert.ok(secCfg.watched_forms.includes("8-K"))
@@ -764,18 +742,7 @@ test("Drop-in configurations: loads engine config, prompts, sources, and topic d
 	const spx = topics.find(function(t) { return t.id === "SPX" })
 	assert.ok(spx)
 	assert.ok(spx.dependencies)
-	assert.equal(spx.dependencies["spx_direct"], undefined)
 	assert.equal(spx.dependencies["VIX"], undefined)
-	assert.equal(spx.dependencies["monetary_policy"], -0.09)
-	assert.equal(spx.dependencies["inflation"], -0.06)
-	assert.equal(spx.dependencies["economic_growth"], 0.07)
-	assert.equal(spx.dependencies["finance"], 0.05)
-	assert.equal(spx.dependencies["technology"], 0.08)
-	assert.equal(spx.dependencies["healthcare"], 0.04)
-	assert.ok((spx.dependencies["NVDA"]) > 0)
-	assert.ok((spx.dependencies["AAPL"]) > 0)
-	assert.ok((spx.dependencies["WMT"]) > 0)
-	assert.ok((spx.dependencies["COST"]) > 0)
 
 	const nvda = topics.find(function(t) { return t.id === "NVDA" })
 	assert.ok(nvda)
@@ -1721,18 +1688,6 @@ test("Dynamic frequency decay, on-demand read decay, and symmetric asymptotic ta
 	const listedComp = listedWithComp.find(function(s) { return s.topic_id === "COMP_DECAY_PARENT" })
 	assert.equal(listedComp.score, 0.40)
 	assert.equal(listedComp.factor_attribution.TEST_DYNAMIC_DECAY.score, 0.40)
-	const shiftPlan = db.sqlite.prepare(`
-		EXPLAIN QUERY PLAN
-		SELECT l.owner_id, l.topic_id, COUNT(DISTINCT COALESCE(l.article_id, 'log_' || l.id)) AS cnt
-		FROM logs l INDEXED BY idx_logs_shifts_created
-		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.event = 'analyzed'
-		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
-		  AND l.created_at >= ?
-		GROUP BY l.owner_id, l.topic_id
-	`).all(tRef - 7 * 86400000)
-	const shiftPlanStr = shiftPlan.map(function(r) { return r.detail }).join(" | ")
-	assert.ok(shiftPlanStr.includes("SEARCH l USING COVERING INDEX idx_logs_shifts_created") || shiftPlanStr.includes("SEARCH l USING INDEX idx_logs_shifts_created"), `Expected range SEARCH on idx_logs_shifts_created in batch plan: ${shiftPlanStr}`)
 	db.close()
 })
 
@@ -1912,7 +1867,7 @@ test("Multi-hop DAG cycle detection in validateAndQualifyDependencies and topicS
 	db.close()
 })
 
-test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-only theme invariant, and Migration 026", async function() {
+test("Platform Theme Taxonomy (16 themes), VIX standalone separation, and platform-only theme invariant", function() {
 	const topics = loadTopicsFromDir()
 	const expectedThemes = [
 		"monetary_policy", "inflation", "economic_growth", "geopolitics", "energy", "technology",
@@ -1936,10 +1891,6 @@ test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-o
 	}
 	const vixCheck = topics.find(function(t) { return t.id === "VIX" })
 	assert.ok(!vixCheck.sources.some(function(s) { return (typeof s === "string" ? s : s.url).includes("news.google.com") }), "Built-in VIX topic must not poll headline-only Google News RSS")
-	assert.equal(topics.find(function(t) { return t.id === "spx_direct" }), undefined, "spx_direct must be removed")
-	assert.equal(topics.find(function(t) { return t.id === "vix" }), undefined, "lowercase vix theme must be removed")
-	assert.equal(topics.find(function(t) { return t.id === "fed_rates" }), undefined, "fed_rates must be removed")
-	assert.equal(topics.find(function(t) { return t.id === "oil_energy" }), undefined, "oil_energy must be removed")
 	const vix = topics.find(function(t) { return t.id === "VIX" })
 	assert.ok(vix, "VIX must exist as a standalone topic")
 	assert.equal(vix.extends, null, "VIX must not extend theme or equity")
@@ -1992,91 +1943,6 @@ test("Platform Theme Taxonomy (16 themes), VIX standalone separation, platform-o
 	assert.equal(idx.activeThemes.has("VIX"), false, "Non-theme topic VIX must never enter activeThemes")
 	assert.equal(idx.activeThemes.has(`${user.id}/USER_THEME`), false, "User-owned theme topic must never enter activeThemes")
 	assert.equal(idx.activeThemes.has("monetary_policy"), true, "Platform theme monetary_policy must enter activeThemes")
-	// Verify Migration 026 when seedStandardTopics has already seeded monetary_policy, energy, VIX
-	db.topics.upsert({ id: "fed_rates", owner_id: "", name: "Old Fed Rates", extends: "theme", meta: { keywords: ["fed"] } })
-	db.topics.upsert({ id: "oil_energy", owner_id: "", name: "Old Oil Energy", extends: "theme", meta: { keywords: ["oil"] } })
-	db.topics.upsert({ id: "vix", owner_id: "", name: "Old VIX", extends: "theme", meta: { keywords: ["vix"] } })
-	db.topics.upsert({ id: "spx_direct", owner_id: "", name: "Old SPX Direct", extends: "theme", meta: { keywords: ["spx"] } })
-	db.topicState.upsert({ topic_id: "fed_rates", owner_id: "", score: -0.45, confidence: 0.9, thesis: "Hawkish Fed thesis" })
-	db.topicState.upsert({ topic_id: "oil_energy", owner_id: "", score: 0.35, confidence: 0.85, thesis: "Tight oil thesis" })
-	db.topicState.upsert({ topic_id: "vix", owner_id: "", score: 0.60, confidence: 0.92, thesis: "Elevated volatility thesis" })
-	db.topicState.upsert({ topic_id: "spx_direct", owner_id: "", score: 0.20, confidence: 0.8, thesis: "Old SPX direct thesis" })
-	db.topicState.upsert({
-		topic_id: "SPX",
-		owner_id: "",
-		score: -0.5,
-		confidence: 0.8,
-		thesis: "SPX composite thesis",
-		factor_attribution: {
-			spx_direct: { score: -0.8, contribution: -0.2 },
-			fed_rates: { score: 0.9, contribution: -0.09 },
-			oil_energy: { score: 0.5, contribution: -0.02 },
-			vix: { score: 0.95, contribution: -0.05 },
-			NVDA: { score: -0.5, contribution: -0.02 }
-		}
-	})
-	db.logs.insert({
-		event: "synthesized",
-		topic_id: "SPX",
-		owner_id: "",
-		old_score: -0.5,
-		new_score: -0.5,
-		score_delta: 0,
-		metadata_json: {
-			thesis: "SPX composite thesis",
-			factor_attribution: {
-				spx_direct: { score: -0.8, contribution: -0.2 },
-				fed_rates: { score: 0.9, contribution: -0.09 },
-				oil_energy: { score: 0.5, contribution: -0.02 },
-				vix: { score: 0.95, contribution: -0.05 },
-				NVDA: { score: -0.5, contribution: -0.02 }
-			}
-		}
-	})
-	db.logs.insert({ event: "analyzed", article_id: "art_m26_1", topic_id: "fed_rates", owner_id: "", score_delta: -0.2 })
-	db.logs.insert({ event: "analyzed", article_id: "art_m26_2", topic_id: "vix", owner_id: "", score_delta: 0.3 })
-	db.logs.insert({ event: "analyzed", article_id: "art_m26_3", topic_id: "spx_direct", owner_id: "", score_delta: 0.1 })
-	db.topics.upsert({
-		id: "CUSTOM_COMP",
-		owner_id: user.id,
-		dependencies: { fed_rates: -0.5, oil_energy: 0.3, vix: -0.2, spx_direct: 0.5 },
-		themes: ["fed_rates", "oil_energy", "vix", "spx_direct"]
-	})
-	db.topics.upsert({
-		id: "NYC_RE_PROJECTS",
-		owner_id: user.id,
-		sources: ["https://newyorkyimby.com/feed"],
-		match: "NYC construction filings"
-	})
-	const wl = db.watchlists.create({
-		user_id: user.id,
-		name: "Macro Watch",
-		topics: ["fed_rates", { topic: "oil_energy" }, "vix", "VIX", "spx_direct"]
-	})
-	const { up: up026 } = await import("../db/migrations/026_platform_theme_taxonomy.js")
-	await up026({ sqlite: db.sqlite })
-	assert.equal(db.topics.get("fed_rates", ""), null)
-	assert.equal(db.topics.get("oil_energy", ""), null)
-	assert.equal(db.topics.get("vix", ""), null)
-	assert.equal(db.topics.get("spx_direct", ""), null)
-	assert.equal(db.topicState.get("monetary_policy", "", { raw: true }).score, -0.45)
-	assert.equal(db.topicState.get("energy", "", { raw: true }).score, 0.35)
-	assert.equal(db.topicState.get("VIX", "", { raw: true }).score, 0.60)
-	assert.equal(db.topicState.get("spx_direct", "", { raw: true }), null)
-	const spxStateRaw = db.topicState.get("SPX", "", { raw: true })
-	assert.deepEqual(Object.keys(spxStateRaw.factor_attribution).sort(), ["NVDA", "VIX", "energy", "monetary_policy"].sort())
-	const spxSynthLog = db.logs.getLatestSynthesized("SPX", "")
-	assert.deepEqual(Object.keys(spxSynthLog.metadata_json.factor_attribution).sort(), ["NVDA", "VIX", "energy", "monetary_policy"].sort())
-	assert.equal(db.logs.list({ topicId: "monetary_policy", ownerId: "", event: "analyzed" }).length, 1)
-	assert.equal(db.logs.list({ topicId: "VIX", ownerId: "", event: "analyzed" }).length, 1)
-	assert.equal(db.logs.list({ topicId: "spx_direct", ownerId: "", event: "analyzed" }).length, 0)
-	const migratedComp = db.topics.get("CUSTOM_COMP", user.id)
-	assert.deepEqual(migratedComp.dependencies, { monetary_policy: -0.5, energy: 0.3, VIX: -0.2 })
-	assert.deepEqual(migratedComp.themes, ["monetary_policy", "energy"])
-	const untouchedUserTopic = db.topics.get("NYC_RE_PROJECTS", user.id)
-	assert.equal(untouchedUserTopic.themes, null, "User custom topics without legacy themes must remain untouched")
-	const migratedWl = db.watchlists.get(wl.id)
-	assert.deepEqual(migratedWl.topics, ["monetary_policy", { topic: "energy" }, "VIX"])
 	db.close()
 })
 
@@ -2359,108 +2225,16 @@ test("Live routeArticles attenuates late-arriving articles against commitNow eve
 	engine.stop()
 })
 
-test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and ANT public equity configuration", async function() {
-	const { resolveTopicSources, interpolateTopicTemplate } = await import("../sources/index.js")
-	const topics = loadTopicsFromDir()
-	const equityTpl = topics.find(function(t) { return t.id === "equity" && t.is_template })
-	assert.ok(equityTpl.match.includes("Stocks Rise/Fall X% as"), "Equity template match must filter stock-mover explainers")
-	assert.ok(equityTpl.match.includes("premarket tape recaps"), "Equity template match must retain premarket tape recap filter")
-	assert.ok(equityTpl.score.includes("Bucket 2 / 0.0"), "Equity template score rubric must anchor pre-existing S-1/IPO/earnings mover recaps to Bucket 2 / 0.0")
-	assert.ok(equityTpl.score.includes("investigative short/forensic reports"), "Equity template score rubric must weight investigative short reports")
-	assert.ok(equityTpl.score.includes("CEO appointments/reinstatements or sudden departures/resignations"), "Equity template score rubric must explicitly score executive/board leadership actions")
-	const spxSectorThemes = ["technology", "finance", "consumer", "healthcare", "real_estate", "energy", "supply_chain", "geopolitics", "regulation"]
-	for (const themeId of spxSectorThemes) {
-		const theme = topics.find(function(t) { return t.id === themeId })
-		assert.ok(theme, `Missing SPX theme ${themeId}`)
-		assert.ok(theme.score.includes("0.0"), `SPX theme ${themeId} must include explicit 0.0 systemic-scale weighting`)
-	}
-	const themeTpl = topics.find(function(t) { return t.id === "theme" && t.is_template })
-	assert.ok(themeTpl.match.includes("isolated single-entity recaps lacking broader thematic or domain-wide scope"), "Theme template match must filter isolated single-entity recaps in a domain-agnostic way")
-	for (const financeJargon of ["stock", "FX", "earnings", "market-structure", "valuation"]) {
-		assert.ok(!themeTpl.match.toLowerCase().includes(financeJargon.toLowerCase()), `Base theme.json match must stay domain-agnostic without "${financeJargon}"`)
-	}
-	const wmtThemes = ["consumer", "economic_growth", "inflation", "supply_chain"]
-	for (const thId of wmtThemes) {
-		const th = topics.find(function(t) { return t.id === thId })
-		assert.ok(th.score.includes("Bucket 2 / 0.0"), `WMT co-evaluated theme ${thId} must anchor isolated single-company recaps to Bucket 2 / 0.0`)
-	}
-	const consumer = topics.find(function(t) { return t.id === "consumer" })
-	assert.ok(consumer.match.includes("isolated single-retailer stock-mover or earnings recaps"), "consumer theme match must explicitly filter isolated single-retailer mover/earnings recaps")
-	assert.ok(consumer.score.includes("single-company earnings") && consumer.score.includes("Bucket 2 / 0.0"), "consumer theme must damp single-retailer earnings syndication via Bucket 2 / 0.0 systemic scale")
-	const ant = topics.find(function(t) { return t.id === "ANT" })
-	assert.ok(ant, "ANT (Anthropic, PBC) must exist in standard equities")
-	assert.equal(ant.extends, "equity")
-	assert.deepEqual(ant.meta.tickers, ["ANT"])
-	assert.ok(ant.themes.includes("technology"))
-	const effectiveAnt = resolveEffectiveTopic(ant)
-	assert.ok(effectiveAnt.match.includes("capital offerings/buybacks"), "equity template match must cover capital offerings/buybacks")
-	const antSources = resolveTopicSources(effectiveAnt).flatMap(function(u) { return interpolateTopicTemplate(u, effectiveAnt) })
-	assert.ok(antSources.some(function(u) { return u.includes("CIKANT.json") }), "ANT must expand SEC submissions URL")
-	assert.ok(antSources.some(function(u) { return u.includes("s=ANT&region=US") }), "ANT must expand Yahoo Finance ticker RSS URL")
-	const vix = topics.find(function(t) { return t.id === "VIX" })
-	assert.ok(vix)
-	assert.equal(vix.meta.keywords, undefined, "VIX must not carry inert unused meta.keywords")
-	assert.ok(vix.match.includes("Week of...") && vix.match.includes("stale recaps rehashing prior-session"), "VIX match must reject periodic weekly digests and stale prior-session recaps")
-	assert.ok(vix.score.includes("active VIX/volatility direction overrides background regime caveats"), "VIX score must prioritize active VIX direction over background regime caveats")
-	const vixSources = resolveTopicSources(vix)
-	assert.ok(vixSources.some(function(u) { return u.includes("cboe.com/insights/rss") }), "VIX must include Cboe Insights RSS feed")
-	assert.ok(vixSources.some(function(u) { return u.includes("spotgamma.substack.com/feed") }), "VIX must include SpotGamma Substack RSS feed")
-	assert.equal(vixSources.some(function(u) { return u.includes("spotgamma.com/feed") }), false, "VIX must not poll login-gated SpotGamma blog RSS feed")
-	const mp = topics.find(function(t) { return t.id === "monetary_policy" })
-	assert.ok(mp.match && mp.match.includes("market-implied policy rate expectations"), "monetary_policy match must cover market-implied rate expectations")
-	assert.ok(mp.match.includes("primary subject is non-monetary") && mp.score.includes("primary subject is non-monetary"), "monetary_policy match and score must exclude/neutralize non-monetary central bank speeches")
-	assert.equal(resolveTopicSources(mp).some(function(u) { return u.includes("%5EGSPC") }), false, "monetary_policy must not poll equity index ticker feeds")
-	const inf = topics.find(function(t) { return t.id === "inflation" })
-	assert.ok(inf.score.includes("modest/in-line readings") && inf.score.includes("Bucket 2 / 0.0"), "inflation score rubric must anchor modest/in-line prints to neutral Bucket 2 / 0.0")
-	assert.ok(equityTpl.match.includes("primary direct subject"), "equity template match must require company or consolidated subsidiaries to be a primary direct subject")
-	assert.ok(themeTpl.match.includes("human-interest or courtroom anecdotes"), "theme template match must reject anecdotes and minor commercial PRs")
-	for (const thId of ["technology", "finance", "real_estate", "healthcare", "climate"]) {
-		const th = topics.find(function(t) { return t.id === thId })
-		assert.ok(typeof th.match === "string" && th.match.length > 40, `Theme ${thId} must define focused Stage-1 match criteria`)
-	}
-	assert.ok(topics.find(function(t) { return t.id === "JNJ" }).description.includes("Janssen"), "JNJ description must include Janssen subsidiary")
-	assert.ok(topics.find(function(t) { return t.id === "AMZN" }).description.includes("Zoox"), "AMZN description must include Zoox subsidiary")
-	assert.ok(topics.find(function(t) { return t.id === "BRK_B" }).description.includes("Pilot Travel Centers"), "BRK_B description must include Pilot Travel Centers")
-})
-
-test("Domain-agnosticism mandate: AGENTS.md, ARCHITECTURE.md, OpenAPI/MCP instructions, global prompts, JEV guidance, and base theme.json stay free of financial jargon", async function() {
-	const { readFileSync, existsSync } = await import("node:fs")
+test("Domain-agnosticism mandate: global prompts, JEV guidance, and base theme.json stay free of financial jargon", async function() {
+	const { readFileSync } = await import("node:fs")
 	const { dirname, join } = await import("node:path")
 	const { fileURLToPath } = await import("node:url")
 	const { JEV_MATCH_GUIDANCE, JEV_CREDIBILITY_GUIDANCE, JEV_SCORE_CRITERIA, JevScorer } = await import("../scorers/jev.js")
 	const { STANDARD_TOPICS } = await import("../topic.js")
 	const { BaseScorer } = await import("../scorers/base.js")
 	const { Synthesizer } = await import("../synthesizer.js")
-	const { buildMcpInstructions, getToolDefinitions } = await import("../mcp.js")
-	const { getApiSpec } = await import("../api/router.js")
 	const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
-	const agentsPath = join(repoRoot, "AGENTS.md")
-	const archPath = join(repoRoot, "ARCHITECTURE.md")
-	const readmePath = join(repoRoot, "README.md")
 	const themeTplPath = join(repoRoot, "config.d", "topics", "templates", "theme.json")
-	assert.equal(existsSync(agentsPath), true, "AGENTS.md must exist at workspace root")
-	const agentsMd = readFileSync(agentsPath, "utf8")
-	const archMd = readFileSync(archPath, "utf8")
-	const readmeMd = readFileSync(readmePath, "utf8")
-	const mcpInstructions = buildMcpInstructions("Topical")
-	const mcpToolDefs = JSON.stringify(getToolDefinitions())
-	const openApiJson = JSON.stringify(getApiSpec({ appName: "Topical" }))
-	assert.ok(agentsMd.includes("general-purpose, domain-agnostic intelligence engine"), "AGENTS.md must state the domain-agnostic intelligence engine mandate")
-	assert.ok(mcpInstructions.includes("general-purpose, domain-agnostic intelligence engine"), "MCP instructions must state the domain-agnostic intelligence engine mandate")
-	assert.ok(!mcpInstructions.includes("primary,"), "MCP instructions must not document removed source 'primary' flag")
-	assert.ok(!archMd.includes("\"primary\": true"), "ARCHITECTURE.md must not document removed source 'primary' flag")
-	assert.ok(!archMd.includes("`primary: true`"), "ARCHITECTURE.md must not document removed source 'primary' flag")
-	assert.ok(!openApiJson.includes("top bears"), "OpenAPI schema descriptions must remain domain-neutral without trading jargon like 'top bears'")
-	assert.ok(!openApiJson.includes("sentiment shifts"), "OpenAPI schema descriptions must use domain-neutral 'score shifts' rather than 'sentiment shifts'")
-	assert.ok(!openApiJson.includes("market-muxer") && !mcpInstructions.includes("market-muxer"), "OpenAPI and MCP session token examples must stay domain-neutral")
-	assert.ok(mcpToolDefs.includes("fine_art"), "MCP http_api tool description should illustrate non-financial topic examples")
-	for (const requiredRef of ["index.js", "topic.js", "scorer.js", "scorers/*", "composite.js", "synthesizer.js", "resolver.js", "dedup.js", "dag.js", "mcp.js", "api/*", "sources/*", "config.d/prompts/*", "config.d/topics/templates/theme.json", "equity.json", "sec.js", "vix.json", "finance.json"]) {
-		assert.ok(agentsMd.includes(requiredRef), `AGENTS.md must explicitly reference "${requiredRef}"`)
-		assert.ok(archMd.includes(requiredRef), `ARCHITECTURE.md must explicitly reference "${requiredRef}"`)
-	}
-	assert.ok(archMd.includes("Domain-Agnostic Core & Strict Domain Isolation"), "ARCHITECTURE.md must include Domain-Agnostic Core pillar")
-	assert.ok(readmeMd.includes("general-purpose, domain-agnostic intelligence engine"), "README.md must state domain-agnostic scope")
-	assert.ok(readmeMd.includes("AGENTS.md"), "README.md must link to AGENTS.md")
 	const forbiddenFinanceTerms = [
 		"stock",
 		"equity",

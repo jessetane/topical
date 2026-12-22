@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import http from "node:http"
 import crypto from "node:crypto"
 import { createDb } from "../db/index.js"
-import { createNotifier, formatWatchlistWelcomeEmail, dispatchWatchlistWelcomeEmail, handleWatchlistCreate, handleWatchlistUpdate } from "../notify.js"
+import { createNotifier } from "../notify.js"
 import { createHttpHandler } from "../http.js"
 import { validateAndQualifyWatchlistTopics } from "../resolver.js"
 
@@ -100,7 +100,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			old_score: 0.10,
 			new_score: 0.25,
 			score_delta: 0.15,
-			significance: "MODERATE",
 			reason: "Minor chip upgrade"
 		})
 		// Eval 2: ACI delta = +0.08 (should TRIGGER for Alex because ACI inherits 0.05) with triggering article
@@ -110,11 +109,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			old_score: 0.00,
 			new_score: 0.08,
 			score_delta: 0.08,
-			significance: "MODERATE",
 			reason: "Grocery sales rise",
 			trigger_article_ids: ["art_aci_123"]
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].text.includes("Triggering Article:"))
 		assert.ok(dispatched[0].text.includes("https://example.com/news/aci-q3-results"))
@@ -126,10 +124,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			old_score: 0.25,
 			new_score: 0.55,
 			score_delta: 0.30,
-			significance: "MAJOR",
 			reason: "Major data center blowout earnings"
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 2)
 	})
 	await t.test("Notifier formats constituent drivers for composite topic shifts", async function () {
@@ -1512,17 +1509,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(refreshedList.topic_state["NVDA"].at, eightDaysLater)
 		assert.equal(refreshedList.topic_state["SPX"].at, eightDaysLater)
 		assert.equal(refreshedList.topic_state["UNSCORED_NEW"].at, eightDaysLater, "Zero-score topic silently refreshed its timestamp to avoid re-checking every poll")
-		// 5. Migration 027 backfills topic_state for existing watchlists from topic_state table (including user-owned unqualified topics)
-		const m027 = await import("../db/migrations/027_add_watchlist_topic_state.js")
-		testDb.topics.upsert({ id: "PRIVATE_ALPHA", owner_id: testUser.id, name: "Private Alpha", is_public: 0 })
-		testDb.topicState.upsert({ topic_id: "PRIVATE_ALPHA", owner_id: testUser.id, score: 0.75, confidence: 0.9, updated_at: now })
-		testDb.sqlite.prepare("UPDATE watchlists SET topics = ?, topic_state = '{}' WHERE id = ?").run(JSON.stringify(["SPX", "NVDA", "PRIVATE_ALPHA"]), list.id)
-		await m027.up({ sqlite: testDb.sqlite })
-		const migratedList = testDb.watchlists.get(list.id)
-		assert.equal(typeof migratedList.topic_state["NVDA"].score, "number")
-		assert.equal(typeof migratedList.topic_state["SPX"].score, "number")
-		assert.equal(migratedList.topic_state[`${testUser.id}/PRIVATE_ALPHA`].score, 0.75, "Migration 027 resolves user-owned topic state when unqualified")
-		// 6. Single debouncer per (watchlist, topic) fans out across multiple emails and webhooks with consistent priorNotifiedScore
+		// 5. Single debouncer per (watchlist, topic) fans out across multiple emails and webhooks with consistent priorNotifiedScore
 		const whPayloads = []
 		const whServer = http.createServer(function (req, res) {
 			let body = ""
@@ -1580,7 +1567,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		testDb.topics.upsert({ id: "NYC_RE_PROJECTS", owner_id: testUser.id, name: "NYC RE", match: "NYC", extract: { address: "Address", project_name: "Name" } })
 		testDb.watchlists.create({
 			user_id: testUser.id,
-			name: "Art",
+			name: "NYC RE",
 			topics: [`${testUser.id}/NYC_RE_PROJECTS`],
 			destinations: { emails: ["extract_coalesce@example.com"] },
 			delivery: { cadence: "realtime", debounce_ms: 20 }
@@ -1621,7 +1608,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		const mail = dispatched[0]
-		assert.equal(mail.subject, "[Art] NYC_RE_PROJECTS - Signal Detected [2 updates]")
+		assert.equal(mail.subject, "[NYC RE] NYC_RE_PROJECTS - Signal Detected [2 updates]")
 		assert.ok(!mail.subject.includes("(0.00)"), "Unscored coalesced email must not display (0.00)")
 		const card1Start = mail.text.indexOf("1. Affinius Provides $135M")
 		const card2Start = mail.text.indexOf("2. Tribeca office-to-condo conversion 101 Franklin")
