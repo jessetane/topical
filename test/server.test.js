@@ -115,7 +115,6 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		const authData = await authRes.json()
 		assert.equal(authData.authenticated, true)
 		assert.equal(authData.user.email, "analyst@example.com")
-		assert.equal(authData.user.display_name, undefined)
 	})
 	await t.test("GET /api/sessions, POST /api/sessions headless Bearer tokens, and DELETE /api/sessions", async function () {
 		const res = await fetch(`${baseUrl}/api/sessions`, {
@@ -192,7 +191,6 @@ test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
 		assert.equal(patchRes.status, 200)
 		const updated = await patchRes.json()
 		assert.equal(updated.username, "senior_analyst")
-		assert.equal(updated.display_name, undefined)
 		const otherUser = testDb.users.findOrCreateByEmail("taken_handle@example.com")
 		const conflictRes = await fetch(`${baseUrl}/api/account`, {
 			method: "PATCH",

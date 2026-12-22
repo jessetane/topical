@@ -132,9 +132,8 @@ export function normalizeUser (db, row, preloadedIdentities = null) {
 	}
 	const createdVal = row.created || row.created_at || new Date().toISOString()
 	const createdAtVal = row.created_at || row.created || createdVal
-	const { display_name: _omit, ...cleanRow } = row
 	return {
-		...cleanRow,
+		...row,
 		email: primaryEmail,
 		identifier: primaryIdentifier,
 		required_factors: Number(row.required_factors || 1),
