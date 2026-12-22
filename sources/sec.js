@@ -108,7 +108,7 @@ export class SecSource extends BaseSource {
 	static sourceId = "SEC"
 	static allowDomainMatch = false
 
-	static matchesUrl (rawUrl) {
+	static matchesUrl(rawUrl) {
 		return extractSecSymbolFromUrl(rawUrl) !== null
 	}
 

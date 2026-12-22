@@ -22,7 +22,7 @@ export class RssSource extends BaseSource {
 	static sourceId = "RSS"
 	static allowDomainMatch = true
 
-	static matchesUrl (rawUrl) {
+	static matchesUrl(rawUrl) {
 		return isHttpUrl(rawUrl)
 	}
 

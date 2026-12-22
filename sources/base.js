@@ -1,6 +1,6 @@
 import { DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 
-export function matchSource (url, sources) {
+export function matchSource(url, sources) {
 	if (typeof url !== "string" || !Array.isArray(sources)) return null
 	const trimmed = url.trim()
 	if (!trimmed) return null
