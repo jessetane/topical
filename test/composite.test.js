@@ -4,6 +4,7 @@ import { createDb } from "../db/index.js"
 import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
+import { MockScorer } from "../scorers/mock.js"
 import { defaultEventHandlers } from "../notify.js"
 import { get as getTopicApi } from "../api/topics.js"
 
@@ -1071,12 +1072,11 @@ test("Leaf synthesis triggers on opposing whipsaw shift turnover without re-firi
 			lazy_synthesis: false,
 			synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 }
 		},
-		scorer: new Scorer({
-			name: "MockScorer",
-			evaluateAnalysis: async function() {
+		scorer: new Scorer(new MockScorer({
+			evaluator: async function() {
 				return { match: true, score_delta: mockDelta, confidence: 0.85, reason: "Verified shift" }
 			}
-		}),
+		})),
 		synthesizer: {
 			synthesizeLeafTopic: async function() {
 				cascadeSynthCalls++

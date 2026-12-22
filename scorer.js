@@ -1,7 +1,7 @@
 import { GeminiScorer } from "./scorers/gemini.js"
 import { JevScorer } from "./scorers/jev.js"
 import { MockScorer } from "./scorers/mock.js"
-import { BaseScorer, normalizeEntities } from "./scorers/base.js"
+import { normalizeEntities } from "./scorers/base.js"
 import { parseTopicId, toQualifiedTopicId, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, BURST_LOOKBACK_MS } from "./topic.js"
 import { findDuplicateCandidates, isExactContentMatch, MIN_SEMANTIC_DEDUP_DELTA } from "./dedup.js"
 import { loadEngineConfig } from "./config.js"
@@ -194,7 +194,6 @@ export class Scorer {
 
 	async evaluateArticleAcrossTopics(db, article, candidateTopics = [], options = {}) {
 		if (!article || !Array.isArray(candidateTopics) || candidateTopics.length === 0) return []
-		if (typeof this.provider?.evaluateArticleMultiTopic !== "function" && typeof this.provider?.evaluateAnalysis !== "function" && typeof this.provider?.evaluateAnalysisBatch !== "function") return []
 		const results = []
 		const topicsContextList = []
 		const evalEntries = []
@@ -300,12 +299,7 @@ export class Scorer {
 			}
 			return suppressed
 		}
-		let multiMap
-		if (typeof this.provider.evaluateArticleMultiTopic === "function") {
-			multiMap = await this.provider.evaluateArticleMultiTopic(article, topicsContextList, { filterMatchedTopics })
-		} else {
-			multiMap = await BaseScorer.prototype.evaluateArticleMultiTopic.call(this.provider, article, topicsContextList)
-		}
+		const multiMap = await this.provider.evaluateArticleMultiTopic(article, topicsContextList, { filterMatchedTopics })
 		if (!filterCalled && this.dedupEnabled) {
 			const matchedIds = evalEntries
 				.filter(function(e) { return Boolean(multiMap.get(e.qTopic)?.match) })

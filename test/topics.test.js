@@ -9,6 +9,7 @@ import { getTopicTemplateContext, interpolateTopicTemplate } from "../sources/in
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
+import { MockScorer } from "../scorers/mock.js"
 import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
 import { BaseScorer } from "../scorers/base.js"
 import { JevScorer } from "../scorers/jev.js"
@@ -585,9 +586,8 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 
 	// Mock scorer provider to test scorer.evaluateArticle pipeline
 	let mockDelta = 0.05
-	engine.scorer.provider = {
-		name: "MockScorer",
-		evaluateAnalysis: async function() {
+	engine.scorer.provider = new MockScorer({
+		evaluator: async function() {
 			return {
 				match: true,
 				score_delta: mockDelta,
@@ -595,7 +595,7 @@ test("Leaf Narrative Synthesis: trigger-gated consolidation based on cumulative 
 				reason: "Domain reclamation strengthens brand equity."
 			}
 		}
-	}
+	})
 
 	// 1. First article processed via scorer (+0.05 score change)
 	const now = Date.now()
@@ -913,10 +913,8 @@ test("Engine configures synthesizer from provider defaults", function() {
 })
 
 test("Engine: cumulative composite shift tracking guarantees continuity with zero open/close gaps", async function() {
-	const mockScorerBackend = {
-		concurrency: 1,
-		provider: "native",
-		evaluateAnalysis: async function(topicRef, currentThesis, article) {
+	const mockScorerBackend = new MockScorer({
+		evaluator: async function(topicRef, currentThesis, article) {
 			const delta = article && article.mockDelta !== undefined ? article.mockDelta : 0.01
 			return {
 				match: true,
@@ -925,7 +923,7 @@ test("Engine: cumulative composite shift tracking guarantees continuity with zer
 				reason: `Moved by ${delta}`
 			}
 		}
-	}
+	})
 
 	const engine = new Engine({
 		dbPath: ":memory:",

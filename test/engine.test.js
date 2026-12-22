@@ -56,9 +56,8 @@ test("Scorer passes topic context and applies symmetric additive score_delta", a
 	assert.equal(recentLogs[0].article_source, "Bloomberg")
 	assert.equal(recentLogs[0].reason, "Services growth confirmed")
 	let capturedContext = null
-	const mockProvider = {
-		name: "MockContextScorer",
-		evaluateAnalysis: async function(topicRef, currentState, article, topicConfig, context) {
+	const mockProvider = new MockScorer({
+		evaluator: async function(topicRef, currentState, article, context) {
 			capturedContext = context
 			return {
 				match: true,
@@ -69,7 +68,7 @@ test("Scorer passes topic context and applies symmetric additive score_delta", a
 				reason: "Supplier ramp confirms product momentum"
 			}
 		}
-	}
+	})
 	const scorer = new Scorer(mockProvider)
 	const newArticle = {
 		id: "art_2",
@@ -119,8 +118,8 @@ test("Scorer skips state mutation and decay but persists analyzed log on zero-de
 		source: "RSS",
 		published_at: pubAt
 	})
-	const mockProvider = {
-		evaluateAnalysis: async function() {
+	const mockProvider = new MockScorer({
+		evaluator: async function() {
 			return {
 				match: true,
 				score_delta: 0.0,
@@ -128,7 +127,7 @@ test("Scorer skips state mutation and decay but persists analyzed log on zero-de
 				reason: "Immaterial municipal commentary with no net-new impact."
 			}
 		}
-	}
+	})
 	const scorer = new Scorer(mockProvider, { dedup: false })
 	const res = await scorer.evaluateArticle(db, "ABNB", {
 		id: "art_noise_airtag",
@@ -168,12 +167,12 @@ test("db.logs.reconstructStateBefore and db.logs.getScoreAt ignore zero-delta an
 	const tShift = Date.now() - 7200000
 	const tZeroAfter = Date.now() - 3600000
 	const tZeroBefore = Date.now() - 10800000
-	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentState, article) {
+	const mockProvider = new MockScorer({
+		evaluator: async function(topicRef, currentState, article) {
 			if (article.id === "art_shift") return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Earnings beat" }
 			return { match: true, score_delta: 0.0, confidence: 0.55, reason: "Immaterial commentary" }
 		}
-	}
+	})
 	const scorer = new Scorer(mockProvider, { dedup: false })
 	db.articles.insert({ id: "art_shift", title: "Apple Beat", content: "Beat", source: "sec", published_at: tShift })
 	db.articles.insert({ id: "art_zero_after", title: "Apple Noise 1", content: "Noise", source: "sec", published_at: tZeroAfter })
@@ -205,13 +204,13 @@ test("Scorer enforces monotonic topic_state.updated_at and attenuates out-of-ord
 	const tNewer = now - 3600000
 	const tOlder = now - 24 * 3600000
 	const tNewest = now
-	const mockProvider = {
-		evaluateAnalysis: async function(topicRef, currentState, article) {
+	const mockProvider = new MockScorer({
+		evaluator: async function(topicRef, currentState, article) {
 			if (article.id === "art_newer") return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Newer catalyst" }
 			if (article.id === "art_older_ooo") return { match: true, score_delta: 0.2, confidence: 0.85, reason: "Out-of-order older catalyst" }
 			return { match: true, score_delta: 0.2, confidence: 0.9, reason: "Newest catalyst" }
 		}
-	}
+	})
 	const scorer = new Scorer(mockProvider, { dedup: false })
 	await scorer.evaluateArticle(db, "NVDA", { id: "art_newer", title: "Newer", content: "C1", published_at: tNewer })
 	const state1 = db.topicState.get("NVDA", "", { raw: true })
@@ -430,8 +429,8 @@ test("Scorer sets isShift false when topic score is already at asymptotic rail b
 		last_article_id: "art_prev",
 		updated_at: Date.now()
 	})
-	const mockProvider = {
-		evaluateAnalysis: async function() {
+	const mockProvider = new MockScorer({
+		evaluator: async function() {
 			return {
 				match: true,
 				score_delta: -0.3,
@@ -439,7 +438,7 @@ test("Scorer sets isShift false when topic score is already at asymptotic rail b
 				reason: "Further oil spill liabilities announced."
 			}
 		}
-	}
+	})
 	const scorer = new Scorer(mockProvider, { dedup: false })
 	const art = {
 		id: "art_cvx_neg",
@@ -499,13 +498,12 @@ test("Engine.backfillTopic forwards lookbackMs and caps scored articles at maxAr
 	}]
 
 	const scoredArticles = []
-	engine.scorer = new Scorer({
-		name: "MockScorer",
-		evaluateAnalysis: async function(topicRef, currentState, article) {
+	engine.scorer = new Scorer(new MockScorer({
+		evaluator: async function(topicRef, currentState, article) {
 			scoredArticles.push(article.id)
 			return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Test" }
 		}
-	})
+	}))
 
 	// Backfill topic should trigger network history fetch and evaluation backfill
 	await engine.backfillTopic("TSLA", { lookbackMs: 5 * 24 * 3600000, maxArticles: 10 })
@@ -586,15 +584,14 @@ test("Engine progressive funnel: unscored match topic and scored topic both emit
 	})
 	engine.addWatchedTopic("ROUTING_ONLY")
 	engine.addWatchedTopic("SCORING_TOPIC")
-	engine.scorer = new Scorer({
-		name: "MockScorer",
-		evaluateAnalysis: async function(topicRef, currentState, article, topicConfig) {
+	engine.scorer = new Scorer(new MockScorer({
+		evaluator: async function(topicRef) {
 			if (topicRef === "ROUTING_ONLY") {
 				return { match: true, confidence: 0.9, reason: "Matched unscored" }
 			}
 			return { match: true, score_delta: 0.1, confidence: 0.9, reason: "Scored" }
 		}
-	})
+	}))
 	const analyzedEvents = []
 	engine.addEventListener("analyzed", function(event) {
 		analyzedEvents.push(event.detail)

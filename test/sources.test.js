@@ -9,6 +9,7 @@ import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, SubscriptionIndex } from "../resolver.js"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
+import { MockScorer } from "../scorers/mock.js"
 
 function validateArticleShape(art) {
 	assert.ok(art.id, "Article must have an id")
@@ -451,12 +452,11 @@ test("Engine and DB do not create analyzed logs for topics that do not share a s
 		source_instance: "https://news.google.com/rss/search?q=energy",
 		published_at: Date.now()
 	}
-	engine.scorer = new Scorer({
-		name: "MockScorer",
-		evaluateAnalysis: async function(topicRef) {
+	engine.scorer = new Scorer(new MockScorer({
+		evaluator: async function(topicRef) {
 			return { match: topicRef === "ENERGY", confidence: 0.9, reason: "Matched" }
 		}
-	})
+	}))
 	await engine.routeArticles([googleNewsArticle])
 	const energyLogs = engine.db.logs.list({ articleId: "art_korea_coal", topicId: "ENERGY", event: "analyzed" })
 	assert.equal(energyLogs.length, 1, "Subscribing topic should have an analyzed log")
