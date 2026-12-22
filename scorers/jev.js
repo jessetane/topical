@@ -199,7 +199,7 @@ export class JevScorer extends BaseScorer {
 			const answers = await this._postSystemOne(sections.join("\n\n"), questions)
 			for (let i = 0; i < batch.length; i++) {
 				const ans = answers[`dup_${i}`]
-				const noul = ans && typeof ans.noul === "number" ? ans.noul : (typeof ans === "number" ? ans : null)
+				const noul = typeof ans?.noul === "number" ? ans.noul : null
 				if (!batch[i]?.id) {
 					throw new Error("[JevScorer] Duplicate candidate missing id")
 				}
@@ -290,9 +290,7 @@ export class JevScorer extends BaseScorer {
 		}.bind(this)
 		const resolveSpecNoul = function(spec) {
 			const matchAns = answers[spec.matchKey]
-			return matchAns && typeof matchAns.noul === "number"
-				? matchAns.noul
-				: (typeof matchAns === "number" ? matchAns : (matchAns?.match === true ? 1.0 : 0.0))
+			return typeof matchAns?.noul === "number" ? matchAns.noul : 0.0
 		}
 		let suppressedTopics = new Set()
 		let unhydratableStub = false
@@ -393,7 +391,7 @@ export class JevScorer extends BaseScorer {
 			const scoreAns = spec.hasRubricScoring ? answers[spec.scoreKey] : undefined
 			let rawScore = null
 			if (spec.hasRubricScoring) {
-				rawScore = scoreAns && typeof scoreAns.score === "number" ? scoreAns.score : (typeof scoreAns === "number" ? scoreAns : 2.0)
+				rawScore = typeof scoreAns?.score === "number" ? scoreAns.score : 2.0
 				scoreDelta = mapJevScoreToDelta(rawScore)
 				confidence = deriveJevConfidence(scoreAns, noul, scoreDelta)
 			}
