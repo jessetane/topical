@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { DAGResolver } from "../dag.js"
 import { calculateTier1Rollup, calculateNetImpact, computeCompositeBaselineScores } from "../composite.js"
 import { parseTopicId, toQualifiedTopicId, formatTopicDisplay, formatTopic, loadTopicsFromDir, validateTopicDefinition, resolveEffectiveTopic, evaluateFormula, DEFAULT_OWNER, MAX_SCORE_MAG, scoreToLatent, decayScore, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
-import { getTopicTemplateContext, interpolateTopicTemplate, validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
+import { validateAndQualifyDependencies, validateAndQualifyThemes, SubscriptionIndex } from "../resolver.js"
+import { getTopicTemplateContext, interpolateTopicTemplate } from "../sources/index.js"
 import { loadEngineConfig, loadPromptTemplate, loadSourceConfig } from "../config.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
@@ -2359,7 +2360,7 @@ test("Live routeArticles attenuates late-arriving articles against commitNow eve
 })
 
 test("Equity mover-explainer rubric, systemic-scale sector theme weighting, and ANT public equity configuration", async function() {
-	const { resolveTopicSources, interpolateTopicTemplate } = await import("../resolver.js")
+	const { resolveTopicSources, interpolateTopicTemplate } = await import("../sources/index.js")
 	const topics = loadTopicsFromDir()
 	const equityTpl = topics.find(function(t) { return t.id === "equity" && t.is_template })
 	assert.ok(equityTpl.match.includes("Stocks Rise/Fall X% as"), "Equity template match must filter stock-mover explainers")

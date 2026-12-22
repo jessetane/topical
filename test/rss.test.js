@@ -214,7 +214,7 @@ test("expandTopicSources expands ticker, template, and static feeds by source ad
 })
 
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
-	const { resolveTopicSources } = await import("../resolver.js")
+	const { resolveTopicSources } = await import("../sources/index.js")
 	// Template inheritance
 	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("cnbc.com") }))
 	assert.ok(resolveTopicSources({ extends: "equity" }).some(function(s) { return s.includes("sec.gov") }))

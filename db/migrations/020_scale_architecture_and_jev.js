@@ -1,5 +1,5 @@
 import { init as initFeeds, extractPrimaryDomain } from "../feeds.js"
-import { resolveTopicSources, interpolateTopicTemplate } from "../../resolver.js"
+import { resolveTopicSources, interpolateTopicTemplate } from "../../sources/index.js"
 
 export async function up ({ sqlite, db }) {
 	const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(function(t) { return t.name })

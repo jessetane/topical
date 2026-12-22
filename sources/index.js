@@ -1,12 +1,12 @@
 import { BaseSource, BoundedCache, matchSource } from "./base.js"
-import { SecSource, extractSecSymbolFromUrl } from "./sec.js"
+import { SecSource } from "./sec.js"
 import { RssSource } from "./rss.js"
 import { isSourceUri } from "./url.js"
 import { resolveEffectiveTopic, extractSourceSpec } from "../topic.js"
 import { loadSourceConfig } from "../config.js"
 import { resolveMaxIntervalMs } from "../db/feeds.js"
 
-export { BaseSource, BoundedCache, matchSource, SecSource, RssSource, extractSecSymbolFromUrl }
+export { BaseSource, BoundedCache, matchSource, SecSource, RssSource }
 
 export const SOURCE_TYPES = [
 	SecSource,

@@ -1,10 +1,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, createDefaultSources, expandTopicSources, partitionTopicSources, syncFeedSchedules } from "../sources/index.js"
+import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, createDefaultSources, expandTopicSources, partitionTopicSources, syncFeedSchedules, interpolateTopicTemplate } from "../sources/index.js"
+import { extractDomainDescriptors } from "../sources/url.js"
 import { resolveUserAgent } from "../config.js"
 import { createFeeds } from "../db/feeds.js"
-import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex, extractDomainDescriptors } from "../resolver.js"
+import { isArticleSourceAllowedForTopic, SubscriptionIndex } from "../resolver.js"
 import { createDb } from "../db/index.js"
 import { Scorer } from "../scorer.js"
 

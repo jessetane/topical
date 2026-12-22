@@ -1,5 +1,5 @@
 import { STANDARD_TOPICS } from "../../topic.js"
-import { resolveTopicSourceEntries, interpolateTopicTemplate } from "../../resolver.js"
+import { resolveTopicSourceEntries, interpolateTopicTemplate } from "../../sources/index.js"
 import { PLATFORM_MAX_INTERVAL_MS, resolveMaxIntervalMs } from "../feeds.js"
 
 export function up ({ sqlite, db }) {

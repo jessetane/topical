@@ -3,8 +3,6 @@ import { isSourceUri, extractDomainDescriptors } from "./sources/url.js"
 import { allowsDomainMatch, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources } from "./sources/index.js"
 import { isAdmin } from "./db/users.js"
 
-export { isSourceUri, extractDomainDescriptors, getTopicTemplateContext, interpolateTopicTemplate, resolveTopicSourceEntries, resolveTopicSources }
-
 export function resolveTopicRef(topicRef, user = null, db = null) {
 	if (!topicRef) return null
 	const raw = typeof topicRef === "string" ? topicRef.trim() : ""
