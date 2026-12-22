@@ -9,10 +9,7 @@ import { loadEngineConfig } from "./config.js"
 export function createDefaultScorerProvider(engineConfig = null) {
 	const cfg = engineConfig || loadEngineConfig()
 	const envProvider = process.env.SCORER_PROVIDER
-	let providerName = (envProvider || cfg.scorer?.provider || "jev").toLowerCase().trim()
-	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !engineConfig) {
-		providerName = "mock"
-	}
+	const providerName = (envProvider || cfg.scorer?.provider || "jev").toLowerCase().trim()
 	if (providerName === "mock") {
 		return new MockScorer()
 	}

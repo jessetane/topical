@@ -860,18 +860,24 @@ test("DAGResolver getAncestorComposites scopes strictly to watched topic composi
 })
 
 test("createDefaultSynthesizer instantiates Synthesizer with configurable provider and model", function() {
-	const geminiSynth = createDefaultSynthesizer({
-		synthesizer: { provider: "gemini", model: "gemini-2.5-pro" }
-	})
-	assert.equal(geminiSynth.provider, "gemini")
-	assert.equal(geminiSynth.model, "gemini-2.5-pro")
+	const prevProvider = process.env.SYNTHESIZER_PROVIDER
+	delete process.env.SYNTHESIZER_PROVIDER
+	try {
+		const geminiSynth = createDefaultSynthesizer({
+			synthesizer: { provider: "gemini", model: "gemini-2.5-pro" }
+		})
+		assert.equal(geminiSynth.provider, "gemini")
+		assert.equal(geminiSynth.model, "gemini-2.5-pro")
 
-	const nativeSynth = createDefaultSynthesizer({
-		synthesizer: { provider: "native", model: "qwen2.5-7b-instruct", endpoint: "http://127.0.0.1:5347/v1/chat/completions" }
-	})
-	assert.equal(nativeSynth.provider, "native")
-	assert.equal(nativeSynth.model, "qwen2.5-7b-instruct")
-	assert.equal(nativeSynth.endpoint, "http://127.0.0.1:5347/v1/chat/completions")
+		const nativeSynth = createDefaultSynthesizer({
+			synthesizer: { provider: "native", model: "qwen2.5-7b-instruct", endpoint: "http://127.0.0.1:5347/v1/chat/completions" }
+		})
+		assert.equal(nativeSynth.provider, "native")
+		assert.equal(nativeSynth.model, "qwen2.5-7b-instruct")
+		assert.equal(nativeSynth.endpoint, "http://127.0.0.1:5347/v1/chat/completions")
+	} finally {
+		if (prevProvider !== undefined) process.env.SYNTHESIZER_PROVIDER = prevProvider
+	}
 })
 
 test("Provider concurrency defaults: Jev uses 10, Gemini uses 3, with override support", function() {

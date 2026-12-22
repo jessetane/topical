@@ -221,10 +221,7 @@ export function createDefaultSynthesizer(cfg = null) {
 	const configObj = cfg || loadEngineConfig()
 	const envProvider = process.env.SYNTHESIZER_PROVIDER
 	const synthCfg = configObj.synthesizer || {}
-	let provider = (envProvider || synthCfg.provider || "native").toLowerCase().trim()
-	if (process.env.NODE_ENV === "test" && !process.env.LIVE_TESTS && !envProvider && !cfg) {
-		provider = "mock"
-	}
+	const provider = (envProvider || synthCfg.provider || "native").toLowerCase().trim()
 	const envModel = process.env.SYNTHESIZER_MODEL
 	const model = envModel || synthCfg.model || (provider === "native" ? "qwen2.5-1.5b-instruct" : (provider === "mock" ? "mock-model" : "gemini-3.1-flash-lite"))
 	const envEndpoint = process.env.SYNTHESIZER_ENDPOINT

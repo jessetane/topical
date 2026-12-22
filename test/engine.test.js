@@ -8,7 +8,7 @@ import { BaseScorer, normalizeEntities, buildResponseJsonSchema } from "../score
 import { GeminiScorer } from "../scorers/gemini.js"
 import { MockScorer } from "../scorers/mock.js"
 import { JevScorer, JEV_MIN_DELTA, mapJevScoreToDelta } from "../scorers/jev.js"
-import { Synthesizer, createDefaultSynthesizer } from "../synthesizer.js"
+import { Synthesizer } from "../synthesizer.js"
 import { createMcpHandler } from "../mcp.js"
 
 test("Scorer passes topic context and applies symmetric additive score_delta", async function() {
@@ -259,15 +259,21 @@ test("db.articles.insert gracefully handles duplicate IDs without throwing error
 })
 
 test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when configured", function() {
-	const jevCfg = { scorer: { provider: "jev", endpoint: "https://api.typesafe.ai/v1/systemone", model: "jev-latest" } }
-	const provider = createDefaultScorerProvider(jevCfg)
-	assert.equal(provider.name, "JevScorer")
-	assert.equal(provider.endpoint, "https://api.typesafe.ai/v1/systemone")
-	assert.equal(provider.model, "jev-latest")
+	const prevProvider = process.env.SCORER_PROVIDER
+	delete process.env.SCORER_PROVIDER
+	try {
+		const jevCfg = { scorer: { provider: "jev", endpoint: "https://api.typesafe.ai/v1/systemone", model: "jev-latest" } }
+		const provider = createDefaultScorerProvider(jevCfg)
+		assert.equal(provider.name, "JevScorer")
+		assert.equal(provider.endpoint, "https://api.typesafe.ai/v1/systemone")
+		assert.equal(provider.model, "jev-latest")
 
-	const geminiCfg = { scorer: { provider: "gemini" }, default_model: "gemini-3.1-flash-lite" }
-	const gemProvider = createDefaultScorerProvider(geminiCfg)
-	assert.equal(gemProvider.name, "GeminiScorer")
+		const geminiCfg = { scorer: { provider: "gemini" }, default_model: "gemini-3.1-flash-lite" }
+		const gemProvider = createDefaultScorerProvider(geminiCfg)
+		assert.equal(gemProvider.name, "GeminiScorer")
+	} finally {
+		if (prevProvider !== undefined) process.env.SCORER_PROVIDER = prevProvider
+	}
 })
 
 test("JevScorer maps Jev System 1 score rubric via quadratic curve, directional bucket confidence, and JEV_MIN_DELTA floor", async function() {
@@ -642,14 +648,6 @@ test("MockScorer and MockSynthesizer: evaluate offline without token usage", asy
 	const result = await synth._executeInference("dummy prompt", "SPX")
 	assert.ok(result.thesis)
 	assert.ok(Array.isArray(result.top_drivers))
-	const prevEnv = process.env.NODE_ENV
-	process.env.NODE_ENV = "test"
-	try {
-		assert.equal(createDefaultScorerProvider().name, "MockScorer")
-		assert.equal(createDefaultSynthesizer().provider, "mock")
-	} finally {
-		process.env.NODE_ENV = prevEnv
-	}
 })
 
 test("BaseScorer: buildAnalysisPrompt and validateAnalysisOutput", async function () {
