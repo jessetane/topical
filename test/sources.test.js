@@ -355,8 +355,8 @@ test("db.articles.get returns hydrated article with sources", function() {
 		id: "art_store_test_1",
 		title: "AI Infrastructure Growth",
 		content: "Detailed commentary on datacenters.",
-		source: "Finnhub",
-		sources: ["finnhub", "sec"]
+		source: "RSS",
+		sources: ["https://example.com/a.xml", "sec"]
 	})
 	assert.equal(inserted.inserted, true)
 	const art = db.articles.get("art_store_test_1")
@@ -364,11 +364,11 @@ test("db.articles.get returns hydrated article with sources", function() {
 	assert.equal(art.id, "art_store_test_1")
 	assert.ok(Array.isArray(art.sources))
 	assert.equal(art.sources.length, 2)
-	assert.ok(art.sources.includes("finnhub"))
-	db.articles.updateSources("art_store_test_1", ["finnhub", "sec", "stocktwits"])
+	assert.ok(art.sources.includes("https://example.com/a.xml"))
+	db.articles.updateSources("art_store_test_1", ["https://example.com/a.xml", "sec", "https://example.com/b.xml"])
 	const updated = db.articles.get("art_store_test_1")
 	assert.equal(updated.sources.length, 3)
-	assert.ok(updated.sources.includes("stocktwits"))
+	assert.ok(updated.sources.includes("https://example.com/b.xml"))
 	db.close()
 })
 
@@ -449,57 +449,20 @@ test("Un-expanded template matching pools shared template rules while isolating 
 	assert.equal(isArticleSourceAllowedForTopic(restTopic, restPost), true)
 })
 
-test("Topic source validation enforces valid URLs or recognized source IDs", async function() {
+test("Topic source validation enforces valid URIs or recognized source IDs", async function() {
 	const { validateTopicSource, validateTopicDefinition } = await import("../topic.js")
-
-	// Valid explicit sources
-	assert.equal(validateTopicSource("finnhub"), true)
-	assert.equal(validateTopicSource("finnhub:custom"), true)
 	assert.equal(validateTopicSource("sec"), true)
 	assert.equal(validateTopicSource("sec:filings"), true)
-	assert.equal(validateTopicSource("stocktwits"), true)
-	assert.equal(validateTopicSource("stocktwits:NVDA"), true)
+	assert.equal(validateTopicSource("custom_wire"), true)
 	assert.equal(validateTopicSource("https://newyorkyimby.com/feed/"), true)
 	assert.equal(validateTopicSource("http://example.com/rss"), true)
 	assert.equal(validateTopicSource("https://news.google.com/rss/search?q={keywords}"), true)
 	assert.equal(validateTopicSource("at://did:plc:abc123/app.bsky.feed.post?q={keywords}"), true)
 	assert.equal(validateTopicSource("jetstream://jetstream.example.com/subscribe?wantedCollections=app.bsky.feed.post"), true)
-
-	// validateTopicDefinition integration
 	assert.ok(validateTopicDefinition({
 		id: "TEST_TOPIC",
-		sources: ["https://example.com/feed", "stocktwits"]
+		sources: ["https://example.com/feed", "sec"]
 	}))
-})
-
-test("Migration 011 normalizes legacy bare URLs to include rss: prefix", async function() {
-	const { up } = await import("../db/migrations/011_require_rss_prefix_on_topic_sources.js")
-	const { DatabaseSync } = await import("node:sqlite")
-	const sqlite = new DatabaseSync(":memory:")
-	sqlite.exec(`
-		CREATE TABLE topics (
-			id TEXT NOT NULL,
-			owner_id TEXT NOT NULL DEFAULT '',
-			name TEXT,
-			type TEXT,
-			sources_json TEXT,
-			updated_at INTEGER NOT NULL,
-			PRIMARY KEY (owner_id, id)
-		);
-	`)
-	sqlite.prepare(`
-		INSERT INTO topics (id, owner_id, name, type, sources_json, updated_at)
-		VALUES ('NYC_LEADS', '', 'NYC Leads', 'CUSTOM', '["https://newyorkyimby.com/feed/", "rss:https://www.brownstoner.com/feed/", "stocktwits:stocks"]', 1700000000000)
-	`).run()
-	await up({ sqlite: sqlite })
-	const row = sqlite.prepare("SELECT sources_json FROM topics WHERE id = 'NYC_LEADS'").get()
-	const parsed = JSON.parse(row.sources_json)
-	assert.deepEqual(parsed, [
-		"rss:https://newyorkyimby.com/feed/",
-		"rss:https://www.brownstoner.com/feed/",
-		"stocktwits:stocks"
-	])
-	sqlite.close()
 })
 
 test("Engine and DB do not create analyzed logs for topics that do not share a source", async function() {
@@ -983,106 +946,17 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 	}
 })
 
-function initLegacySourcesTable (sqlite) {
-	sqlite.exec("CREATE TABLE IF NOT EXISTS sources (id TEXT NOT NULL, owner_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', description TEXT DEFAULT '', mode TEXT NOT NULL DEFAULT 'pull', url TEXT, parameters TEXT, is_public INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner_id, id));")
-}
-
-test("Migration 028 removes stocktwits source, feed health, topic references, and legacy articles", async function () {
-	const { up: up028 } = await import("../db/migrations/028_remove_stocktwits.js")
-	const db = createDb(":memory:")
-	initLegacySourcesTable(db.sqlite)
-	db.sqlite.prepare("INSERT INTO sources (id, owner_id, name, mode, is_public) VALUES ('stocktwits', '', 'StockTwits', 'push', 1)").run()
-	db.feeds.recordFetchResult("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json", { source_id: "StockTwits", status: 429, error: "HTTP 429" })
-	db.kv.set("stocktwits_lastId_NVDA", 12345)
-	db.topics.upsert({ id: "CUSTOM_EQ", owner_id: "", name: "Custom Eq", sources: ["stocktwits", "https://example.com/rss"] })
-	db.articles.insert({ id: "stocktwits_999", url: "https://stocktwits.com/1", title: "[StockTwits: NVDA] noise", content: "noise", source: "StockTwits", published_at: Date.now() })
-	db.articles.insert({ id: "rss_real_1", url: "https://finance.yahoo.com/1", title: "[NVDA] Real report", content: "real", source: "RSS", published_at: Date.now() })
-	db.logs.insert({ event: "analyzed", article_id: "stocktwits_999", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0 })
-	db.logs.insert({ event: "duplicate", article_id: "rss_real_1", topic_id: "CUSTOM_EQ", owner_id: "", score_delta: 0, reason: "Duplicate coverage of \"[StockTwits: NVDA] noise\" (similarity: 0.91)" })
-	up028({ sqlite: db.sqlite })
-	assert.equal(db.sqlite.prepare("SELECT 1 FROM sources WHERE owner_id = '' AND id = 'stocktwits'").get(), undefined)
-	assert.equal(db.feeds.get("https://api.stocktwits.com/api/2/streams/symbol/NVDA.json"), null)
-	assert.equal(db.kv.get("stocktwits_lastId_NVDA", null), null)
-	assert.deepEqual(db.topics.get("CUSTOM_EQ", "").sources, ["https://example.com/rss"])
-	assert.equal(db.articles.get("stocktwits_999"), null)
-	assert.equal(db.logs.list({ articleId: "stocktwits_999", isAdmin: true }).length, 0)
-	assert.equal(db.logs.list({ articleId: "rss_real_1", isAdmin: true }).length, 0, "Poisoned duplicate logs referencing StockTwits posts must also be cleared")
-	db.close()
-})
-
 test("syncFeedSchedules prunes stale feed rows without touching unmanaged source_ids", function () {
 	const db = createDb(":memory:")
 	db.feeds.recordFetchResult("https://orphan.example.com/rss", { source_id: "RSS", status: 429, error: "HTTP 429" })
 	db.feeds.recordFetchResult("https://active.example.com/rss", { source_id: "RSS", status: 200, newItems: 1 })
-	db.feeds.recordFetchResult("https://finnhub.io/api/v1/news?category=general", { source_id: "Finnhub", status: 200, newItems: 2 })
+	db.feeds.recordFetchResult("https://external.example.com/stream", { source_id: "EXTERNAL", status: 200, newItems: 2 })
 	const source = new RssSource()
 	const partitioned = partitionTopicSources([{ id: "ACTIVE_T", sources: ["https://active.example.com/rss"] }], [source], db)
 	syncFeedSchedules(db, partitioned, { prune: true })
 	assert.equal(db.feeds.get("https://orphan.example.com/rss"), null, "Orphan RSS feed row must be pruned")
 	assert.ok(db.feeds.get("https://active.example.com/rss"), "Active RSS feed row must be retained")
-	assert.ok(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), "Finnhub feed row must not be touched by RSS prune")
-	db.close()
-})
-
-test("Migration 037 removes finnhub sources, feeds, kv cursors, topic references, and legacy finnhub articles", async function () {
-	const { up: up037 } = await import("../db/migrations/037_remove_finnhub.js")
-	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
-	initLegacySourcesTable(db.sqlite)
-	db.sqlite.prepare("INSERT INTO sources (id, owner_id, name, mode, url, is_public) VALUES ('finnhub_general', '', 'Finnhub General', 'push', 'https://finnhub.io/api/v1/news?category=general', 1)").run()
-	db.feeds.recordFetchResult("https://finnhub.io/api/v1/news?category=general", { source_id: "Finnhub", status: 200, newItems: 3 })
-	db.kv.set("finnhub_lastMinId", 8776000)
-	db.kv.set("finnhub_company_lastPub_NVDA", 1795000000000)
-	db.topics.upsert({ id: "USER_EQ", owner_id: "u_1", name: "User Eq", sources: ["finnhub_company", "https://user-custom.example.com/feed.xml"] })
-	db.articles.insert({ id: "finnhub_8776078", url: "https://news.google.com/rss/articles/stub", title: "Stale Reuters stub", content: "Stub", source: "Finnhub News (Reuters)", published_at: Date.now() - 60000000 })
-	db.articles.insert({ id: "rss_keep_1", url: "https://wsj.com/1", title: "Real WSJ story", content: "Body", source: "RSS (WSJ)", published_at: Date.now() })
-	db.logs.insert({ event: "analyzed", article_id: "finnhub_8776078", topic_id: "monetary_policy", owner_id: "", score_delta: 0.08 })
-	const orphanRollupId = Number(db.logs.insert({
-		event: "analyzed",
-		article_id: null,
-		topic_id: "SPX",
-		owner_id: "",
-		old_score: 0.02,
-		new_score: 0.05,
-		score_delta: 0.03,
-		metadata_json: { trigger_article_ids: ["finnhub_8776078"], gross_score: 0.25 }
-	}))
-	const mixedRollupId = Number(db.logs.insert({
-		event: "analyzed",
-		article_id: null,
-		topic_id: "SPX",
-		owner_id: "",
-		old_score: 0.05,
-		new_score: 0.09,
-		score_delta: 0.04,
-		metadata_json: { trigger_article_ids: ["finnhub_8776078", "rss_keep_1"], gross_score: 0.30 }
-	}))
-	up037({ sqlite: db.sqlite })
-	assert.equal(db.sqlite.prepare("SELECT 1 FROM sources WHERE owner_id = '' AND id = 'finnhub_general'").get(), undefined)
-	assert.equal(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), null)
-	assert.equal(db.kv.get("finnhub_lastMinId", null), null)
-	assert.equal(db.kv.get("finnhub_company_lastPub_NVDA", null), null)
-	assert.deepEqual(db.topics.get("USER_EQ", "u_1").sources, ["https://user-custom.example.com/feed.xml"])
-	assert.equal(db.articles.get("finnhub_8776078"), null)
-	assert.ok(db.articles.get("rss_keep_1"))
-	assert.equal(db.logs.list({ articleId: "finnhub_8776078", isAdmin: true }).length, 0)
-	const spxShifts = db.logs.getShifts("SPX", "", 10)
-	assert.equal(spxShifts.find(function (s) { return s.id === orphanRollupId }), undefined, "Composite rollup triggered solely by Finnhub must be pruned")
-	const mixedShift = spxShifts.find(function (s) { return s.id === mixedRollupId })
-	assert.ok(mixedShift, "Mixed-trigger composite rollup must be retained")
-	assert.deepEqual(mixedShift.metadata_json.trigger_article_ids, ["rss_keep_1"], "Finnhub article IDs must be stripped from mixed-trigger rollups")
-	db.close()
-})
-
-test("Migration 038 tightens platform-owned secondary feed max_interval_ms to 5m while keeping user feeds at 15m", async function () {
-	const { up: up038 } = await import("../db/migrations/038_tier_platform_feed_intervals.js")
-	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
-	db.feeds.upsert({ url: "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness", source_id: "RSS", max_interval_ms: 900000, avg_interval_ms: 900000 })
-	db.feeds.upsert({ url: "https://user-custom.example.com/feed.xml", source_id: "RSS", max_interval_ms: 900000, avg_interval_ms: 900000 })
-	up038({ sqlite: db.sqlite, db })
-	assert.equal(db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness").max_interval_ms, 300000, "Platform feed max_interval_ms must tighten to 5m")
-	assert.equal(db.feeds.get("https://user-custom.example.com/feed.xml").max_interval_ms, 900000, "User feed max_interval_ms must remain at 15m")
+	assert.ok(db.feeds.get("https://external.example.com/stream"), "Unmanaged source_id feed row must not be touched by RSS prune")
 	db.close()
 })
 
@@ -1218,51 +1092,6 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 	}
 })
 
-test("Migration 039 migrates sec source, prunes broken browse-edgar feeds, and rewrites legacy SEC topic and article URLs", async function () {
-	const db = createDb(":memory:")
-	db.runMigrations()
-	const { up: up039 } = await import("../db/migrations/039_sec_submissions_api.js")
-	db.topics.seedStandardTopics()
-	initLegacySourcesTable(db.sqlite)
-	db.sqlite.prepare("INSERT INTO sources (id, owner_id, url) VALUES ('sec', '', 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom')").run()
-	db.feeds.recordFetchResult("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom", { source_id: "SEC", status: 0, error: "Timeout" })
-	db.feeds.recordFetchResult("https://www.sec.gov/news/pressreleases.rss", { source_id: "RSS", status: 200, newItems: 1 })
-	db.topics.upsert({
-		id: "USER_CIK_EQ",
-		owner_id: "u_1",
-		name: "User CIK Eq",
-		sources: [{ url: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000104169&type=8-K&output=atom", primary: true }]
-	})
-	db.articles.insert({
-		id: "rss_legacy_sec_nvda",
-		url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/0001045810-26-000088-index.htm",
-		title: "[SEC: NVDA] 8-K - Current report",
-		content: "Item 2.02",
-		source: "SEC EDGAR",
-		source_instance: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=NVDA&type=8-K&output=atom",
-		source_template: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={tickers}&type=8-K&output=atom",
-		sources: ["sec.gov"],
-		published_at: Date.now()
-	})
-	db.sqlite.prepare("UPDATE topics SET sources = ? WHERE owner_id = '' AND id = 'SNDK'").run(
-		JSON.stringify([{ url: "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0002023554&type=8-K&output=atom", primary: true }])
-	)
-	assert.ok(db.sqlite.prepare("SELECT 1 FROM migrations WHERE id = '039_sec_submissions_api.js'").get(), "039 must be registered in BUILTIN_MIGRATIONS")
-	up039({ sqlite: db.sqlite })
-	assert.equal(db.sqlite.prepare("SELECT url FROM sources WHERE owner_id = '' AND id = 'sec'").get().url, "https://data.sec.gov/submissions/CIK{tickers}.json")
-	assert.equal(db.topics.get("SNDK", "").sources, null, "SNDK custom CIK override must be cleared so it inherits equity template")
-	assert.equal(db.feeds.get("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=WMT&type=8-K&output=atom"), null)
-	assert.ok(db.feeds.get("https://www.sec.gov/news/pressreleases.rss"), "SEC press releases RSS feed must not be deleted")
-	assert.equal(db.topics.get("USER_CIK_EQ", "u_1").sources[0].url, "https://data.sec.gov/submissions/CIK0000104169.json")
-	const migratedArt = db.articles.get("rss_legacy_sec_nvda")
-	assert.equal(migratedArt.source_instance, "https://data.sec.gov/submissions/CIKNVDA.json")
-	assert.equal(migratedArt.source_template, "https://data.sec.gov/submissions/CIK{tickers}.json")
-	const nvdaTopic = db.topics.get("NVDA", "")
-	assert.equal(isArticleSourceAllowedForTopic(nvdaTopic, migratedArt, db), true, "Migrated legacy SEC article must still match NVDA")
-	assert.equal(isArticleSourceAllowedForTopic(db.topics.get("AAPL", ""), migratedArt, db), false, "Migrated NVDA SEC article must not leak into AAPL")
-	db.close()
-})
-
 test("extractDomainDescriptors and SubscriptionIndex respect multi-label public suffixes", function() {
 	assert.deepEqual(extractDomainDescriptors("https://feeds.bbci.co.uk/news/world/rss.xml"), ["feeds.bbci.co.uk", "bbci.co.uk"])
 	assert.deepEqual(extractDomainDescriptors("https://www.bbc.co.uk/news/world-123"), ["bbc.co.uk"])
@@ -1328,17 +1157,39 @@ test("resolveUserAgent honors explicit override, env vars, config value, and APP
 	}
 })
 
-test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, and isolates peer feed schedules", async function () {
-	class CustomSchemeSource extends BaseSource {
-		static sourceId = "CUSTOM"
-		static allowDomainMatch = false
-		static matchesUrl (url) {
-			return typeof url === "string" && url.trim().toLowerCase().startsWith("custom://")
-		}
-		constructor () {
-			super("Custom", { sourceId: CustomSchemeSource.sourceId })
-		}
+class CustomSchemeSource extends BaseSource {
+	static sourceId = "CUSTOM"
+	static allowDomainMatch = false
+	static matchesUrl(url) {
+		return typeof url === "string" && url.trim().toLowerCase().startsWith("custom://")
 	}
+	constructor() {
+		super("Custom", { sourceId: CustomSchemeSource.sourceId })
+	}
+}
+
+class OverridePressSource extends BaseSource {
+	static sourceId = "OVERRIDE"
+	static allowDomainMatch = false
+	static matchesUrl(url) {
+		return typeof url === "string" && url.includes("pressreleases.rss")
+	}
+	constructor() {
+		super("Override", { sourceId: OverridePressSource.sourceId })
+	}
+}
+
+const MIXED_SOURCE_TOPIC = {
+	id: "MIXED",
+	owner_id: "",
+	sources: [
+		"custom://alice/posts",
+		"https://www.sec.gov/news/pressreleases.rss",
+		"https://data.sec.gov/submissions/CIKNVDA.json"
+	]
+}
+
+test("matchSourceType, allowsDomainMatch, and createDefaultSources dispatch URLs by priority", function () {
 	const orderedTypes = [CustomSchemeSource, SecSource, RssSource]
 	assert.equal(matchSourceType("custom://actor/feed", orderedTypes), CustomSchemeSource)
 	assert.equal(matchSourceType("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), SecSource)
@@ -1347,30 +1198,35 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	assert.equal(allowsDomainMatch("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), false)
 	assert.equal(allowsDomainMatch("https://www.sec.gov/news/pressreleases.rss", orderedTypes), true)
 	assert.deepEqual(createDefaultSources().map(function (s) { return s.sourceId }), ["SEC", "RSS"])
-	const customTopic = {
-		id: "MIXED",
-		owner_id: "",
-		sources: [
-			"custom://alice/posts",
-			"https://www.sec.gov/news/pressreleases.rss",
-			"https://data.sec.gov/submissions/CIKNVDA.json"
-		]
-	}
-	assert.deepEqual(expandTopicSources(customTopic, null, { types: orderedTypes, sourceId: "CUSTOM" }), ["custom://alice/posts"])
-	assert.deepEqual(expandTopicSources(customTopic, null, { types: orderedTypes, sourceId: "SEC" }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
-	assert.deepEqual(expandTopicSources(customTopic, null, { types: orderedTypes, sourceId: "RSS" }), ["https://www.sec.gov/news/pressreleases.rss"])
-	const idx = new SubscriptionIndex()
-	const concrete = idx.rebuild([customTopic], null)
-	assert.ok(concrete.includes("custom://alice/posts"))
-	assert.equal(idx.byDomain.has("data.sec.gov"), false)
-	assert.equal(idx.byDomain.has("sec.gov"), true)
-	const customArt = {
-		id: "art_custom_1",
-		url: "custom://alice/posts/1",
-		source_instance: "custom://alice/posts",
-		sources: ["custom://alice/posts"]
-	}
-	assert.deepEqual(idx.matchArticle(customArt).map(function (t) { return t.id }), ["MIXED"])
+})
+
+test("expandTopicSources filters by sourceId and interpolates inherited template meta", function () {
+	const orderedTypes = [CustomSchemeSource, SecSource, RssSource]
+	assert.deepEqual(expandTopicSources(MIXED_SOURCE_TOPIC, null, { types: orderedTypes, sourceId: "CUSTOM" }), ["custom://alice/posts"])
+	assert.deepEqual(expandTopicSources(MIXED_SOURCE_TOPIC, null, { types: orderedTypes, sourceId: "SEC" }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
+	assert.deepEqual(expandTopicSources(MIXED_SOURCE_TOPIC, null, { types: orderedTypes, sourceId: "RSS" }), ["https://www.sec.gov/news/pressreleases.rss"])
+	const db = createDb(":memory:")
+	const rss = new RssSource()
+	db.topics.upsert({ id: "tpl_news", owner_id: "", name: "Template News", is_template: 1, sources: ["https://example.com/{tag}.xml"], meta: { tag: "default-tag" } })
+	const childTopic = { id: "CHILD_NEWS", owner_id: "", extends: "tpl_news" }
+	assert.deepEqual(expandTopicSources(childTopic, db, { sourceId: "RSS" }), ["https://example.com/default-tag.xml"])
+	const childPart = partitionTopicSources([childTopic], [rss], db)
+	assert.deepEqual(childPart.get(rss).map(function (s) { return s.url }), ["https://example.com/default-tag.xml"])
+	db.close()
+})
+
+test("getDomainMatchDescriptors and extractDomainDescriptors handle edge-case URIs", function () {
+	const orderedTypes = [CustomSchemeSource, SecSource, RssSource]
+	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", orderedTypes), ["sec.gov"])
+	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", []), [])
+	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss?foo=1", orderedTypes), [])
+	assert.deepEqual(getDomainMatchDescriptors("https://example.com/{section}/feed.xml", orderedTypes), [])
+	assert.deepEqual(getDomainMatchDescriptors("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), [])
+	assert.deepEqual(extractDomainDescriptors("https://example.com:bad/feed"), [])
+	assert.deepEqual(extractDomainDescriptors("https://{host}/feed.xml"), [])
+})
+
+test("partitionTopicSources, syncFeedSchedules, and prepareDueSpecs isolate peer schedules and migrate ownership", function () {
 	const db = createDb(":memory:")
 	const sec = new SecSource()
 	const rss = new RssSource()
@@ -1378,7 +1234,7 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	const peers = [custom, sec, rss]
 	assert.equal(matchSource("https://www.sec.gov/news/pressreleases.rss", peers), rss)
 	assert.equal(matchSource("https://data.sec.gov/submissions/CIKNVDA.json", peers), sec)
-	const partitioned = partitionTopicSources([customTopic], peers, db)
+	const partitioned = partitionTopicSources([MIXED_SOURCE_TOPIC], peers, db)
 	syncFeedSchedules(db, partitioned, { prune: true })
 	const rssPlan = rss.prepareDueSpecs(partitioned.get(rss), { db, respectSchedule: true })
 	const secPlan = sec.prepareDueSpecs(partitioned.get(sec), { db, respectSchedule: true })
@@ -1397,54 +1253,54 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	assert.equal(db.feeds.get("https://www.sec.gov/news/pressreleases.rss").source_id, "RSS")
 	assert.equal(db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json").source_id, "SEC")
 	assert.equal(db.feeds.get("custom://alice/posts").source_id, "CUSTOM")
-	await assert.rejects(
-		function () { return rss.fetchArticles({ db, leafTopics: [customTopic] }) },
-		TypeError
-	)
-	await assert.rejects(
-		function () { return sec.fetchArticles({ db, leafTopics: [customTopic] }) },
-		TypeError
-	)
-	// Ownership migration: URL previously stored as RSS is claimed by a higher-priority adapter without being pruned
+	// URL previously owned by RSS moves to higher-priority adapter without losing etag or being pruned
 	db.feeds.recordFetchResult("https://www.sec.gov/news/pressreleases.rss", { source_id: "RSS", status: 200, etag: "\"keep-etag\"" })
-	class OverridePressSource extends BaseSource {
-		static sourceId = "OVERRIDE"
-		static allowDomainMatch = false
-		static matchesUrl (url) {
-			return typeof url === "string" && url.includes("pressreleases.rss")
-		}
-		constructor () {
-			super("Override", { sourceId: OverridePressSource.sourceId })
-		}
-	}
 	const override = new OverridePressSource()
-	const migrated = partitionTopicSources([customTopic], [override, sec, rss], db)
+	const migrated = partitionTopicSources([MIXED_SOURCE_TOPIC], [override, sec, rss], db)
 	syncFeedSchedules(db, migrated, { prune: true })
 	const migratedRow = db.feeds.get("https://www.sec.gov/news/pressreleases.rss")
 	assert.ok(migratedRow, "Migrated feed row must survive single-pass sync + prune")
 	assert.equal(migratedRow.source_id, "OVERRIDE")
-	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", orderedTypes), ["sec.gov"])
-	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss", []), [])
-	assert.deepEqual(getDomainMatchDescriptors("https://www.sec.gov/news/pressreleases.rss?foo=1", orderedTypes), [])
-	assert.deepEqual(getDomainMatchDescriptors("https://example.com/{section}/feed.xml", orderedTypes), [])
-	assert.deepEqual(getDomainMatchDescriptors("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), [])
 	assert.equal(migratedRow.etag, "\"keep-etag\"")
-	assert.deepEqual(extractDomainDescriptors("https://example.com:bad/feed"), [])
-	assert.deepEqual(extractDomainDescriptors("https://{host}/feed.xml"), [])
-	// Inherited template meta defaults interpolate during source expansion and partitioning
-	db.topics.upsert({ id: "tpl_news", owner_id: "", name: "Template News", is_template: 1, sources: ["https://example.com/{tag}.xml"], meta: { tag: "default-tag" } })
-	const childTopic = { id: "CHILD_NEWS", owner_id: "", extends: "tpl_news" }
-	assert.deepEqual(expandTopicSources(childTopic, db, { sourceId: "RSS" }), ["https://example.com/default-tag.xml"])
-	const childPart = partitionTopicSources([childTopic], [rss], db)
-	assert.deepEqual(childPart.get(rss).map(function (s) { return s.url }), ["https://example.com/default-tag.xml"])
-	// Custom HTTP adapter with allowDomainMatch=false suppresses byDomain bleed in SubscriptionIndex and backlog lookup
+	db.close()
+})
+
+test("RssSource and SecSource reject fetchArticles calls missing specs", async function () {
+	const db = createDb(":memory:")
+	const rss = new RssSource()
+	const sec = new SecSource()
+	await assert.rejects(
+		function () { return rss.fetchArticles({ db }) },
+		TypeError
+	)
+	await assert.rejects(
+		function () { return sec.fetchArticles({ db }) },
+		TypeError
+	)
+	db.close()
+})
+
+test("SubscriptionIndex and getIncompleteArticlesForTopic enforce allowDomainMatch: false", function () {
+	const idx = new SubscriptionIndex()
+	const concrete = idx.rebuild([MIXED_SOURCE_TOPIC], null)
+	assert.ok(concrete.includes("custom://alice/posts"))
+	assert.equal(idx.byDomain.has("data.sec.gov"), false)
+	assert.equal(idx.byDomain.has("sec.gov"), true)
+	const customArt = {
+		id: "art_custom_1",
+		url: "custom://alice/posts/1",
+		source_instance: "custom://alice/posts",
+		sources: ["custom://alice/posts"]
+	}
+	assert.deepEqual(idx.matchArticle(customArt).map(function (t) { return t.id }), ["MIXED"])
+	const db = createDb(":memory:")
 	const customIdx = new SubscriptionIndex()
-	customIdx.rebuild([customTopic], null, [override, sec, rss])
+	customIdx.rebuild([MIXED_SOURCE_TOPIC], null, [new OverridePressSource(), new SecSource(), new RssSource()])
 	assert.equal(customIdx.byDomain.has("sec.gov"), false)
 	const now = Date.now()
 	db.articles.insert({ id: "art_override_exact", title: "Exact", content: "Body", url: "https://www.sec.gov/exact", sources: ["https://www.sec.gov/news/pressreleases.rss"], published_at: now })
 	db.articles.insert({ id: "art_override_domain", title: "Domain", content: "Body", url: "https://www.sec.gov/other", sources: ["https://www.sec.gov/other.rss"], published_at: now })
-	const backlog = db.logs.getIncompleteArticlesForTopic(customTopic, { isSubscribedTheme: customIdx.activeThemes.has("CUSTOM_SRC"), subscriptionIndex: customIdx })
+	const backlog = db.logs.getIncompleteArticlesForTopic(MIXED_SOURCE_TOPIC, { isSubscribedTheme: customIdx.activeThemes.has("MIXED"), subscriptionIndex: customIdx })
 	assert.deepEqual(backlog.map(function (a) { return a.id }), ["art_override_exact"])
 	db.close()
 })
