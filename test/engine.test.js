@@ -272,6 +272,7 @@ test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when c
 
 test("JevScorer maps Jev System 1 score rubric via quadratic curve, directional bucket confidence, and JEV_MIN_DELTA floor", async function() {
 	const scorer = new JevScorer("test-key", "jev-latest", {
+		articleFetch: null,
 		fetch: async function() {
 			return {
 				ok: true,
@@ -311,6 +312,7 @@ test("JevScorer maps Jev System 1 score rubric via quadratic curve, directional 
 	assert.equal(mapJevScoreToDelta(4.0), 1.0)
 	assert.equal(mapJevScoreToDelta(0.0), -1.0)
 	const splitBucketScorer = new JevScorer("test-key", "jev-latest", {
+		articleFetch: null,
 		fetch: async function() {
 			return {
 				ok: true,

@@ -2259,6 +2259,7 @@ test("Domain-agnosticism mandate: global prompts, JEV guidance, and base theme.j
 	]
 	let capturedJevQuestions = null
 	const jevProbe = new JevScorer("test-key", "jev-latest", {
+		articleFetch: null,
 		fetch: async function (_url, opts) {
 			capturedJevQuestions = JSON.parse(opts.body).questions
 			return { ok: true, json: async function () { return { answers: { t_0_match: { noul: 0.9 }, t_0_score: { score: 2.5, confidence: 0.8 } } } } }

@@ -80,9 +80,7 @@ export class JevScorer extends BaseScorer {
 		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
 		this.fetchImpl = options.fetch || globalThis.fetch
-		this.articleFetchImpl = options.articleFetch !== undefined
-			? options.articleFetch
-			: (options.fetch ? null : globalThis.fetch)
+		this.articleFetchImpl = options.articleFetch === undefined ? globalThis.fetch : options.articleFetch
 		this.articleUserAgent = resolveUserAgent(options.articleUserAgent, { envVar: "RSS_USER_AGENT" })
 		this.extractMinContentChars = typeof options.extractMinContentChars === "number" ? options.extractMinContentChars : 1500
 		this.scoreHydrationMinChars = typeof options.scoreHydrationMinChars === "number" ? options.scoreHydrationMinChars : 800

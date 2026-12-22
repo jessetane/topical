@@ -225,6 +225,7 @@ test("Deduplication - Verifier rescues opposing moves, distinct events, and post
 	db.topics.upsert({ id: "finance", owner_id: "", name: "Finance", match: "Match Finance", score: "Score Finance" })
 	let verifyCalls = 0
 	const jev = new JevScorer("test-key", "jev-latest", {
+		articleFetch: null,
 		fetch: async function (_url, opts) {
 			const body = JSON.parse(opts.body)
 			const qKeys = Object.keys(body.questions)
@@ -310,6 +311,7 @@ test("Deduplication - Verifier rescues opposing moves, distinct events, and post
 	let chunkCalls = 0
 	const chunkJev = new JevScorer("test-key", "jev-latest", {
 		maxDupCandidates: 5,
+		articleFetch: null,
 		fetch: async function (_url, opts) {
 			chunkCalls++
 			const body = JSON.parse(opts.body)
@@ -343,6 +345,7 @@ test("Deduplication - Sequential SQLite batch and >20-article IDF + recency retr
 	let lastVerifyBatchSize = 0
 	let lastVerifyState = ""
 	const jev = new JevScorer("test-key", "jev-latest", {
+		articleFetch: null,
 		fetch: async function (_url, opts) {
 			const body = JSON.parse(opts.body)
 			const qKeys = Object.keys(body.questions)

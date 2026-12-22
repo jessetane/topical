@@ -176,6 +176,7 @@ test("JevScorer: 1 Article : K Topics single-request System 1 evaluation + Syste
 	}
 	const scorer = new JevScorer("test-key", "jev-latest", {
 		fetch: mockFetch,
+		articleFetch: null,
 		geminiScorer: mockGeminiScorer
 	})
 	const multiRes = await scorer.evaluateArticleMultiTopic(
@@ -300,7 +301,7 @@ test("Engine Unified 1 Article : K Topics Jev pass: evaluates routing and scorin
 	const engine = new Engine({
 		dbPath: ":memory:",
 		engineConfig: { lazy_synthesis: true },
-		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, articleFetch: null, geminiScorer: { apiKey: "" } }))
 	})
 	engine.db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] } })
 	engine.db.topics.upsert({ id: "AMD", owner_id: "", name: "AMD", extends: "equity", meta: { tickers: ["AMD"] } })
@@ -358,6 +359,7 @@ test("JevScorer: engine-level threshold, >50 topics two-pass batch chunking, and
 	}
 	const scorer = new JevScorer("test-key", "jev-latest", {
 		fetch: mockFetch,
+		articleFetch: null,
 		threshold: 0.6,
 		maxTopicsPerCall: 50
 	})
@@ -390,6 +392,7 @@ test("JevScorer: engine-level threshold, >50 topics two-pass batch chunking, and
 	try {
 		const failLoudScorer = new JevScorer("test-key", "jev-latest", {
 			fetch: mockFetch,
+			articleFetch: null,
 			threshold: 0.5,
 			engineConfig: { scorer: { api_key: "" }, gemini: { api_key: "" } }
 		})
@@ -483,6 +486,7 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 	const longParagraph = Array.from({ length: 800 }, function(_, i) { return `word${i + 1}` }).join(" ")
 	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", {
 		fetch: mockFetch,
+		articleFetch: null,
 		geminiScorer: {
 			apiKey: "",
 			evaluateAnalysis: async function() {
@@ -572,6 +576,7 @@ test("JevScorer Stage-2 extraction rejection: returns match false when geminiSco
 	const db = createDb(":memory:")
 	try {
 		const jev = new JevScorer("test-key", "jev-latest", {
+			articleFetch: null,
 			fetch: async function() {
 				return {
 					ok: true,
@@ -707,7 +712,7 @@ test("JevScorer two-pass optimization: skips Pass 2 entirely when zero topics ma
 		}
 		return { ok: true, json: async function() { return { answers } } }
 	}
-	const scorer = new JevScorer("test-key", "jev-latest", { fetch: mockFetch, threshold: 0.5 })
+	const scorer = new JevScorer("test-key", "jev-latest", { fetch: mockFetch, articleFetch: null, threshold: 0.5 })
 	const topicsList = Array.from({ length: 6 }, function(_, i) {
 		return { topicRef: `THEME_${i}`, topic: { id: `THEME_${i}`, name: `Theme ${i}`, score: "Score directional shift" } }
 	})
@@ -749,7 +754,7 @@ test("Global routing dedup and Stage 2 cross-pollination gating skip redundant J
 	const engine = new Engine({
 		dbPath: ":memory:",
 		engineConfig: { lazy_synthesis: true },
-		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, geminiScorer: { apiKey: "" } }))
+		scorer: new Scorer(new JevScorer("test-key", "jev-latest", { fetch: mockFetch, articleFetch: null, geminiScorer: { apiKey: "" } }))
 	})
 	engine.db.topics.upsert({ id: "AMZN", owner_id: "", name: "Amazon", extends: "equity", meta: { tickers: ["AMZN"] }, themes: ["logistics", "energy", "finance"] })
 	engine.db.topics.upsert({ id: "logistics", owner_id: "", name: "Global Logistics", extends: "theme", meta: { keywords: ["freight"] } })
@@ -1260,8 +1265,10 @@ test("JevScorer pre-score hydration: short/truncated RSS snippets hydrate consis
 			text: async function() { return nextHtml }
 		}
 	}
-	const isolatedJev = new JevScorer("test-key", "jev-latest", { fetch: mockJevFetch })
-	assert.equal(isolatedJev.articleFetchImpl, null, "Injecting custom options.fetch without options.articleFetch must isolate network fetches without inspecting NODE_ENV")
+	const isolatedJev = new JevScorer("test-key", "jev-latest", { fetch: mockJevFetch, articleFetch: null })
+	assert.equal(isolatedJev.articleFetchImpl, null, "Explicit articleFetch: null disables article hydration fetches")
+	const customFetchJev = new JevScorer("test-key", "jev-latest", { fetch: mockJevFetch })
+	assert.equal(customFetchJev.articleFetchImpl, globalThis.fetch, "Injecting custom options.fetch leaves articleFetchImpl wired to globalThis.fetch")
 	const defaultJev = new JevScorer("test-key", "jev-latest")
 	assert.equal(defaultJev.articleFetchImpl, globalThis.fetch, "Default JevScorer must wire globalThis.fetch for live article hydration")
 	const scorer = new Scorer(new JevScorer("test-key", "jev-latest", {
