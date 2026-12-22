@@ -708,6 +708,7 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 	if (candidates.length === 0) return []
 	const chunkSize = 500
 	const subscriptionIndex = (typeof options === "object" && options.subscriptionIndex) ? options.subscriptionIndex : null
+	const sourceTypes = subscriptionIndex ? subscriptionIndex.sourceTypes : undefined
 	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
 	const hasMatchStage1 = Boolean(subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function")
 	const selected = []
@@ -735,7 +736,7 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 			} catch {
 				cand.sources = []
 			}
-			let allowed = themeMatchedIds.has(cand.id) || isArticleSourceAllowedForTopic(effective, cand, bundle)
+			let allowed = themeMatchedIds.has(cand.id) || isArticleSourceAllowedForTopic(effective, cand, bundle, sourceTypes)
 			if (!allowed) {
 				if (hasMatchStage1) {
 					const s1 = subscriptionIndex.matchStage1(cand)

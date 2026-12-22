@@ -1448,9 +1448,14 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	assert.deepEqual(expandTopicSources(childTopic, db, { sourceId: "RSS" }), ["https://example.com/default-tag.xml"])
 	const childPart = partitionTopicSources([childTopic], [rss], db)
 	assert.deepEqual(childPart.get(rss).map(function (s) { return s.url }), ["https://example.com/default-tag.xml"])
-	// Custom HTTP adapter with allowDomainMatch=false suppresses byDomain bleed in SubscriptionIndex
+	// Custom HTTP adapter with allowDomainMatch=false suppresses byDomain bleed in SubscriptionIndex and backlog lookup
 	const customIdx = new SubscriptionIndex()
 	customIdx.rebuild([customTopic], null, [override, sec, rss])
 	assert.equal(customIdx.byDomain.has("sec.gov"), false)
+	const now = Date.now()
+	db.articles.insert({ id: "art_override_exact", title: "Exact", content: "Body", url: "https://www.sec.gov/exact", sources: ["https://www.sec.gov/news/pressreleases.rss"], published_at: now })
+	db.articles.insert({ id: "art_override_domain", title: "Domain", content: "Body", url: "https://www.sec.gov/other", sources: ["https://www.sec.gov/other.rss"], published_at: now })
+	const backlog = db.logs.getIncompleteArticlesForTopic(customTopic, { isSubscribedTheme: customIdx.activeThemes.has("CUSTOM_SRC"), subscriptionIndex: customIdx })
+	assert.deepEqual(backlog.map(function (a) { return a.id }), ["art_override_exact"])
 	db.close()
 })
