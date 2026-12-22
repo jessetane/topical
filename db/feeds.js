@@ -154,6 +154,7 @@ export function syncUrls (db, urls = [], defaultSourceId = "RSS") {
 		INSERT INTO feeds (url, source_id, domain, avg_interval_ms, max_interval_ms, next_fetch_at)
 		VALUES (?, ?, ?, ?, ?, 0)
 		ON CONFLICT(url) DO UPDATE SET
+			source_id = excluded.source_id,
 			max_interval_ms = excluded.max_interval_ms,
 			avg_interval_ms = MIN(feeds.avg_interval_ms, excluded.max_interval_ms),
 			next_fetch_at = CASE

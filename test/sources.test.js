@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, createDefaultSources, expandTopicSources } from "../sources/index.js"
+import { BaseSource, RssSource, SecSource, matchSource, matchSourceType, allowsDomainMatch, createDefaultSources, expandTopicSources, partitionTopicSources, syncFeedSchedules } from "../sources/index.js"
 import { resolveUserAgent } from "../config.js"
 import { createFeeds } from "../db/feeds.js"
 import { isArticleSourceAllowedForTopic, interpolateTopicTemplate, SubscriptionIndex, extractDomainDescriptors } from "../resolver.js"
@@ -32,7 +32,7 @@ test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dy
 
 	const leafTopics = [{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
 	try {
-		const errArticles = await secSource.fetchArticles({ leafTopics })
+		const errArticles = await secSource.fetchArticles({ specs: partitionTopicSources(leafTopics, [secSource]).get(secSource) })
 		assert.ok(Array.isArray(errArticles))
 		assert.equal(errArticles.length, 0)
 	} finally {
@@ -100,12 +100,12 @@ test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dy
 	}
 
 	try {
-		const atomArticles = await rssSource.fetchArticles({ leafTopics: [{ id: "SEMI", sources: ["https://example.org/atom.xml"] }] })
+		const atomArticles = await rssSource.fetchArticles({ specs: partitionTopicSources([{ id: "SEMI", sources: ["https://example.org/atom.xml"] }], [rssSource]).get(rssSource) })
 		assert.equal(atomArticles.length, 1)
 		validateArticleShape(atomArticles[0])
 		assert.equal(atomArticles[0].source, "RSS (Industry Releases)")
 
-		const secArticles = await secSource.fetchArticles({ leafTopics })
+		const secArticles = await secSource.fetchArticles({ specs: partitionTopicSources(leafTopics, [secSource]).get(secSource) })
 		assert.equal(secArticles.length, 1)
 		validateArticleShape(secArticles[0])
 		assert.equal(secArticles[0].source, "SEC EDGAR")
@@ -129,7 +129,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const errArticles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "theme", meta: { keywords: ["oil"] } }] })
+		const errArticles = await source.fetchArticles({ specs: partitionTopicSources([{ id: "ENERGY", extends: "theme", meta: { keywords: ["oil"] } }], [source]).get(source) })
 		assert.ok(Array.isArray(errArticles))
 		assert.equal(errArticles.length, 0)
 	} finally {
@@ -162,7 +162,7 @@ test("RssSource: handles 503 and parses RSS channels", async function() {
 	}
 
 	try {
-		const articles = await source.fetchArticles({ leafTopics: [{ id: "ENERGY", extends: "theme", sources: ["https://energy-weekly.example.com/rss.xml"], meta: { keywords: ["oil"] } }] })
+		const articles = await source.fetchArticles({ specs: partitionTopicSources([{ id: "ENERGY", extends: "theme", sources: ["https://energy-weekly.example.com/rss.xml"], meta: { keywords: ["oil"] } }], [source]).get(source) })
 		assert.equal(articles.length, 1)
 		validateArticleShape(articles[0])
 		assert.equal(articles[0].title, "Global crude oil prices stabilize after supply updates")
@@ -771,9 +771,11 @@ test("RssSource logs HTTP errors and records error status to db.feeds", async fu
 		id: "TEST_TOPIC",
 		sources: ["https://blocked.example.com/feed/"]
 	}
+	const partitioned = partitionTopicSources([topic], [source], db)
+	syncFeedSchedules(db, partitioned, { prune: false })
 	const articles = await source.fetchArticles({
 		db,
-		leafTopics: [topic]
+		specs: partitioned.get(source)
 	})
 	assert.equal(articles.length, 0)
 	const record = db.feeds.get("https://blocked.example.com/feed/")
@@ -852,7 +854,7 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 			{ id: "NVDA_LEAF", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] },
 			{ id: "AI_CHIPS", extends: "equity", meta: { tickers: ["NVDA"], queries: ["Nvidia AI"] }, sources: ["https://news.google.com/rss/search?q={tickers}", "https://news.google.com/rss/search?q={queries}"] }
 		]
-		await source.fetchArticles({ leafTopics })
+		await source.fetchArticles({ specs: partitionTopicSources(leafTopics, [source]).get(source) })
 		const tickerUrls = requestedUrls.filter(function (u) { return u.includes("NVDA") })
 		const queryUrls = requestedUrls.filter(function (u) { return u.includes("Nvidia") })
 		assert.equal(tickerUrls.length, 1)
@@ -989,13 +991,14 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 		await base.fetchWithConditionalCache("https://example.com/timeout-check")
 		assert.ok(capturedSignal instanceof AbortSignal, "fetchWithConditionalCache must pass an AbortSignal by default")
 		const sec = new SecSource()
+		const secTopics = [{
+			id: "NVDA",
+			extends: "equity",
+			sources: ["sec"],
+			meta: { tickers: ["NVDA"] }
+		}]
 		const articles = await sec.fetchArticles({
-			leafTopics: [{
-				id: "NVDA",
-				extends: "equity",
-				sources: ["sec"],
-				meta: { tickers: ["NVDA"] }
-			}]
+			specs: partitionTopicSources(secTopics, [sec]).get(sec)
 		})
 		assert.equal(articles.length, 1)
 		assert.ok(articles[0].content.includes("NVIDIA\u2019s Chief Executive Officer"), "8-K body text must be extracted and numeric entities decoded")
@@ -1027,20 +1030,14 @@ test("Migration 028 removes stocktwits source, feed health, topic references, an
 	db.close()
 })
 
-test("feeds.pruneOrphans removes stale feed rows during scheduled RssSource polls without touching other source_ids", async function () {
+test("syncFeedSchedules prunes stale feed rows without touching unmanaged source_ids", function () {
 	const db = createDb(":memory:")
 	db.feeds.recordFetchResult("https://orphan.example.com/rss", { source_id: "RSS", status: 429, error: "HTTP 429" })
 	db.feeds.recordFetchResult("https://active.example.com/rss", { source_id: "RSS", status: 200, newItems: 1 })
 	db.feeds.recordFetchResult("https://finnhub.io/api/v1/news?category=general", { source_id: "Finnhub", status: 200, newItems: 2 })
 	const source = new RssSource()
-	source.fetchWithConditionalCache = async function () {
-		return { notModified: true, status: 304, response: null }
-	}
-	await source.fetchArticles({
-		db,
-		leafTopics: [{ id: "ACTIVE_T", sources: ["https://active.example.com/rss"] }],
-		respectSchedule: true
-	})
+	const partitioned = partitionTopicSources([{ id: "ACTIVE_T", sources: ["https://active.example.com/rss"] }], [source], db)
+	syncFeedSchedules(db, partitioned, { prune: true })
 	assert.equal(db.feeds.get("https://orphan.example.com/rss"), null, "Orphan RSS feed row must be pruned")
 	assert.ok(db.feeds.get("https://active.example.com/rss"), "Active RSS feed row must be retained")
 	assert.ok(db.feeds.get("https://finnhub.io/api/v1/news?category=general"), "Finnhub feed row must not be touched by RSS prune")
@@ -1132,7 +1129,7 @@ test("RssSource resolves relative item links against feedUrl", async function ()
 	try {
 		const rss = new RssSource()
 		const articles = await rss.fetchArticles({
-			leafTopics: [{ id: "energy", owner_id: "", sources: ["https://www.eia.gov/rss/press_rss.xml"] }]
+			specs: partitionTopicSources([{ id: "energy", owner_id: "", sources: ["https://www.eia.gov/rss/press_rss.xml"] }], [rss]).get(rss)
 		})
 		assert.equal(articles.length, 1)
 		assert.equal(articles[0].url, "https://www.eia.gov/pressroom/releases/press594.php")
@@ -1208,19 +1205,20 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 	}
 	try {
 		const rss = new RssSource()
+		const hydrateTopics = [
+			{
+				id: "monetary_policy",
+				owner_id: "",
+				sources: ["https://www.federalreserve.gov/feeds/press_all.xml"]
+			},
+			{
+				id: "USER_TOPIC",
+				owner_id: "u_bob",
+				sources: ["https://secondary.example.com/rss.xml"]
+			}
+		]
 		const articles = await rss.fetchArticles({
-			leafTopics: [
-				{
-					id: "monetary_policy",
-					owner_id: "",
-					sources: ["https://www.federalreserve.gov/feeds/press_all.xml"]
-				},
-				{
-					id: "USER_TOPIC",
-					owner_id: "u_bob",
-					sources: ["https://secondary.example.com/rss.xml"]
-				}
-			]
+			specs: partitionTopicSources(hydrateTopics, [rss]).get(rss)
 		})
 		assert.equal(articles.length, 2)
 		const fedArt = articles.find(function (a) { return a.url.includes("federalreserve.gov") })
@@ -1398,15 +1396,44 @@ test("Source URL dispatch routes URLs by priority, enforces allowDomainMatch, an
 	const peers = [custom, sec, rss]
 	assert.equal(matchSource("https://www.sec.gov/news/pressreleases.rss", peers), rss)
 	assert.equal(matchSource("https://data.sec.gov/submissions/CIKNVDA.json", peers), sec)
-	const rssPlan = rss.collectScheduledFeeds({ db, leafTopics: [customTopic], respectSchedule: true, sources: peers })
-	const secPlan = sec.collectScheduledFeeds({ db, leafTopics: [customTopic], respectSchedule: true, sources: peers })
-	const customPlan = custom.collectScheduledFeeds({ db, leafTopics: [customTopic], respectSchedule: true, sources: peers })
+	const partitioned = partitionTopicSources([customTopic], peers, db)
+	syncFeedSchedules(db, partitioned, { prune: true })
+	const rssPlan = rss.prepareDueSpecs(partitioned.get(rss), { db, respectSchedule: true })
+	const secPlan = sec.prepareDueSpecs(partitioned.get(sec), { db, respectSchedule: true })
+	const customPlan = custom.prepareDueSpecs(partitioned.get(custom), { db, respectSchedule: true })
 	assert.deepEqual(rssPlan.dueSpecs.map(function (s) { return s.url }), ["https://www.sec.gov/news/pressreleases.rss"])
 	assert.deepEqual(secPlan.dueSpecs.map(function (s) { return s.url }), ["https://data.sec.gov/submissions/CIKNVDA.json"])
 	assert.deepEqual(customPlan.dueSpecs.map(function (s) { return s.url }), ["custom://alice/posts"])
 	assert.equal(db.feeds.get("https://www.sec.gov/news/pressreleases.rss").source_id, "RSS")
 	assert.equal(db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json").source_id, "SEC")
 	assert.equal(db.feeds.get("custom://alice/posts").source_id, "CUSTOM")
+	await assert.rejects(
+		function () { return rss.fetchArticles({ db, leafTopics: [customTopic] }) },
+		TypeError
+	)
+	await assert.rejects(
+		function () { return sec.fetchArticles({ db, leafTopics: [customTopic] }) },
+		TypeError
+	)
+	// Ownership migration: URL previously stored as RSS is claimed by a higher-priority adapter without being pruned
+	db.feeds.recordFetchResult("https://www.sec.gov/news/pressreleases.rss", { source_id: "RSS", status: 200, etag: "\"keep-etag\"" })
+	class OverridePressSource extends BaseSource {
+		static sourceId = "OVERRIDE"
+		static allowDomainMatch = false
+		static matchesUrl (url) {
+			return typeof url === "string" && url.includes("pressreleases.rss")
+		}
+		constructor () {
+			super("Override", { sourceId: OverridePressSource.sourceId })
+		}
+	}
+	const override = new OverridePressSource()
+	const migrated = partitionTopicSources([customTopic], [override, sec, rss], db)
+	syncFeedSchedules(db, migrated, { prune: true })
+	const migratedRow = db.feeds.get("https://www.sec.gov/news/pressreleases.rss")
+	assert.ok(migratedRow, "Migrated feed row must survive single-pass sync + prune")
+	assert.equal(migratedRow.source_id, "OVERRIDE")
+	assert.equal(migratedRow.etag, "\"keep-etag\"")
 	db.close()
 })
 

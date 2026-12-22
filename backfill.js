@@ -1,3 +1,5 @@
+import { partitionTopicSources, syncFeedSchedules } from "./sources/index.js"
+
 export function normalizeArticle(raw) {
 	if (!raw || typeof raw !== "object") return null
 	if (raw.specversion || (raw.type && raw.data && typeof raw.data === "object")) {
@@ -59,14 +61,16 @@ export async function fetchAndIngestFromSources(options = {}) {
 	let totalInserted = 0
 	let totalDuplicates = 0
 	const breakdown = {}
+	const partitioned = partitionTopicSources(leafTopics, sources, db)
+	syncFeedSchedules(db, partitioned, { prune: false })
 	for (const source of sources) {
 		try {
 			const articles = await source.fetchArticles({
 				db,
+				specs: partitioned.get(source) || [],
 				leafTopics,
 				lookbackMs,
-				forceFetch,
-				sources
+				forceFetch
 			})
 			let srcInserted = 0
 			let srcDups = 0

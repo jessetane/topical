@@ -7,8 +7,7 @@ import { JevScorer, mapJevScoreToDelta } from "../scorers/jev.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { Synthesizer } from "../synthesizer.js"
-import { RssSource } from "../sources/rss.js"
-import { SecSource } from "../sources/sec.js"
+import { RssSource, SecSource, partitionTopicSources, syncFeedSchedules } from "../sources/index.js"
 import { get as getTopic } from "../api/topics.js"
 
 test("Database Migration 020: backfills last_routed_seq and seeds persistent feeds table", async function() {
@@ -500,10 +499,12 @@ test("RssSource respectSchedule & logs.deleteSince", async function() {
 		return { notModified: true, status: 304, response: null }
 	}
 	const topic = { id: "SCHED_TEST", owner_id: "", sources: [feedUrl] }
-	await freshRss.fetchArticles({ db: db, leafTopics: [topic], respectSchedule: true })
+	const schedPart = partitionTopicSources([topic], [freshRss], db)
+	syncFeedSchedules(db, schedPart, { prune: true })
+	await freshRss.fetchArticles({ db: db, specs: schedPart.get(freshRss), respectSchedule: true })
 	assert.equal(networkCalled, false, "RssSource with respectSchedule=true must skip feeds whose next_fetch_at is in the future even with a cold httpCache")
 	assert.equal(freshRss.httpCache.get(feedUrl)?.etag, "\"etag-123\"", "Cold httpCache must be hydrated from persistent feeds row")
-	await freshRss.fetchArticles({ db: db, leafTopics: [topic], forceFetch: true })
+	await freshRss.fetchArticles({ db: db, specs: schedPart.get(freshRss), forceFetch: true })
 	assert.equal(networkCalled, true, "forceFetch=true must bypass next_fetch_at schedule")
 	db.articles.insert({ id: "art_del_1", url: "https://example.com/del1", title: "Test deleteSince", content: "Content", source: "RSS", published_at: now })
 	db.logs.insert({ event: "analyzed", article_id: "art_del_1", topic_id: "SCHED_TEST", owner_id: "", score_delta: 0.2, created_at: now })
@@ -1212,8 +1213,10 @@ test("Adaptive feed polling: max_interval_ms overrides, 304 conditional caps, Ca
 		match: "Match user blog"
 	})
 	const sources = [sec, rss]
-	await rss.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true, sources })
-	await sec.fetchArticles({ db, leafTopics: [inflation, nvda, userCustom], respectSchedule: true, sources })
+	const partitioned = partitionTopicSources([inflation, nvda, userCustom], sources, db)
+	syncFeedSchedules(db, partitioned, { prune: true })
+	await rss.fetchArticles({ db, specs: partitioned.get(rss), respectSchedule: true })
+	await sec.fetchArticles({ db, specs: partitioned.get(sec), respectSchedule: true })
 	const ppiFeed = db.feeds.get("https://www.bls.gov/feed/ppi.rss")
 	const wsjFeed = db.feeds.get("https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness")
 	const secNvdaFeed = db.feeds.get("https://data.sec.gov/submissions/CIKNVDA.json")

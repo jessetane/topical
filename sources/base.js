@@ -1,5 +1,4 @@
-import { resolveTopicSourceEntries, interpolateTopicTemplate, isSourceUri } from "./url.js"
-import { resolveMaxIntervalMs, DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
+import { DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 
 export function matchSource (url, sources) {
 	if (typeof url !== "string" || !Array.isArray(sources)) return null
@@ -64,16 +63,7 @@ export class BaseSource {
 		return this.constructor.matchesUrl(url)
 	}
 
-	ownsUrl (url, peerSources = null) {
-		if (Array.isArray(peerSources) && peerSources.length > 0) {
-			const owner = matchSource(url, peerSources)
-			return owner === this || owner === this.constructor
-		}
-		return this.matchesUrl(url)
-	}
-
-	collectScheduledFeeds (options = {}) {
-		const leafTopics = options.leafTopics || []
+	prepareDueSpecs (specs = [], options = {}) {
 		const db = options.db || null
 		const now = options.now || Date.now()
 		const forceFetch = Boolean(options.forceFetch)
@@ -81,58 +71,8 @@ export class BaseSource {
 		const effectiveMaxAge = options.maxAgeMs || (respectSchedule ? this.maxAgeMs : (options.lookbackMs || this.maxAgeMs))
 		const cutoff = now - effectiveMaxAge
 		const isLiveScheduledPoll = Boolean(respectSchedule && !forceFetch && !options.maxAgeMs && db?.feeds)
-		const specMap = new Map()
-		for (const topic of leafTopics) {
-			const entries = resolveTopicSourceEntries(topic, db)
-			for (const entry of entries) {
-				const rawUrl = entry?.url ? String(entry.url).trim() : ""
-				if (!rawUrl || !this.ownsUrl(rawUrl, options.sources)) continue
-				const entryMaxMs = resolveMaxIntervalMs(entry)
-				const isPlatform = Boolean(entry.isPlatform)
-				const expanded = interpolateTopicTemplate(rawUrl, topic)
-				for (const concreteUrl of expanded) {
-					if (!concreteUrl) continue
-					let spec = specMap.get(concreteUrl)
-					if (!spec) {
-						spec = {
-							url: concreteUrl,
-							maxIntervalMs: entryMaxMs,
-							isPlatform,
-							templates: new Set(),
-							primaryTemplate: concreteUrl,
-							lastFetchedAt: null,
-							watermarkAt: 0
-						}
-						specMap.set(concreteUrl, spec)
-					} else {
-						if (entryMaxMs < spec.maxIntervalMs) spec.maxIntervalMs = entryMaxMs
-						if (isPlatform) spec.isPlatform = true
-					}
-					spec.templates.add(rawUrl.toLowerCase())
-				}
-			}
-		}
-		const allSpecs = Array.from(specMap.values())
-		const allUrls = allSpecs.map(function (s) { return s.url })
-		for (const spec of allSpecs) {
-			for (const tpl of spec.templates) {
-				if (isSourceUri(tpl)) {
-					spec.primaryTemplate = tpl
-					break
-				}
-			}
-		}
-		if (db?.feeds && typeof db.feeds.syncUrls === "function" && allSpecs.length > 0) {
-			db.feeds.syncUrls(
-				allSpecs.map(function (s) { return { url: s.url, maxIntervalMs: s.maxIntervalMs } }),
-				this.sourceId
-			)
-		}
-		if (respectSchedule && !forceFetch && db?.feeds && typeof db.feeds.pruneOrphans === "function") {
-			db.feeds.pruneOrphans(allUrls, [this.sourceId])
-		}
 		const dueSpecs = []
-		for (const spec of allSpecs) {
+		for (const spec of specs) {
 			const row = (db?.feeds && typeof db.feeds.get === "function") ? db.feeds.get(spec.url) : null
 			spec.lastFetchedAt = row?.last_fetched_at || null
 			spec.maxIntervalMs = Number(row?.max_interval_ms || spec.maxIntervalMs || DEFAULT_MAX_INTERVAL_MS)
@@ -151,7 +91,7 @@ export class BaseSource {
 			}
 			dueSpecs.push(spec)
 		}
-		return { allSpecs, dueSpecs, now, cutoff, effectiveMaxAge, isLiveScheduledPoll }
+		return { dueSpecs, now, cutoff, effectiveMaxAge, isLiveScheduledPoll }
 	}
 
 	async fetchArticles(options = {}) {

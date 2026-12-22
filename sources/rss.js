@@ -168,13 +168,15 @@ export class RssSource extends BaseSource {
 	}
 
 	async fetchArticles(options = {}) {
-		const leafTopics = options.leafTopics || []
-		if (!Array.isArray(leafTopics) || leafTopics.length === 0) return []
+		if (!Array.isArray(options.specs)) {
+			throw new TypeError("RssSource.fetchArticles requires partitioned options.specs array")
+		}
+		if (options.specs.length === 0) return []
 		const db = options.db || null
 		const forceFetch = Boolean(options.forceFetch)
 		const batch = this.createBatchContext()
 		const articles = []
-		const { dueSpecs, now, cutoff } = this.collectScheduledFeeds(options)
+		const { dueSpecs, now, cutoff } = this.prepareDueSpecs(options.specs, options)
 		if (dueSpecs.length === 0) return []
 		const userAgent = this.userAgent
 		const govUserAgent = this.govUserAgent

@@ -2,7 +2,7 @@ import { createDb } from "./db/index.js"
 import { Scorer } from "./scorer.js"
 import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
 import { DAGResolver, resolveActiveWatchlistTopicRefs } from "./dag.js"
-import { createDefaultSources } from "./sources/index.js"
+import { createDefaultSources, partitionTopicSources, syncFeedSchedules } from "./sources/index.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
@@ -245,6 +245,9 @@ export class Engine extends EventTarget {
 			console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
 			const fetchedArticles = []
 			const sourceDurations = []
+			const pollNow = Date.now()
+			const partitioned = partitionTopicSources(activeLeafTopics, this.sources, this.db)
+			syncFeedSchedules(this.db, partitioned, { prune: true })
 			const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
 			for (const source of this.sources) {
 				pollQueue.push(async function() {
@@ -253,9 +256,10 @@ export class Engine extends EventTarget {
 					try {
 						const articles = await source.fetchArticles({
 							db: this.db,
+							specs: partitioned.get(source) || [],
 							leafTopics: activeLeafTopics,
 							respectSchedule: true,
-							sources: this.sources
+							now: pollNow
 						})
 						if (this.running && articles && articles.length > 0) {
 							fetchedArticles.push(...articles)

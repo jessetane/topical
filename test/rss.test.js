@@ -1,7 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { RssSource } from "../sources/rss.js"
-import { SecSource } from "../sources/sec.js"
+import { RssSource, SecSource, partitionTopicSources, syncFeedSchedules } from "../sources/index.js"
 
 test("RssSource parses XML items correctly", function() {
 	const source = new RssSource()
@@ -263,14 +262,14 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 	try {
 		// Google News RSS feed
 		const gnewsArticles = await source.fetchArticles({
-			leafTopics: [{ id: "ABNB", sources: ["https://news.google.com/rss/search?q=%24{tickers}"], meta: { tickers: ["ABNB"] } }]
+			specs: partitionTopicSources([{ id: "ABNB", sources: ["https://news.google.com/rss/search?q=%24{tickers}"], meta: { tickers: ["ABNB"] } }], [source]).get(source)
 		})
 		assert.equal(gnewsArticles.length, 1)
 		assert.equal(gnewsArticles[0].source, "Google News RSS (Pluang)")
 
 		// Custom RSS feed
 		const customArticles = await source.fetchArticles({
-			leafTopics: [{ id: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }]
+			specs: partitionTopicSources([{ id: "CUSTOM", sources: ["https://newyorkyimby.com/feed"] }], [source]).get(source)
 		})
 		assert.equal(customArticles.length, 1)
 		assert.equal(customArticles[0].source, "RSS (Pluang)")
@@ -298,7 +297,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 			}
 		}
 		const channelTitleArticles = await source.fetchArticles({
-			leafTopics: [{ id: "CUSTOM2", sources: ["https://newyorkyimby.com/feed"] }]
+			specs: partitionTopicSources([{ id: "CUSTOM2", sources: ["https://newyorkyimby.com/feed"] }], [source]).get(source)
 		})
 		assert.equal(channelTitleArticles.length, 1)
 		assert.equal(channelTitleArticles[0].source, "RSS (New York YIMBY - Construction News)")
@@ -325,7 +324,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 			}
 		}
 		const domainArticles = await source.fetchArticles({
-			leafTopics: [{ id: "CUSTOM3", sources: ["https://newyorkyimby.com/category/real-estate/feed"] }]
+			specs: partitionTopicSources([{ id: "CUSTOM3", sources: ["https://newyorkyimby.com/category/real-estate/feed"] }], [source]).get(source)
 		})
 		assert.equal(domainArticles.length, 1)
 		assert.equal(domainArticles[0].source, "RSS (newyorkyimby.com/category/real-estate)")
@@ -411,7 +410,7 @@ test("SecSource resolves registered pull source sec from database and pulls comp
 	try {
 		const articles = await source.fetchArticles({
 			db,
-			leafTopics: [{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }]
+			specs: partitionTopicSources([{ id: "AAPL", extends: "equity", sources: ["sec"], meta: { tickers: ["AAPL"] } }], [source], db).get(source)
 		})
 
 		assert.ok(fetchedUrls.some(function(u) { return u.includes("submissions/CIK0000320193.json") }))
@@ -505,10 +504,10 @@ test("SecSource resolves sec source from store and fetches filings for ACI and A
 	try {
 		const articles = await source.fetchArticles({
 			db: bundle,
-			leafTopics: [
+			specs: partitionTopicSources([
 				{ id: "ACI", extends: "equity", meta: { tickers: ["ACI"] } },
 				{ id: "ABNB", extends: "equity", meta: { tickers: ["ABNB"] } }
-			]
+			], [source], bundle).get(source)
 		})
 
 		assert.ok(fetchedUrls.some(function(u) { return u.includes("CIK0001646972.json") }))
@@ -550,9 +549,11 @@ test("RssSource live scheduled polling retains articles within maxAgeMs even if 
 	}
 	try {
 		bundle.feeds.recordFetchResult("https://example.com/rss.xml", { now: Date.now() - 360000, status: 200, newItems: 0 })
+		const schedPart = partitionTopicSources([{ id: "CUSTOM_FEED", sources: ["https://example.com/rss.xml"] }], [source], bundle)
+		syncFeedSchedules(bundle, schedPart, { prune: true })
 		const articles = await source.fetchArticles({
 			db: bundle,
-			leafTopics: [{ id: "CUSTOM_FEED", sources: ["https://example.com/rss.xml"] }],
+			specs: schedPart.get(source),
 			respectSchedule: true,
 			lookbackMs: 120000
 		})
@@ -660,7 +661,9 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 	try {
 		const feedUrl = "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml"
 		const newPlatformTopic = { id: "NEW_PLATFORM_FEED", owner_id: "", sources: [feedUrl] }
-		const coldRssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], respectSchedule: true })
+		const fedPart = partitionTopicSources([newPlatformTopic], [rss], db)
+		syncFeedSchedules(db, fedPart, { prune: false })
+		const coldRssRes = await rss.fetchArticles({ db, specs: fedPart.get(rss), respectSchedule: true })
 		assert.equal(coldRssRes.length, 1, "Cold-start scheduled RSS poll (max_interval_ms = 5m -> 10m cap) must skip 18h-old yesterday items")
 		assert.equal(coldRssRes[0].title, "Fresh Fed Speech Today")
 		db.articles.insert(coldRssRes[0])
@@ -668,30 +671,34 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 		assert.ok(feedAfterCold.last_fetched_at > 0 && feedAfterCold.watermark_at > 0, "Cold-start poll must persist both last_fetched_at and watermark_at")
 		fedPollVersion = 2
 		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE url = ?").run(feedUrl)
-		const poll2RssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], respectSchedule: true })
+		const poll2RssRes = await rss.fetchArticles({ db, specs: fedPart.get(rss), respectSchedule: true })
 		assert.equal(poll2RssRes.length, 1, "Poll #2 returning HTTP 200 MUST still block 18h-old pre-watermark items while ingesting post-watermark delayed syndication")
 		assert.equal(poll2RssRes[0].title, "Delayed Syndication Speech Post Watermark")
 		db.articles.insert(poll2RssRes[0])
 		const flakyUrl = "https://flaky-feed.example.com/rss.xml"
 		const flakyTopic = { id: "FLAKY_FEED", owner_id: "", sources: [flakyUrl] }
-		const flakyPoll1 = await rss.fetchArticles({ db, leafTopics: [flakyTopic], respectSchedule: true })
+		const flakyPart = partitionTopicSources([flakyTopic], [rss], db)
+		syncFeedSchedules(db, flakyPart, { prune: false })
+		const flakyPoll1 = await rss.fetchArticles({ db, specs: flakyPart.get(rss), respectSchedule: true })
 		assert.equal(flakyPoll1.length, 0)
 		assert.ok(db.feeds.get(flakyUrl).watermark_at > 0, "Cold-start watermark_at must be persisted even if Poll #1 fails with HTTP 503")
 		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE url = ?").run(flakyUrl)
-		const flakyPoll2 = await rss.fetchArticles({ db, leafTopics: [flakyTopic], respectSchedule: true })
+		const flakyPoll2 = await rss.fetchArticles({ db, specs: flakyPart.get(rss), respectSchedule: true })
 		assert.equal(flakyPoll2.length, 1, "Poll #2 after Poll #1 HTTP 503 must still block 18h-old items")
 		assert.equal(flakyPoll2[0].title, "Fresh Post Outage Feed Item")
-		const backfillRssRes = await rss.fetchArticles({ db, leafTopics: [newPlatformTopic], lookbackMs: 3 * 86400000, forceFetch: true })
+		const backfillRssRes = await rss.fetchArticles({ db, specs: fedPart.get(rss), lookbackMs: 3 * 86400000, forceFetch: true })
 		assert.equal(backfillRssRes.length, 1, "Backfill (forceFetch: true, respectSchedule: false) must bypass ETag and watermark_at to fetch 18h-old item")
 		assert.equal(backfillRssRes[0].title, "Yesterday Afternoon Fed Speech")
 		const antTopic = { id: "ANT", owner_id: "", extends: "equity", sources: ["sec"], meta: { tickers: ["ANT"] } }
-		const coldSecRes = await sec.fetchArticles({ db, leafTopics: [antTopic], respectSchedule: true })
+		const antPart = partitionTopicSources([antTopic], [sec], db)
+		syncFeedSchedules(db, antPart, { prune: false })
+		const coldSecRes = await sec.fetchArticles({ db, specs: antPart.get(sec), respectSchedule: true })
 		assert.equal(tickerFetches, 1, "SecSource must refresh cached company_tickers.json on cache miss for newly listed IPO ticker ANT")
 		assert.equal(coldSecRes.length, 1, "Cold-start scheduled SEC poll must ingest 2m-old 8-K and skip 18h-old filing")
 		assert.ok(coldSecRes[0].title.includes("[SEC: ANT]"))
 		db.articles.insert(coldSecRes[0])
 		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE source_id = 'SEC'").run()
-		const poll2SecRes = await sec.fetchArticles({ db, leafTopics: [antTopic], respectSchedule: true })
+		const poll2SecRes = await sec.fetchArticles({ db, specs: antPart.get(sec), respectSchedule: true })
 		assert.equal(poll2SecRes.length, 0, "SEC Poll #2 returning HTTP 200 without ETag must still block 18h-old pre-watermark filing")
 	} finally {
 		globalThis.fetch = originalFetch
