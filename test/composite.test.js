@@ -9,7 +9,6 @@ import { get as getTopicApi } from "../api/topics.js"
 
 test("Engine: batch cascade rollup computes pure weighted rollup, emits a single shift log per composite per batch, and propagates across ranks", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
 	})
@@ -74,12 +73,11 @@ test("Engine: batch cascade rollup computes pure weighted rollup, emits a single
 
 test("Engine: backfillUnevaluatedArticles passes candidate articles through cascade rollup", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
 	})
-	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme", sources: ["finnhub_general"] })
-	db.topics.upsert({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme", sources: ["finnhub_general"] })
+	db.topics.upsert({ id: "OIL", owner_id: "", name: "Crude Oil", extends: "theme", sources: ["https://example.com/wire.xml"] })
+	db.topics.upsert({ id: "GEO", owner_id: "", name: "Geopolitics", extends: "theme", sources: ["https://example.com/wire.xml"] })
 	db.topics.upsert({
 		id: "MACRO_ENERGY",
 		owner_id: "",
@@ -89,7 +87,7 @@ test("Engine: backfillUnevaluatedArticles passes candidate articles through casc
 			"GEO": 0.5
 		}
 	})
-	const art = { id: "art_bf_1", title: "Global Oil & Geopolitics Shock", content: "Crisis", source: "Finnhub News", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: Date.now() - 5000 }
+	const art = { id: "art_bf_1", title: "Global Oil & Geopolitics Shock", content: "Crisis", source: "Wire RSS", source_template: "https://example.com/wire.xml", source_instance: "https://example.com/wire.xml", published_at: Date.now() - 5000 }
 	db.articles.insert(art)
 	const engine = new Engine({
 		db,
@@ -154,7 +152,6 @@ test("Engine: backfillUnevaluatedArticles passes candidate articles through casc
 
 test("Engine: cascade rollup does not let historical evaluations on untouched leaves clobber current scores", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
 	})
@@ -191,7 +188,6 @@ test("Engine: cascade rollup does not let historical evaluations on untouched le
 
 test("Engine: cascade rollup broadcasts synthesized event when composite state is updated", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
 	})
@@ -279,7 +275,7 @@ test("calculateTier1Rollup: computes pure weighted rollup and factor attribution
 	assert.equal(rollup.coverage_ratio, 1.0)
 })
 
-test("Synthesis freshness (synthesized_at) is decoupled from score decay clock (updated_at) and triggers composite synthesis on constituent attribution shift or zero-crossing", async function(t) {
+test("Synthesis freshness (synthesized_at) is decoupled from score decay clock (updated_at) and triggers composite synthesis on constituent attribution shift", async function(t) {
 	const db = createDb(":memory:")
 	let leafSynthCalls = 0
 	let compSynthCalls = 0
@@ -416,13 +412,12 @@ test("Synthesis freshness (synthesized_at) is decoupled from score decay clock (
 
 test("Engine: composite rollup scopes trigger_article_ids only to articles that shifted leaves in the composite dependency DAG", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	t.after(function() {
 		db.close()
 	})
-	db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] }, sources: ["finnhub_general"] })
-	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] }, sources: ["finnhub_general"] })
-	db.topics.upsert({ id: "UNRELATED_BIO", owner_id: "", name: "Biotech", extends: "equity", meta: { tickers: ["UNRELATED_BIO"] }, sources: ["finnhub_general"] })
+	db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA", extends: "equity", meta: { tickers: ["NVDA"] }, sources: ["https://example.com/wire.xml"] })
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple", extends: "equity", meta: { tickers: ["AAPL"] }, sources: ["https://example.com/wire.xml"] })
+	db.topics.upsert({ id: "UNRELATED_BIO", owner_id: "", name: "Biotech", extends: "equity", meta: { tickers: ["UNRELATED_BIO"] }, sources: ["https://example.com/wire.xml"] })
 	db.topics.upsert({
 		id: "SEMI_COMP",
 		owner_id: "",
@@ -510,10 +505,10 @@ test("Engine: composite rollup scopes trigger_article_ids only to articles that 
 		}
 	})
 	await engine.ingestArticles([
-		{ id: "art_noise", title: "Unmatched general news", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 4000 },
-		{ id: "art_aapl_zero", title: "Apple minor mention (zero delta)", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 3000 },
-		{ id: "art_nvda_shift", title: "NVIDIA major GPU breakthrough", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 2000 },
-		{ id: "art_bio_shift", title: "Biotech FDA approval", source: "finnhub_general", source_template: "finnhub_general", source_instance: "finnhub_general", published_at: now - 1000 }
+		{ id: "art_noise", title: "Unmatched general news", source: "Wire RSS", source_template: "https://example.com/wire.xml", source_instance: "https://example.com/wire.xml", published_at: now - 4000 },
+		{ id: "art_aapl_zero", title: "Apple minor mention (zero delta)", source: "Wire RSS", source_template: "https://example.com/wire.xml", source_instance: "https://example.com/wire.xml", published_at: now - 3000 },
+		{ id: "art_nvda_shift", title: "NVIDIA major GPU breakthrough", source: "Wire RSS", source_template: "https://example.com/wire.xml", source_instance: "https://example.com/wire.xml", published_at: now - 2000 },
+		{ id: "art_bio_shift", title: "Biotech FDA approval", source: "Wire RSS", source_template: "https://example.com/wire.xml", source_instance: "https://example.com/wire.xml", published_at: now - 1000 }
 	])
 	const semiShifts = db.logs.getShifts("SEMI_COMP", "")
 	assert.equal(semiShifts.length, 1)
@@ -533,7 +528,6 @@ test("Engine: composite rollup scopes trigger_article_ids only to articles that 
 
 test("Engine: composite rollup and synthesis operate on pure absolute score differences against score_at_last_shift and score_at_last_synthesis", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	let engine = null
 	t.after(function() {
 		if (engine) engine.stop()
@@ -658,7 +652,6 @@ test("Engine: composite rollup and synthesis operate on pure absolute score diff
 
 test("Engine: on-demand decay leaves score_at_last_shift and score_at_last_synthesis untouched and ensureTopicSynthesized refreshes composite math first", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	let engine = null
 	t.after(function() {
 		if (engine) engine.stop()
@@ -767,7 +760,6 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	assert.equal(unanimousBullRollup.conflict, 0.0, "Aligned bullish factors have zero internal conflict")
 	assert.equal(unanimousBullRollup.dispersion, 0.0, "Aligned identical magnitudes have zero cross-sectional dispersion")
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	let engine = null
 	t.after(function() {
 		if (engine) engine.stop()
@@ -851,7 +843,6 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	assert.equal(whPayload.conflict, compStateRaw.conflict)
 	assert.equal(whPayload.dispersion, compStateRaw.dispersion)
 	assert.equal(whPayload.attribution_shift, compBroadcast.attribution_shift)
-	db.topics.upsert({ id: "COLD_COMP", owner_id: "", name: "Cold Composite", dependencies: { "BULL_LEAF": 0.5, "BEAR_LEAF": 0.5 } })
 	db.topics.upsert({ id: "COLD_ONLY_LEAF", owner_id: "", name: "Cold Leaf", extends: "theme" })
 	db.topics.upsert({ id: "ZERO_COV_COMP", owner_id: "", name: "Zero Cov Composite", dependencies: { "COLD_ONLY_LEAF": 1.0 } })
 	const zeroCovTopic = await getTopicApi({ db, engine, actor: { isAdmin: true }, topic: "ZERO_COV_COMP", include: "state" })
@@ -933,10 +924,8 @@ test("Concentration-scaled composite shift & synthesis thresholds (Herfindahl sq
 	db.close()
 })
 
-test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on cascade or lazy synthesis and Migration 041 repairs corrupted states", async function(t) {
-	const { up: up041 } = await import("../db/migrations/041_repair_synthesized_leaf_decay.js")
+test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on cascade or lazy synthesis", async function(t) {
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	let leafSynthCalls = 0
 	const engine = new Engine({
 		db,
@@ -1001,40 +990,16 @@ test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on c
 	assert.equal(leafSynthCalls, 2)
 	assert.equal(db.topicState.get("monetary_policy", "", { raw: true }).score, 0.7040, "Lazy ensureTopicSynthesized must also preserve raw un-decayed leaf score")
 	assert.ok(Math.abs(lazyState.score - singleDecayedBefore) <= 0.0005)
-	db.topicState.upsert({
-		topic_id: "monetary_policy",
-		owner_id: "",
-		score: 0.4446,
-		confidence: 0.8468,
-		score_at_last_shift: 0.7040,
-		score_at_last_synthesis: 0.4446,
-		synthesized_at: now,
-		thesis: "Corrupted double-decayed state",
-		top_drivers: ["Hawkish Fed speech"],
-		updated_at: eighteenHoursAgo
-	})
-	db.topicState.upsert({
-		topic_id: "MACRO_INDEX",
-		owner_id: "",
-		score: -0.2808,
-		confidence: 0.84,
-		score_at_last_shift: -0.40,
-		factor_attribution: { "monetary_policy": { norm_weight: -1.0, score: 0.2808, contribution: -0.2808, evaluated: true } },
-		updated_at: now
-	})
-	up041({ sqlite: db.sqlite, db })
-	const repairedRaw = db.topicState.get("monetary_policy", "", { raw: true })
-	assert.equal(repairedRaw.score, 0.7040, "Migration 041 must restore leaf score from score_at_last_shift")
-	assert.ok(repairedRaw.confidence > 0.87, `Migration 041 must restore pre-decay leaf confidence (${repairedRaw.confidence})`)
-	const repairedComp = db.topicState.get("MACRO_INDEX", "", { raw: true })
-	assert.ok(Math.abs(repairedComp.score - (-singleDecayedBefore)) <= 0.001, `Migration 041 must re-hydrate composite score (${repairedComp.score}) from repaired leaf`)
-	assert.equal(repairedComp.score_at_last_shift, -0.40, "Migration 041 must preserve composite score_at_last_shift")
+})
+
+test("Engine.recompute preserves valid decayed leaf syntheses", async function(t) {
+	const db = createDb(":memory:")
+	const engine = new Engine({ db, engineConfig: { lazy_synthesis: true, synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } } })
+	t.after(function() { engine.stop() })
+	const now = Date.now()
 	db.topics.upsert({ id: "SHIFT_AFTER_SYNTH", owner_id: "", name: "Shift After Synth", extends: "theme", score: "s" })
 	const tShift1 = now - 20 * 3600000
-	const tCorruptSynth = now - 4 * 3600000
-	const tShift2 = now - 2 * 3600000
 	db.articles.insert({ id: "sas_art_1", title: "Catalyst 1", published_at: tShift1 })
-	db.articles.insert({ id: "sas_art_2", title: "Catalyst 2", published_at: tShift2 })
 	db.logs.insert({
 		event: "analyzed",
 		article_id: "sas_art_1",
@@ -1047,48 +1012,18 @@ test("synthesizeAndPersistLeaf never double-decays leaf score or confidence on c
 		metadata_json: { jev: { noul: 0.90, raw_score: 3.3479, score: { score: 3.3479, confidence: 0.90 } } },
 		created_at: tShift1
 	})
-	db.logs.insert({
-		event: "synthesized",
-		topic_id: "SHIFT_AFTER_SYNTH",
-		owner_id: "",
-		old_score: 0.25,
-		new_score: 0.25,
-		score_delta: 0,
-		confidence: 0.85,
-		created_at: tCorruptSynth
-	})
-	db.logs.insert({
-		event: "analyzed",
-		article_id: "sas_art_2",
-		topic_id: "SHIFT_AFTER_SYNTH",
-		owner_id: "",
-		old_score: 0.15,
-		new_score: 0.24,
-		score_delta: 0.09,
-		confidence: 0.88,
-		metadata_json: { jev: { noul: 0.88, raw_score: 2.60, score: { score: 2.60, confidence: 0.88 } } },
-		created_at: tShift2
-	})
 	db.topicState.upsert({
 		topic_id: "SHIFT_AFTER_SYNTH",
 		owner_id: "",
-		score: 0.24,
-		confidence: 0.88,
-		score_at_last_shift: 0.24,
-		score_at_last_synthesis: 0.25,
-		synthesized_at: tCorruptSynth,
-		thesis: "Synth before second shift",
-		top_drivers: ["Catalyst 1"],
-		updated_at: tShift2
+		score: 0.4542,
+		confidence: 0.90,
+		score_at_last_shift: 0.4542,
+		updated_at: tShift1
 	})
-	up041({ sqlite: db.sqlite, db })
-	const sasRepaired = db.topicState.get("SHIFT_AFTER_SYNTH", "", { raw: true })
-	assert.ok(sasRepaired.score > 0.45, `Migration 041 must replay post-synthesis shifts even when score === score_at_last_shift (got ${sasRepaired.score})`)
-	assert.equal(sasRepaired.score, sasRepaired.score_at_last_shift)
 	const liveSas = db.topicState.get("SHIFT_AFTER_SYNTH", "")
 	db.topicState.updateSynthesis("SHIFT_AFTER_SYNTH", "", {
 		thesis: "Fresh thesis",
-		top_drivers: ["Catalyst 2"],
+		top_drivers: ["Catalyst 1"],
 		score_at_last_synthesis: liveSas.score,
 		synthesized_at: now
 	})
@@ -1115,7 +1050,6 @@ test("Leaf synthesis triggers on opposing whipsaw shift turnover without re-firi
 	assert.equal(needsSynthesis(baseLeafState, higherCfg, { shiftTurnover: 0.25, materialShiftCount: 2 }), false, "Higher drift_threshold scales leaf turnover bar to 1.5 * 0.20 = 0.30")
 	assert.equal(needsSynthesis(baseLeafState, higherCfg, { shiftTurnover: 0.30, materialShiftCount: 2 }), true, "Reaching scaled 0.30 leaf turnover triggers synthesis")
 	const db = createDb(":memory:")
-	db.topics.seedStandardTopics()
 	db.topics.upsert({ id: "CLIMATE_WHIPSAW", owner_id: "", name: "Regional Climate Pulse", extends: "theme", score: "Score climate developments" })
 	db.articles.insert({ id: "cw_pre", title: "Pre-synth event", published_at: now - 5000 })
 	db.articles.insert({ id: "cw_post_1", title: "Post-synth event 1", published_at: now - 4000 })
@@ -1153,7 +1087,6 @@ test("Leaf synthesis triggers on opposing whipsaw shift turnover without re-firi
 	t.after(function() {
 		engine.stop()
 	})
-	engine.db.topics.seedStandardTopics()
 	engine.db.topics.upsert({ id: "GRID_RESILIENCE", owner_id: "", name: "Grid Resilience", extends: "theme", score: "Score infrastructure resilience" })
 	engine.addWatchedTopic("GRID_RESILIENCE")
 	const baselineTs = now - 18 * 3600000

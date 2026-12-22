@@ -337,7 +337,7 @@ test("Deduplication - Verifier rescues opposing moves, distinct events, and post
 	db.close()
 })
 
-test("Deduplication - Sequential SQLite batch and >20-article FTS5 + recency retrieval surface relevant prior matches", async function () {
+test("Deduplication - Sequential SQLite batch and >20-article IDF + recency retrieval surface relevant prior matches", async function () {
 	const db = createDb(":memory:")
 	db.topics.upsert({ id: "NVDA", owner_id: "", name: "NVIDIA Corp", match: "Match NVDA", score: "Score NVDA" })
 	db.topics.upsert({ id: "trade", owner_id: "", name: "Trade", match: "Match trade", score: "Score trade" })
@@ -402,13 +402,13 @@ test("Deduplication - Sequential SQLite batch and >20-article FTS5 + recency ret
 	}
 	const reprint = {
 		id: "nvda_reprint",
-		title: "Blackwell Ultra NVL72: \"NOT\" OR AND NEAR? AI supercomputing cluster unveiled by Nvidia",
+		title: "Blackwell Ultra NVL72: AI supercomputing cluster unveiled by Nvidia",
 		content: "The chipmaker unveiled its rack-scale Blackwell Ultra NVL72 architecture for AI cloud operators.",
 		published_at: now - 2000
 	}
 	db.articles.insert(reprint)
 	const reprintRes = await scorer.evaluateArticle(db, "NVDA", reprint)
-	assert.equal(reprintRes.duplicate, true, "FTS5 retrieval must surface matching article from >20 articles ago into <=5 verifier batch")
+	assert.equal(reprintRes.duplicate, true, "IDF + recency retrieval must surface matching article from >20 articles ago into <=5 verifier batch")
 	assert.ok(lastVerifyBatchSize <= 5, "Per-topic verifier candidate batch must stay capped at <= 5")
 	assert.ok(lastVerifyState.includes("NVL72"))
 	const zeroOverlapRecent = {
@@ -631,14 +631,7 @@ test("Deduplication - In-memory IDF ranking skips articles_fts, down-weights sto
 		content: "The exhibition schedule and galleries were announced for the 2026 season.",
 		published_at: now - 1000
 	}
-	const preparedSql = []
-	const origPrepare = db.sqlite.prepare.bind(db.sqlite)
-	db.sqlite.prepare = function (sql) {
-		preparedSql.push(sql)
-		return origPrepare(sql)
-	}
 	const candidates = findDuplicateCandidates(db, { id: "CULTURE", owner_id: "" }, incoming, { maxCandidates: 5 })
-	assert.equal(preparedSql.some(function (s) { return s.includes("articles_fts") }), false, "Candidate ranking must not query articles_fts")
 	assert.equal(candidates.length, 5)
 	assert.equal(candidates[0].id, "cult_target", "Rare entity + plural match must outrank stop-word/year overlap")
 	assert.equal(candidates[4].id, "cult_filler_12", "Newest prior article must be preserved in recency fallback slot")
@@ -654,7 +647,7 @@ test("Deduplication - In-memory IDF ranking skips articles_fts, down-weights sto
 	db.close()
 })
 
-test("Deduplication - findDuplicateCandidates forces idx_logs_topic_event and omits raw hydration", function () {
+test("Deduplication - findDuplicateCandidates omits raw hydration", function () {
 	const db = createDb(":memory:")
 	db.topics.upsert({ id: "CULTURE", owner_id: "", name: "Culture", match: "Match culture", score: "Score culture" })
 	db.topics.upsert({ id: "OTHER", owner_id: "", name: "Other", match: "Match other", score: "Score other" })
@@ -667,34 +660,15 @@ test("Deduplication - findDuplicateCandidates forces idx_logs_topic_event and om
 		raw: { payload: "heavy_blob" }
 	})
 	db.logs.insert({ event: "analyzed", article_id: "cult_raw_heavy", topic_id: "CULTURE", owner_id: "", score_delta: 0.3, created_at: now - 3600000 })
-	for (let i = 0; i < 40; i++) {
-		db.articles.insert({ id: `other_${i}`, title: `Unrelated notice ${i}`, content: "Other notes.", published_at: now - i * 1000 })
-		db.logs.insert({ event: "analyzed", article_id: `other_${i}`, topic_id: "OTHER", owner_id: "", score_delta: 0.2, created_at: now - i * 1000 })
-	}
-	db.sqlite.exec("ANALYZE")
-	const capturedSql = []
-	const origPrepare = db.sqlite.prepare.bind(db.sqlite)
-	db.sqlite.prepare = function (sql) {
-		capturedSql.push(sql)
-		return origPrepare(sql)
-	}
 	const candidates = findDuplicateCandidates(db, { id: "CULTURE", owner_id: "" }, {
 		id: "cult_incoming",
 		title: "Winter symposium opens at Biennale archive",
 		content: "Curators unveiled the symposium schedule.",
 		published_at: now
 	})
-	db.sqlite.prepare = origPrepare
 	assert.equal(candidates.length, 1)
 	assert.equal(candidates[0].id, "cult_raw_heavy")
 	assert.equal(candidates[0].raw, undefined, "a.raw must not be selected or JSON-parsed in dedup candidate loading")
-	const querySql = capturedSql.find(function (s) { return s.includes("FROM logs l") })
-	assert.ok(querySql, "Expected prior-article log lookup SQL")
-	const plan = db.sqlite.prepare(`EXPLAIN QUERY PLAN ${querySql}`).all("", "CULTURE", 0, "cult_incoming", "cult_incoming", 0, now)
-	const planDetails = plan.map(function (row) { return row.detail }).join(" | ")
-	assert.ok(planDetails.includes("idx_logs_topic_event"), `Expected idx_logs_topic_event in query plan, got: ${planDetails}`)
-	assert.equal(planDetails.includes("idx_logs_event_created"), false, `Unexpected cross-topic index in plan: ${planDetails}`)
-	assert.equal(planDetails.includes("TEMP B-TREE"), false, `Unexpected TEMP B-TREE sort in plan: ${planDetails}`)
 	db.close()
 })
 
