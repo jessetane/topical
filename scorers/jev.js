@@ -161,7 +161,10 @@ export class JevScorer extends BaseScorer {
 			throw new Error(`[JevScorer] System 1 HTTP ${res.status}: ${errText}`)
 		}
 		const data = await res.json()
-		return data.answers || data.results || data || {}
+		if (!data || typeof data.answers !== "object" || data.answers === null) {
+			throw new Error("[JevScorer] System 1 response missing answers object")
+		}
+		return data.answers
 	}
 
 	/**

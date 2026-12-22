@@ -570,27 +570,22 @@ test("JevScorer stateless scoring: omits prior state/catalysts, passes full cont
 
 test("JevScorer Stage-2 extraction rejection: returns match false when geminiScorer rejects or returns null", async function() {
 	const db = createDb(":memory:")
-	const originalFetch = global.fetch
 	try {
-		global.fetch = async function(url) {
-			if (String(url).includes("/jev/infer")) {
+		const jev = new JevScorer("test-key", "jev-latest", {
+			fetch: async function() {
 				return {
 					ok: true,
 					status: 200,
 					json: async function() {
 						return {
-							results: {
+							answers: {
 								t_0_match: { noul: 0.85 },
 								t_1_match: { noul: 0.90 }
 							}
 						}
 					}
 				}
-			}
-			throw new Error("Unexpected fetch URL: " + url)
-		}
-		const jev = new JevScorer(null, null, {
-			endpoint: "http://localhost:9999/jev/infer",
+			},
 			engineConfig: { gemini: { api_key: "dummy-gemini-key" } }
 		})
 		jev.geminiScorer.evaluateAnalysis = async function(topicRef) {
@@ -627,7 +622,6 @@ test("JevScorer Stage-2 extraction rejection: returns match false when geminiSco
 		assert.equal(resNull.match, false, "Stage-2 null result must reject topic match")
 		assert.equal(resNull.entities, null, "Entities must be null on null Stage-2 result")
 	} finally {
-		global.fetch = originalFetch
 		db.close()
 	}
 })
