@@ -200,9 +200,11 @@ export class JevScorer extends BaseScorer {
 			for (let i = 0; i < batch.length; i++) {
 				const ans = answers[`dup_${i}`]
 				const noul = ans && typeof ans.noul === "number" ? ans.noul : (typeof ans === "number" ? ans : null)
+				if (!batch[i]?.id) {
+					throw new Error("[JevScorer] Duplicate candidate missing id")
+				}
 				const isDup = noul !== null ? noul >= minNoul : false
-				verdicts.set(batch[i], isDup)
-				if (batch[i]?.id) verdicts.set(batch[i].id, isDup)
+				verdicts.set(batch[i].id, isDup)
 			}
 		}
 		return verdicts

@@ -247,10 +247,7 @@ export class Scorer {
 			if (!scorerRef.dedupEnabled || !Array.isArray(matchedTopicIds) || matchedTopicIds.length === 0) return suppressed
 			const hasPairVerifier = !exactOnly && typeof scorerRef.provider?.verifyDuplicateCandidates === "function"
 			const pendingByTopic = new Map()
-			const uniqueByKey = new Map()
-			const candidateKey = function(c) {
-				return c.id || `${c.title || ""}:${(c.content || "").slice(0, 100)}`
-			}
+			const uniqueById = new Map()
 			for (const qTopic of matchedTopicIds) {
 				if (dupByTopic.has(qTopic)) {
 					suppressed.add(qTopic)
@@ -274,23 +271,15 @@ export class Scorer {
 				if (!hasPairVerifier) continue
 				pendingByTopic.set(qTopic, candidates)
 				for (const c of candidates) {
-					const key = candidateKey(c)
-					if (!uniqueByKey.has(key)) {
-						uniqueByKey.set(key, c)
+					if (!uniqueById.has(c.id)) {
+						uniqueById.set(c.id, c)
 					}
 				}
 			}
-			if (uniqueByKey.size > 0) {
-				const verdicts = await scorerRef.provider.verifyDuplicateCandidates(article, Array.from(uniqueByKey.values()))
-				const isVerifiedDup = function(c) {
-					if (!verdicts) return false
-					if (verdicts.has(c)) return Boolean(verdicts.get(c))
-					if (c.id && verdicts.has(c.id)) return Boolean(verdicts.get(c.id))
-					const canon = uniqueByKey.get(candidateKey(c))
-					return canon ? Boolean(verdicts.get(canon)) : false
-				}
+			if (uniqueById.size > 0) {
+				const verdicts = await scorerRef.provider.verifyDuplicateCandidates(article, Array.from(uniqueById.values()))
 				for (const [qTopic, cands] of pendingByTopic.entries()) {
-					const confirmedArt = cands.find(isVerifiedDup)
+					const confirmedArt = cands.find(function(c) { return Boolean(verdicts?.get(c.id)) })
 					if (confirmedArt) {
 						dupByTopic.set(qTopic, confirmedArt)
 						suppressed.add(qTopic)

@@ -331,9 +331,8 @@ test("Deduplication - Verifier rescues opposing moves, distinct events, and post
 	})
 	const chunkVerdicts = await chunkJev.verifyDuplicateCandidates(vixRise, thirteenCandidates)
 	assert.equal(chunkCalls, 3, "Candidate sets exceeding maxDupCandidates must chunk cleanly without starving later topics")
-	assert.equal(chunkVerdicts.get(thirteenCandidates[12]), true, "Candidate in final chunk must be verified rather than silently dropped")
-	assert.equal(chunkVerdicts.get("c_12"), true, "Verdict map must also key by article ID for cross-topic lookup")
-	assert.equal(chunkVerdicts.get(thirteenCandidates[0]), false, "Missing noul field must fail open (false) rather than silently suppressing real articles")
+	assert.equal(chunkVerdicts.get("c_12"), true, "Candidate in final chunk must be verified rather than silently dropped")
+	assert.equal(chunkVerdicts.get("c_0"), false, "Missing noul field must fail open (false) rather than silently suppressing real articles")
 	db.close()
 })
 
