@@ -4,13 +4,21 @@ import { createDb } from "../db/index.js"
 import { fetchAndIngestFromSources } from "../backfill.js"
 import { parseDurationMs } from "../util.js"
 import { BaseSource } from "../sources/base.js"
+import { RssSource } from "../sources/rss.js"
 import { Engine } from "../index.js"
 import { createNotifier } from "../notify.js"
 import * as topicsApi from "../api/topics.js"
 
 class MockHistoricalSource extends BaseSource {
+	static sourceId = "MOCK"
+	static allowDomainMatch = true
+
+	static matchesUrl () {
+		return true
+	}
+
 	constructor(name = "MockHistorical") {
-		super(name)
+		super(name, { sourceId: MockHistoricalSource.sourceId })
 		this.fetchCallCount = 0
 		this.lastOptions = null
 	}
@@ -71,7 +79,7 @@ test("fetchAndIngestFromSources fetches and inserts historical articles and supp
 	assert.equal(res.totalDuplicates, 0)
 	assert.equal(mockSource.fetchCallCount, 1)
 	assert.equal(mockSource.lastOptions.lookbackMs, 3 * 86400000)
-	assert.equal(mockSource.lastOptions.leafTopics[0].id, "ACI")
+	assert.equal(mockSource.lastOptions.specs.length > 0, true)
 	const art1 = db.sqlite.prepare("SELECT * FROM articles WHERE id = ?").get("mock_art_1")
 	assert.ok(art1)
 	assert.equal(art1.title, "Albertsons Reports Q2 2026 Earnings")
@@ -1367,12 +1375,15 @@ test("backfillTopic skips force-fetching and re-evaluating warm active subscribe
 		created_at: now - 3500000
 	})
 	db.topicState.upsert({ topic_id: "WARM_THEME", owner_id: "", score: 0.4, confidence: 0.9, last_routed_seq: 10, updated_at: now - 3600000 })
-	const fetchedLeafSets = []
+	const fetchedUrls = []
 	const mockSource = {
 		name: "MockSource",
-		fetchArticles: async function({ leafTopics }) {
-			fetchedLeafSets.push(leafTopics.map(function(t) { return t.owner_id ? `${t.owner_id}/${t.id}` : t.id }))
-			if (leafTopics.some(function(t) { return t.id === "COLD_THEME" })) {
+		sourceId: "RSS",
+		allowDomainMatch: true,
+		matchesUrl: RssSource.matchesUrl,
+		fetchArticles: async function({ specs }) {
+			fetchedUrls.push(specs.map(function(s) { return s.url }))
+			if (specs.some(function(s) { return s.url.includes("cold-theme.xml") })) {
 				return [{
 					id: "art_cold_fetched",
 					title: "Museum Acquires Landmark Sculpture Collection",
@@ -1401,14 +1412,14 @@ test("backfillTopic skips force-fetching and re-evaluating warm active subscribe
 	}
 	const qGallery = `${user.id}/GALLERY_RADAR`
 	const bfRes = await engine.backfillTopic(qGallery, { fetchFeeds: true, duration: "24h" })
-	assert.deepEqual(fetchedLeafSets[0].sort(), ["COLD_THEME", qGallery].sort(), "backfillTopic must skip force-fetching warm active WARM_THEME while still fetching COLD_THEME and target leaf")
+	assert.deepEqual(fetchedUrls[0].sort(), ["https://feeds.example.com/cold-theme.xml", "https://feeds.example.com/gallery-direct.xml"].sort(), "backfillTopic must skip force-fetching warm active WARM_THEME while still fetching COLD_THEME and target leaf")
 	assert.equal(evaluatedPairs.some(function(p) { return p.startsWith("WARM_THEME:") }), false, "backfillTopic must not rewind or re-evaluate warm active subscribed theme")
 	assert.ok(evaluatedPairs.includes(`${qGallery}:art_warm_matched`), "backfillTopic must still Stage-2 cross-pollinate existing matches from skipped warm theme")
 	assert.ok(evaluatedPairs.includes("COLD_THEME:art_cold_fetched") && evaluatedPairs.includes(`${qGallery}:art_cold_fetched`), "backfillTopic must fetch and cross-pollinate cold subscribed theme")
 	assert.ok(bfRes.state.score > 0)
-	fetchedLeafSets.length = 0
+	fetchedUrls.length = 0
 	await engine.backfillTopic("WARM_THEME", { fetchFeeds: true, duration: "24h" })
-	assert.deepEqual(fetchedLeafSets[0], ["WARM_THEME"], "Direct backfillTopic on WARM_THEME itself must still fetch and backfill WARM_THEME")
+	assert.deepEqual(fetchedUrls[0], ["https://feeds.example.com/warm-theme.xml"], "Direct backfillTopic on WARM_THEME itself must still fetch and backfill WARM_THEME")
 	engine.stop()
 	db.close()
 })

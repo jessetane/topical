@@ -606,6 +606,9 @@ test("Engine: watchTopics triggers 7-day network history backfill and scores lat
 	let capturedLookbackMs = null
 	engine.sources = [{
 		name: "MockFeed",
+		sourceId: "RSS",
+		allowDomainMatch: true,
+		matchesUrl: RssSource.matchesUrl,
 		fetchArticles: async function(opts) {
 			capturedLookbackMs = opts.lookbackMs
 			return remoteArticles
@@ -1149,6 +1152,9 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 		db,
 		sources: [{
 			name: "MockPollSource",
+			sourceId: "RSS",
+			allowDomainMatch: true,
+			matchesUrl: RssSource.matchesUrl,
 			fetchArticles: async function () {
 				executionOrder.push("poll:fetch")
 				return [{
