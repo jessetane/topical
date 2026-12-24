@@ -839,12 +839,12 @@ export class Engine extends EventTarget {
 		const notify = Boolean(options.notify)
 		const parsed = parseTopicId(topicRef)
 		const qualified = toQualifiedTopicId(parsed)
-		const windowStr = options.duration || options.windowStr || options.window || "3d"
+		const windowStr = options.duration || "3d"
 		let lookbackMs = options.lookbackMs || parseDurationMs(windowStr)
 		const maxAllowedLookbackMs = 5 * 24 * 3600000
 		if (lookbackMs > maxAllowedLookbackMs) lookbackMs = maxAllowedLookbackMs
 		const maxArticles = Number.isInteger(options.maxArticles) && options.maxArticles > 0 ? Math.min(options.maxArticles, 100) : 100
-		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : (options.networkFetch !== undefined ? Boolean(options.networkFetch) : true)
+		const fetchFeeds = options.fetchFeeds !== undefined ? Boolean(options.fetchFeeds) : true
 		this.loadActiveWatchlistTopics()
 		const activeTopicSet = this.dagResolver.getActiveTopicSet(this.watchedTopics, this.db)
 		const directLeafSet = new Set(this.dagResolver.getFlatLeafDependencies(qualified, this.db))
