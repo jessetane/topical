@@ -779,7 +779,7 @@ export class Engine extends EventTarget {
 		for (const topic of leafTopics) {
 			const qTopic = toQualifiedTopicId(topic)
 			const lParsed = parseTopicId(qTopic)
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, isSubscribedTheme: scopedIndex.activeThemes.has(qTopic), subscriptionIndex: scopedIndex })
+			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, subscriptionIndex: scopedIndex })
 			if (unanalyzed.length === 0) continue
 			const hasScoring = isScoredTopic(topic, this.db)
 			const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
@@ -945,7 +945,7 @@ export class Engine extends EventTarget {
 				maxCandidateSeqByTopic.set(qualified, 0)
 				continue
 			}
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, isSubscribedTheme: scopedIndex.activeThemes.has(qualified), subscriptionIndex: scopedIndex })
+			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, subscriptionIndex: scopedIndex })
 			let maxTopicSeq = 0
 			for (const art of unanalyzed) {
 				const artSeq = Number(art.seq || 0)

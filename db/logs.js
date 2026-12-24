@@ -91,14 +91,13 @@ export function createLogs (db, bundleRef = null) {
 }
 
 export function insert (db, log) {
-	const rawKey = log.topic_id || log.topic
-	const parsed = parseTopicRef(rawKey, log.owner_id)
+	const parsed = parseTopicRef(log.topic_id, log.owner_id)
 	const entitiesStr = log.entities !== undefined && log.entities !== null
 		? (typeof log.entities === "string" ? log.entities : JSON.stringify(log.entities))
 		: null
 	const metaStr = log.metadata_json !== undefined && log.metadata_json !== null
 		? (typeof log.metadata_json === "string" ? log.metadata_json : JSON.stringify(log.metadata_json))
-		: (log.meta_json !== undefined && log.meta_json !== null ? (typeof log.meta_json === "string" ? log.meta_json : JSON.stringify(log.meta_json)) : null)
+		: null
 	const event = log.event || (log.article_id ? "analyzed" : "synthesized")
 	const res = db.prepare(`
 		INSERT OR REPLACE INTO logs (event, article_id, topic_id, owner_id, old_score, new_score, score_delta, confidence, reason, entities, metadata_json, created_at)
@@ -112,7 +111,7 @@ export function insert (db, log) {
 		log.new_score !== undefined ? log.new_score : null,
 		log.score_delta !== undefined ? log.score_delta : null,
 		log.confidence !== undefined ? log.confidence : null,
-		log.reason || log.summary || null,
+		log.reason || null,
 		entitiesStr,
 		metaStr,
 		log.created_at || Date.now()
@@ -709,7 +708,6 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 	const chunkSize = 500
 	const subscriptionIndex = (typeof options === "object" && options.subscriptionIndex) ? options.subscriptionIndex : null
 	const sourceTypes = subscriptionIndex ? subscriptionIndex.sourceTypes : undefined
-	const isSubscribedTheme = Boolean(typeof options === "object" && options.isSubscribedTheme)
 	const hasMatchStage1 = Boolean(subscriptionIndex && typeof subscriptionIndex.matchStage1 === "function")
 	const selected = []
 	for (let i = 0; i < candidates.length && selected.length < maxArticles; i += chunkSize) {
@@ -737,13 +735,9 @@ export function getIncompleteArticlesForTopic (db, topic, options = {}, bundle =
 				cand.sources = []
 			}
 			let allowed = themeMatchedIds.has(cand.id) || isArticleSourceAllowedForTopic(effective, cand, bundle, sourceTypes)
-			if (!allowed) {
-				if (hasMatchStage1) {
-					const s1 = subscriptionIndex.matchStage1(cand)
-					allowed = s1.some(function(entry) { return entry.id === parsed.id && (entry.owner_id || "") === parsed.owner_id })
-				} else {
-					allowed = isSubscribedTheme
-				}
+			if (!allowed && hasMatchStage1) {
+				const s1 = subscriptionIndex.matchStage1(cand)
+				allowed = s1.some(function(entry) { return entry.id === parsed.id && (entry.owner_id || "") === parsed.owner_id })
 			}
 			if (allowed) {
 				selected.push(cand)
