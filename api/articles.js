@@ -1,6 +1,7 @@
 import { createError, hasCapability, resolveAccessibleTopics } from "./errors.js"
 import { formatArticle } from "../db/articles.js"
 import { parseFieldsOption } from "../db/options.js"
+import { normalizeArticle } from "../backfill.js"
 
 export {
 	list,
@@ -40,16 +41,9 @@ async function create ({ db, engine, actor, article, articles, data } = {}) {
 	const payload = data !== undefined ? data : (articles !== undefined ? articles : article)
 	if (Array.isArray(payload)) {
 		rawArticles = payload
-	} else if (payload && payload.items && Array.isArray(payload.items)) {
+	} else if (payload && Array.isArray(payload.items)) {
 		rawArticles = payload.items.map(function(item) {
-			return {
-				id: item.id,
-				title: item.title,
-				content: item.content_text || item.content_html || item.content || item.summary || "",
-				url: item.url || item.external_url || "",
-				source: payload.title || "json_feed",
-				published_at: item.date_published ? new Date(item.date_published).getTime() : Date.now()
-			}
+			return { ...item, source: item.source || payload.title || "json_feed" }
 		})
 	} else if (payload && payload.specversion && payload.data) {
 		rawArticles = Array.isArray(payload.data) ? payload.data : [payload.data]
@@ -65,18 +59,12 @@ async function create ({ db, engine, actor, article, articles, data } = {}) {
 		if (!rawSource) {
 			throw createError("Article source is required.", 400)
 		}
-		const sourceInstance = a.source_instance || rawSource
-		const sourceTemplate = a.source_template || rawSource
-		normalizedArticles.push({
-			id: a.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-			title: a.title || "",
-			content: a.content || a.body || "",
-			url: a.url || "",
-			source: rawSource,
-			source_instance: sourceInstance,
-			source_template: sourceTemplate,
-			published_at: a.published_at ? Number(a.published_at) : Date.now()
-		})
+		const art = normalizeArticle({ ...a, source: rawSource })
+		art.id = art.id || `art_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+		art.url = art.url || ""
+		art.source_instance = art.source_instance || rawSource
+		art.source_template = art.source_template || rawSource
+		normalizedArticles.push(art)
 	}
 	let routedCount = 0
 	if (engine && typeof engine.ingestArticles === "function") {
