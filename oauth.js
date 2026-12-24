@@ -1,7 +1,5 @@
 import crypto from "node:crypto"
 
-export const DEFAULT_ALLOWED_REDIRECT_DOMAINS = "antigravity.google,google.com,claude.ai,anthropic.com,chatgpt.com,openai.com,cursor.sh,cursor.com,windsurf.com,codeium.com,vscode.dev,github.dev"
-
 const KNOWN_CLIENT_NAMES = {
 	"antigravity.google": "Google Antigravity",
 	"claude.ai": "Claude",
@@ -80,7 +78,7 @@ export function isAllowedRedirectUri (uri) {
 	}
 	if (protocol === "https:") {
 		if (!host) return false
-		if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "antigravity.google" || host.endsWith(".antigravity.google")) {
+		if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
 			return true
 		}
 		const explicitDomains = process.env.ALLOWED_REDIRECT_DOMAINS && process.env.ALLOWED_REDIRECT_DOMAINS.trim()
