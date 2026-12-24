@@ -1,23 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import crypto from "node:crypto"
-import { createServer } from "../server.js"
-import { createDb } from "../db/index.js"
+import { startTestServer } from "./helpers.js"
 
 test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Resource Suite", async function (t) {
-	const testDb = createDb(":memory:")
-	const server = createServer({
-		db: testDb,
+	const { db: testDb, baseUrl } = await startTestServer(t, {
 		appName: "Topical",
 		appUrl: "http://127.0.0.1:9199",
-		port: 9199,
-		host: "127.0.0.1"
-	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
-		testDb.close()
+		port: 9199
 	})
 	await t.test("Discovery endpoints: Protected Resource (RFC 9728), Authorization Server (RFC 8414), and OIDC", async function () {
 		const prRes = await fetch(`${baseUrl}/.well-known/oauth-protected-resource`)

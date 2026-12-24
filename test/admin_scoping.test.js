@@ -1,24 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createServer } from "../server.js"
-import { createDb } from "../db/index.js"
 import { createMcpHandler } from "../mcp.js"
 import * as api from "../api/index.js"
+import { startTestServer } from "./helpers.js"
 
 test("Admin Object Scoping & Parameterized Cross-Tenant Listing Suite", async function (t) {
-	const testDb = createDb(":memory:")
-	const server = createServer({
-		db: testDb,
+	const { db: testDb, baseUrl } = await startTestServer(t, {
 		appName: "Test App",
 		appUrl: "http://127.0.0.1:9200",
-		port: 9200,
-		host: "127.0.0.1"
-	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
-		testDb.close()
+		port: 9200
 	})
 	const adminUser = testDb.users.create({
 		id: "admin_user_1",

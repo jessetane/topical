@@ -4,21 +4,13 @@ import { createServer } from "../server.js"
 import { createHttpHandler } from "../http.js"
 import { createDb } from "../db/index.js"
 import { Engine } from "../index.js"
+import { startTestServer } from "./helpers.js"
 
 test("HTTP, Static Files & Magic Link Auth Suite", async function (t) {
-	const testDb = createDb(":memory:")
-	const server = createServer({
-		db: testDb,
+	const { db: testDb, server, baseUrl } = await startTestServer(t, {
 		appName: "Test App",
 		appUrl: "http://127.0.0.1:8999",
-		port: 8999,
-		host: "127.0.0.1"
-	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
-		testDb.close()
+		port: 8999
 	})
 	await t.test("GET /api/health returns ok", async function () {
 		assert.equal(server.httpServer.keepAliveTimeout, 65000)
@@ -1058,17 +1050,12 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 	})
 	const engine = new Engine({ db, topics: ["NVDA", "SEMI_COMP"], synthesizer: null })
 	engine.scorer.provider = mockProvider
-	const server = createServer({
+	const { baseUrl } = await startTestServer(t, {
 		db,
 		engine,
-		appName: "Stream Test",
-		host: "127.0.0.1",
-		port: 0
+		appName: "Stream Test"
 	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
+	t.after(function () {
 		engine.stop()
 	})
 	const trader = db.users.create({ email: "quant@example.com", capabilities: ["paid"] })
@@ -1515,19 +1502,9 @@ test("Live SSE Stream (GET /api/sse) and Gapless Shift Cursors (GET /api/shifts?
 })
 
 test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation & topic ACLs", async function (t) {
-	const testDb = createDb(":memory:")
-	const server = createServer({
-		db: testDb,
+	const { db: testDb, baseUrl } = await startTestServer(t, {
 		appName: "Topical",
-		appUrl: "http://127.0.0.1:9199",
-		port: 0,
-		host: "127.0.0.1"
-	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
-		testDb.close()
+		appUrl: "http://127.0.0.1:9199"
 	})
 	const alice = testDb.users.create({ id: "art_alice", email: "alice@art.test", capabilities: ["paid"] })
 	const bob = testDb.users.create({ id: "art_bob", email: "bob@art.test" })
@@ -1695,19 +1672,9 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 })
 
 test("Canonical topic.state, decay-accurate ?since= deltas, and topic list filters/sorting", async function (t) {
-	const db = createDb(":memory:")
-	const server = createServer({
-		db,
+	const { db, baseUrl } = await startTestServer(t, {
 		engine: null,
-		appName: "Brief Test",
-		host: "127.0.0.1",
-		port: 0
-	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
-		db.close()
+		appName: "Brief Test"
 	})
 	const user = db.users.create({ email: "brief@example.com", username: "briefuser", capabilities: ["paid"] })
 	const token = db.sessions.create(user.id, { type: "bearer", name: "brief-cli", client_id: "api", ttlDays: null }).token

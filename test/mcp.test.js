@@ -1,8 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createServer } from "../server.js"
 import { createMcpHandler } from "../mcp.js"
 import { createDb } from "../db/index.js"
+import { startTestServer } from "./helpers.js"
 
 test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function (t) {
 	const testDb = createDb(":memory:")
@@ -26,19 +26,15 @@ test("MCP JSON-RPC 2.0 Streamable HTTP & unified http_api Suite", async function
 			return { routedCount: articles.length }
 		}
 	}
-	const server = createServer({
+	const { baseUrl } = await startTestServer(t, {
 		db: testDb,
 		engine: mockEngine,
 		appName: "Topical",
 		appUrl: "http://127.0.0.1:9195",
 		adminKey: "secret-mcp-admin-key",
-		port: 9195,
-		host: "127.0.0.1"
+		port: 9195
 	})
-	const listenInfo = await server.listen(0, "127.0.0.1")
-	const baseUrl = `http://127.0.0.1:${listenInfo.port}`
-	t.after(async function () {
-		await server.close()
+	t.after(function () {
 		testDb.close()
 	})
 	const analystUser = testDb.users.findOrCreateByEmail("analyst@example.com", { capabilities: ["paid"] })
