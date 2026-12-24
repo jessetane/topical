@@ -2,13 +2,14 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { evaluateFormula, MAX_SCORE_MAG, scoreToLatent, decayScore, applyScoreDelta, applyConfidenceUpdate, applyLeafShift, computeDynamicHalfLifeMs, SILENCE_HALF_LIFE_MS, MAX_HALF_LIFE_MS } from "../topic.js"
 import { Engine } from "../index.js"
-import { Scorer } from "../scorer.js"
+import { Scorer, createDefaultScorerProvider } from "../scorer.js"
 import { Synthesizer } from "../synthesizer.js"
-import { BaseScorer } from "../scorers/base.js"
-import { JevScorer } from "../scorers/jev.js"
+import { BaseScorer, normalizeEntities, buildResponseJsonSchema } from "../scorers/base.js"
+import { JevScorer, mapJevScoreToDelta } from "../scorers/jev.js"
 import { GeminiScorer } from "../scorers/gemini.js"
 import { createDb } from "../db/index.js"
 import { list, get } from "../api/topics.js"
+import { MockScorer } from "../scorers/mock.js"
 
 test("BaseScorer validates analysis output against boolean match, float confidence, and bounded score_delta", function() {
 	const scorer = new BaseScorer("TestScorer")
@@ -678,4 +679,423 @@ test("Live routeArticles attenuates late-arriving articles against commitNow eve
 	assert.equal(afterRecompute.score, afterBf.score, "Engine.recompute() must match backfillTopic on interleaved live + backfill shifts")
 	assert.equal(afterRecompute.updated_at, afterBf.updated_at)
 	engine.stop()
+})
+
+test("Scorer passes topic context and applies symmetric additive score_delta", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	db.topics.upsert({
+		id: "AAPL",
+		owner_id: "",
+		name: "Apple Inc.",
+		extends: "equity",
+		meta: { tickers: ["AAPL"] }
+	})
+	db.topicState.upsert({
+		topic_id: "AAPL",
+		owner_id: "",
+		score: 0.3,
+		confidence: 0.8,
+		thesis: "Initial bullish setup",
+		top_drivers: ["Strong iPhone demand"],
+		last_article_id: "art_1",
+		updated_at: now - 1000
+	})
+	db.articles.insert({
+		id: "art_1",
+		url: "https://example.com/art1",
+		title: "Apple Reports Strong Services Revenue",
+		content: "Services revenue grew 12%",
+		source: "Bloomberg",
+		published_at: now - 1000
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_1",
+		topic_id: "AAPL",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.3,
+		score_delta: 0.3,
+		reason: "Services growth confirmed",
+		created_at: now - 1000
+	})
+	const recentLogs = db.logs.getRecentForTopic("AAPL", "", 3)
+	assert.equal(recentLogs.length, 1)
+	assert.equal(recentLogs[0].article_title, "Apple Reports Strong Services Revenue")
+	assert.equal(recentLogs[0].article_source, "Bloomberg")
+	assert.equal(recentLogs[0].reason, "Services growth confirmed")
+	let capturedContext = null
+	const mockProvider = new MockScorer({
+		evaluator: async function(topicRef, currentState, article, context) {
+			capturedContext = context
+			return {
+				match: true,
+				score_delta: 0.2,
+				confidence: 0.85,
+				thesis: "Upgraded thesis with supply chain data",
+				top_drivers: ["Strong iPhone demand", "Supply chain ramp"],
+				reason: "Supplier ramp confirms product momentum"
+			}
+		}
+	})
+	const scorer = new Scorer(mockProvider)
+	const newArticle = {
+		id: "art_2",
+		url: "https://example.com/art2",
+		title: "Apple Supplier Foxconn Boosts Output",
+		content: "Foxconn announced overtime shifts",
+		source: "Reuters",
+		published_at: now
+	}
+	const result = await scorer.evaluateArticle(db, "AAPL", newArticle)
+	assert.ok(result.state)
+	assert.equal(result.state.score, 0.3803)
+	assert.ok(capturedContext)
+	assert.equal(capturedContext.topic.name, "Apple Inc.")
+	assert.equal(capturedContext.recentLogs, undefined)
+	const logsAfter = db.logs.getRecentForTopic("AAPL", "", 3)
+	assert.equal(logsAfter.length, 2)
+	assert.equal(logsAfter[0].article_id, "art_2")
+	db.close()
+})
+
+test("Scorer skips state mutation and decay but persists analyzed log on zero-delta matched articles for scored topics", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "ABNB",
+		owner_id: "",
+		name: "Airbnb",
+		extends: "equity",
+		meta: { tickers: ["ABNB"] }
+	})
+	const initialUpdatedAt = Date.now() - 86400000 * 3
+	db.topicState.upsert({
+		topic_id: "ABNB",
+		owner_id: "",
+		score: 0.15,
+		confidence: 0.85,
+		thesis: "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.",
+		top_drivers: ["International booking growth", "EU compliance framework"],
+		last_article_id: "art_genuine_1",
+		updated_at: initialUpdatedAt
+	})
+	const pubAt = Date.now()
+	db.articles.insert({
+		id: "art_noise_airtag",
+		title: "Airbnb Minor Local Regulatory Commentary",
+		content: "City council discussed short-term rental rules without action.",
+		source: "RSS",
+		published_at: pubAt
+	})
+	const mockProvider = new MockScorer({
+		evaluator: async function() {
+			return {
+				match: true,
+				score_delta: 0.0,
+				confidence: 0.85,
+				reason: "Immaterial municipal commentary with no net-new impact."
+			}
+		}
+	})
+	const scorer = new Scorer(mockProvider, { dedup: false })
+	const res = await scorer.evaluateArticle(db, "ABNB", {
+		id: "art_noise_airtag",
+		title: "Airbnb Minor Local Regulatory Commentary",
+		content: "City council discussed short-term rental rules without action.",
+		published_at: pubAt
+	})
+	assert.equal(res.isShift, false)
+	assert.equal(res.applied, false)
+	assert.ok(res.analyzed, "Zero-delta matched article must return analyzed result")
+	assert.equal(res.analyzed.reason, "Immaterial municipal commentary with no net-new impact.")
+	assert.equal(res.score_delta, 0)
+	assert.equal(res.match, true)
+	const stateAfter = db.topicState.get("ABNB", "", { raw: true })
+	assert.equal(stateAfter.score, 0.15, "Zero-delta article must not bake decay into topic_state.score")
+	assert.equal(stateAfter.updated_at, initialUpdatedAt, "Zero-delta article must not overwrite topic_state.updated_at")
+	assert.equal(stateAfter.confidence, 0.85)
+	assert.equal(stateAfter.thesis, "Airbnb maintains high gross margins and booking expansion despite localized municipal zoning regulations.")
+	assert.deepEqual(stateAfter.top_drivers, ["International booking growth", "EU compliance framework"])
+	assert.equal(stateAfter.last_article_id, "art_genuine_1")
+	const logs = db.logs.list({ topicId: "ABNB", ownerId: "", event: "analyzed" })
+	assert.equal(logs.length, 1, "Zero-delta matched article on scored topic must persist analyzed log")
+	assert.equal(logs[0].article_id, "art_noise_airtag")
+	assert.equal(logs[0].score_delta, 0)
+	db.close()
+})
+
+test("Scorer enforces monotonic topic_state.updated_at and attenuates out-of-order older deltas without rewinding state", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "NVDA",
+		owner_id: "",
+		name: "NVIDIA",
+		extends: "equity",
+		meta: { tickers: ["NVDA"] }
+	})
+	const now = Date.now()
+	const tNewer = now - 3600000
+	const tOlder = now - 24 * 3600000
+	const tNewest = now
+	const mockProvider = new MockScorer({
+		evaluator: async function(topicRef, currentState, article) {
+			if (article.id === "art_newer") return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Newer catalyst" }
+			if (article.id === "art_older_ooo") return { match: true, score_delta: 0.2, confidence: 0.85, reason: "Out-of-order older catalyst" }
+			return { match: true, score_delta: 0.2, confidence: 0.9, reason: "Newest catalyst" }
+		}
+	})
+	const scorer = new Scorer(mockProvider, { dedup: false })
+	await scorer.evaluateArticle(db, "NVDA", { id: "art_newer", title: "Newer", content: "C1", published_at: tNewer })
+	const state1 = db.topicState.get("NVDA", "", { raw: true })
+	assert.equal(state1.score, 0.4621)
+	assert.equal(state1.updated_at, tNewer)
+	await scorer.evaluateArticle(db, "NVDA", { id: "art_older_ooo", title: "Older OOO", content: "C2", published_at: tOlder })
+	const state2 = db.topicState.get("NVDA", "", { raw: true })
+	const oooLog = db.logs.list({ topicId: "NVDA", event: "analyzed", isAdmin: true }).find(function(l) { return l.article_id === "art_older_ooo" })
+	assert.ok(oooLog.metadata_json.age_factor < 1.0 && oooLog.metadata_json.age_factor > 0.9, `Expected 23h out-of-order age_factor ~0.9537, got ${oooLog.metadata_json.age_factor}`)
+	assert.ok(state2.score > state1.score && state2.score < 0.6044, `Out-of-order 23h-older article must apply age-attenuated delta (< 0.6044 undecayed), got ${state2.score}`)
+	assert.equal(state2.updated_at, tNewer, "topic_state.updated_at must remain at tNewer and never rewind to tOlder")
+	await scorer.evaluateArticle(db, "NVDA", { id: "art_newest", title: "Newest", content: "C3", published_at: tNewest })
+	const state3 = db.topicState.get("NVDA", "", { raw: true })
+	assert.equal(state3.updated_at, tNewest)
+	assert.ok(state3.score > 0.55, `Subsequent article 1h later must only decay by 1h (not 24h), got ${state3.score}`)
+	db.close()
+})
+
+test("createDefaultScorerProvider instantiates JevScorer and GeminiScorer when configured", function() {
+	const jevCfg = { scorer: { provider: "jev", endpoint: "https://api.typesafe.ai/v1/systemone", model: "jev-latest" } }
+	const provider = createDefaultScorerProvider(jevCfg)
+	assert.equal(provider.name, "JevScorer")
+	assert.equal(provider.endpoint, "https://api.typesafe.ai/v1/systemone")
+	assert.equal(provider.model, "jev-latest")
+
+	const geminiCfg = { scorer: { provider: "gemini" }, default_model: "gemini-3.1-flash-lite" }
+	const gemProvider = createDefaultScorerProvider(geminiCfg)
+	assert.equal(gemProvider.name, "GeminiScorer")
+})
+
+test("Scorer sets isShift false when topic score is already at asymptotic rail boundary and delta does not move rounded score", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "CVX",
+		owner_id: "",
+		name: "Chevron",
+		extends: "equity"
+	})
+	db.topicState.upsert({
+		topic_id: "CVX",
+		owner_id: "",
+		score: -0.9999,
+		confidence: 0.9,
+		thesis: "Maximum bearish outlook.",
+		top_drivers: ["Refining margin collapse"],
+		last_article_id: "art_prev",
+		updated_at: Date.now()
+	})
+	const mockProvider = new MockScorer({
+		evaluator: async function() {
+			return {
+				match: true,
+				score_delta: -0.3,
+				confidence: 0.95,
+				reason: "Further oil spill liabilities announced."
+			}
+		}
+	})
+	const scorer = new Scorer(mockProvider, { dedup: false })
+	const art = {
+		id: "art_cvx_neg",
+		title: "Chevron Faces Additional Liabilities",
+		content: "New regulatory fines announced.",
+		source: "Bloomberg",
+		published_at: Date.now()
+	}
+	const res = await scorer.evaluateArticle(db, "CVX", art)
+	assert.equal(res.state.score, -0.9999)
+	assert.strictEqual(res.isShift, false)
+	assert.strictEqual(res.score_delta, 0)
+	db.close()
+})
+
+test("MockScorer and MockSynthesizer: evaluate offline without token usage", async function () {
+	const scorer = new MockScorer({ scoreDelta: 0.08, confidence: 0.95, match: true, entities: ["Nvidia AI"] })
+	const currentThesis = { score: 0.2, confidence: 0.8, thesis: "Initial thesis", top_drivers: ["Driver 1"] }
+	const article = { id: "art1", title: "Strong quarterly earnings", content: "Revenue up 20%", source: "RSS", published_at: Date.now() }
+	const analysisRes = await scorer.evaluateAnalysis("NVDA", currentThesis, article, { score: "score earnings" }, {
+		topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
+	})
+	assert.equal(analysisRes.match, true)
+	assert.equal(analysisRes.score_delta, 0.08)
+	assert.equal(analysisRes.score, 0.28)
+	assert.equal(analysisRes.confidence, 0.95)
+	assert.deepEqual(analysisRes.entities, ["Nvidia AI"])
+	const multiRes = await scorer.evaluateArticleMultiTopic(article, [
+		{
+			topicRef: "NVDA",
+			qualifiedTopic: "NVDA",
+			currentState: currentThesis,
+			topic: { id: "NVDA", name: "Nvidia", score: "score earnings" }
+		}
+	])
+	assert.equal(multiRes.size, 1)
+	assert.equal(multiRes.get("NVDA").match, true)
+	const synth = new Synthesizer({ provider: "mock" })
+	assert.equal(synth.provider, "mock")
+	const result = await synth._executeInference("dummy prompt", "SPX")
+	assert.ok(result.thesis)
+	assert.ok(Array.isArray(result.top_drivers))
+})
+
+test("BaseScorer: buildAnalysisPrompt and validateAnalysisOutput", async function () {
+	const scorer = new BaseScorer("TestScorer")
+	const topic = {
+		id: "nyc_commercial_leads",
+		owner_id: "alex",
+		name: "NYC Commercial Interiors Leads",
+		match: "Match articles reporting NYC new construction reaching topping out.",
+		extract: {
+			project_name: "Name of the building",
+			address: "Street address",
+			developer: "Name of the developer"
+		}
+	}
+	const article = {
+		id: "art_1",
+		title: "450 Union Tops Out in Gowanus",
+		source: "Brownstoner",
+		published_at: 1757423950000,
+		content: "The Mill Building at 450 Union St has officially topped out in Gowanus with Two Trees developing."
+	}
+	const { prompt, qualifiedTopic } = scorer.buildAnalysisPrompt("alex/nyc_commercial_leads", null, article, { topic })
+	assert.equal(qualifiedTopic, "alex/nyc_commercial_leads")
+	assert.ok(prompt.includes("Topic: alex/nyc_commercial_leads (NYC Commercial Interiors Leads)"))
+	assert.ok(prompt.includes("Match articles reporting NYC new construction reaching topping out."))
+	assert.ok(prompt.includes("Extract the requested entity fields based on the text."))
+	assert.ok(prompt.includes('"project_name": "Name of the building"'))
+	assert.ok(prompt.includes("Source: Brownstoner"))
+	const pNoExtract = scorer.buildAnalysisPrompt("mna_alerts", null, article, {
+		topic: { id: "mna_alerts", name: "M&A Alerts", match: "Detect all confirmed acquisitions over $1B." }
+	})
+	assert.ok(!pNoExtract.prompt.includes("Extract the requested entity fields"))
+	assert.equal(pNoExtract.hasScoring, false)
+	const pFormula = scorer.buildAnalysisPrompt("TOPIC_B", null, article, {
+		topic: { id: "TOPIC_B", match: "Relevant news", score_formula: "units > 100 ? 0.5 : 0.1", extract: { units: "number" } }
+	})
+	assert.equal(pFormula.hasScoring, true)
+	assert.equal(pFormula.scoreFormula, "units > 100 ? 0.5 : 0.1")
+	const validMatch = {
+		match: true,
+		confidence: 0.95,
+		score_delta: 0.2,
+		reason: "Article announces topping out of commercial development.",
+		entities: ["The Mill Building", "450 Union St", "Two Trees"]
+	}
+	assert.equal(scorer.validateAnalysisOutput(validMatch), true)
+	const validNonMatch = {
+		match: false,
+		confidence: 0.99,
+		reason: "Article is about general residential sales trends, not topping out.",
+		entities: null
+	}
+	assert.equal(scorer.validateAnalysisOutput(validNonMatch), true)
+	assert.equal(validNonMatch.score_delta, 0.0)
+	assert.throws(function () {
+		scorer.validateAnalysisOutput({ match: "yes", confidence: 0.9, reason: "foo" })
+	}, /'match' field must be a boolean/)
+	assert.throws(function () {
+		scorer.validateAnalysisOutput({ match: true, confidence: 1.5, reason: "foo" })
+	}, /'confidence' must be a number between 0.0 and 1.0/)
+	assert.throws(function () {
+		scorer.validateAnalysisOutput({ match: true, confidence: 0.8 })
+	}, /'reason' must be a string/)
+	const withNullStrings = {
+		match: true,
+		confidence: 1.0,
+		summary: "Revealed 21-story development at 740 East 13th Street.",
+		entities: {
+			address: "740 East 13th Street, Alphabet City, Manhattan",
+			architect: " SLCE Architects ",
+			art_procurement_window: "null",
+			common_areas: "NULL",
+			construction_firm: null,
+			interior_designer: "undefined",
+			start_date: "   "
+		}
+	}
+	assert.equal(scorer.validateAnalysisOutput(withNullStrings), true)
+	assert.deepEqual(withNullStrings.entities, {
+		address: "740 East 13th Street, Alphabet City, Manhattan",
+		architect: "SLCE Architects"
+	})
+	const allNullEntities = {
+		match: true,
+		confidence: 0.9,
+		summary: "Matched with no populated entity values.",
+		entities: { a: null, b: "null", c: "" }
+	}
+	scorer.validateAnalysisOutput(allNullEntities)
+	assert.equal(allNullEntities.entities, null)
+	assert.equal(normalizeEntities({ a: "null", b: undefined }), null)
+	const jsonSchema = buildResponseJsonSchema({
+		address: "string (Street address, neighborhood, and NYC borough)",
+		units: "number (Residential unit count)",
+		is_condo: "boolean: Whether units are condominiums",
+		notes: "General project notes"
+	})
+	const entProps = jsonSchema.properties.results.items.properties.entities.properties
+	assert.deepEqual(entProps.address, { type: ["string", "null"], description: "Street address, neighborhood, and NYC borough" })
+	assert.deepEqual(entProps.units, { type: ["number", "null"], description: "Residential unit count" })
+	assert.deepEqual(entProps.is_condo, { type: ["boolean", "null"], description: "Whether units are condominiums" })
+	assert.deepEqual(entProps.notes, { type: ["string", "null"], description: "General project notes" })
+	let capturedGeminiConfig = null
+	const gemScorer = new GeminiScorer("dummy-key", "gemini-3.1-flash-lite")
+	gemScorer.ai = {
+		models: {
+			generateContent: async function (params) {
+				capturedGeminiConfig = params.config
+				return {
+					text: JSON.stringify({
+						results: [{
+							article_index: 0,
+							match: true,
+							summary: "740 East 13th Street revealed.",
+							confidence: 1.0,
+							entities: {
+								project_name: "740 East 13th Street",
+								address: "740 East 13th Street",
+								developer: "null"
+							}
+						}]
+					}),
+					usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 }
+				}
+			}
+		}
+	}
+	const gemOut = await gemScorer.evaluateAnalysis("alex/nyc_commercial_leads", null, article, topic, { topic })
+	assert.equal(capturedGeminiConfig.responseMimeType, "application/json")
+	assert.ok(capturedGeminiConfig.responseJsonSchema, "GeminiScorer must pass responseJsonSchema")
+	assert.deepEqual(capturedGeminiConfig.responseJsonSchema.properties.results.items.properties.entities.properties.developer, {
+		type: ["string", "null"],
+		description: "Name of the developer"
+	})
+	assert.deepEqual(gemOut.entities, {
+		project_name: "740 East 13th Street",
+		address: "740 East 13th Street"
+	})
+})
+
+test("BaseScorer safeParseJson handles markdown fences, preamble, and raw JSON", async function() {
+	const { BaseScorer } = await import("../scorers/base.js")
+	const scorer = new BaseScorer("TestScorer")
+
+	const raw = '{"score": 0.5, "confidence": 0.8}'
+	assert.deepEqual(scorer.safeParseJson(raw), { score: 0.5, confidence: 0.8 })
+
+	const fenced = '```json\n{"score": -0.2, "confidence": 0.9}\n```'
+	assert.deepEqual(scorer.safeParseJson(fenced), { score: -0.2, confidence: 0.9 })
+
+	const withPreamble = 'Here is the JSON evaluation you requested:\n{"score": 0.0, "confidence": 0.6}\nHope this helps!'
+	assert.deepEqual(scorer.safeParseJson(withPreamble), { score: 0.0, confidence: 0.6 })
 })

@@ -2,6 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
 import { isAdmin, hasCapability, isPaid } from "../db/users.js"
+import { Scorer } from "../scorer.js"
+import { MockScorer } from "../scorers/mock.js"
 
 test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
 	const testDb = createDb(":memory:")
@@ -554,6 +556,144 @@ test("db/logs getIncompleteArticlesForTopic uses idx_logs_article_topic_event co
 	testDb.close()
 })
 
+test("db.logs.reconstructStateBefore and db.logs.getScoreAt ignore zero-delta analyzed logs and preserve parity with live topic_state", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "AAPL",
+		owner_id: "",
+		name: "Apple",
+		extends: "equity",
+		meta: { tickers: ["AAPL"] }
+	})
+	const tShift = Date.now() - 7200000
+	const tZeroAfter = Date.now() - 3600000
+	const tZeroBefore = Date.now() - 10800000
+	const mockProvider = new MockScorer({
+		evaluator: async function(topicRef, currentState, article) {
+			if (article.id === "art_shift") return { match: true, score_delta: 0.5, confidence: 0.9, reason: "Earnings beat" }
+			return { match: true, score_delta: 0.0, confidence: 0.55, reason: "Immaterial commentary" }
+		}
+	})
+	const scorer = new Scorer(mockProvider, { dedup: false })
+	db.articles.insert({ id: "art_shift", title: "Apple Beat", content: "Beat", source: "sec", published_at: tShift })
+	db.articles.insert({ id: "art_zero_after", title: "Apple Noise 1", content: "Noise", source: "sec", published_at: tZeroAfter })
+	db.articles.insert({ id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", source: "sec", published_at: tZeroBefore })
+	await scorer.evaluateArticle(db, "AAPL", { id: "art_shift", title: "Apple Beat", content: "Beat", published_at: tShift })
+	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_after", title: "Apple Noise 1", content: "Noise", published_at: tZeroAfter })
+	await scorer.evaluateArticle(db, "AAPL", { id: "art_zero_before", title: "Apple Noise 2", content: "Noise OOO", published_at: tZeroBefore })
+	const liveState = db.topicState.get("AAPL", "", { raw: true })
+	const reconstructed = db.logs.reconstructStateBefore("AAPL", "", Date.now() + 1)
+	assert.equal(reconstructed.score, liveState.score)
+	assert.equal(reconstructed.confidence, 0.9, "reconstructStateBefore must not overwrite confidence with zero-delta log confidence (0.55)")
+	assert.equal(reconstructed.last_article_id, "art_shift", "reconstructStateBefore must preserve last shift article_id over zero-delta logs")
+	assert.equal(reconstructed.updated_at, tShift, "reconstructStateBefore must preserve last shift timestamp over zero-delta logs")
+	assert.equal(db.logs.getScoreAt("AAPL", "", tShift - 1000), null, "Out-of-order zero-delta log before tShift must not leak post-tShift score into earlier cutoffs")
+	assert.equal(db.logs.getScoreAt("AAPL", "", Date.now() + 1), 0.4621)
+	db.close()
+})
 
+test("db.articles.insert gracefully handles duplicate IDs without throwing errors", function() {
+	const db = createDb(":memory:")
 
+	const res1 = db.articles.insert({
+		id: "rss_12345",
+		url: "https://example.com/item1",
+		title: "Apple earnings preview",
+		content: "Looking forward to Apple earnings",
+		source: "RSS",
+		published_at: Date.now()
+	})
+	assert.equal(res1.inserted, true)
+	assert.equal(res1.id, "rss_12345")
 
+	// Attempt to insert duplicate ID with different title/fingerprint
+	const res2 = db.articles.insert({
+		id: "rss_12345",
+		url: "https://example.com/item2",
+		title: "Microsoft announcement",
+		content: "Different content",
+		source: "RSS",
+		published_at: Date.now()
+	})
+	assert.equal(res2.inserted, false)
+	assert.equal(res2.reason, "duplicate_id")
+
+	db.close()
+})
+
+test("db.logs tracks analyzed logs and last_routed_seq watermark avoids infinite re-evaluation", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "AAPL",
+		owner_id: "",
+		name: "Apple Inc.",
+		extends: "equity"
+	})
+	db.topics.upsert({
+		id: "ACI",
+		owner_id: "",
+		name: "Albertsons",
+		extends: "equity"
+	})
+
+	const artRes = db.articles.insert({
+		id: "art_apple_1",
+		title: "Apple launches new product line",
+		content: "Apple Inc. announced updates",
+		source: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_template: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		source_instance: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114",
+		published_at: Date.now()
+	})
+	const artRow = db.articles.get("art_apple_1")
+
+	// Before evaluation, art_apple_1 is incomplete for both AAPL and ACI
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 1)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }).length, 1)
+
+	// Record analyzed log for AAPL and advance last_routed_seq for ACI (non-match does not insert into logs)
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "art_apple_1",
+		topic_id: "AAPL",
+		owner_id: "",
+		old_score: 0.0,
+		new_score: 0.5,
+		score_delta: 0.5,
+		reason: "Product launch",
+		created_at: Date.now()
+	})
+	db.topicState.updateLastRoutedSeq("ACI", "", artRow.seq)
+
+	// After recording, no incomplete articles remain for either topic
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "ACI", owner_id: "" }).length, 0)
+
+	db.close()
+})
+
+test("db.logs supports insertBatch in a transaction", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "AAPL", owner_id: "", name: "Apple Inc.", extends: "equity" })
+	db.topics.upsert({ id: "MSFT", owner_id: "", name: "Microsoft", extends: "equity" })
+
+	db.articles.insert({
+		id: "art_batch_1",
+		title: "Tech giants report earnings",
+		content: "Earnings season begins",
+		source: "Bloomberg",
+		published_at: Date.now()
+	})
+
+	const logs = [
+		{ event: "analyzed", article_id: "art_batch_1", topic_id: "AAPL", owner_id: "", old_score: 0, new_score: 0.4, score_delta: 0.4, reason: "Beat" },
+		{ event: "analyzed", article_id: "art_batch_1", topic_id: "MSFT", owner_id: "", old_score: 0, new_score: 0.3, score_delta: 0.3, reason: "Cloud growth" }
+	]
+
+	db.logs.insertBatch(logs)
+
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "AAPL", owner_id: "" }).length, 0)
+	assert.equal(db.logs.getIncompleteArticlesForTopic({ id: "MSFT", owner_id: "" }).length, 0)
+
+	db.close()
+})

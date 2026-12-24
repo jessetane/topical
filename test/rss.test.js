@@ -125,20 +125,6 @@ test("RssSource isLowContent filters out robo-spam stubs while allowing valid he
 	assert.equal(source.isLowContent(googleNewsHeadline), false)
 })
 
-test("BaseScorer safeParseJson handles markdown fences, preamble, and raw JSON", async function() {
-	const { BaseScorer } = await import("../scorers/base.js")
-	const scorer = new BaseScorer("TestScorer")
-
-	const raw = '{"score": 0.5, "confidence": 0.8}'
-	assert.deepEqual(scorer.safeParseJson(raw), { score: 0.5, confidence: 0.8 })
-
-	const fenced = '```json\n{"score": -0.2, "confidence": 0.9}\n```'
-	assert.deepEqual(scorer.safeParseJson(fenced), { score: -0.2, confidence: 0.9 })
-
-	const withPreamble = 'Here is the JSON evaluation you requested:\n{"score": 0.0, "confidence": 0.6}\nHope this helps!'
-	assert.deepEqual(scorer.safeParseJson(withPreamble), { score: 0.0, confidence: 0.6 })
-})
-
 test("resolveTopicSources correctly resolves defaults and topic overrides", async function() {
 	const { resolveTopicSources } = await import("../sources/index.js")
 	// Template inheritance
