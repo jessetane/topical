@@ -482,17 +482,15 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// 1. Positive Signal Match -> triggers notification with watchlist name in subject
 		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
-			result: {
-				match: true,
-				confidence: 0.95,
-				reason: "Topping out reached for Gowanus development.",
-				entities: {
-					project_name: "The Mill Building",
-					address: "450 Union St",
-					developer: null,
-					interior_designer: undefined,
-					common_areas: ""
-				}
+			match: true,
+			confidence: 0.95,
+			reason: "Topping out reached for Gowanus development.",
+			entities: {
+				project_name: "The Mill Building",
+				address: "450 Union St",
+				developer: null,
+				interior_designer: undefined,
+				common_areas: ""
 			},
 			article: {
 				id: "art_signal_1",
@@ -503,11 +501,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// 2. Negative Signal Match (match = false) -> should NOT trigger notification
 		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
-			result: {
-				match: false,
-				confidence: 0.99,
-				reason: "Article does not match criteria."
-			}
+			match: false,
+			confidence: 0.99,
+			reason: "Article does not match criteria."
 		})
 		await new Promise(function(resolve) { setTimeout(resolve, 50) })
 		assert.equal(dispatched.length, 1)
@@ -583,19 +579,27 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
-			result: { match: true, confidence: 0.80, entities: [] }
+			match: true,
+			confidence: 0.80,
+			entities: []
 		})
 		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
-			result: { match: true, confidence: 0.90, entities: [] }
+			match: true,
+			confidence: 0.90,
+			entities: []
 		})
 		notifier.handleEvent("analyzed", {
 			topic: "boston_leads",
-			result: { match: true, confidence: 0.90, entities: [] }
+			match: true,
+			confidence: 0.90,
+			entities: []
 		})
 		notifier.handleEvent("analyzed", {
 			topic: "boston_leads",
-			result: { match: true, confidence: 0.96, entities: [] }
+			match: true,
+			confidence: 0.96,
+			entities: []
 		})
 		notifier.handleEvent("analyzed", {
 			topic_id: "SPX",
@@ -985,7 +989,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		})
 		notifier.handleEvent("analyzed", {
 			topic: "alex/nyc_commercial_leads",
-			result: { match: true, confidence: 0.92, entities: [{ property: "123 Broadway" }] }
+			match: true,
+			confidence: 0.92,
+			entities: [{ property: "123 Broadway" }]
 		})
 		await new Promise(function (resolve) { setTimeout(resolve, 40) })
 		assert.equal(dispatched.length, 1, "Zero-delta on scored topic ABNB must not trigger Signal Detected email")

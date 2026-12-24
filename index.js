@@ -505,7 +505,6 @@ export class Engine extends EventTarget {
 						topic: res.qualifiedId,
 						topic_id: res.topicId,
 						owner_id: res.ownerId,
-						result: res.analyzed,
 						state: res.state,
 						score_delta: res.score_delta,
 						old_score: oldScoreVal,

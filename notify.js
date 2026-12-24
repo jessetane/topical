@@ -153,20 +153,7 @@ function extractArticleUrl (article) {
 
 function resolveEventArticle (event, db) {
 	if (!event) return null
-	const meta = (event.metadata_json && typeof event.metadata_json === "object") ? event.metadata_json : null
-	let triggerIds = []
-	if (Array.isArray(event.trigger_article_ids)) {
-		triggerIds = event.trigger_article_ids
-	} else if (typeof event.trigger_article_ids === "string") {
-		try {
-			triggerIds = JSON.parse(event.trigger_article_ids)
-		} catch {
-			triggerIds = []
-		}
-	} else if (Array.isArray(meta?.trigger_article_ids)) {
-		triggerIds = meta.trigger_article_ids
-	}
-	return event.article || (event.result && event.result.article) || resolveTriggerArticle(db, triggerIds)
+	return event.article || resolveTriggerArticle(db, event.trigger_article_ids)
 }
 
 function formatArticleSnippet (article) {
@@ -203,8 +190,8 @@ function formatAnalyzedUpdateCard (event, index, db) {
 	} else {
 		parts.push(`Update ${index + 1}`)
 	}
-	const rawDelta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : null)
-	const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
+	const rawDelta = event.score_delta ?? null
+	const conf = event.confidence ?? null
 	const metaLines = []
 	if (rawDelta !== null && rawDelta !== undefined) {
 		const numDelta = Number(rawDelta)
@@ -214,9 +201,9 @@ function formatAnalyzedUpdateCard (event, index, db) {
 		metaLines.push(`Confidence:   ${Math.round(conf * 100)}%`)
 	}
 	if (metaLines.length > 0) parts.push(metaLines.join("\n"))
-	const reason = event.reason || (event.result && event.result.reason) || ""
+	const reason = event.reason || ""
 	if (reason) parts.push(`Summary:\n${reason}`)
-	const extractedSection = formatExtractedDataSection(event.entities || (event.result && event.result.entities))
+	const extractedSection = formatExtractedDataSection(event.entities)
 	if (extractedSection) parts.push(extractedSection)
 	return parts.join("\n\n")
 }
@@ -235,32 +222,28 @@ export const defaultEventHandlers = {
 			}
 		},
 		shouldNotify: function(event, targetConfig, defaults) {
-			const res = event.result || event
-			if (res.match === false) return false
-			const oldScore = event.old_score !== undefined ? event.old_score : (res.old_score !== undefined ? res.old_score : null)
-			const newScore = event.new_score !== undefined ? event.new_score : (res.new_score !== undefined ? res.new_score : (event.state ? event.state.score : null))
-			const delta = event.score_delta !== undefined ? event.score_delta : res.score_delta
-			const attrShift = typeof event.attribution_shift === "number" ? event.attribution_shift : (typeof res.attribution_shift === "number" ? res.attribution_shift : 0)
+			if (event.match === false) return false
+			const oldScore = event.old_score ?? null
+			const newScore = event.new_score ?? null
+			const delta = event.score_delta
+			const attrShift = typeof event.attribution_shift === "number" ? event.attribution_shift : 0
 			const isScoredEvent = oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
 			if (isScoredEvent && (delta === 0 || delta === null || delta === undefined) && attrShift <= 0) return false
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
-			if (minConfidence !== null && minConfidence !== undefined) {
-				const conf = event.confidence !== undefined ? event.confidence : res.confidence
-				if (conf !== undefined && conf < minConfidence) return false
-			}
+			if (minConfidence !== null && minConfidence !== undefined && event.confidence !== undefined && event.confidence < minConfidence) return false
 			return true
 		},
 		formatEmail: function(event, ctx) {
 			const parsed = parseTopicId(ctx.topicRef)
 			const bareTopic = parsed.id
 			const qualifiedTopic = toQualifiedTopicId(parsed)
-			const rawDelta = event.score_delta !== undefined ? event.score_delta : (event.result && event.result.score_delta !== undefined ? event.result.score_delta : null)
+			const rawDelta = event.score_delta ?? null
 			const delta = rawDelta !== null ? rawDelta : 0
 			const deltaFormatted = (delta > 0 ? "+" : "") + Number(delta || 0).toFixed(2)
 			const tagHeader = ctx.watchlist?.name || ctx.appName || "Alert"
-			const conf = event.confidence !== undefined ? event.confidence : (event.result && event.result.confidence !== undefined ? event.result.confidence : null)
-			const oldScore = event.old_score !== undefined ? event.old_score : (event.result && event.result.old_score !== undefined ? event.result.old_score : null)
-			const newScore = event.new_score !== undefined ? event.new_score : (event.result && event.result.new_score !== undefined ? event.result.new_score : (event.state ? event.state.score : null))
+			const conf = event.confidence ?? null
+			const oldScore = event.old_score ?? null
+			const newScore = event.new_score ?? null
 			const isSignalOnly = oldScore === null && newScore === null && (rawDelta === null || rawDelta === undefined) && conf !== null
 			const subject = isSignalOnly
 				? `[${tagHeader}] ${bareTopic} - Signal Detected (${Math.round(conf * 100)}% Conf)`
@@ -287,17 +270,16 @@ export const defaultEventHandlers = {
 			if (conf !== null && conf !== undefined) {
 				confLine = `\nConfidence:   ${Math.round(conf * 100)}%`
 			}
-			let rawReason = event.reason || (event.result && event.result.reason) || ""
+			let rawReason = event.reason || ""
 			let summarySection = ""
 			if (rawReason) {
 				summarySection = `\n\nSummary:\n${rawReason}`
 			}
-			const extractedSection = formatExtractedDataSection(event.entities || (event.result && event.result.entities))
+			const extractedSection = formatExtractedDataSection(event.entities)
 			const entitiesSection = extractedSection ? `\n\n${extractedSection}` : ""
 			let constituentSection = ""
-			const eventMeta = (event.metadata_json && typeof event.metadata_json === "object") ? event.metadata_json : null
-			const factorAttr = event.factor_attribution || eventMeta?.factor_attribution || (event.state && event.state.factor_attribution) || null
-			const prevFactorAttr = event.previous_factor_attribution || eventMeta?.previous_factor_attribution || null
+			const factorAttr = event.factor_attribution || null
+			const prevFactorAttr = event.previous_factor_attribution || null
 			const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, {
 				factorAttribution: factorAttr,
 				previousFactorAttribution: prevFactorAttr
@@ -316,16 +298,15 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 		},
 		formatWebhook: function(event, ctx) {
 			const topicLabel = toQualifiedTopicId(ctx.topicRef)
-			const res = event.result || event
-			const newScoreVal = event.new_score !== undefined ? event.new_score : (res.new_score !== undefined ? res.new_score : (event.state ? event.state.score : (res.score !== undefined ? res.score : null)))
+			const newScoreVal = event.new_score ?? null
 			const payload = {
 				event: "analyzed",
 				topic: topicLabel,
-				score_delta: event.score_delta !== undefined ? event.score_delta : res.score_delta,
+				score_delta: event.score_delta,
 				score: newScoreVal,
-				confidence: res.confidence !== undefined ? res.confidence : (event.state ? event.state.confidence : null),
-				reason: res.reason || null,
-				entities: res.entities || event.entities || null,
+				confidence: event.confidence ?? null,
+				reason: event.reason || null,
+				entities: event.entities || null,
 				timestamp: event.timestamp || Date.now()
 			}
 			if (ctx.priorNotifiedScore !== undefined && ctx.priorNotifiedScore !== null) {
@@ -334,17 +315,16 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 					payload.net_score_delta = Math.round((Number(newScoreVal) - Number(ctx.priorNotifiedScore)) * 10000) / 10000
 				}
 			}
-			const grossVal = event.gross_score ?? event.state?.gross_score
-			if (grossVal !== undefined) {
-				payload.gross_score = grossVal
-				payload.conflict = event.conflict ?? event.state?.conflict ?? 0
-				payload.dispersion = event.dispersion ?? event.state?.dispersion ?? 0
+			if (event.gross_score !== undefined) {
+				payload.gross_score = event.gross_score
+				payload.conflict = event.conflict ?? 0
+				payload.dispersion = event.dispersion ?? 0
 			}
 			if (event.attribution_shift !== undefined) {
 				payload.attribution_shift = event.attribution_shift
 			}
-			if (event.factor_attribution || event.state?.factor_attribution) {
-				payload.factor_attribution = formatFactorAttribution(event.factor_attribution || event.state.factor_attribution) || {}
+			if (event.factor_attribution) {
+				payload.factor_attribution = formatFactorAttribution(event.factor_attribution) || {}
 			}
 			if (event.article) {
 				payload.article = {
@@ -450,7 +430,7 @@ export function formatCoalescedEmail (events, ctx) {
 	let totalDelta = 0
 	let hasDelta = false
 	for (const a of analyzedEvents) {
-		const d = a.eventData.score_delta !== undefined ? a.eventData.score_delta : (a.eventData.result ? a.eventData.result.score_delta : null)
+		const d = a.eventData.score_delta
 		if (d !== undefined && d !== null) {
 			totalDelta += Number(d)
 			hasDelta = true
@@ -513,9 +493,9 @@ export function formatCoalescedEmail (events, ctx) {
 	const sections = [headerText]
 	if (analyzedEvents.length === 1) {
 		const ev = analyzedEvents[0].eventData
-		const reason = ev.reason || (ev.result && ev.result.reason) || ""
+		const reason = ev.reason || ""
 		if (reason) sections.push(`Summary:\n${reason}`)
-		const extractedSection = formatExtractedDataSection(ev.entities || (ev.result && ev.result.entities))
+		const extractedSection = formatExtractedDataSection(ev.entities)
 		if (extractedSection) sections.push(extractedSection)
 		const snip = formatArticleSnippet(resolveEventArticle(ev, ctx.db))
 		if (snip) sections.push(snip.trim())
@@ -541,10 +521,8 @@ export function formatCoalescedEmail (events, ctx) {
 	if (analyzedEvents.length > 0) {
 		const firstEv = analyzedEvents[0].eventData
 		const lastEv = analyzedEvents[analyzedEvents.length - 1].eventData
-		const firstMeta = (firstEv.metadata_json && typeof firstEv.metadata_json === "object") ? firstEv.metadata_json : null
-		const lastMeta = (lastEv.metadata_json && typeof lastEv.metadata_json === "object") ? lastEv.metadata_json : null
-		prevFactorAttr = firstEv.previous_factor_attribution || firstMeta?.previous_factor_attribution || null
-		factorAttr = lastEv.factor_attribution || lastMeta?.factor_attribution || (lastEv.state && lastEv.state.factor_attribution) || null
+		prevFactorAttr = firstEv.previous_factor_attribution || null
+		factorAttr = lastEv.factor_attribution || null
 	}
 	const movers = getConstituentMovers(ctx.db, bareTopic, parsed.owner_id, {
 		all: showAllConstituents,
@@ -763,11 +741,9 @@ export function createNotifier (options = {}) {
 	}
 	function isScoredAnalyzedEvent (ev) {
 		if (!ev) return false
-		const res = ev.result || ev
-		const oldScore = ev.old_score !== undefined ? ev.old_score : (res.old_score !== undefined ? res.old_score : null)
-		const newScore = ev.new_score !== undefined ? ev.new_score : (res.new_score !== undefined ? res.new_score : (ev.state ? ev.state.score : null))
-		const delta = ev.score_delta !== undefined ? ev.score_delta : res.score_delta
-		return oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
+		return (ev.old_score !== undefined && ev.old_score !== null)
+			|| (ev.new_score !== undefined && ev.new_score !== null)
+			|| (ev.score_delta !== undefined && ev.score_delta !== null)
 	}
 	function filterCoalescedBuffer (eventBuffer, effectiveMinDelta = 0, priorNotifiedScore = null) {
 		if (!Array.isArray(eventBuffer) || eventBuffer.length === 0) return { filteredBuffer: [], latestNewScore: null, firstOldScore: null }
@@ -794,12 +770,11 @@ export function createNotifier (options = {}) {
 		for (const item of analyzedEvents) {
 			const ev = item.eventData || {}
 			if (isScoredAnalyzedEvent(ev)) {
-				const res = ev.result || ev
-				const delta = ev.score_delta !== undefined ? ev.score_delta : res.score_delta
-				const attrSh = typeof ev.attribution_shift === "number" ? ev.attribution_shift : (typeof res.attribution_shift === "number" ? res.attribution_shift : 0)
+				const delta = ev.score_delta
+				const attrSh = typeof ev.attribution_shift === "number" ? ev.attribution_shift : 0
 				if (attrSh > maxAttrShift) maxAttrShift = attrSh
-				const oldSc = ev.old_score !== undefined ? ev.old_score : (res.old_score !== undefined ? res.old_score : null)
-				const newSc = ev.new_score !== undefined ? ev.new_score : (res.new_score !== undefined ? res.new_score : (ev.state ? ev.state.score : null))
+				const oldSc = ev.old_score
+				const newSc = ev.new_score
 				if (!hasScoredEvent && oldSc !== null && oldSc !== undefined) {
 					firstOldScore = Number(oldSc)
 				}
