@@ -243,12 +243,6 @@ export const defaultEventHandlers = {
 			const attrShift = typeof event.attribution_shift === "number" ? event.attribution_shift : (typeof res.attribution_shift === "number" ? res.attribution_shift : 0)
 			const isScoredEvent = oldScore !== null || newScore !== null || (delta !== undefined && delta !== null)
 			if (isScoredEvent && (delta === 0 || delta === null || delta === undefined) && attrShift <= 0) return false
-			const minDelta = (targetConfig.min_delta !== undefined && targetConfig.min_delta !== null) ? targetConfig.min_delta : defaults?.minDelta
-			if (minDelta !== null && minDelta !== undefined && minDelta > 0) {
-				const crossedNet = delta !== undefined && delta !== null && Math.abs(delta) >= minDelta
-				const crossedRotation = attrShift >= minDelta * 2
-				if (!crossedNet && !crossedRotation) return false
-			}
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
 			if (minConfidence !== null && minConfidence !== undefined) {
 				const conf = event.confidence !== undefined ? event.confidence : res.confidence
@@ -983,7 +977,7 @@ export function createNotifier (options = {}) {
 			const targetTrig = match.triggers || {}
 			const effectiveMinDelta = targetTrig.min_delta !== undefined ? targetTrig.min_delta : list.triggers?.min_delta
 			const effectiveMinConf = targetTrig.min_confidence !== undefined ? targetTrig.min_confidence : list.triggers?.min_confidence
-			const shouldNotify = handler.shouldNotify(eventData, Object.assign({}, match, { min_delta: 0 }), { minDelta: 0, minConfidence: effectiveMinConf })
+			const shouldNotify = handler.shouldNotify(eventData, match, { minConfidence: effectiveMinConf })
 			if (!shouldNotify) continue
 			const debounceTime = list.delivery?.debounce_ms !== undefined ? list.delivery.debounce_ms : defaultDebounceMs
 			const priorNotifiedScore = (list.topic_state && typeof list.topic_state[topicQualified]?.score === "number")

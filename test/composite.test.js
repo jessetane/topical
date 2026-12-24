@@ -5,7 +5,7 @@ import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { MockScorer } from "../scorers/mock.js"
-import { defaultEventHandlers } from "../notify.js"
+import { createNotifier, defaultEventHandlers } from "../notify.js"
 import { get as getTopicApi } from "../api/topics.js"
 
 test("Engine: batch cascade rollup computes pure weighted rollup, emits a single shift log per composite per batch, and propagates across ranks", async function(t) {
@@ -838,7 +838,24 @@ test("Composite regime metrics (gross_score, conflict, dispersion) and offset tu
 	assert.equal(compBroadcast.conflict, compStateRaw.conflict)
 	assert.equal(compBroadcast.dispersion, compStateRaw.dispersion)
 	assert.ok(compBroadcast.attribution_shift > 0.45)
-	assert.equal(defaultEventHandlers.analyzed.shouldNotify(compBroadcast, { min_delta: 0.05 }, {}), true, "Watchlist notifications must pass composite offset rotations exceeding 2 * min_delta even when net score_delta is 0.0000")
+	const tugUser = db.users.findOrCreateByEmail("tug@example.com")
+	db.watchlists.create({
+		user_id: tugUser.id,
+		name: "Tug Watch",
+		topics: ["TUG_COMP"],
+		destinations: { emails: ["tug@example.com"] },
+		triggers: { min_delta: 0.05 },
+		delivery: { cadence: "realtime", debounce_ms: 10 }
+	})
+	const tugMails = []
+	const tugNotifier = createNotifier({
+		db,
+		debounceMs: 10,
+		sendMail: async function(opts) { tugMails.push(opts) }
+	})
+	tugNotifier.handleEvent("analyzed", compBroadcast)
+	await tugNotifier.flush()
+	assert.equal(tugMails.length, 1, "Watchlist notifications must pass composite offset rotations exceeding 2 * min_delta even when net score_delta is 0.0000")
 	const whPayload = defaultEventHandlers.analyzed.formatWebhook(compBroadcast, { topicRef: "TUG_COMP" })
 	assert.equal(whPayload.gross_score, compStateRaw.gross_score)
 	assert.equal(whPayload.conflict, compStateRaw.conflict)
