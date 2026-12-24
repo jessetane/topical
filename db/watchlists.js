@@ -164,8 +164,7 @@ export function create (db, data, bundle = null) {
 		debounce_ms: rawDeliv.debounce_ms !== undefined && rawDeliv.debounce_ms !== null ? Number(rawDeliv.debounce_ms) : 15000
 	}
 	const deliveryStr = JSON.stringify(delivery)
-	const initialTopicState = (data.topic_state && typeof data.topic_state === "object" && !Array.isArray(data.topic_state)) ? data.topic_state : {}
-	const topicState = seedTopicsState(bundle, data.user_id, rawTopics, initialTopicState, now)
+	const topicState = seedTopicsState(bundle, data.user_id, rawTopics, {}, now)
 	const topicStateStr = JSON.stringify(topicState)
 	const isActive = data.is_active !== undefined ? (data.is_active ? 1 : 0) : 1
 	db.prepare(`
@@ -230,9 +229,6 @@ export function update (db, id, data, bundle = null) {
 	const deliveryStr = JSON.stringify(delivery)
 	const now = Date.now()
 	let nextTopicState = { ...(existing.topic_state || {}) }
-	if (data.topic_state && typeof data.topic_state === "object" && !Array.isArray(data.topic_state)) {
-		nextTopicState = { ...nextTopicState, ...data.topic_state }
-	}
 	if (data.topics !== undefined) {
 		const ownerCtx = existing.user_id ? { id: existing.user_id } : null
 		const normalizedSet = new Set()

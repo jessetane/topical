@@ -1446,15 +1446,13 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// 4. 7-day staggered per-topic decay check-in (checkStaleTopics)
 		const eightDaysLater = now + 8 * 86400000
 		testDb.topicState.upsert({ topic_id: "UNSCORED_NEW", owner_id: "", score: 0.0, confidence: 0.9, updated_at: now })
-		testDb.watchlists.update(list.id, {
-			topics: ["SPX", "NVDA", "UNSCORED_NEW"],
-			topic_state: {
-				"SPX": { score: 0.50, at: now },
-				"NVDA": { score: 0.90, at: now },
-				"UNSCORED_NEW": { score: 0.0, at: now }
-			}
-		})
 		testDb.topicState.upsert({ topic_id: "NVDA", owner_id: "", score: 0.90, confidence: 0.9, updated_at: now })
+		testDb.watchlists.update(list.id, {
+			topics: ["SPX", "NVDA", "UNSCORED_NEW"]
+		})
+		testDb.watchlists.updateTopicState(list.id, "SPX", { score: 0.50, at: now })
+		testDb.watchlists.updateTopicState(list.id, "NVDA", { score: 0.90, at: now })
+		testDb.watchlists.updateTopicState(list.id, "UNSCORED_NEW", { score: 0.0, at: now })
 		const checkIns = await notifier.checkStaleTopics({ now: eightDaysLater })
 		assert.equal(checkIns.length, 2, "NVDA and composite SPX both decayed over 8d and trigger check-in; UNSCORED_NEW at 0.00 does not")
 		assert.equal(dispatched.length, 2, "Exactly 2 decay check-in emails sent")
@@ -1491,8 +1489,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				webhooks: [{ url: whUrl }]
 			},
 			triggers: { min_delta: 0.05 },
-			delivery: { cadence: "realtime", debounce_ms: 10 },
-			topic_state: { "NVDA": { score: 0.50, at: now } }
+			delivery: { cadence: "realtime", debounce_ms: 10 }
 		})
 		dispatched.length = 0
 		testDb.watchlists.updateTopicState(multiList.id, "NVDA", { score: 0.50, at: now - 8 * 86400000 })
