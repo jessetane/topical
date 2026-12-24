@@ -208,19 +208,21 @@ function formatAnalyzedUpdateCard (event, index, db) {
 	return parts.join("\n\n")
 }
 
+function extractEventTopic (event) {
+	const rawTopic = event.topic || event.topic_id
+	const owner = event.owner_id
+	const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
+	const parsed = parseTopicId(topicRef)
+	return {
+		qualified: toQualifiedTopicId(parsed),
+		bare: parsed.id,
+		owner: parsed.owner_id
+	}
+}
+
 export const defaultEventHandlers = {
 	analyzed: {
-		extractTopic: function(event) {
-			const rawTopic = event.topic || event.topic_id
-			const owner = event.owner_id
-			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
-			const parsed = parseTopicId(topicRef)
-			return {
-				qualified: toQualifiedTopicId(parsed),
-				bare: parsed.id,
-				owner: parsed.owner_id
-			}
-		},
+		extractTopic: extractEventTopic,
 		shouldNotify: function(event, targetConfig, defaults) {
 			if (event.match === false) return false
 			const oldScore = event.old_score ?? null
@@ -342,17 +344,7 @@ Timestamp:    ${new Date(event.timestamp || (article && article.published_at) ||
 		}
 	},
 	synthesized: {
-		extractTopic: function(event) {
-			const rawTopic = event.topic || event.topic_id
-			const owner = event.owner_id
-			const topicRef = (owner && !String(rawTopic).includes("/")) ? `${owner}/${rawTopic}` : rawTopic
-			const parsed = parseTopicId(topicRef)
-			return {
-				qualified: toQualifiedTopicId(parsed),
-				bare: parsed.id,
-				owner: parsed.owner_id
-			}
-		},
+		extractTopic: extractEventTopic,
 		shouldNotify: function(event, targetConfig, defaults) {
 			const minConfidence = (targetConfig.min_confidence !== undefined && targetConfig.min_confidence !== null) ? targetConfig.min_confidence : defaults?.minConfidence
 			if (minConfidence !== null && minConfidence !== undefined) {
