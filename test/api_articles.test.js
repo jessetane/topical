@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { startTestServer } from "./helpers.js"
+import { createDb } from "../db/index.js"
 
 test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation & topic ACLs", async function (t) {
 	const { db: testDb, baseUrl } = await startTestServer(t, {
@@ -172,3 +173,62 @@ test("HTTP Article Search (GET /api/articles), OpenAPI spec, boundary validation
 	})
 })
 
+test("api.articles.create: enforces admin capability and required source", async function() {
+	const db = createDb(":memory:")
+	const alice = db.users.create({ email: "alice@test.com", capabilities: ["paid"] })
+	const admin = db.users.create({ email: "admin@test.com", capabilities: ["admin", "paid"] })
+	const { create } = await import("../api/articles.js")
+	await assert.rejects(
+		async function() {
+			await create({
+				db,
+				actor: null,
+				article: { title: "Anonymous", source: "wire_a" }
+			})
+		},
+		function(err) {
+			assert.equal(err.status, 401)
+			return true
+		}
+	)
+	await assert.rejects(
+		async function() {
+			await create({
+				db,
+				actor: alice,
+				article: { title: "Non-Admin Push", source: "wire_a" }
+			})
+		},
+		function(err) {
+			assert.equal(err.status, 403)
+			assert.ok(err.message.includes("admin capability required"))
+			return true
+		}
+	)
+	await assert.rejects(
+		async function() {
+			await create({
+				db,
+				actor: admin,
+				article: { title: "Missing Source" }
+			})
+		},
+		function(err) {
+			assert.equal(err.status, 400)
+			assert.ok(err.message.includes("source is required"))
+			return true
+		}
+	)
+	const adminSuccess = await create({
+		db,
+		actor: admin,
+		article: { title: "Admin Post", source: "wire_a", content: "Admin content" }
+	})
+	assert.equal(adminSuccess.ok, true)
+	assert.equal(adminSuccess.count, 1)
+	const stored = db.articles.list({ source: "wire_a", limit: 1 })
+	assert.equal(stored.length, 1)
+	assert.equal(stored[0].source_instance, "wire_a")
+	assert.equal(stored[0].source_template, "wire_a")
+	db.close()
+})

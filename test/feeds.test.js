@@ -1,8 +1,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { SubscriptionIndex } from "../resolver.js"
+import { SubscriptionIndex, isArticleSourceAllowedForTopic } from "../resolver.js"
 import { RssSource, SecSource, partitionTopicSources, syncFeedSchedules } from "../sources/index.js"
+import { DatabaseSync } from "node:sqlite"
+import { createFeeds } from "../db/feeds.js"
 
 test("Persistent feeds table: adaptive interval scheduling and exponential backoff", function() {
 	const db = createDb(":memory:")
@@ -160,5 +162,58 @@ test("Adaptive feed polling: max_interval_ms overrides, 304 conditional caps, Ca
 		errRow = db.feeds.recordFetchResult(ppiFeed.url, { now: t + (i + 2) * 60000, status: 503, error: "HTTP 503" })
 	}
 	assert.equal(errRow.next_fetch_at - errRow.last_fetched_at, 60000 * 32, "HTTP 5xx/429 errors on 60s feeds must still apply full exponential backoff")
+	db.close()
+})
+
+test("feeds module records successes, errors, and error counts", function () {
+	const sqlite = new DatabaseSync(":memory:")
+	const feeds = createFeeds(sqlite)
+	feeds.recordFetchResult("https://example.com/feed.xml", { source_id: "RSS", status: 403, error: "HTTP 403 (Forbidden)" })
+	let record = feeds.get("https://example.com/feed.xml")
+	assert.ok(record)
+	assert.equal(record.source_id, "RSS")
+	assert.equal(record.last_status, 403)
+	assert.equal(record.last_error, "HTTP 403 (Forbidden)")
+	assert.equal(record.error_count, 1)
+	assert.ok(record.last_fetched_at > 0)
+	feeds.recordFetchResult("https://example.com/feed.xml", { source_id: "RSS", status: 403, error: "HTTP 403 (Forbidden)" })
+	record = feeds.get("https://example.com/feed.xml")
+	assert.equal(record.error_count, 2)
+	feeds.recordFetchResult("https://example.com/feed.xml", { source_id: "RSS", status: 200, newItems: 2 })
+	record = feeds.get("https://example.com/feed.xml")
+	assert.equal(record.last_status, 200)
+	assert.equal(record.last_error, null)
+	assert.equal(record.error_count, 0)
+	assert.ok(record.last_fetched_at > 0)
+	sqlite.close()
+})
+
+test("feeds list filters by failingOnly and source_id", function () {
+	const sqlite = new DatabaseSync(":memory:")
+	const feeds = createFeeds(sqlite)
+	feeds.recordFetchResult("https://success.com/feed", { source_id: "RSS", status: 200 })
+	feeds.recordFetchResult("https://fail-rss.com/feed", { source_id: "RSS", status: 403, error: "Forbidden" })
+	feeds.recordFetchResult("https://api.sec.gov/fail", { source_id: "SEC", status: 500, error: "Internal Server Error" })
+	const all = feeds.list()
+	assert.equal(all.length, 3)
+	const failingOnly = feeds.list({ failingOnly: true })
+	assert.equal(failingOnly.length, 2)
+	const secOnly = feeds.list({ source_id: "SEC" })
+	assert.equal(secOnly.length, 1)
+	assert.equal(secOnly[0].url, "https://api.sec.gov/fail")
+	sqlite.close()
+})
+
+test("syncFeedSchedules prunes stale feed rows without touching unmanaged source_ids", function () {
+	const db = createDb(":memory:")
+	db.feeds.recordFetchResult("https://orphan.example.com/rss", { source_id: "RSS", status: 429, error: "HTTP 429" })
+	db.feeds.recordFetchResult("https://active.example.com/rss", { source_id: "RSS", status: 200, newItems: 1 })
+	db.feeds.recordFetchResult("https://external.example.com/stream", { source_id: "EXTERNAL", status: 200, newItems: 2 })
+	const source = new RssSource()
+	const partitioned = partitionTopicSources([{ id: "ACTIVE_T", sources: ["https://active.example.com/rss"] }], [source], db)
+	syncFeedSchedules(db, partitioned, { prune: true })
+	assert.equal(db.feeds.get("https://orphan.example.com/rss"), null, "Orphan RSS feed row must be pruned")
+	assert.ok(db.feeds.get("https://active.example.com/rss"), "Active RSS feed row must be retained")
+	assert.ok(db.feeds.get("https://external.example.com/stream"), "Unmanaged source_id feed row must not be touched by RSS prune")
 	db.close()
 })

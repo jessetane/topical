@@ -697,3 +697,26 @@ test("db.logs supports insertBatch in a transaction", async function() {
 
 	db.close()
 })
+
+test("db.articles.get returns hydrated article with sources", function() {
+	const db = createDb(":memory:")
+	const inserted = db.articles.insert({
+		id: "art_store_test_1",
+		title: "AI Infrastructure Growth",
+		content: "Detailed commentary on datacenters.",
+		source: "RSS",
+		sources: ["https://example.com/a.xml", "sec"]
+	})
+	assert.equal(inserted.inserted, true)
+	const art = db.articles.get("art_store_test_1")
+	assert.ok(art)
+	assert.equal(art.id, "art_store_test_1")
+	assert.ok(Array.isArray(art.sources))
+	assert.equal(art.sources.length, 2)
+	assert.ok(art.sources.includes("https://example.com/a.xml"))
+	db.articles.updateSources("art_store_test_1", ["https://example.com/a.xml", "sec", "https://example.com/b.xml"])
+	const updated = db.articles.get("art_store_test_1")
+	assert.equal(updated.sources.length, 3)
+	assert.ok(updated.sources.includes("https://example.com/b.xml"))
+	db.close()
+})
