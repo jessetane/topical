@@ -903,7 +903,7 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		published_at: now - 3600000
 	})
 	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d" })
-	await new Promise(function(r) { setTimeout(r, 25) })
+	await notifier.flush()
 	assert.equal(emittedEvents.length, 0, "backfillTopic must not emit analyzed/synthesized events by default")
 	assert.equal(sentEmails.length, 0, "backfillTopic must not trigger watchlist notifications by default")
 	db.articles.insert({
@@ -916,7 +916,7 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		published_at: now - 1800000
 	})
 	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000 })
-	await new Promise(function(r) { setTimeout(r, 25) })
+	await notifier.flush()
 	assert.equal(emittedEvents.length, 0, "backfillUnevaluatedArticles must not emit events by default")
 	assert.equal(sentEmails.length, 0, "backfillUnevaluatedArticles must not trigger notifications by default")
 	db.articles.insert({
@@ -929,7 +929,7 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		published_at: now - 900000
 	})
 	await engine.backfillTopic("ACI", { fetchFeeds: false, duration: "3d", notify: true })
-	await new Promise(function(r) { setTimeout(r, 25) })
+	await notifier.flush()
 	assert.ok(emittedEvents.some(function(e) { return e.type === "analyzed" }), "backfillTopic with notify: true must emit analyzed events")
 	assert.ok(emittedEvents.some(function(e) { return e.type === "synthesized" }), "backfillTopic with notify: true must emit synthesized events")
 	assert.ok(sentEmails.length > 0, "backfillTopic with notify: true must trigger watchlist email notifications")
@@ -945,7 +945,7 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		published_at: now - 600000
 	})
 	await engine.backfillUnevaluatedArticles(["ACI"], { lookbackMs: 3 * 86400000, notify: true })
-	await new Promise(function(r) { setTimeout(r, 25) })
+	await notifier.flush()
 	assert.ok(emittedEvents.some(function(e) { return e.type === "analyzed" }), "backfillUnevaluatedArticles with notify: true must emit analyzed events")
 	assert.ok(emittedEvents.some(function(e) { return e.type === "synthesized" }), "backfillUnevaluatedArticles with notify: true must emit synthesized events")
 	assert.ok(sentEmails.length > 0, "backfillUnevaluatedArticles with notify: true must trigger watchlist notifications")
@@ -969,7 +969,7 @@ test("backfillTopic and backfillUnevaluatedArticles suppress notification events
 		fetch_feeds: false,
 		notify: true
 	})
-	await new Promise(function(r) { setTimeout(r, 25) })
+	await notifier.flush()
 	assert.ok(emittedEvents.some(function(e) { return e.type === "analyzed" }), "topics.backfill API with notify: true must emit analyzed events")
 	assert.ok(sentEmails.length > 0, "topics.backfill API with notify: true must trigger watchlist notifications")
 	notifier.clear()

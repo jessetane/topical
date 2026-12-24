@@ -216,7 +216,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				thesis: "Composite index boosted by tech strength"
 			}
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].text.includes("Constituents:"))
 		assert.ok(dispatched[0].text.includes("NVDA"))
@@ -296,7 +296,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			factor_attribution: currentAttribution,
 			previous_factor_attribution: previousAttribution
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		const emailText = dispatched[0].text
 		assert.ok(emailText.includes("Constituent Drivers:"), "Must include Constituent Drivers section")
@@ -308,13 +308,13 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		const session = db.sessions.create(user.id, { type: "bearer" })
 		const authToken = session.token
 		const handler = createHttpHandler({ db: db })
-		async function makeReq(method, path, body = null) {
+		async function makeReq(method, path, body = null, token = authToken) {
 			return new Promise(function(resolve) {
 				const req = {
 					method: method,
 					url: path,
 					headers: {
-						"authorization": `Bearer ${authToken}`,
+						"authorization": `Bearer ${token}`,
 						"content-type": "application/json",
 						"accept": "application/json"
 					},
@@ -362,41 +362,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		// 4. Another user cannot access or modify user's watchlist
 		const otherUser = db.users.findOrCreateByEmail("other@example.com")
 		const otherSession = db.sessions.create(otherUser.id, { type: "bearer" })
-		const makeOtherReq = async function(method, path, body = null) {
-			return new Promise(function(resolve) {
-				const req = {
-					method: method,
-					url: path,
-					headers: {
-						"authorization": `Bearer ${otherSession.token}`,
-						"content-type": "application/json",
-						"accept": "application/json"
-					},
-					on: function(event, cb) {
-						if (event === "data" && body) cb(Buffer.from(JSON.stringify(body)))
-						if (event === "end") cb()
-					}
-				}
-				const headers = {}
-				let resBody = ""
-				const res = {
-					statusCode: 200,
-					setHeader: function(k, v) { headers[k] = v },
-					end: function(data) {
-						if (data) resBody += data
-						resolve({
-							status: res.statusCode,
-							json: function() { return JSON.parse(resBody) }
-						})
-					}
-				}
-				handler(req, res)
-			})
-		}
 		db.users.grantCapability(otherUser.id, "paid")
-		const otherGet = await makeOtherReq("GET", `/api/watchlists/${listId}`)
+		const otherGet = await makeReq("GET", `/api/watchlists/${listId}`, null, otherSession.token)
 		assert.equal(otherGet.status, 404)
-		const otherPatch = await makeOtherReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" })
+		const otherPatch = await makeReq("PATCH", `/api/watchlists/${listId}`, { name: "Hacked Name" }, otherSession.token)
 		assert.equal(otherPatch.status, 404)
 		// 5. GET /api/watchlists (lean, omits internal topic_state)
 		const listRes = await makeReq("GET", "/api/watchlists")
@@ -505,7 +474,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			confidence: 0.99,
 			reason: "Article does not match criteria."
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		assert.equal(dispatched[0].to, "signals@example.com")
 		assert.equal(dispatched[0].subject, "[Real Estate Leads] nyc_commercial_leads - Signal Detected (95% Conf)")
@@ -611,7 +580,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			owner_id: "",
 			score_delta: 0.25
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 3)
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("nyc_commercial_leads") }))
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("boston_leads") }))
@@ -656,7 +625,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			significance: "MODERATE",
 			reason: "Strong iPhone demand"
 		})
-		await new Promise(function(resolve) { setTimeout(resolve, 60) })
+		await notifier.flush()
 		assert.ok(receivedReq, "Webhook request should be received")
 		assert.equal(receivedReq.body.event, "analyzed")
 		assert.equal(receivedReq.body.topic, "AAPL")
@@ -732,8 +701,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				thesis: "Airbnb faces mild margin compression headwinds following policy adjustments, though core demand remains stable."
 			}
 		})
-		// Wait for debounce window
-		await new Promise(function(resolve) { setTimeout(resolve, 60) })
+		await notifier.flush()
 		// Assert: exactly 1 email sent, containing both catalysts and updated thesis
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].subject.includes("[Core Tech] ABNB - Analysis & Narrative Update (-0.05)"))
@@ -954,7 +922,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			score_delta: 0.6,
 			reason: "Confidential acquisition target identified"
 		})
-		await new Promise(function (resolve) { setTimeout(resolve, 40) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1, "Only Alice should receive notification for Alice's private topic")
 		assert.equal(dispatched[0].to, "alice@example.com")
 		testDb.close()
@@ -993,7 +961,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			confidence: 0.92,
 			entities: [{ property: "123 Broadway" }]
 		})
-		await new Promise(function (resolve) { setTimeout(resolve, 40) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1, "Zero-delta on scored topic ABNB must not trigger Signal Detected email")
 		assert.ok(dispatched[0].subject.includes("nyc_commercial_leads - Signal Detected"))
 		testDb.close()
@@ -1045,7 +1013,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 				updated_at: decayTs
 			}
 		})
-		await new Promise(function (resolve) { setTimeout(resolve, 50) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].text.includes(new Date(synthTs).toISOString()), "Synthesized email must use synthesized_at rather than old decay updated_at")
 		assert.ok(receivedWebhook)
@@ -1116,7 +1084,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			confidence: 0.90,
 			reason: "Reversal"
 		})
-		await new Promise(function (resolve) { setTimeout(resolve, 45) })
+		await notifier.flush()
 		assert.equal(dispatched.length, 0, "Coalesced batches with net delta below min_delta or equal to 0 must be suppressed")
 		// Case 3: Flush also enforces net-delta gate, while cumulative net delta >= min_delta across sub-threshold batches dispatches
 		notifier.handleEvent("analyzed", {
