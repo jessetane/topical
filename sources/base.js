@@ -149,7 +149,7 @@ export class BaseSource {
 	// unnecessary insertArticle calls and downstream router/scorer token usage
 	isKnownArticle(db, article) {
 		if (!db || !article) return false
-		const articlesDb = db.articles || db
+		const articlesDb = db.articles
 		if (article.id && articlesDb.stmts?.findArticleById?.get(article.id)) return true
 		if (article.url && typeof articlesDb.computeUrlHash === "function") {
 			const urlHash = articlesDb.computeUrlHash(article.url)

@@ -367,15 +367,6 @@ test("interpolateTopicTemplate: dynamically resolves arbitrary topic fields", fu
 		"https://news.google.com/rss/search?q=%24NVDA",
 		"https://news.google.com/rss/search?q=%24100B"
 	])
-
-	const stringifiedMetaTopic = {
-		id: "GEOPOLITICS",
-		meta: JSON.stringify({ keywords: ["tariffs", "trade war"] })
-	}
-	assert.deepEqual(interpolateTopicTemplate("https://news.google.com/rss/search?q={keywords}", stringifiedMetaTopic), [
-		"https://news.google.com/rss/search?q=tariffs",
-		"https://news.google.com/rss/search?q=trade%20war"
-	])
 })
 
 test("Un-expanded template matching pools shared template rules while isolating custom literals", function() {

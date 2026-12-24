@@ -15,7 +15,7 @@ export const SOURCE_TYPES = [
 
 export function getTopicTemplateContext (topic) {
 	if (!topic) return {}
-	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : (typeof topic.meta === "string" ? (function () { try { return JSON.parse(topic.meta) } catch { return {} } })() : {})
+	const meta = (topic.meta && typeof topic.meta === "object") ? topic.meta : {}
 	const merged = { ...meta, ...topic }
 	const cleanCtx = {}
 	for (const [k, v] of Object.entries(merged)) {
@@ -233,15 +233,13 @@ export function syncFeedSchedules (db, partitioned, options = {}) {
 		managedSourceIds.push(source.sourceId)
 		if (Array.isArray(specs) && specs.length > 0) {
 			for (const spec of specs) allActiveUrls.push(spec.url)
-			if (typeof db.feeds.syncUrls === "function") {
-				db.feeds.syncUrls(
-					specs.map(function (s) { return { url: s.url, maxIntervalMs: s.maxIntervalMs } }),
-					source.sourceId
-				)
-			}
+			db.feeds.syncUrls(
+				specs.map(function (s) { return { url: s.url, maxIntervalMs: s.maxIntervalMs } }),
+				source.sourceId
+			)
 		}
 	}
-	if (shouldPrune && managedSourceIds.length > 0 && typeof db.feeds.pruneOrphans === "function") {
+	if (shouldPrune && managedSourceIds.length > 0) {
 		db.feeds.pruneOrphans(allActiveUrls, managedSourceIds)
 	}
 }
