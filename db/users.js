@@ -61,10 +61,7 @@ export function isAdmin (user) {
 export function hasCapability (user, capability) {
 	if (!user) return false
 	const cap = String(capability || "").trim().toLowerCase()
-	if (isAdmin(user)) {
-		if (cap === "admin" || cap === "paid") return true
-		return true
-	}
+	if (isAdmin(user)) return true
 	const caps = normalizeCapabilities(user.capabilities)
 	return caps.includes(cap)
 }
