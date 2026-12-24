@@ -501,7 +501,6 @@ export class Engine extends EventTarget {
 					const newScoreVal = res.analyzed.new_score !== undefined ? res.analyzed.new_score : (res.state ? res.state.score : null)
 					this.broadcastEvent("analyzed", {
 						id: res.id || null,
-						log_id: res.id || null,
 						topic: res.qualifiedId,
 						topic_id: res.topicId,
 						owner_id: res.ownerId,
@@ -685,7 +684,6 @@ export class Engine extends EventTarget {
 				const shiftQk = toQualifiedTopicId({ id: shift.topic_id, owner_id: shift.owner_id })
 				this.broadcastEvent("analyzed", {
 					id: shift.id || null,
-					log_id: shift.id || null,
 					type: "rollup",
 					topic: shiftQk,
 					topic_id: shift.topic_id,

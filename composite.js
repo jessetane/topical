@@ -586,7 +586,6 @@ export async function rollupAndSynthesizeComposites({
 			scoreAtLastShift = rollup.score
 			const shift = {
 				id: rollupLogId,
-				log_id: rollupLogId,
 				type: "rollup",
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,

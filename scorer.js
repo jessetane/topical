@@ -172,7 +172,6 @@ export class Scorer {
 		}
 		return {
 			id: logId,
-			log_id: logId,
 			created_at: committedAt,
 			article: article,
 			topicId: parsed.id,

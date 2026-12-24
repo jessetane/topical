@@ -97,7 +97,7 @@ export function stream ({ db, engine, actor, req, res, topics, after_id, include
 		if (!detail) return
 		const qk = detail.topic || toQualifiedTopicId({ id: detail.topic_id, owner_id: detail.owner_id })
 		if (!matchesSubscription(qk, detail.score_delta, detail.attribution_shift)) return
-		const seqId = Number(detail.id ?? detail.log_id ?? 0) || null
+		const seqId = Number(detail.id ?? 0) || null
 		const formatted = formatShift(resolveLiveDetail(detail), shiftFormatOpts)
 		if (!formatted) return
 		if (!ready) {

@@ -17,7 +17,7 @@ function formatShift (src, options = {}) {
 	const isRollup = src.type === "rollup" || (src.event ? src.article_id === null : Boolean(!src.result && (src.factor_attribution || src.gross_score !== undefined)))
 	const delta = src.score_delta !== undefined ? src.score_delta : null
 	if (!isRollup && !delta) return null
-	const rawId = src.id ?? src.log_id
+	const rawId = src.id
 	const out = {
 		id: rawId !== undefined && rawId !== null ? Number(rawId) : null,
 		topic: src.topic || toQualifiedTopicId({ id: src.topic_id, owner_id: src.owner_id }),
