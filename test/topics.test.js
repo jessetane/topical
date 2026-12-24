@@ -1011,3 +1011,26 @@ test("Domain-agnosticism mandate: global prompts, JEV guidance, and base theme.j
 		}
 	}
 })
+
+test("Flattened Topic Schema: top-level match, score, score_formula, extract, synthesize resolve cleanly", function() {
+	const db = createDb(":memory:")
+	const created = db.topics.upsert({
+		id: "FLAT_TOPIC",
+		owner_id: "",
+		name: "Flat Ergonomic Topic",
+		sources: ["https://example.com/rss"],
+		match: "Match flat topic catalysts",
+		score: "Score flat topic impact from -1 to +1",
+		extract: { company: "string" },
+		synthesize: "Synthesize flat topic narrative"
+	})
+	assert.equal(created.match, "Match flat topic catalysts")
+	assert.equal(created.score, "Score flat topic impact from -1 to +1")
+	assert.deepEqual(created.extract, { company: "string" })
+	assert.equal(created.synthesize, "Synthesize flat topic narrative")
+	const effective = resolveEffectiveTopic(created, db)
+	assert.equal(effective.match, "Match flat topic catalysts")
+	assert.equal(effective.score, "Score flat topic impact from -1 to +1")
+	assert.equal(effective.synthesize, "Synthesize flat topic narrative")
+	db.close()
+})
