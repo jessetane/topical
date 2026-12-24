@@ -7,6 +7,25 @@ import { createNotifier } from "../notify.js"
 import { createHttpHandler } from "../http.js"
 import { validateAndQualifyWatchlistTopics } from "../resolver.js"
 
+async function startWebhookServer (t) {
+	const requests = []
+	const server = http.createServer(function (req, res) {
+		let body = ""
+		req.on("data", function (chunk) { body += chunk })
+		req.on("end", function () {
+			requests.push({ headers: req.headers, body: JSON.parse(body) })
+			res.writeHead(200, { "content-type": "application/json" })
+			res.end(JSON.stringify({ ok: true }))
+		})
+	})
+	await new Promise(function (resolve) { server.listen(0, "127.0.0.1", resolve) })
+	t.after(async function () {
+		server.closeAllConnections()
+		await new Promise(function (resolve) { server.close(resolve) })
+	})
+	return { url: `http://127.0.0.1:${server.address().port}/wh`, requests }
+}
+
 test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 	const db = createDb(":memory:")
 	t.after(function () {
@@ -586,31 +605,18 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("boston_leads") }))
 		assert.ok(dispatched.some(function(d) { return d.subject.includes("SPX") }))
 	})
-	await t.test("Webhook delivery dispatches HMAC-SHA256 signature in X-Signature", async function () {
+	await t.test("Webhook delivery dispatches HMAC-SHA256 signature in X-Signature", async function (subT) {
 		const webhookSecret = "whsec_test_secret_123"
-		let receivedReq = null
-		const server = http.createServer(function(req, res) {
-			let body = ""
-			req.on("data", function(chunk) { body += chunk })
-			req.on("end", function() {
-				receivedReq = {
-					headers: req.headers,
-					body: JSON.parse(body)
-				}
-				res.writeHead(200, { "content-type": "application/json" })
-				res.end(JSON.stringify({ ok: true }))
-			})
-		})
-		await new Promise(function(resolve) { server.listen(0, "127.0.0.1", resolve) })
-		const webhookUrl = `http://127.0.0.1:${server.address().port}/webhook`
+		const wh = await startWebhookServer(subT)
 		const testDb = createDb(":memory:")
+		subT.after(function () { testDb.close() })
 		const testUser = testDb.users.findOrCreateByEmail("wh@example.com")
 		testDb.watchlists.create({
 			user_id: testUser.id,
 			name: "Webhook Watchlist",
 			topics: ["AAPL"],
 			destinations: {
-				webhooks: [{ url: webhookUrl, secret: webhookSecret }]
+				webhooks: [{ url: wh.url, secret: webhookSecret }]
 			},
 			triggers: { min_delta: 0.05 },
 			delivery: { cadence: "realtime", debounce_ms: 5 }
@@ -626,6 +632,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			reason: "Strong iPhone demand"
 		})
 		await notifier.flush()
+		const receivedReq = wh.requests[0]
 		assert.ok(receivedReq, "Webhook request should be received")
 		assert.equal(receivedReq.body.event, "analyzed")
 		assert.equal(receivedReq.body.topic, "AAPL")
@@ -634,9 +641,6 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(signatureHeader, "X-Signature header should be present")
 		const expectedHmac = crypto.createHmac("sha256", webhookSecret).update(JSON.stringify(receivedReq.body)).digest("hex")
 		assert.equal(signatureHeader, `sha256=${expectedHmac}`)
-		server.closeAllConnections()
-		await new Promise(function(resolve) { server.close(resolve) })
-		testDb.close()
 	})
 	await t.test("Watchlist rejects non-realtime cadence and notifier skips non-realtime", function () {
 		const testDb = createDb(":memory:")
@@ -966,22 +970,12 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.ok(dispatched[0].subject.includes("nyc_commercial_leads - Signal Detected"))
 		testDb.close()
 	})
-	await t.test("Notifier uses synthesized_at timestamp for synthesized email and webhook payloads", async function () {
+	await t.test("Notifier uses synthesized_at timestamp for synthesized email and webhook payloads", async function (subT) {
 		const synthTs = 1715000000000
 		const decayTs = 1710000000000
-		let receivedWebhook = null
-		const server = http.createServer(function (req, res) {
-			let body = ""
-			req.on("data", function (c) { body += c })
-			req.on("end", function () {
-				receivedWebhook = JSON.parse(body)
-				res.writeHead(200, { "content-type": "application/json" })
-				res.end(JSON.stringify({ ok: true }))
-			})
-		})
-		await new Promise(function (resolve) { server.listen(0, "127.0.0.1", resolve) })
-		const webhookUrl = `http://127.0.0.1:${server.address().port}/wh`
+		const wh = await startWebhookServer(subT)
 		const testDb = createDb(":memory:")
+		subT.after(function () { testDb.close() })
 		const testUser = testDb.users.findOrCreateByEmail("synthts@example.com", { capabilities: ["paid"] })
 		testDb.watchlists.create({
 			user_id: testUser.id,
@@ -989,7 +983,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 			topics: ["NVDA"],
 			destinations: {
 				emails: ["synthts@example.com"],
-				webhooks: [{ url: webhookUrl }]
+				webhooks: [{ url: wh.url }]
 			},
 			delivery: { cadence: "realtime", debounce_ms: 5 }
 		})
@@ -1016,11 +1010,9 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		await notifier.flush()
 		assert.equal(dispatched.length, 1)
 		assert.ok(dispatched[0].text.includes(new Date(synthTs).toISOString()), "Synthesized email must use synthesized_at rather than old decay updated_at")
+		const receivedWebhook = wh.requests[0]?.body
 		assert.ok(receivedWebhook)
 		assert.equal(receivedWebhook.timestamp, synthTs, "Synthesized webhook must use synthesized_at rather than old decay updated_at")
-		server.closeAllConnections()
-		await new Promise(function (resolve) { server.close(resolve) })
-		testDb.close()
 	})
 	await t.test("Notifier suppresses coalesced analyzed batches when net delta cancels out below min_delta or to zero", async function () {
 		const testDb = createDb(":memory:")
@@ -1277,7 +1269,7 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(dispatched.length, 0, "synthesized must not bypass min_delta when net move from baseline is below threshold")
 		testDb.close()
 	})
-	await t.test("Watchlist topic_state seeding on create/update, cumulative cross-rollup threshold gating, and 7-day staggered decay check-in", async function () {
+	await t.test("Watchlist topic_state seeding on create/update, cumulative cross-rollup threshold gating, and 7-day staggered decay check-in", async function (subT) {
 		const testDb = createDb(":memory:")
 		testDb.topics.seedStandardTopics()
 		const testUser = testDb.users.findOrCreateByEmail("stateful@example.com", { capabilities: ["paid"] })
@@ -1442,25 +1434,14 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(refreshedList.topic_state["SPX"].at, eightDaysLater)
 		assert.equal(refreshedList.topic_state["UNSCORED_NEW"].at, eightDaysLater, "Zero-score topic silently refreshed its timestamp to avoid re-checking every poll")
 		// 5. Single debouncer per (watchlist, topic) fans out across multiple emails and webhooks with consistent priorNotifiedScore
-		const whPayloads = []
-		const whServer = http.createServer(function (req, res) {
-			let body = ""
-			req.on("data", function (c) { body += c })
-			req.on("end", function () {
-				whPayloads.push(JSON.parse(body))
-				res.writeHead(200, { "content-type": "application/json" })
-				res.end(JSON.stringify({ ok: true }))
-			})
-		})
-		await new Promise(function (resolve) { whServer.listen(0, "127.0.0.1", resolve) })
-		const whUrl = `http://127.0.0.1:${whServer.address().port}/wh`
+		const wh = await startWebhookServer(subT)
 		const multiList = testDb.watchlists.create({
 			user_id: testUser.id,
 			name: "Multi Dest Watch",
 			topics: ["NVDA"],
 			destinations: {
 				emails: ["a@example.com", "b@example.com"],
-				webhooks: [{ url: whUrl }]
+				webhooks: [{ url: wh.url }]
 			},
 			triggers: { min_delta: 0.05 },
 			delivery: { cadence: "realtime", debounce_ms: 10 }
@@ -1485,11 +1466,10 @@ test("Watchlists Database & Notifier Fan-out Suite", async function (t) {
 		assert.equal(multiMails.length, 2, "Both email destinations on multiList receive the alert")
 		assert.ok(multiMails[0].text.includes("Since Alert:  -0.06 (+0.50 → +0.44)"))
 		assert.ok(multiMails[1].text.includes("Since Alert:  -0.06 (+0.50 → +0.44)"))
+		const whPayloads = wh.requests.map(function (r) { return r.body })
 		assert.equal(whPayloads.length, 1, "Webhook destination also receives the alert from the same single debouncer evaluation")
 		assert.equal(whPayloads[0].previous_notified_score, 0.50)
 		assert.equal(whPayloads[0].net_score_delta, -0.06)
-		whServer.closeAllConnections()
-		await new Promise(function (resolve) { whServer.close(resolve) })
 		testDb.close()
 	})
 	await t.test("Notifier coalesces multi-article extraction batches as per-article cards without bogus 0.00 score delta", async function () {
