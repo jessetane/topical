@@ -297,10 +297,16 @@ export class SecSource extends BaseSource {
 			const hasItems = Array.isArray(rawItems) ? rawItems.length > 0 : Boolean(rawItems && String(rawItems).trim())
 			const summary = formatSecItemsSummary(rawForm, rawItems)
 			const desc = recent.primaryDocDescription?.[i] && recent.primaryDocDescription[i].toUpperCase() !== rawForm ? recent.primaryDocDescription[i] : defaultFormLabel(rawForm)
-			const titleBase = hasItems ? `${rawForm} - ${summary}` : `${rawForm} - ${desc}`
+			const detail = hasItems ? summary : desc
+			const titleBase = `${rawForm} - ${detail}`
 			const title = entityTicker && !titleBase.toUpperCase().includes(entityTicker)
 				? `[SEC: ${entityTicker}] ${titleBase}`
 				: titleBase
+			const filingDate = String(recent.filingDate?.[i] || "").trim() || (Number.isFinite(publishedAt) ? new Date(publishedAt).toISOString().slice(0, 10) : "")
+			const issuerLabel = entityTicker || `CIK ${cikInt}`
+			const contentHeader = filingDate
+				? `${issuerLabel} ${rawForm} filed ${filingDate} (${adsh}): ${detail}`
+				: `${issuerLabel} ${rawForm} (${adsh}): ${detail}`
 			out.push({
 				title,
 				form: rawForm,
@@ -308,6 +314,7 @@ export class SecSource extends BaseSource {
 				url: indexUrl,
 				primaryDocUrl,
 				summary,
+				contentHeader,
 				publishedAt: Number.isFinite(publishedAt) ? publishedAt : Date.now()
 			})
 		}
@@ -410,7 +417,7 @@ export class SecSource extends BaseSource {
 							id: this.hashId(item.url),
 							url: item.url,
 							title: item.title,
-							content: item.summary || item.title,
+							content: item.contentHeader || item.summary || item.title,
 							source: "SEC EDGAR",
 							published_at: item.publishedAt,
 							sources: originSources,

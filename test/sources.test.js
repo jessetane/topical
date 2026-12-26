@@ -665,3 +665,96 @@ test("SubscriptionIndex and getIncompleteArticlesForTopic enforce allowDomainMat
 	assert.deepEqual(backlog.map(function (a) { return a.id }), ["art_override_exact"])
 	db.close()
 })
+
+test("SecSource keeps distinct filings unique across issuers, periods, and shared 8-K items", async function () {
+	const db = createDb(":memory:")
+	const originalFetch = globalThis.fetch
+	const nowIso = new Date().toISOString()
+	const prevIso = new Date(Date.now() - 3600000).toISOString()
+	const payloads = {
+		CIK0000104169: {
+			cik: "0000104169",
+			tickers: ["WMT"],
+			filings: {
+				recent: {
+					accessionNumber: ["0000104169-26-000001", "0000104169-26-000002"],
+					filingDate: [nowIso.slice(0, 10), nowIso.slice(0, 10)],
+					acceptanceDateTime: [nowIso, prevIso],
+					form: ["10-Q", "8-K"],
+					primaryDocument: ["wmt-q.htm", "wmt-8k.htm"],
+					primaryDocDescription: ["10-Q", "8-K"],
+					items: [[], ["7.01"]]
+				}
+			}
+		},
+		CIK0000909832: {
+			cik: "0000909832",
+			tickers: ["COST"],
+			filings: {
+				recent: {
+					accessionNumber: ["0000909832-26-000001", "0000909832-26-000002", "0000909832-26-000003"],
+					filingDate: [nowIso.slice(0, 10), prevIso.slice(0, 10), nowIso.slice(0, 10)],
+					acceptanceDateTime: [nowIso, prevIso, nowIso],
+					form: ["10-Q", "10-Q", "8-K"],
+					primaryDocument: ["cost-q1.htm", "cost-q0.htm", "cost-8k.htm"],
+					primaryDocDescription: ["10-Q", "10-Q", "8-K"],
+					items: [[], [], ["7.01"]]
+				}
+			}
+		}
+	}
+	try {
+		const snippetFetches = []
+		globalThis.fetch = async function (url) {
+			const u = String(url)
+			if (u.includes("company_tickers.json")) {
+				return {
+					status: 200,
+					ok: true,
+					headers: { get: function () { return null } },
+					json: async function () {
+						return {
+							"0": { cik_str: 104169, ticker: "WMT", title: "Walmart" },
+							"1": { cik_str: 909832, ticker: "COST", title: "Costco" }
+						}
+					}
+				}
+			}
+			for (const [key, data] of Object.entries(payloads)) {
+				if (u.includes(`${key}.json`)) {
+					return {
+						status: 200,
+						ok: true,
+						headers: { get: function () { return null } },
+						json: async function () { return data }
+					}
+				}
+			}
+			snippetFetches.push(u)
+			return {
+				status: 200,
+				ok: true,
+				headers: { get: function () { return null } },
+				text: async function () { return "<html><body>Item 7.01 Disclosure body</body></html>" }
+			}
+		}
+		const sec = new SecSource()
+		const specs = partitionTopicSources([
+			{ id: "WMT", extends: "equity", sources: ["sec"], meta: { tickers: ["WMT"] } },
+			{ id: "COST", extends: "equity", sources: ["sec"], meta: { tickers: ["COST"] } }
+		], [sec], db).get(sec)
+		const first = await sec.fetchArticles({ db, specs })
+		assert.equal(first.length, 5)
+		for (const art of first) {
+			const res = db.articles.insert(art)
+			assert.equal(res.inserted, true, `Expected unique insert for ${art.title} (${art.content})`)
+		}
+		assert.ok(snippetFetches.some(function (u) { return u.includes("wmt-8k.htm") }))
+		assert.ok(snippetFetches.some(function (u) { return u.includes("cost-8k.htm") }))
+		const repeat = await sec.fetchArticles({ db, specs })
+		assert.equal(repeat.length, 0)
+	} finally {
+		globalThis.fetch = originalFetch
+		db.close()
+	}
+})
