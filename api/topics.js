@@ -410,8 +410,8 @@ async function create ({ db, engine, actor, data = {} } = {}) {
 		throw createError(`Failed to create topic: ${err.message}`, 400)
 	}
 	const resultTopic = db.topics.upsert(topicDef)
-	if (engine && engine.dagResolver?.clearCache) {
-		engine.dagResolver.clearCache()
+	if (engine && typeof engine.invalidateSubscriptions === "function") {
+		engine.invalidateSubscriptions()
 	}
 	return formatTopicWithOwner(resultTopic, db)
 }
@@ -489,8 +489,8 @@ async function update ({ db, engine, actor, topic, data = {} } = {}) {
 		throw createError(`Failed to update topic: ${err.message}`, 400)
 	}
 	const resultTopic = db.topics.upsert(topicDef)
-	if (engine && engine.dagResolver?.clearCache) {
-		engine.dagResolver.clearCache()
+	if (engine && typeof engine.invalidateSubscriptions === "function") {
+		engine.invalidateSubscriptions()
 	}
 	return formatTopicWithOwner(resultTopic, db)
 }
@@ -517,8 +517,8 @@ async function remove ({ db, engine, actor, topic, force } = {}) {
 		throw createError(`Topic not found: ${topic}`, 404)
 	}
 	db.topics.delete(parsed.id, parsed.owner_id, { force: parseBooleanOption(force, false, "force") })
-	if (engine && engine.dagResolver?.clearCache) {
-		engine.dagResolver.clearCache()
+	if (engine && typeof engine.invalidateSubscriptions === "function") {
+		engine.invalidateSubscriptions()
 	}
 	return { ok: true, deleted: toQualifiedTopicId(parsed) }
 }

@@ -46,7 +46,17 @@ export class Engine extends EventTarget {
 		this._activeWarmups = new Set()
 		this._polling = false
 		this._closed = false
+		this._subscriptionsDirty = true
+		this._cachedLeafTopics = null
 		this.loadActiveWatchlistTopics()
+	}
+
+	invalidateSubscriptions() {
+		if (this.dagResolver?.clearCache) {
+			this.dagResolver.clearCache()
+		}
+		this._subscriptionsDirty = true
+		this._cachedLeafTopics = null
 	}
 
 	_enqueuePipeline(fn) {
@@ -92,6 +102,7 @@ export class Engine extends EventTarget {
 	async reloadWatchlists() {
 		const prev = Array.from(this.watchedTopics).sort().join(",")
 		const prevLeaves = this.running ? new Set(this.dagResolver.getActiveLeaves(Array.from(this.watchedTopics), this.db)) : null
+		this.invalidateSubscriptions()
 		this.loadActiveWatchlistTopics()
 		const curr = Array.from(this.watchedTopics).sort().join(",")
 		if (prev !== curr) {
@@ -153,6 +164,7 @@ export class Engine extends EventTarget {
 		const qualified = toQualifiedTopicId(parsed)
 		this.staticTopics.add(qualified)
 		this.watchedTopics.add(qualified)
+		this.invalidateSubscriptions()
 		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
 	}
 
@@ -161,12 +173,14 @@ export class Engine extends EventTarget {
 		const qualified = toQualifiedTopicId(parsed)
 		this.staticTopics.delete(qualified)
 		this.watchedTopics.delete(qualified)
+		this.invalidateSubscriptions()
 		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
 	}
 
 	setWatchedTopics(topics) {
 		this.staticTopics = new Set((topics || []).map(toQualifiedTopicId))
 		this.watchedTopics = new Set(this.staticTopics)
+		this.invalidateSubscriptions()
 		this.broadcastEvent("watched_topics_updated", { watched: Array.from(this.watchedTopics) })
 	}
 
@@ -187,7 +201,10 @@ export class Engine extends EventTarget {
 		return hydrateCompositeMath(this.db, compositeTopic)
 	}
 
-	async getActiveLeafTopics() {
+	async getActiveLeafTopics({ force = false } = {}) {
+		if (!force && !this._subscriptionsDirty && this._cachedLeafTopics) {
+			return this._cachedLeafTopics
+		}
 		this.loadActiveWatchlistTopics()
 		const leafRefs = this.dagResolver.getActiveLeaves(Array.from(this.watchedTopics), this.db)
 		const leafObjects = []
@@ -199,11 +216,13 @@ export class Engine extends EventTarget {
 		if (this.subscriptionIndex) {
 			this.subscriptionIndex.rebuild(leafObjects, this.db, this.sources)
 		}
+		this._cachedLeafTopics = leafObjects
+		this._subscriptionsDirty = false
 		return leafObjects
 	}
 
-	async _getLiveLeafTopics() {
-		const allLeaves = await this.getActiveLeafTopics()
+	async _getLiveLeafTopics({ force = false } = {}) {
+		const allLeaves = await this.getActiveLeafTopics({ force })
 		if (this.warmingTopics.size === 0) {
 			return { leafTopics: allLeaves, subscriptionIndex: this.subscriptionIndex }
 		}
@@ -269,7 +288,7 @@ export class Engine extends EventTarget {
 			this._loopDelay.reset()
 			const startTime = Date.now()
 			const startCpu = process.cpuUsage()
-			const { leafTopics: activeLeafTopics } = await this._getLiveLeafTopics()
+			const { leafTopics: activeLeafTopics } = await this._getLiveLeafTopics({ force: true })
 			if (!this.running || activeLeafTopics.length === 0) return
 			console.log(`[Engine] Running scheduled poll cycle against ${activeLeafTopics.length} active leaf topic(s)...`)
 			const fetchedArticles = []
