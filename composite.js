@@ -238,7 +238,12 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 			compState.conflict = regime.conflict
 			compState.dispersion = regime.dispersion
 		}
-		db.topicState.upsert(compState)
+		db.topicState.updateSynthesis(compTopic.id, compTopic.owner_id, {
+			thesis: synthResult.thesis,
+			top_drivers: synthResult.top_drivers,
+			score_at_last_synthesis: compState.score,
+			synthesized_at: synthNow
+		})
 		db.logs.insert({
 			event: "synthesized",
 			topic_id: compTopic.id,
