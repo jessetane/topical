@@ -217,3 +217,19 @@ test("syncFeedSchedules prunes stale feed rows without touching unmanaged source
 	assert.ok(db.feeds.get("https://external.example.com/stream"), "Unmanaged source_id feed row must not be touched by RSS prune")
 	db.close()
 })
+
+test("syncFeedSchedules skips non-scheduled streaming sources without creating feed rows or pruning them", function () {
+	const db = createDb(":memory:")
+	db.feeds.recordFetchResult("stream://example.com/events", { source_id: "STREAM", status: 200, newItems: 1 })
+	const streamSource = {
+		name: "MockStream",
+		sourceId: "STREAM",
+		scheduled: false,
+		matchesUrl: function (url) { return url.startsWith("stream://") }
+	}
+	const partitioned = partitionTopicSources([{ id: "LIVE_T", sources: ["stream://example.com/live"] }], [streamSource], db)
+	syncFeedSchedules(db, partitioned, { prune: true })
+	assert.equal(db.feeds.get("stream://example.com/live"), null, "Non-scheduled streaming source must not create db.feeds poll rows")
+	assert.ok(db.feeds.get("stream://example.com/events"), "Non-scheduled source_id must not be pruned by syncFeedSchedules")
+	db.close()
+})

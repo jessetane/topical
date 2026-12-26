@@ -737,5 +737,43 @@ test("Canonical topic.state, decay-accurate ?since= deltas, and topic list filte
 	})
 })
 
+test("Topics API create/update/remove invalidate engine subscriptions", async function () {
+	const { createDb } = await import("../db/index.js")
+	const { Engine } = await import("../index.js")
+	const topicsApi = await import("../api/topics.js")
+	const db = createDb(":memory:")
+	const user = db.users.create({ email: "owner@example.com", capabilities: ["paid"] })
+	const engine = new Engine({ db })
+	let invalidations = 0
+	const origInvalidate = engine.invalidateSubscriptions.bind(engine)
+	engine.invalidateSubscriptions = function () {
+		invalidations++
+		return origInvalidate()
+	}
+	await topicsApi.create({
+		db,
+		engine,
+		actor: user,
+		data: { id: "CITY_TRANSIT", name: "City Transit", sources: ["https://transit.example.org/rss"] }
+	})
+	assert.equal(invalidations, 1, "topics.create must call engine.invalidateSubscriptions()")
+	await topicsApi.update({
+		db,
+		engine,
+		actor: user,
+		topic: "~/CITY_TRANSIT",
+		data: { sources: ["https://rail.example.org/rss"] }
+	})
+	assert.equal(invalidations, 2, "topics.update must call engine.invalidateSubscriptions()")
+	await topicsApi.remove({
+		db,
+		engine,
+		actor: user,
+		topic: "~/CITY_TRANSIT"
+	})
+	assert.equal(invalidations, 3, "topics.remove must call engine.invalidateSubscriptions()")
+	engine.stop()
+})
+
 
 

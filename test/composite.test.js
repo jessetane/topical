@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf } from "../composite.js"
+import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { MockScorer } from "../scorers/mock.js"
@@ -1265,5 +1265,44 @@ test("Composite rollups strip passive constituent time-decay from score_delta an
 	assert.equal(rotRes.shifts.length, 1, "Real offsetting news rotation (+0.0875 vs -0.0875 = 0.175 >= 0.10 rotation threshold) must still emit a rollup")
 	assert.ok(Math.abs(rotRes.shifts[0].score_delta) <= 0.002, `Offsetting news rotation must have ~0 net score_delta (got ${rotRes.shifts[0].score_delta})`)
 	assert.ok(rotRes.shifts[0].attribution_shift >= 0.17, `Offsetting news rotation attribution_shift must capture real rotation (got ${rotRes.shifts[0].attribution_shift})`)
+	db.close()
+})
+
+test("synthesizeAndPersistComposite preserves concurrent live score and attribution updates", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	db.topics.upsert({ id: "LEAF_A", owner_id: "", name: "Leaf A", score: "Score leaf A" })
+	const compTopic = { id: "COMP_RACE", owner_id: "", name: "Race Composite", dependencies: { LEAF_A: 1.0 } }
+	db.topics.upsert(compTopic)
+	db.topicState.upsert({
+		topic_id: "COMP_RACE",
+		owner_id: "",
+		score: 0.40,
+		confidence: 0.80,
+		factor_attribution: { LEAF_A: { norm_weight: 1.0, score: 0.40, confidence: 0.80, contribution: 0.40, evaluated: true } },
+		updated_at: now
+	})
+	const snapshot = db.topicState.get("COMP_RACE", "", { raw: true })
+	const synth = {
+		synthesizeComposite: async function() {
+			db.topicState.upsert({
+				topic_id: "COMP_RACE",
+				owner_id: "",
+				score: 0.82,
+				confidence: 0.95,
+				factor_attribution: { LEAF_A: { norm_weight: 1.0, score: 0.82, confidence: 0.95, contribution: 0.82, evaluated: true } },
+				updated_at: now + 500
+			})
+			return { thesis: "Snapshot thesis for 0.40", top_drivers: ["Initial catalyst"] }
+		}
+	}
+	await synthesizeAndPersistComposite(db, synth, compTopic, snapshot, now - 3600000)
+	const after = db.topicState.get("COMP_RACE", "", { raw: true })
+	assert.equal(after.score, 0.82, "In-flight synthesis must not overwrite newer live score")
+	assert.equal(after.confidence, 0.95, "In-flight synthesis must not overwrite newer live confidence")
+	assert.equal(after.factor_attribution.LEAF_A.score, 0.82, "In-flight synthesis must not overwrite newer factor_attribution")
+	assert.equal(after.thesis, "Snapshot thesis for 0.40")
+	assert.equal(after.score_at_last_synthesis, 0.40, "score_at_last_synthesis must record the score that was actually synthesized")
+	assert.ok(after.synthesized_at >= now)
 	db.close()
 })

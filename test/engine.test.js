@@ -921,3 +921,137 @@ test("Refractory burst dampening: prevents same-event multi-outlet spin whipsawi
 	assert.ok(day3SpinLog.metadata_json.burst_factor < 0.5, "Same-hour spin within a historical backfill batch must still be burst-damped")
 	engine.stop()
 })
+
+test("Engine reactive push: synthesis does not block ingest, bursty pushes coalesce, and streaming source lifecycle works", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "GRID_A",
+		owner_id: "",
+		name: "Grid A",
+		sources: ["stream://events.example.org/grid-a"],
+		match: "Match grid A",
+		score: "Score grid A",
+		synthesize: "Synthesize grid A"
+	})
+	db.topics.upsert({
+		id: "GRID_B",
+		owner_id: "",
+		name: "Grid B",
+		sources: ["stream://events.example.org/grid-b"],
+		match: "Match grid B",
+		score: "Score grid B"
+	})
+	let releaseSynth
+	const synthGate = new Promise(function(resolve) { releaseSynth = resolve })
+	let markSynthStarted
+	const synthStarted = new Promise(function(resolve) { markSynthStarted = resolve })
+	let markPollDone
+	const pollDone = new Promise(function(resolve) { markPollDone = resolve })
+	let markUpdatedSpecs
+	const specsUpdated = new Promise(function(resolve) { markUpdatedSpecs = resolve })
+	const startedPayloads = []
+	const updatedSpecs = []
+	let pollFetchCalls = 0
+	let stopped = false
+	let streamEmit = null
+	const streamSource = {
+		name: "MockStreamSource",
+		sourceId: "MOCK_STREAM",
+		scheduled: false,
+		allowDomainMatch: false,
+		matchesUrl: function(url) { return typeof url === "string" && url.startsWith("stream://") },
+		fetchArticles: async function() {
+			pollFetchCalls++
+			return []
+		},
+		start: function(ctx) {
+			startedPayloads.push(ctx.specs.map(function(s) { return s.url }))
+			streamEmit = ctx.emit
+		},
+		updateSpecs: function(specs) {
+			const urls = specs.map(function(s) { return s.url }).sort()
+			updatedSpecs.push(urls)
+			if (urls.includes("stream://events.example.org/grid-b")) markUpdatedSpecs()
+		},
+		stop: function() {
+			stopped = true
+		}
+	}
+	const engine = new Engine({
+		db,
+		sources: [streamSource],
+		pollIntervalMs: 60000,
+		engineConfig: { lazy_synthesis: false, synthesizer: { drift_threshold: 0.05, ttl_ms: 86400000 } },
+		scorer: new Scorer({
+			name: "FastMockScorer",
+			evaluateArticleMultiTopic: async function(art, list) {
+				const map = new Map()
+				for (const entry of list) {
+					map.set(entry.qualifiedTopic, { match: true, score_delta: 0.25, confidence: 0.9, reason: `Scored ${art.id}` })
+				}
+				return map
+			}
+		}, { dedup: false }),
+		synthesizer: {
+			synthesizeLeafTopic: async function() {
+				markSynthStarted()
+				await synthGate
+				return { thesis: "Fresh leaf thesis", top_drivers: ["Grid catalyst"] }
+			}
+		}
+	})
+	engine.addWatchedTopic("GRID_A")
+	let rebuildCount = 0
+	const origRebuild = engine.subscriptionIndex.rebuild.bind(engine.subscriptionIndex)
+	engine.subscriptionIndex.rebuild = function(...args) {
+		rebuildCount++
+		return origRebuild(...args)
+	}
+	const emittedSynthesized = []
+	engine.addEventListener("synthesized", function(ev) { emittedSynthesized.push(ev.detail) })
+	engine.addEventListener("poll_cycle_completed", function() { markPollDone() }, { once: true })
+	await engine.start()
+	await pollDone
+	assert.deepEqual(startedPayloads, [["stream://events.example.org/grid-a"]])
+	assert.equal(pollFetchCalls, 0, "runPollCycle must skip non-scheduled streaming sources")
+	assert.equal(db.feeds.get("stream://events.example.org/grid-a"), null)
+	const now = Date.now()
+	const rebuildsBeforePush = rebuildCount
+	const p1 = engine.ingestArticles({
+		id: "push_1",
+		title: "Grid A breaker trip",
+		source: "MockStream",
+		source_instance: "stream://events.example.org/grid-a",
+		published_at: now - 200
+	})
+	const p2 = streamEmit({
+		id: "push_2",
+		title: "Grid A substation restored",
+		source: "MockStream",
+		source_instance: "stream://events.example.org/grid-a",
+		published_at: now - 100
+	})
+	const r1 = await p1
+	await p2
+	assert.equal(r1.ingested, 1)
+	assert.equal(rebuildCount, rebuildsBeforePush, "Cached SubscriptionIndex must not rebuild on live push ingest")
+	await synthStarted
+	const p3 = await engine.ingestArticles({
+		id: "push_3",
+		title: "Grid A voltage stabilized",
+		source: "MockStream",
+		source_instance: "stream://events.example.org/grid-a",
+		published_at: now
+	})
+	assert.equal(p3.ingested, 1, "Live ingest must complete immediately without blocking on in-flight synthesis")
+	assert.equal(emittedSynthesized.length, 0)
+	releaseSynth()
+	await engine.flush()
+	assert.ok(emittedSynthesized.length >= 1, "Detached synthesis must emit synthesized event once released")
+	engine.addWatchedTopic("GRID_B")
+	await specsUpdated
+	const latestSpecs = updatedSpecs[updatedSpecs.length - 1]
+	assert.deepEqual(latestSpecs, ["stream://events.example.org/grid-a", "stream://events.example.org/grid-b"])
+	engine.stop()
+	assert.equal(stopped, true, "engine.stop() must stop streaming sources")
+})
