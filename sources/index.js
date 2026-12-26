@@ -230,6 +230,7 @@ export function syncFeedSchedules (db, partitioned, options = {}) {
 		if (!source || !source.sourceId || typeof source.matchesUrl !== "function") {
 			throw new TypeError("Source adapter must define sourceId and matchesUrl(url)")
 		}
+		if (source.scheduled === false) continue
 		managedSourceIds.push(source.sourceId)
 		if (Array.isArray(specs) && specs.length > 0) {
 			for (const spec of specs) allActiveUrls.push(spec.url)

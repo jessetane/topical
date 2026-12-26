@@ -46,9 +46,46 @@ export class Engine extends EventTarget {
 		this._activeWarmups = new Set()
 		this._polling = false
 		this._closed = false
+		this._pendingIngest = []
+		this._ingestDrainPromise = null
+		this._streamSyncScheduled = false
 		this._subscriptionsDirty = true
 		this._cachedLeafTopics = null
 		this.loadActiveWatchlistTopics()
+	}
+
+	_hasStreamingSources() {
+		return this.sources.some(function(source) {
+			return Boolean(source && (typeof source.start === "function" || typeof source.updateSpecs === "function"))
+		})
+	}
+
+	_scheduleStreamSync() {
+		if (!this.running || this._closed || this._streamSyncScheduled || !this._hasStreamingSources()) return
+		this._streamSyncScheduled = true
+		queueMicrotask(async function() {
+			this._streamSyncScheduled = false
+			if (!this.running || this._closed) return
+			try {
+				await this._syncStreamSources()
+			} catch (err) {
+				console.error("[Engine] Stream subscription sync error:", err.message)
+			}
+		}.bind(this))
+	}
+
+	async _syncStreamSources(leafTopics = null, prePartitioned = null) {
+		if (!this._hasStreamingSources()) return
+		const activeLeaves = leafTopics || await this.getActiveLeafTopics()
+		const partitioned = prePartitioned || partitionTopicSources(activeLeaves, this.sources, this.db)
+		for (const source of this.sources) {
+			if (!source || typeof source.updateSpecs !== "function") continue
+			try {
+				await source.updateSpecs(partitioned.get(source) || [])
+			} catch (err) {
+				console.error(`[Engine] Error updating stream subscriptions for ${source.name}:`, err.message)
+			}
+		}
 	}
 
 	invalidateSubscriptions() {
@@ -57,6 +94,7 @@ export class Engine extends EventTarget {
 		}
 		this._subscriptionsDirty = true
 		this._cachedLeafTopics = null
+		this._scheduleStreamSync()
 	}
 
 	_enqueuePipeline(fn) {
@@ -76,8 +114,13 @@ export class Engine extends EventTarget {
 	}
 
 	async flush() {
-		while (this._activeWarmups.size > 0) {
-			await Promise.allSettled(Array.from(this._activeWarmups))
+		while (this._activeWarmups.size > 0 || this._ingestDrainPromise) {
+			if (this._activeWarmups.size > 0) {
+				await Promise.allSettled(Array.from(this._activeWarmups))
+			}
+			if (this._ingestDrainPromise) {
+				await this._ingestDrainPromise
+			}
 		}
 		await this._pipelineLock
 		await this._synthesisLock
@@ -232,45 +275,85 @@ export class Engine extends EventTarget {
 		return { leafTopics: liveLeaves, subscriptionIndex: liveIndex }
 	}
 
-	async ingestArticles(rawArticles) {
-		const res = await this._enqueuePipeline(function() {
-			return this._ingestArticles(rawArticles)
-		}.bind(this))
-		if (res.pendingSynthesis) {
-			this._runPendingSynthesis(res.pendingSynthesis).catch(function(err) {
-				console.error("[Engine] Synthesis error:", err.message)
-			})
+	ingestArticles(rawArticles) {
+		if (!rawArticles || this._closed) return Promise.resolve({ ingested: 0, articles: [] })
+		const items = Array.isArray(rawArticles) ? rawArticles : (rawArticles?.items && Array.isArray(rawArticles.items) ? rawArticles.items : [rawArticles])
+		if (items.length === 0) return Promise.resolve({ ingested: 0, articles: [] })
+		let resolveWaiter
+		let rejectWaiter
+		const promise = new Promise(function(resolve, reject) {
+			resolveWaiter = resolve
+			rejectWaiter = reject
+		})
+		this._pendingIngest.push({ items, resolve: resolveWaiter, reject: rejectWaiter })
+		if (!this._ingestDrainPromise) {
+			this._ingestDrainPromise = this._drainIngestQueue()
 		}
-		return { ingested: res.ingested, articles: res.articles }
+		return promise
 	}
 
-	async _ingestArticles(rawArticles) {
-		if (!rawArticles) return { ingested: 0, articles: [], pendingSynthesis: null }
-		const rawList = Array.isArray(rawArticles) ? rawArticles : (rawArticles?.items && Array.isArray(rawArticles.items) ? rawArticles.items : [rawArticles])
-		if (rawList.length === 0) return { ingested: 0, articles: [], pendingSynthesis: null }
-		const newlyIngested = []
-		const ingestedById = new Map()
-		for (const raw of rawList) {
-			if (!raw) continue
-			const art = normalizeArticle(raw)
-			if (!art || (!art.title && !art.url && !art.id)) continue
-			const insertedRes = this.db.articles.insert(art)
-			if (insertedRes.inserted) {
-				const insertedArticle = this.db.articles.get(insertedRes.id) || { ...art, id: insertedRes.id }
-				newlyIngested.push(insertedArticle)
-				ingestedById.set(insertedRes.id, insertedArticle)
-				this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
-			} else if (insertedRes.id) {
-				if (Array.isArray(art.sources) && art.sources.length > 0 && typeof this.db.articles.updateSources === "function") {
-					const existingDb = this.db.articles.get(insertedRes.id)
-					if (existingDb) {
-						const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
-						this.db.articles.updateSources(insertedRes.id, combined)
+	async _drainIngestQueue() {
+		try {
+			while (this._pendingIngest.length > 0) {
+				let batchEntries = []
+				try {
+					const outcome = await this._enqueuePipeline(async function() {
+						batchEntries = this._pendingIngest.splice(0)
+						if (batchEntries.length === 0) return null
+						return await this._ingestBatch(batchEntries)
+					}.bind(this))
+					if (!outcome) continue
+					if (outcome.pendingSynthesis) {
+						this._runPendingSynthesis(outcome.pendingSynthesis).catch(function(err) {
+							console.error("[Engine] Synthesis error:", err.message)
+						})
+					}
+					for (let i = 0; i < batchEntries.length; i++) {
+						batchEntries[i].resolve(outcome.results[i])
+					}
+				} catch (err) {
+					for (const entry of batchEntries) {
+						entry.reject(err)
 					}
 				}
-				const existing = this.db.articles.get(insertedRes.id)
-				if (existing && !ingestedById.has(insertedRes.id)) {
-					ingestedById.set(insertedRes.id, existing)
+			}
+		} finally {
+			this._ingestDrainPromise = null
+			if (this._pendingIngest.length > 0) {
+				this._ingestDrainPromise = this._drainIngestQueue()
+			}
+		}
+	}
+
+	async _ingestBatch(entries) {
+		const results = entries.map(function() { return { ingested: 0, articles: [] } })
+		const newlyIngested = []
+		const ingestedById = new Map()
+		for (let i = 0; i < entries.length; i++) {
+			for (const raw of entries[i].items) {
+				if (!raw) continue
+				const art = normalizeArticle(raw)
+				if (!art || (!art.title && !art.url && !art.id)) continue
+				const insertedRes = this.db.articles.insert(art)
+				if (insertedRes.inserted) {
+					const insertedArticle = this.db.articles.get(insertedRes.id) || { ...art, id: insertedRes.id }
+					newlyIngested.push(insertedArticle)
+					ingestedById.set(insertedRes.id, insertedArticle)
+					results[i].ingested++
+					results[i].articles.push(insertedArticle)
+					this.broadcastEvent("article_ingested", { article_id: insertedRes.id, title: art.title, source: art.source })
+				} else if (insertedRes.id) {
+					if (Array.isArray(art.sources) && art.sources.length > 0 && typeof this.db.articles.updateSources === "function") {
+						const existingDb = this.db.articles.get(insertedRes.id)
+						if (existingDb) {
+							const combined = Array.from(new Set([...(existingDb.sources || []), ...art.sources]))
+							this.db.articles.updateSources(insertedRes.id, combined)
+						}
+					}
+					const existing = this.db.articles.get(insertedRes.id)
+					if (existing && !ingestedById.has(insertedRes.id)) {
+						ingestedById.set(insertedRes.id, existing)
+					}
 				}
 			}
 		}
@@ -278,7 +361,7 @@ export class Engine extends EventTarget {
 		if (newlyIngested.length > 0) {
 			pendingSynthesis = await this._routeArticlesTier1(newlyIngested)
 		}
-		return { ingested: newlyIngested.length, articles: newlyIngested, pendingSynthesis }
+		return { results, pendingSynthesis }
 	}
 
 	async runPollCycle() {
@@ -296,8 +379,10 @@ export class Engine extends EventTarget {
 			const pollNow = Date.now()
 			const partitioned = partitionTopicSources(activeLeafTopics, this.sources, this.db)
 			syncFeedSchedules(this.db, partitioned, { prune: true })
+			await this._syncStreamSources(activeLeafTopics, partitioned)
 			const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
 			for (const source of this.sources) {
+				if (!source || source.scheduled === false) continue
 				pollQueue.push(async function() {
 					if (!this.running) return
 					const srcStart = Date.now()
@@ -1400,6 +1485,29 @@ export class Engine extends EventTarget {
 		} catch (err) {
 			console.error("[Engine] Scorer initialization error:", err.message)
 		}
+		if (!this.running || this._closed) return
+		if (this._hasStreamingSources()) {
+			const activeLeaves = await this.getActiveLeafTopics({ force: true })
+			const partitioned = partitionTopicSources(activeLeaves, this.sources, this.db)
+			for (const source of this.sources) {
+				if (!source || typeof source.start !== "function") continue
+				const srcName = source.name
+				try {
+					await source.start({
+						db: this.db,
+						specs: partitioned.get(source) || [],
+						emit: function(articles) {
+							return this.ingestArticles(articles).catch(function(err) {
+								console.error(`[Engine] Stream ingest error (${srcName}):`, err.message)
+							})
+						}.bind(this)
+					})
+				} catch (err) {
+					console.error(`[Engine] Error starting streaming source ${srcName}:`, err.message)
+				}
+			}
+		}
+		if (!this.running || this._closed) return
 		this.runPollCycle().catch(function(err) {
 			console.error("[Engine] Initial poll error:", err.message)
 		})
@@ -1410,6 +1518,14 @@ export class Engine extends EventTarget {
 		this._closed = true
 		this._loopDelay.disable()
 		if (this.timer) clearTimeout(this.timer)
+		for (const source of this.sources) {
+			if (!source || typeof source.stop !== "function") continue
+			try {
+				source.stop()
+			} catch (err) {
+				console.error(`[Engine] Error stopping source ${source.name}:`, err.message)
+			}
+		}
 		if (this.scorer && typeof this.scorer.shutdown === "function") {
 			this.scorer.shutdown()
 		}

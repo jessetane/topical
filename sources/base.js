@@ -41,6 +41,7 @@ export class BoundedCache {
 export class BaseSource {
 	static sourceId = null
 	static allowDomainMatch = true
+	static scheduled = true
 
 	static matchesUrl() {
 		return false
@@ -57,6 +58,10 @@ export class BaseSource {
 
 	get allowDomainMatch() {
 		return this.constructor.allowDomainMatch !== false
+	}
+
+	get scheduled() {
+		return this.constructor.scheduled !== false
 	}
 
 	matchesUrl(url) {
