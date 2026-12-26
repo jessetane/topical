@@ -61,6 +61,14 @@ const DISALLOWED_REDIRECT_SCHEMES = new Set([
 	"about:"
 ])
 
+function isLoopbackHost (host) {
+	return host === "localhost" || host === "127.0.0.1" || host === "[::1]"
+}
+
+function isSameDomainFamily (a, b) {
+	return a === b || a.endsWith("." + b) || b.endsWith("." + a)
+}
+
 export function isAllowedRedirectUri (uri) {
 	if (!uri || typeof uri !== "string") return false
 	let parsed
@@ -74,11 +82,11 @@ export function isAllowedRedirectUri (uri) {
 	if (DISALLOWED_REDIRECT_SCHEMES.has(protocol)) return false
 	const host = parsed.hostname.toLowerCase()
 	if (protocol === "http:") {
-		return host === "localhost" || host === "127.0.0.1" || host === "[::1]"
+		return isLoopbackHost(host)
 	}
 	if (protocol === "https:") {
 		if (!host) return false
-		if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
+		if (isLoopbackHost(host)) {
 			return true
 		}
 		const explicitDomains = process.env.ALLOWED_REDIRECT_DOMAINS && process.env.ALLOWED_REDIRECT_DOMAINS.trim()
@@ -227,6 +235,24 @@ function validateAuthorizeParams (db, params = {}) {
 			throw err
 		}
 	} else {
+		if (clientId.startsWith("https://") || clientId.startsWith("http://")) {
+			const parsedRedirect = new URL(redirectUri)
+			const redirectHost = parsedRedirect.hostname.toLowerCase()
+			if (parsedRedirect.protocol.toLowerCase() === "https:" && !isLoopbackHost(redirectHost)) {
+				let clientHost = null
+				try {
+					clientHost = new URL(clientId).hostname.toLowerCase()
+				} catch {
+					clientHost = null
+				}
+				if (!clientHost || !isSameDomainFamily(redirectHost, clientHost)) {
+					const err = new Error("redirect_uri host does not match client_id domain")
+					err.status = 400
+					err.oauthError = "invalid_request"
+					throw err
+				}
+			}
+		}
 		client = {
 			client_id: clientId,
 			client_name: deriveClientName(clientId, params.client_name),

@@ -348,36 +348,15 @@ function describeRedirectTarget (redirectUri) {
 	if (protocol === "http:" || protocol === "https:") {
 		const isLoopback = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
 		return {
-			isWeb: true,
-			isLoopback,
-			hostname,
-			host: parsed.host,
 			display: isLoopback ? `this device (${parsed.host})` : parsed.host,
 			buttonLabel: isLoopback ? `Allow ${parsed.host}` : `Authorize ${parsed.host}`
 		}
 	}
 	const schemeTarget = parsed.host ? `${protocol}//${parsed.host}` : protocol
 	return {
-		isWeb: false,
-		isLoopback: false,
-		hostname: null,
-		host: schemeTarget,
 		display: schemeTarget,
 		buttonLabel: `Authorize ${schemeTarget}`
 	}
-}
-
-function getClientIdHost (clientId) {
-	if (!clientId || (!clientId.startsWith("https://") && !clientId.startsWith("http://"))) return null
-	try {
-		return new URL(clientId).hostname.toLowerCase()
-	} catch {
-		return null
-	}
-}
-
-function isSameDomainFamily (a, b) {
-	return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
 }
 
 class XOAuthAuthorize extends HTMLElement {
@@ -419,8 +398,6 @@ class XOAuthAuthorize extends HTMLElement {
 		const clientName = escapeHtml(d.client && (d.client.client_name || clientId))
 		const userLabel = escapeHtml(d.user && (d.user.username || d.user.email || d.user.id))
 		const target = describeRedirectTarget(d.redirect_uri)
-		const clientHost = getClientIdHost(clientId)
-		const hasHostMismatch = Boolean(target.isWeb && !target.isLoopback && clientHost && !isSameDomainFamily(target.hostname, clientHost))
 		this.innerHTML = `
 			<section class="panel narrow-panel">
 				<h2>Authorize Access</h2>
@@ -428,7 +405,6 @@ class XOAuthAuthorize extends HTMLElement {
 					<div class="muted">Approving will send access for <strong>${userLabel}</strong> to:</div>
 					<div class="oauth-target-host">${escapeHtml(target.display)}</div>
 				</div>
-				${hasHostMismatch ? `<div class="error-msg">Warning: Client ID host <strong>${escapeHtml(clientHost)}</strong> does not match redirect destination <strong>${escapeHtml(target.host)}</strong>.</div>` : ""}
 				<p class="muted oauth-meta">Claimed name (unverified): <strong>${clientName}</strong></p>
 				${clientId && clientId !== (d.client && d.client.client_name) ? `<p class="muted oauth-meta">Client ID: <code>${escapeHtml(clientId)}</code></p>` : ""}
 				<p class="muted">Scope: <code>${escapeHtml(d.scope || "mcp")}</code></p>

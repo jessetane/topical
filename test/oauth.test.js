@@ -416,6 +416,28 @@ test("OAuth 2.1, Dynamic Client Registration, PKCE S256 & RFC 9728 Protected Res
 		const agyDetails = await agyDetailsRes.json()
 		assert.equal(agyDetails.client.client_id, agyClientId)
 		assert.equal(agyDetails.client.client_name, "Google Antigravity")
+		// Mismatched non-loopback HTTPS redirect_uri for an unregistered URL client_id is rejected
+		const spoofedCimdRes = await fetch(
+			`${baseUrl}/oauth/authorize?client_id=${encodeURIComponent(agyClientId)}&redirect_uri=${encodeURIComponent("https://evil.example/cb")}&response_type=code&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`,
+			{
+				headers: {
+					"accept": "application/json",
+					"authorization": `Bearer ${userToken}`
+				}
+			}
+		)
+		assert.equal(spoofedCimdRes.status, 400)
+		// Loopback redirect_uri remains allowed for URL client_id (native/CLI flows)
+		const loopbackCimdRes = await fetch(
+			`${baseUrl}/oauth/authorize?client_id=${encodeURIComponent(agyClientId)}&redirect_uri=${encodeURIComponent("http://127.0.0.1:54321/cb")}&response_type=code&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256`,
+			{
+				headers: {
+					"accept": "application/json",
+					"authorization": `Bearer ${userToken}`
+				}
+			}
+		)
+		assert.equal(loopbackCimdRes.status, 200)
 		const agyConsentRes = await fetch(`${baseUrl}/oauth/authorize`, {
 			method: "POST",
 			headers: {
