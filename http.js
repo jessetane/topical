@@ -40,6 +40,12 @@ function interpolateTemplate (content, { appName, appUrl }) {
 		.replace(/\{\{APP_SLUG_UPPER\}\}/g, slugUpper)
 }
 
+function formatActorLabel (actor) {
+	if (!actor) return "anon"
+	const who = actor.username || actor.userId || actor.id || "unknown"
+	return actor.isAdmin ? `${who}(admin)` : who
+}
+
 function getBaseUrl (req, options = {}) {
 	if (options.appUrl) return options.appUrl.replace(/\/$/, "")
 	if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "")
@@ -74,7 +80,19 @@ export function createHttpHandler (options = {}) {
 			res.end()
 			return
 		}
+		let resolvedActor = undefined
+		function getActor () {
+			if (resolvedActor === undefined) {
+				resolvedActor = resolveActorFromRequest(req, { db, adminKey })
+			}
+			return resolvedActor
+		}
 		function sendJson (status, data) {
+			if (status >= 400 && (pathname.startsWith("/api/") || pathname.startsWith("/oauth/"))) {
+				const detail = data && typeof data === "object" ? (data.error_description || data.error || "") : ""
+				const log = status >= 500 ? console.error : console.warn
+				log(`[HTTP] ${status} ${method} ${pathname} actor=${formatActorLabel(getActor())}${detail ? ` ${detail}` : ""}`)
+			}
 			res.statusCode = status
 			res.setHeader("Content-Type", "application/json; charset=utf-8")
 			if (method === "HEAD") {
@@ -157,7 +175,7 @@ export function createHttpHandler (options = {}) {
 		}
 		const matched = matchRoute(method, pathname)
 		if (matched) {
-			const actor = resolveActorFromRequest(req, { db, adminKey })
+			const actor = getActor()
 			let bodyParams = {}
 			let rawBody
 			if (method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE") {
