@@ -282,6 +282,23 @@ button.danger {
 	color: var(--fg);
 }
 
+.oauth-target {
+	border: 1px solid var(--fg);
+	padding: 0.75rem;
+	margin: 0.75rem 0;
+	word-break: break-word;
+}
+
+.oauth-target-host {
+	font-size: 1.25rem;
+	font-weight: 700;
+	margin-top: 0.25rem;
+}
+
+.oauth-meta {
+	word-break: break-all;
+}
+
 table,
 tbody,
 tr,

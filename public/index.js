@@ -341,6 +341,45 @@ class XAuth extends HTMLElement {
 	}
 }
 
+function describeRedirectTarget (redirectUri) {
+	const parsed = new URL(redirectUri)
+	const protocol = parsed.protocol.toLowerCase()
+	const hostname = parsed.hostname.toLowerCase()
+	if (protocol === "http:" || protocol === "https:") {
+		const isLoopback = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
+		return {
+			isWeb: true,
+			isLoopback,
+			hostname,
+			host: parsed.host,
+			display: isLoopback ? `this device (${parsed.host})` : parsed.host,
+			buttonLabel: isLoopback ? `Allow ${parsed.host}` : `Authorize ${parsed.host}`
+		}
+	}
+	const schemeTarget = parsed.host ? `${protocol}//${parsed.host}` : protocol
+	return {
+		isWeb: false,
+		isLoopback: false,
+		hostname: null,
+		host: schemeTarget,
+		display: schemeTarget,
+		buttonLabel: `Authorize ${schemeTarget}`
+	}
+}
+
+function getClientIdHost (clientId) {
+	if (!clientId || (!clientId.startsWith("https://") && !clientId.startsWith("http://"))) return null
+	try {
+		return new URL(clientId).hostname.toLowerCase()
+	} catch {
+		return null
+	}
+}
+
+function isSameDomainFamily (a, b) {
+	return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
+}
+
 class XOAuthAuthorize extends HTMLElement {
 	connectedCallback () {
 		this.details = null
@@ -376,16 +415,26 @@ class XOAuthAuthorize extends HTMLElement {
 			return
 		}
 		const d = this.details
-		const clientName = escapeHtml(d.client && (d.client.client_name || d.client.client_id))
+		const clientId = d.client && d.client.client_id ? String(d.client.client_id) : ""
+		const clientName = escapeHtml(d.client && (d.client.client_name || clientId))
 		const userLabel = escapeHtml(d.user && (d.user.username || d.user.email || d.user.id))
+		const target = describeRedirectTarget(d.redirect_uri)
+		const clientHost = getClientIdHost(clientId)
+		const hasHostMismatch = Boolean(target.isWeb && !target.isLoopback && clientHost && !isSameDomainFamily(target.hostname, clientHost))
 		this.innerHTML = `
 			<section class="panel narrow-panel">
-				<h2>Authorize Application</h2>
-				<p><strong>${clientName}</strong> is requesting access to your account (<strong>${userLabel}</strong>).</p>
-				<p class="muted">Requested Scope: <code>${escapeHtml(d.scope || "mcp")}</code></p>
-				<p class="muted">Redirect URI: <code>${escapeHtml(d.redirect_uri)}</code></p>
+				<h2>Authorize Access</h2>
+				<div class="oauth-target">
+					<div class="muted">Approving will send access for <strong>${userLabel}</strong> to:</div>
+					<div class="oauth-target-host">${escapeHtml(target.display)}</div>
+				</div>
+				${hasHostMismatch ? `<div class="error-msg">Warning: Client ID host <strong>${escapeHtml(clientHost)}</strong> does not match redirect destination <strong>${escapeHtml(target.host)}</strong>.</div>` : ""}
+				<p class="muted oauth-meta">Claimed name (unverified): <strong>${clientName}</strong></p>
+				${clientId && clientId !== (d.client && d.client.client_name) ? `<p class="muted oauth-meta">Client ID: <code>${escapeHtml(clientId)}</code></p>` : ""}
+				<p class="muted">Scope: <code>${escapeHtml(d.scope || "mcp")}</code></p>
+				<p class="muted oauth-meta">Full redirect URI: <code>${escapeHtml(d.redirect_uri)}</code></p>
 				<div class="row">
-					<button type="button" id="oauth-approve-btn">Approve Access</button>
+					<button type="button" id="oauth-approve-btn">${escapeHtml(target.buttonLabel)}</button>
 					<button type="button" class="secondary" id="oauth-deny-btn">Deny</button>
 				</div>
 			</section>
