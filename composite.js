@@ -184,11 +184,12 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	return isFirst || drift >= driftThresh || (rotationThresh > 0 && attributionShift >= rotationThresh) || crossedLeafTurnover || isStale
 }
 
-export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis") {
+export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis", options = {}) {
 	if (!synthesizer || !leafState || typeof synthesizer.synthesizeLeafTopic !== "function") return null
 	const parsed = parseTopicId(leafTopic)
 	const materialLogs = db.logs.getMaterialForTopic(parsed.id, parsed.owner_id, 14 * 86400000, 15)
 	const synthRes = await synthesizer.synthesizeLeafTopic(leafTopic, leafState, materialLogs)
+	if (options.isClosed && options.isClosed()) return null
 	if (synthRes && !synthRes.failed) {
 		const synthNow = Date.now()
 		leafState.thesis = synthRes.thesis
@@ -221,10 +222,11 @@ export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafS
 	return synthRes
 }
 
-export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis") {
+export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, baselineCutoffMs, reason = "Composite wave narrative synthesis", options = {}) {
 	if (!synthesizer || !compState || typeof synthesizer.synthesizeComposite !== "function") return null
 	const baselineScoresMap = computeCompositeBaselineScores(db, compTopic, baselineCutoffMs)
 	const synthResult = await synthesizer.synthesizeComposite(compTopic, compState, baselineScoresMap, db)
+	if (options.isClosed && options.isClosed()) return null
 	if (synthResult && !synthResult.failed) {
 		const synthNow = Date.now()
 		const regime = deriveRegimeMetricsFromAttribution(compState.factor_attribution, compState.score)
@@ -510,6 +512,54 @@ export function computeDecayedRollupBaseline(compTopic, rollup, constituentMap, 
 	}
 }
 
+export async function runCompositeSynthesisWaves({
+	db,
+	synthesizer,
+	dirtyComposites = [],
+	baselineCutoffMs = null,
+	onSynthesized = null,
+	isClosed = null
+} = {}) {
+	if (!Array.isArray(dirtyComposites) || dirtyComposites.length === 0) return
+	const cutoff = baselineCutoffMs !== null && baselineCutoffMs !== undefined
+		? baselineCutoffMs
+		: (Date.now() - 86400000)
+	const waves = new Map()
+	for (const item of dirtyComposites) {
+		const r = item.rank || 1
+		if (!waves.has(r)) waves.set(r, [])
+		waves.get(r).push(item)
+	}
+	const sortedRanks = Array.from(waves.keys()).sort(function(a, b) { return a - b })
+	for (const rank of sortedRanks) {
+		if (isClosed && isClosed()) return
+		const waveItems = waves.get(rank)
+		const synthConcurrency = synthesizer?.concurrency || (synthesizer?.provider === "native" ? 1 : 3)
+		const waveQueue = new Queue({
+			concurrency: synthConcurrency,
+			autostart: false
+		})
+		for (const item of waveItems) {
+			waveQueue.push(async function() {
+				if (isClosed && isClosed()) return
+				const compTopic = item.topic
+				const compState = item.state
+				const compQualified = toQualifiedTopicId(compTopic)
+				try {
+					const synthResult = await synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, cutoff, "Composite wave narrative synthesis", { isClosed })
+					if (isClosed && isClosed()) return
+					if (synthResult && !synthResult.failed && typeof onSynthesized === "function") {
+						onSynthesized(compTopic, compState)
+					}
+				} catch (err) {
+					console.error(`[Composite] Wave synthesis error for ${compQualified}:`, err.message)
+				}
+			})
+		}
+		await waveQueue.start()
+	}
+}
+
 export async function rollupAndSynthesizeComposites({
 	db,
 	rankedComposites = [],
@@ -518,6 +568,7 @@ export async function rollupAndSynthesizeComposites({
 	shiftThreshold = undefined,
 	synthesizer = null,
 	lazySynthesis = false,
+	deferSynthesis = false,
 	baselineCutoffMs = null,
 	engineConfig = {},
 	onShift = null,
@@ -646,44 +697,12 @@ export async function rollupAndSynthesizeComposites({
 			dirtyComposites.push({ topic: compTopic, state: updatedState, rank: compInfo.rank })
 		}
 	}
-	if (dirtyComposites.length > 0) {
-		const cutoff = baselineCutoffMs !== null && baselineCutoffMs !== undefined
-			? baselineCutoffMs
-			: (Date.now() - 86400000)
-		const waves = new Map()
-		for (const item of dirtyComposites) {
-			const r = item.rank || 1
-			if (!waves.has(r)) waves.set(r, [])
-			waves.get(r).push(item)
-		}
-		const sortedRanks = Array.from(waves.keys()).sort(function(a, b) { return a - b })
-		for (const rank of sortedRanks) {
-			const waveItems = waves.get(rank)
-			const synthConcurrency = synthesizer?.concurrency || (synthesizer?.provider === "native" ? 1 : 3)
-			const waveQueue = new Queue({
-				concurrency: synthConcurrency,
-				autostart: false
-			})
-			for (const item of waveItems) {
-				waveQueue.push(async function() {
-					const compTopic = item.topic
-					const compState = item.state
-					const compQualified = toQualifiedTopicId(compTopic)
-					try {
-						const synthResult = await synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, cutoff, "Composite wave narrative synthesis")
-						if (synthResult && !synthResult.failed && typeof onSynthesized === "function") {
-							onSynthesized(compTopic, compState)
-						}
-					} catch (err) {
-						console.error(`[Composite] Wave synthesis error for ${compQualified}:`, err.message)
-					}
-				})
-			}
-			await waveQueue.start()
-		}
+	if (dirtyComposites.length > 0 && !deferSynthesis) {
+		await runCompositeSynthesisWaves({ db, synthesizer, dirtyComposites, baselineCutoffMs, onSynthesized })
 	}
 	return {
 		stateMap,
-		shifts: allShifts
+		shifts: allShifts,
+		dirtyComposites
 	}
 }

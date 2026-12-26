@@ -658,7 +658,7 @@ test("reloadWatchlists batches newly activated cold leaves over 24h once (notify
 		const wl = db.watchlists.create({ user_id: user.id, name: "Design + Composite Radar", topics: [qDesign, qIndex], is_active: true })
 		await engine.reloadWatchlists()
 		await pollPromise
-		await engine._enqueuePipeline(function() {})
+		await engine.flush()
 		const designState = db.topicState.get("URBAN_DESIGN", user.id)
 		const transitState = db.topicState.get("TRANSIT_POLICY", user.id)
 		const indexState = db.topicState.get("CITY_INDEX", user.id)
@@ -673,7 +673,7 @@ test("reloadWatchlists batches newly activated cold leaves over 24h once (notify
 		await engine.reloadWatchlists()
 		db.watchlists.update(wl.id, { is_active: true })
 		await engine.reloadWatchlists()
-		await engine._enqueuePipeline(function() {})
+		await engine.flush()
 		assert.equal(coldFetchCount, fetchesAfterWarm, "Re-enabling watchlist on already-warmed leaves must not re-trigger backfill")
 		engine.stop()
 	} finally {

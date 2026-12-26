@@ -6,7 +6,7 @@ import { createDefaultSources, partitionTopicSources, syncFeedSchedules } from "
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
-import { needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites } from "./composite.js"
+import { needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites, runCompositeSynthesisWaves } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
@@ -42,6 +42,10 @@ export class Engine extends EventTarget {
 		this._loopDelay = monitorEventLoopDelay({ resolution: 20 })
 		this.lastSlowPoll = null
 		this._pipelineLock = Promise.resolve()
+		this._synthesisLock = Promise.resolve()
+		this._activeWarmups = new Set()
+		this._polling = false
+		this._closed = false
 		this.loadActiveWatchlistTopics()
 	}
 
@@ -49,6 +53,24 @@ export class Engine extends EventTarget {
 		const next = this._pipelineLock.then(fn, fn)
 		this._pipelineLock = next.catch(function() {})
 		return next
+	}
+
+	_enqueueSynthesis(fn) {
+		const prev = this._synthesisLock
+		const next = (async function() {
+			await prev
+			return await fn()
+		})()
+		this._synthesisLock = next.catch(function() {})
+		return next
+	}
+
+	async flush() {
+		while (this._activeWarmups.size > 0) {
+			await Promise.allSettled(Array.from(this._activeWarmups))
+		}
+		await this._pipelineLock
+		await this._synthesisLock
 	}
 
 	loadActiveWatchlistTopics() {
@@ -89,18 +111,23 @@ export class Engine extends EventTarget {
 			}
 		}
 		if (coldLeaves.length === 0) return
-		this._enqueuePipeline(async function() {
+		const warmup = (async function() {
 			try {
-				if (!this.running) return null
+				if (!this.running || this._closed) return null
 				const stillCold = coldLeaves.filter(function(item) { return this._isColdTopic(item.ref) }.bind(this)).map(function(item) { return item.topic })
 				if (stillCold.length === 0) return null
 				return await this._backfillLeafTopics(stillCold, { lookbackMs: 24 * 3600000, maxArticles: 100, fetchFeeds: true, notify: false })
+			} catch (err) {
+				console.error("[Engine] Cold-start warm-up error:", err.message)
+				return null
 			} finally {
 				for (const item of coldLeaves) this.warmingTopics.delete(item.ref)
 			}
-		}.bind(this)).catch(function(err) {
-			console.error("[Engine] Cold-start warm-up error:", err.message)
-		})
+		}.bind(this))()
+		this._activeWarmups.add(warmup)
+		warmup.finally(function() {
+			this._activeWarmups.delete(warmup)
+		}.bind(this))
 	}
 
 	clearExecutionErrors(topicRef, articleId = null) {
@@ -187,15 +214,21 @@ export class Engine extends EventTarget {
 	}
 
 	async ingestArticles(rawArticles) {
-		return this._enqueuePipeline(function() {
+		const res = await this._enqueuePipeline(function() {
 			return this._ingestArticles(rawArticles)
 		}.bind(this))
+		if (res.pendingSynthesis) {
+			this._runPendingSynthesis(res.pendingSynthesis).catch(function(err) {
+				console.error("[Engine] Synthesis error:", err.message)
+			})
+		}
+		return { ingested: res.ingested, articles: res.articles }
 	}
 
 	async _ingestArticles(rawArticles) {
-		if (!rawArticles) return { ingested: 0, articles: [] }
+		if (!rawArticles) return { ingested: 0, articles: [], pendingSynthesis: null }
 		const rawList = Array.isArray(rawArticles) ? rawArticles : (rawArticles?.items && Array.isArray(rawArticles.items) ? rawArticles.items : [rawArticles])
-		if (rawList.length === 0) return { ingested: 0, articles: [] }
+		if (rawList.length === 0) return { ingested: 0, articles: [], pendingSynthesis: null }
 		const newlyIngested = []
 		const ingestedById = new Map()
 		for (const raw of rawList) {
@@ -222,20 +255,16 @@ export class Engine extends EventTarget {
 				}
 			}
 		}
+		let pendingSynthesis = null
 		if (newlyIngested.length > 0) {
-			await this.routeArticles(newlyIngested)
+			pendingSynthesis = await this._routeArticlesTier1(newlyIngested)
 		}
-		return { ingested: newlyIngested.length, articles: newlyIngested }
+		return { ingested: newlyIngested.length, articles: newlyIngested, pendingSynthesis }
 	}
 
 	async runPollCycle() {
-		return this._enqueuePipeline(function() {
-			return this._runPollCycle()
-		}.bind(this))
-	}
-
-	async _runPollCycle() {
-		if (!this.running) return
+		if (!this.running || this._polling) return
+		this._polling = true
 		try {
 			this._loopDelay.reset()
 			const startTime = Date.now()
@@ -279,14 +308,14 @@ export class Engine extends EventTarget {
 			let ingestMs = 0
 			if (fetchedArticles.length > 0) {
 				const ingestStart = Date.now()
-				await this._ingestArticles(fetchedArticles)
+				await this.ingestArticles(fetchedArticles)
 				ingestMs = Date.now() - ingestStart
 			}
 			let backfillMs = 0
 			if (this.running) {
 				const backfillStart = Date.now()
 				const maxBackfill = Number(this.engineConfig?.max_backfill_articles) || 15
-				await this._backfillUnevaluatedArticles(activeLeafTopics, { notify: true, maxArticles: maxBackfill })
+				await this.backfillUnevaluatedArticles(activeLeafTopics, { notify: true, maxArticles: maxBackfill })
 				backfillMs = Date.now() - backfillStart
 			}
 			const elapsed = Date.now() - startTime
@@ -312,6 +341,7 @@ export class Engine extends EventTarget {
 			}
 			this.broadcastEvent("poll_cycle_completed", { timestamp: Date.now() })
 		} finally {
+			this._polling = false
 			if (this.running) this.scheduleNextPoll()
 		}
 	}
@@ -549,15 +579,23 @@ export class Engine extends EventTarget {
 		return { modifiedLeaves, shiftArticlesByLeaf, totalEvaluated, sortedArticles, minFailedSeqByTopic }
 	}
 
-	async routeArticles(articles) {
-		if (!articles || articles.length === 0) return
+	async _routeArticlesTier1(articles) {
+		if (!articles || articles.length === 0) return null
 		const { leafTopics: activeLeafTopics, subscriptionIndex } = await this._getLiveLeafTopics()
-		if (activeLeafTopics.length === 0) return
+		if (activeLeafTopics.length === 0) return null
 		const articlesToRoute = articles.filter(function(a) { return a && a.id })
-		if (articlesToRoute.length === 0) return
+		if (articlesToRoute.length === 0) return null
 		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(articlesToRoute, activeLeafTopics, subscriptionIndex)
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles, { shiftArticlesByLeaf })
+			return await this._rollupAndCollectSynthesis(Array.from(modifiedLeaves), sortedArticles, { shiftArticlesByLeaf })
+		}
+		return null
+	}
+
+	async routeArticles(articles) {
+		const pending = await this._routeArticlesTier1(articles)
+		if (pending) {
+			await this._runPendingSynthesis(pending)
 		}
 	}
 
@@ -606,10 +644,11 @@ export class Engine extends EventTarget {
 		}
 	}
 
-	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = [], options = {}) {
+	async _rollupAndCollectSynthesis(modifiedLeafRefs, scoredArticles = [], options = {}) {
 		const shouldNotify = options.notify !== undefined ? Boolean(options.notify) : true
 		const effectiveConfig = this.engineConfig || engineConfig
 		const lazySynthesis = Boolean(effectiveConfig.lazy_synthesis)
+		const dirtyLeaves = []
 		if (!lazySynthesis) {
 			for (const leafRef of (modifiedLeafRefs || [])) {
 				const leafParsed = parseTopicId(leafRef)
@@ -617,19 +656,15 @@ export class Engine extends EventTarget {
 				const leafState = this.db.topicState.get(leafParsed.id, leafParsed.owner_id)
 				const effectiveLeaf = leafTopic ? resolveEffectiveTopic(leafTopic, this.db) : null
 				if (effectiveLeaf && leafState && effectiveLeaf.synthesize && needsSynthesis(leafState, effectiveConfig, resolveLeafSynthesisOptions(this.db, leafParsed, leafState))) {
-					const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, effectiveLeaf, leafState, "Leaf narrative synthesis")
-					if (synthRes && !synthRes.failed) {
-						console.log(`[Engine] Updated thesis narrative for ${leafRef}`)
-						if (shouldNotify) {
-							this.broadcastEvent("synthesized", { topic_id: leafParsed.id, owner_id: leafParsed.owner_id, state: leafState })
-						}
-					}
+					dirtyLeaves.push({ ref: leafRef, parsed: leafParsed, topic: effectiveLeaf, state: leafState })
 				}
 			}
 		}
 		const scopeTopics = this.watchedTopics && this.watchedTopics.size > 0 ? Array.from(this.watchedTopics) : this.db.topics.list()
 		const ancestorComposites = this.dagResolver.getAncestorComposites(modifiedLeafRefs, scopeTopics, this.db)
-		if (ancestorComposites.length === 0) return
+		if (ancestorComposites.length === 0) {
+			return { shouldNotify, effectiveConfig, dirtyLeaves, dirtyComposites: [] }
+		}
 		const compShiftThreshold = effectiveConfig.composite_shift_threshold ?? effectiveConfig.shift_threshold
 		const uniqueArticlesMap = new Map()
 		if (Array.isArray(scoredArticles)) {
@@ -670,7 +705,7 @@ export class Engine extends EventTarget {
 				}
 			}
 		}
-		await rollupAndSynthesizeComposites({
+		const rollupRes = await rollupAndSynthesizeComposites({
 			db: this.db,
 			rankedComposites: rankedComposites,
 			articles: Array.from(uniqueArticlesMap.values()),
@@ -678,6 +713,7 @@ export class Engine extends EventTarget {
 			shiftThreshold: compShiftThreshold,
 			synthesizer: this.synthesizer,
 			lazySynthesis: lazySynthesis,
+			deferSynthesis: true,
 			engineConfig: effectiveConfig,
 			onShift: function(shift, article) {
 				if (!shouldNotify) return
@@ -704,12 +740,52 @@ export class Engine extends EventTarget {
 					previous_factor_attribution: shift.previous_factor_attribution,
 					created_at: shift.created_at || Date.now()
 				})
-			}.bind(this),
-			onSynthesized: function(compTopic, compState) {
-				if (!shouldNotify) return
-				this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, state: compState })
 			}.bind(this)
 		})
+		return {
+			shouldNotify,
+			effectiveConfig,
+			dirtyLeaves,
+			dirtyComposites: rollupRes?.dirtyComposites || []
+		}
+	}
+
+	async _runPendingSynthesis(pending) {
+		if (!pending || this._closed) return
+		if (pending.dirtyLeaves.length === 0 && pending.dirtyComposites.length === 0) return
+		return this._enqueueSynthesis(async function() {
+			if (this._closed) return
+			const isClosed = function() { return this._closed }.bind(this)
+			for (const item of pending.dirtyLeaves) {
+				if (this._closed) return
+				const freshState = this.db.topicState.get(item.parsed.id, item.parsed.owner_id) || item.state
+				if (!needsSynthesis(freshState, pending.effectiveConfig, resolveLeafSynthesisOptions(this.db, item.parsed, freshState))) continue
+				const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, item.topic, freshState, "Leaf narrative synthesis", { isClosed })
+				if (synthRes && !synthRes.failed && !this._closed) {
+					console.log(`[Engine] Updated thesis narrative for ${item.ref}`)
+					if (pending.shouldNotify) {
+						this.broadcastEvent("synthesized", { topic_id: item.parsed.id, owner_id: item.parsed.owner_id, state: freshState })
+					}
+				}
+			}
+			if (pending.dirtyComposites.length > 0 && !this._closed) {
+				await runCompositeSynthesisWaves({
+					db: this.db,
+					synthesizer: this.synthesizer,
+					dirtyComposites: pending.dirtyComposites,
+					isClosed,
+					onSynthesized: function(compTopic, compState) {
+						if (!pending.shouldNotify || this._closed) return
+						this.broadcastEvent("synthesized", { topic_id: compTopic.id, owner_id: compTopic.owner_id, state: compState })
+					}.bind(this)
+				})
+			}
+		}.bind(this))
+	}
+
+	async executeCascadeRollupAndSynthesis(modifiedLeafRefs, scoredArticles = [], options = {}) {
+		const pending = await this._rollupAndCollectSynthesis(modifiedLeafRefs, scoredArticles, options)
+		await this._runPendingSynthesis(pending)
 	}
 
 	async ensureTopicSynthesized(topicRef) {
@@ -745,9 +821,7 @@ export class Engine extends EventTarget {
 	}
 
 	async backfillTopic(topicRef, options = {}) {
-		return this._enqueuePipeline(function() {
-			return this._backfillTopic(topicRef, options)
-		}.bind(this))
+		return this._backfillTopic(topicRef, options)
 	}
 
 	async _backfillLeafTopics(leafTopics, { lookbackMs, maxArticles = 100, fetchFeeds = true, notify = false } = {}) {
@@ -771,66 +845,72 @@ export class Engine extends EventTarget {
 			totalFetched = fetchRes.totalFetched
 			totalInserted = fetchRes.totalInserted
 		}
-		const scopedIndex = new SubscriptionIndex()
-		scopedIndex.rebuild(leafTopics, this.db, this.sources)
-		const maxSeqAtBackfill = this.db.articles.getMaxSeq()
-		const candidateById = new Map()
-		const suppressNotifyPairs = new Set()
-		for (const topic of leafTopics) {
-			const qTopic = toQualifiedTopicId(topic)
-			const lParsed = parseTopicId(qTopic)
-			const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, subscriptionIndex: scopedIndex })
-			if (unanalyzed.length === 0) continue
-			const hasScoring = isScoredTopic(topic, this.db)
-			const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
-			const matchedSinceOldest = hasScoring ? this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt }) : []
-			for (const prevArt of matchedSinceOldest) {
-				if (prevArt && prevArt.id) suppressNotifyPairs.add(`${qTopic}:${prevArt.id}`)
-			}
-			const combinedById = new Map()
-			for (const art of [...unanalyzed, ...matchedSinceOldest]) {
-				if (art && art.id && !combinedById.has(art.id)) {
-					combinedById.set(art.id, art)
+		if (this._closed) return { totalFetched, totalInserted, totalRouted: 0, totalScored: 0 }
+		const { totalRouted, totalScored, pendingSynthesis } = await this._enqueuePipeline(async function() {
+			const scopedIndex = new SubscriptionIndex()
+			scopedIndex.rebuild(leafTopics, this.db, this.sources)
+			const maxSeqAtBackfill = this.db.articles.getMaxSeq()
+			const candidateById = new Map()
+			const suppressNotifyPairs = new Set()
+			for (const topic of leafTopics) {
+				const qTopic = toQualifiedTopicId(topic)
+				const lParsed = parseTopicId(qTopic)
+				const unanalyzed = this.db.logs.getIncompleteArticlesForTopic(topic, { maxArticles, lookbackCutoff, ignoreWatermark: true, subscriptionIndex: scopedIndex })
+				if (unanalyzed.length === 0) continue
+				const hasScoring = isScoredTopic(topic, this.db)
+				const oldestUnanalyzedAt = unanalyzed[0].published_at || lookbackCutoff
+				const matchedSinceOldest = hasScoring ? this.db.logs.getMatchedArticlesForTopic(topic, { maxArticles: 10000, lookbackCutoff: oldestUnanalyzedAt }) : []
+				for (const prevArt of matchedSinceOldest) {
+					if (prevArt && prevArt.id) suppressNotifyPairs.add(`${qTopic}:${prevArt.id}`)
+				}
+				const combinedById = new Map()
+				for (const art of [...unanalyzed, ...matchedSinceOldest]) {
+					if (art && art.id && !combinedById.has(art.id)) {
+						combinedById.set(art.id, art)
+					}
+				}
+				const topicArticles = Array.from(combinedById.values()).sort(function(a, b) {
+					const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
+					const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
+					if (timeA !== timeB) return timeA - timeB
+					const idA = String(a.id || "")
+					const idB = String(b.id || "")
+					return idA < idB ? -1 : (idA > idB ? 1 : 0)
+				})
+				if (topicArticles.length === 0) continue
+				if (hasScoring) {
+					const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
+					const baselineState = this.db.logs.reconstructStateBefore(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+					this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
+					this.db.topicState.upsert(baselineState)
+				}
+				this.clearExecutionErrors(qTopic)
+				for (const art of topicArticles) {
+					if (art && art.id && !candidateById.has(art.id)) {
+						candidateById.set(art.id, art)
+					}
 				}
 			}
-			const topicArticles = Array.from(combinedById.values()).sort(function(a, b) {
-				const timeA = (a.published_at || a.ingested_at || a.created_at || 0)
-				const timeB = (b.published_at || b.ingested_at || b.created_at || 0)
-				if (timeA !== timeB) return timeA - timeB
-				const idA = String(a.id || "")
-				const idB = String(b.id || "")
-				return idA < idB ? -1 : (idA > idB ? 1 : 0)
-			})
-			if (topicArticles.length === 0) continue
-			if (hasScoring) {
-				const oldestPublishedAt = topicArticles[0].published_at || lookbackCutoff
-				const baselineState = this.db.logs.reconstructStateBefore(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-				this.db.logs.deleteSince(lParsed.id, lParsed.owner_id, oldestPublishedAt)
-				this.db.topicState.upsert(baselineState)
-			}
-			this.clearExecutionErrors(qTopic)
-			for (const art of topicArticles) {
-				if (art && art.id && !candidateById.has(art.id)) {
-					candidateById.set(art.id, art)
+			const allBackfillArticles = Array.from(candidateById.values())
+			const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify, suppressNotifyPairs })
+			for (const topic of leafTopics) {
+				const qTopic = toQualifiedTopicId(topic)
+				const lParsed = parseTopicId(qTopic)
+				if (maxSeqAtBackfill > 0 && !minFailedSeqByTopic.has(qTopic)) {
+					this.db.topicState.updateLastRoutedSeq(lParsed.id, lParsed.owner_id, maxSeqAtBackfill)
+				}
+				if (isScoredTopic(topic, this.db) && this.db.topicState.get(lParsed.id, lParsed.owner_id)) {
+					modifiedLeaves.add(qTopic)
 				}
 			}
-		}
-		const allBackfillArticles = Array.from(candidateById.values())
-		const totalRouted = allBackfillArticles.length
-		const totalScored = allBackfillArticles.length
-		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles, minFailedSeqByTopic } = await this._evaluateArticlesAgainstSubscriptionIndex(allBackfillArticles, leafTopics, scopedIndex, { isBackfill: true, notify, suppressNotifyPairs })
-		for (const topic of leafTopics) {
-			const qTopic = toQualifiedTopicId(topic)
-			const lParsed = parseTopicId(qTopic)
-			if (maxSeqAtBackfill > 0 && !minFailedSeqByTopic.has(qTopic)) {
-				this.db.topicState.updateLastRoutedSeq(lParsed.id, lParsed.owner_id, maxSeqAtBackfill)
+			let pending = null
+			if (modifiedLeaves.size > 0) {
+				pending = await this._rollupAndCollectSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify, shiftArticlesByLeaf })
 			}
-			if (isScoredTopic(topic, this.db) && this.db.topicState.get(lParsed.id, lParsed.owner_id)) {
-				modifiedLeaves.add(qTopic)
-			}
-		}
-		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || allBackfillArticles, { notify, shiftArticlesByLeaf })
+			return { totalRouted: allBackfillArticles.length, totalScored: allBackfillArticles.length, pendingSynthesis: pending }
+		}.bind(this))
+		if (pendingSynthesis) {
+			await this._runPendingSynthesis(pendingSynthesis)
 		}
 		return { totalFetched, totalInserted, totalRouted, totalScored }
 	}
@@ -866,7 +946,9 @@ export class Engine extends EventTarget {
 		const { totalFetched, totalInserted, totalRouted, totalScored } = await this._backfillLeafTopics(leafTopics, { lookbackMs, maxArticles, fetchFeeds, notify })
 		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
-			await this.hydrateCompositeMath(targetTopic)
+			await this._enqueuePipeline(function() {
+				return this.hydrateCompositeMath(targetTopic)
+			}.bind(this))
 		}
 		const effectiveTarget = targetTopic ? resolveEffectiveTopic(targetTopic, this.db) : null
 		const state = (effectiveTarget && isScoredTopic(effectiveTarget, this.db)) ? this.db.topicState.get(parsed.id, parsed.owner_id) : null
@@ -886,15 +968,19 @@ export class Engine extends EventTarget {
 	}
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
-		return this._enqueuePipeline(function() {
+		const res = await this._enqueuePipeline(function() {
 			return this._backfillUnevaluatedArticles(targetTopics, options)
 		}.bind(this))
+		if (res.pendingSynthesis) {
+			await this._runPendingSynthesis(res.pendingSynthesis)
+		}
+		return { evaluated: res.evaluated }
 	}
 
 	async _backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const notify = Boolean(options.notify)
 		const rawTopics = targetTopics.length > 0 ? targetTopics : await this.getActiveLeafTopics()
-		if (rawTopics.length === 0) return { evaluated: 0 }
+		if (rawTopics.length === 0) return { evaluated: 0, pendingSynthesis: null }
 		const maxArticles = options.maxArticles || 100
 		const lookbackCutoff = (options.lookbackMs !== undefined && options.lookbackMs !== null && options.lookbackMs > 0) ? (Date.now() - options.lookbackMs) : (Date.now() - (7 * 24 * 3600000))
 		const topicsToCheck = []
@@ -927,9 +1013,9 @@ export class Engine extends EventTarget {
 			}
 		}
 		const leafTopics = topicsToCheck.filter(function(t) { return !isCompositeTopic(t) && !t.is_template })
-		if (leafTopics.length === 0) return { evaluated: 0 }
+		if (leafTopics.length === 0) return { evaluated: 0, pendingSynthesis: null }
 		const maxArticleSeq = this.db.articles.getMaxSeq()
-		if (maxArticleSeq <= 0) return { evaluated: 0 }
+		if (maxArticleSeq <= 0) return { evaluated: 0, pendingSynthesis: null }
 		const scopedIndex = new SubscriptionIndex()
 		scopedIndex.rebuild(leafTopics, this.db, this.sources)
 		const candidateById = new Map()
@@ -965,18 +1051,23 @@ export class Engine extends EventTarget {
 			maxCandidateSeqByTopic.set(qualified, maxTopicSeq)
 		}
 		const verifiedArticles = Array.from(candidateById.values())
-		if (verifiedArticles.length === 0) return { evaluated: 0 }
+		if (verifiedArticles.length === 0) return { evaluated: 0, pendingSynthesis: null }
 		const { modifiedLeaves, shiftArticlesByLeaf, sortedArticles } = await this._evaluateArticlesAgainstSubscriptionIndex(verifiedArticles, leafTopics, scopedIndex, { maxCandidateSeqByTopic, minCooldownSeqByTopic, isBackfill: true, notify })
+		let pendingSynthesis = null
 		if (modifiedLeaves.size > 0) {
-			await this.executeCascadeRollupAndSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf })
+			pendingSynthesis = await this._rollupAndCollectSynthesis(Array.from(modifiedLeaves), sortedArticles || verifiedArticles, { notify, shiftArticlesByLeaf })
 		}
-		return { evaluated: verifiedArticles.length }
+		return { evaluated: verifiedArticles.length, pendingSynthesis }
 	}
 
 	async recompute(options = {}) {
-		return this._enqueuePipeline(function() {
+		const { result, pendingSynthesis } = await this._enqueuePipeline(function() {
 			return this._recompute(options)
 		}.bind(this))
+		if (pendingSynthesis) {
+			await this._runPendingSynthesis(pendingSynthesis)
+		}
+		return result
 	}
 
 	async _recompute(options = {}) {
@@ -1240,6 +1331,7 @@ export class Engine extends EventTarget {
 				throw err
 			}
 		}
+		let pendingSynthesis = null
 		if (!dryRun && modifiedLeaves.size > 0) {
 			if (synthesize) {
 				const synthScope = targetRefs.length > 0
@@ -1250,7 +1342,7 @@ export class Engine extends EventTarget {
 						return ancestors.length > 0
 					}.bind(this))
 				if (synthScope.length > 0) {
-					await this.executeCascadeRollupAndSynthesis(synthScope, [], { notify })
+					pendingSynthesis = await this._rollupAndCollectSynthesis(synthScope, [], { notify })
 				}
 			}
 			const allTopics = this.db.topics.list()
@@ -1264,18 +1356,22 @@ export class Engine extends EventTarget {
 			}
 		}
 		return {
-			ok: true,
-			dry_run: dryRun,
-			topics_checked: leafTopicsByQk.size,
-			topics_changed: changedTopics.length,
-			logs_replayed: logsReplayed,
-			logs_updated: logsUpdated,
-			synthesized: !dryRun && synthesize,
-			changes: changedTopics
+			result: {
+				ok: true,
+				dry_run: dryRun,
+				topics_checked: leafTopicsByQk.size,
+				topics_changed: changedTopics.length,
+				logs_replayed: logsReplayed,
+				logs_updated: logsUpdated,
+				synthesized: !dryRun && synthesize,
+				changes: changedTopics
+			},
+			pendingSynthesis
 		}
 	}
 
 	async start() {
+		this._closed = false
 		this.running = true
 		this._loopDelay.enable()
 		try {
@@ -1292,6 +1388,7 @@ export class Engine extends EventTarget {
 
 	stop() {
 		this.running = false
+		this._closed = true
 		this._loopDelay.disable()
 		if (this.timer) clearTimeout(this.timer)
 		if (this.scorer && typeof this.scorer.shutdown === "function") {

@@ -463,15 +463,22 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 	const pPoll = engine.runPollCycle()
 	await Promise.all([pBackfill, pIngest, pPoll])
 	assert.equal(maxConcurrentScorerCalls, 1, "Pipeline operations must never interleave scorer evaluations concurrently")
-	assert.deepEqual(executionOrder, [
-		"score:start:art_hist_1",
-		"score:end:art_hist_1",
-		"score:start:art_live_2",
-		"score:end:art_live_2",
-		"poll:fetch",
-		"score:start:art_poll_3",
-		"score:end:art_poll_3"
-	], "backfillTopic, ingestArticles, and runPollCycle must execute strictly sequentially in queue order")
+	assert.deepEqual(
+		executionOrder.filter(function (entry) { return entry.startsWith("score:") }),
+		[
+			"score:start:art_hist_1",
+			"score:end:art_hist_1",
+			"score:start:art_live_2",
+			"score:end:art_live_2",
+			"score:start:art_poll_3",
+			"score:end:art_poll_3"
+		],
+		"backfillTopic, ingestArticles, and polled article scoring must execute strictly sequentially"
+	)
+	assert.ok(
+		executionOrder.indexOf("poll:fetch") < executionOrder.indexOf("score:end:art_hist_1"),
+		"runPollCycle network fetch must not wait behind active pipeline scoring"
+	)
 	const logs = db.logs.list({ topicId: "AAPL", event: "analyzed" })
 	assert.equal(logs.length, 3, "All 3 articles must be preserved in analyzed logs without backfill wiping live ingested logs")
 	engine.stop()
