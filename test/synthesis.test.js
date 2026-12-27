@@ -640,3 +640,32 @@ test("Multi-tenant owner-relative references: composite rollup in API and delete
 	assert.equal(ancestors[0].id, `${user.id}/COMP_B`)
 	db.close()
 })
+
+test("Synthesizer.synthesizeComposite retains largest negative movers beyond 8 constituents", async function() {
+	const synth = new Synthesizer({ provider: "mock" })
+	let capturedPrompt = ""
+	synth._executeInference = async function(prompt) {
+		capturedPrompt = prompt
+		return { thesis: "ok", top_drivers: [] }
+	}
+	const attribution = {
+		FACTOR_POS: { norm_weight: 0.1, score: 0.5, contribution: 0.05 },
+		FACTOR_NEG: { norm_weight: -0.1, score: 0.7, contribution: -0.07 }
+	}
+	const baselines = new Map([
+		["FACTOR_POS", 0.2],
+		["FACTOR_NEG", 0.2]
+	])
+	for (let i = 1; i <= 8; i++) {
+		const id = `FLAT_${i}`
+		attribution[id] = { norm_weight: 0.1, score: 0.1, contribution: 0.01 }
+		baselines.set(id, 0.1)
+	}
+	await synth.synthesizeComposite(
+		{ id: "WIDE_COMPOSITE", owner_id: "", name: "Wide Composite" },
+		{ score: 0, confidence: 0.5, factor_attribution: attribution },
+		baselines
+	)
+	assert.match(capturedPrompt, /FACTOR_NEG:.*net impact -0\.050 \[TOP NEGATIVE DRIVER\]/)
+	assert.match(capturedPrompt, /FACTOR_POS:.*net impact \+0\.030 \[TOP POSITIVE DRIVER\]/)
+})

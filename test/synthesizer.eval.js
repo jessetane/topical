@@ -63,7 +63,7 @@ function formatInputContext (c, topic) {
 		return `TOPIC: ${topic.name || topic.id}\nDESCRIPTION: ${topic.description || ""}\nLOOKBACK_DAYS: ${lookbackDays}\nSCORE: ${c.state.score > 0 ? "+" : ""}${c.state.score.toFixed(2)}\nCONFIDENCE: ${(c.state.confidence * 100).toFixed(0)}%\nEVENTS:\n${events}${customSection}`
 	}
 	const attribution = c.state.factor_attribution || {}
-	const moverRows = calculateNetImpact(attribution, new Map(Object.entries(c.baselineScores || {}))).slice(0, 8)
+	const moverRows = calculateNetImpact(attribution, new Map(Object.entries(c.baselineScores || {})), { sortByMagnitude: true }).slice(0, 8)
 	const moverLines = moverRows.map(function (m) {
 		const tagStr = m.tag ? ` [${m.tag}]` : ""
 		return `  * ${m.constituent}: weight ${(m.norm_weight * 100).toFixed(1)}%, score ${m.current_score > 0 ? "+" : ""}${m.current_score.toFixed(2)}, net impact ${m.net_impact > 0 ? "+" : ""}${m.net_impact.toFixed(3)}${tagStr}`

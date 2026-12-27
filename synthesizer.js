@@ -101,7 +101,7 @@ export class Synthesizer {
 		const score = compositeThesis ? compositeThesis.score : 0.0
 		const confidence = compositeThesis ? compositeThesis.confidence : 0.0
 		const attribution = (compositeThesis && compositeThesis.factor_attribution) ? compositeThesis.factor_attribution : {}
-		const moverRows = calculateNetImpact(attribution, baselineScoresMap)
+		const moverRows = calculateNetImpact(attribution, baselineScoresMap, { sortByMagnitude: true })
 		const topMovers = moverRows.slice(0, 8)
 		const moverLines = topMovers.map(function(m) {
 			const tagStr = m.tag ? ` [${m.tag}]` : ""
