@@ -406,16 +406,20 @@ export class JevScorer extends BaseScorer {
 					{ topic: spec.topic }
 				)
 				if (!gemRes || gemRes.match === false) {
-					const rejectedReason = gemRes?.reason || gemRes?.summary || ""
-					resultsMap.set(spec.qualifiedTopic, {
+					const rejectedReason = gemRes?.reason || gemRes?.summary || "Matching criteria not met"
+					const out = {
 						match: false,
-						score_delta: null,
-						confidence: null,
+						score_delta: 0.0,
+						confidence: typeof gemRes?.confidence === "number"
+							? Math.max(0.0, Math.min(1.0, Math.round(gemRes.confidence * 10000) / 10000))
+							: Math.max(0.0, Math.min(1.0, Math.round((1 - noul) * 10000) / 10000)),
 						reason: rejectedReason,
 						summary: rejectedReason,
 						entities: null,
 						_latencyMs: latencyMs
-					})
+					}
+					this.validateAnalysisOutput(out)
+					resultsMap.set(spec.qualifiedTopic, out)
 					continue
 				}
 				entities = gemRes.entities || null

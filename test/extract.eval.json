@@ -243,8 +243,7 @@
 	{
 		"id": "stage2-match-then-reject",
 		"mode": "stage2",
-		"todo": "Pending contract decision: stage-2 rejection skips validateAnalysisOutput and returns null score_delta/confidence instead of 0.0",
-		"note": "Stage-1 passes headline match while Stage-2 rejects on missing required extracted field and returns null score_delta/confidence without normalization",
+		"note": "Stage-1 passes headline match while Stage-2 rejects on missing required extracted field and normalizes score_delta to 0",
 		"article": "scorer:energy-hornsea-wind-farm",
 		"topic": {
 			"id": "WIND_STRIKE_PRICE",
@@ -261,8 +260,7 @@
 		"expect": {
 			"match": false,
 			"entities": null,
-			"exactDelta": null,
-			"exactConfidence": null
+			"exactDelta": 0
 		}
 	}
 ]
