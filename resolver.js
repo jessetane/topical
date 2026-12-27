@@ -1,6 +1,6 @@
 import { parseTopicId, toQualifiedTopicId, parseDependencies, resolveEffectiveTopic, DEFAULT_OWNER, STANDARD_TOPICS } from "./topic.js"
 import { isSourceUri, extractDomainDescriptors } from "./sources/url.js"
-import { getDomainMatchDescriptors, interpolateTopicTemplate, resolveTopicSources } from "./sources/index.js"
+import { allowsDomainMatch, getDomainMatchDescriptors, interpolateTopicTemplate, resolveTopicSources } from "./sources/index.js"
 import { isAdmin } from "./db/users.js"
 
 export function resolveTopicRef(topicRef, user = null, db = null) {
@@ -220,6 +220,17 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 	return out
 }
 
+function extractArticleDomainDescriptors(article, sourceTypes) {
+	const sourceInstance = article.source_instance ? String(article.source_instance).toLowerCase().trim() : null
+	const sourceTemplate = article.source_template ? String(article.source_template).toLowerCase().trim() : null
+	if ((sourceInstance && !allowsDomainMatch(sourceInstance, sourceTypes)) || (sourceTemplate && !allowsDomainMatch(sourceTemplate, sourceTypes))) return []
+	const articleUrl = article.url ? String(article.url).toLowerCase().trim() : null
+	const domains = []
+	if (sourceInstance) domains.push(...extractDomainDescriptors(sourceInstance))
+	if (articleUrl && allowsDomainMatch(articleUrl, sourceTypes)) domains.push(...extractDomainDescriptors(articleUrl))
+	return domains
+}
+
 export function isArticleSourceAllowedForTopic(topic, article, db = null, sourceTypes = undefined) {
 	if (!topic || !article) return false
 	const effective = resolveEffectiveTopic(topic, db)
@@ -232,9 +243,7 @@ export function isArticleSourceAllowedForTopic(topic, article, db = null, source
 		? article.sources.map(function(s) { return String(s).toLowerCase().trim() }).filter(Boolean)
 		: []
 	if (!sourceInstance && !sourceTemplate && !articleUrl && articleSources.length === 0) return false
-	const domainDescriptors = []
-	if (sourceInstance) domainDescriptors.push(...extractDomainDescriptors(sourceInstance))
-	if (articleUrl) domainDescriptors.push(...extractDomainDescriptors(articleUrl))
+	const domainDescriptors = extractArticleDomainDescriptors(article, sourceTypes)
 	for (const src of topicSources) {
 		if (typeof src !== "string") continue
 		const s = src.toLowerCase().trim()
@@ -429,22 +438,16 @@ export class SubscriptionIndex {
 			for (const id of set) candidateIds.add(id)
 		}
 		if (article.source_instance) {
-			const inst = String(article.source_instance).toLowerCase().trim()
-			addFromSet(this.byInstance.get(inst))
-			for (const d of extractDomainDescriptors(inst)) {
-				addFromSet(this.byDomain.get(d))
-			}
+			addFromSet(this.byInstance.get(String(article.source_instance).toLowerCase().trim()))
 		}
 		if (article.source_template) {
-			const tpl = String(article.source_template).toLowerCase().trim()
-			addFromSet(this.byInstance.get(tpl))
+			addFromSet(this.byInstance.get(String(article.source_template).toLowerCase().trim()))
 		}
 		if (article.url) {
-			const u = String(article.url).toLowerCase().trim()
-			addFromSet(this.byInstance.get(u))
-			for (const d of extractDomainDescriptors(u)) {
-				addFromSet(this.byDomain.get(d))
-			}
+			addFromSet(this.byInstance.get(String(article.url).toLowerCase().trim()))
+		}
+		for (const d of extractArticleDomainDescriptors(article, this.sourceTypes)) {
+			addFromSet(this.byDomain.get(d))
 		}
 		if (Array.isArray(article.sources)) {
 			for (const s of article.sources) {

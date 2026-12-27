@@ -533,3 +533,49 @@ test("extractDomainDescriptors and SubscriptionIndex respect multi-label public 
 	assert.equal(isArticleSourceAllowedForTopic(geopolitics, otherUkArt), false)
 	assert.equal(isArticleSourceAllowedForTopic(monetary, emaArt), false)
 })
+
+test("SubscriptionIndex and isArticleSourceAllowedForTopic block domain leaks from non-domain-match sources", function () {
+	const db = createDb(":memory:")
+	const bskyRssTopic = { id: "BSKY_RSS", owner_id: "", sources: ["https://bsky.app/profile/news.bsky.social/rss"] }
+	const bskyProfileTopic = { id: "ALICE_BSKY", owner_id: "", sources: ["https://bsky.app/profile/alice.bsky.social"] }
+	const aliceAtTopic = { id: "ALICE_AT", owner_id: "", sources: ["at://did:plc:alice/app.bsky.feed.post"] }
+	const idx = new SubscriptionIndex()
+	idx.rebuild([bskyRssTopic, bskyProfileTopic, aliceAtTopic], db)
+	const alicePost = {
+		id: "at_alice_1",
+		url: "https://bsky.app/profile/alice.bsky.social/post/3k1",
+		source: "Bluesky",
+		source_instance: "https://bsky.app/profile/alice.bsky.social",
+		source_template: "https://bsky.app/profile/alice.bsky.social",
+		sources: ["https://bsky.app/profile/alice.bsky.social", "at://did:plc:alice/app.bsky.feed.post/3k1"]
+	}
+	const aliceAtPost = {
+		...alicePost,
+		source_instance: "at://did:plc:alice/app.bsky.feed.post",
+		source_template: "at://did:plc:alice/app.bsky.feed.post",
+		sources: ["at://did:plc:alice/app.bsky.feed.post", "at://did:plc:alice/app.bsky.feed.post/3k1"]
+	}
+	const aliceTemplateOnlyPost = {
+		id: "at_alice_tpl",
+		url: "https://bsky.app/profile/alice.bsky.social/post/3k2",
+		source: "Bluesky",
+		source_template: "https://bsky.app/profile/alice.bsky.social",
+		sources: ["https://bsky.app/profile/alice.bsky.social"]
+	}
+	const rssPost = {
+		id: "rss_bsky_1",
+		url: "https://bsky.app/profile/news.bsky.social/post/3krss",
+		source: "RSS (Bluesky)",
+		source_instance: "https://bsky.app/profile/news.bsky.social/rss",
+		source_template: "https://bsky.app/profile/news.bsky.social/rss",
+		sources: ["https://bsky.app/profile/news.bsky.social/rss", "bsky.app"]
+	}
+	assert.deepEqual(idx.matchArticle(alicePost).map(function (t) { return t.id }), ["ALICE_BSKY"])
+	assert.equal(isArticleSourceAllowedForTopic(bskyRssTopic, alicePost), false)
+	assert.deepEqual(idx.matchArticle(aliceAtPost).map(function (t) { return t.id }), ["ALICE_AT"])
+	assert.equal(isArticleSourceAllowedForTopic(bskyRssTopic, aliceAtPost), false)
+	assert.deepEqual(idx.matchArticle(aliceTemplateOnlyPost).map(function (t) { return t.id }), ["ALICE_BSKY"])
+	assert.equal(isArticleSourceAllowedForTopic(bskyRssTopic, aliceTemplateOnlyPost), false)
+	assert.deepEqual(idx.matchArticle(rssPost).map(function (t) { return t.id }), ["BSKY_RSS"])
+	db.close()
+})
