@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDb } from "../db/index.js"
-import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite } from "../composite.js"
+import { calculateTier1Rollup, computeConcentrationScale, resolveScaledThreshold, rollupAndSynthesizeComposites, runCompositeSynthesisWaves, needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite } from "../composite.js"
 import { Engine } from "../index.js"
 import { Scorer } from "../scorer.js"
 import { MockScorer } from "../scorers/mock.js"
@@ -1304,5 +1304,92 @@ test("synthesizeAndPersistComposite preserves concurrent live score and attribut
 	assert.equal(after.thesis, "Snapshot thesis for 0.40")
 	assert.equal(after.score_at_last_synthesis, 0.40, "score_at_last_synthesis must record the score that was actually synthesized")
 	assert.ok(after.synthesized_at >= now)
+	db.close()
+})
+
+test("synthesizeAndPersist skips log and returns null when topic_state row is deleted in flight", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	db.topics.upsert({ id: "LEAF_DEL", owner_id: "", name: "Leaf Delete", synthesize: "Summarize leaf" })
+	db.topicState.upsert({ topic_id: "LEAF_DEL", owner_id: "", score: 0.35, confidence: 0.8, updated_at: now })
+	const leafSnapshot = db.topicState.get("LEAF_DEL", "", { raw: true })
+	const leafSynth = {
+		synthesizeLeafTopic: async function() {
+			db.topicState.delete("LEAF_DEL", "")
+			return { thesis: "Deleted leaf thesis", top_drivers: ["Removed"] }
+		}
+	}
+	const leafRes = await synthesizeAndPersistLeaf(db, leafSynth, { id: "LEAF_DEL", owner_id: "" }, leafSnapshot)
+	assert.equal(leafRes, null)
+	assert.equal(db.logs.list({ topicId: "LEAF_DEL", event: "synthesized" }).length, 0)
+	db.topics.upsert({ id: "COMP_DEL", owner_id: "", name: "Composite Delete", dependencies: { LEAF_DEL: 1.0 } })
+	db.topicState.upsert({ topic_id: "COMP_DEL", owner_id: "", score: 0.45, confidence: 0.85, updated_at: now })
+	const compSnapshot = db.topicState.get("COMP_DEL", "", { raw: true })
+	const compSynth = {
+		synthesizeComposite: async function() {
+			db.topicState.delete("COMP_DEL", "")
+			return { thesis: "Deleted composite thesis", top_drivers: ["Removed"] }
+		}
+	}
+	const compRes = await synthesizeAndPersistComposite(db, compSynth, { id: "COMP_DEL", owner_id: "" }, compSnapshot, now - 3600000)
+	assert.equal(compRes, null)
+	assert.equal(db.logs.list({ topicId: "COMP_DEL", event: "synthesized" }).length, 0)
+	db.close()
+})
+
+test("runCompositeSynthesisWaves re-reads live state, skips stale queued waves, and emits live state", async function() {
+	const db = createDb(":memory:")
+	const now = Date.now()
+	db.topics.upsert({ id: "LEAF_W", owner_id: "", name: "Leaf Wave", score: "Score leaf" })
+	const compTopic = { id: "COMP_W", owner_id: "", name: "Wave Composite", dependencies: { LEAF_W: 1.0 } }
+	db.topics.upsert(compTopic)
+	db.topicState.upsert({
+		topic_id: "COMP_W",
+		owner_id: "",
+		score: 0.40,
+		confidence: 0.80,
+		factor_attribution: { LEAF_W: { norm_weight: 1.0, score: 0.40, confidence: 0.80, contribution: 0.40, evaluated: true } },
+		updated_at: now
+	})
+	const staleSnapshot = db.topicState.get("COMP_W", "", { raw: true })
+	const synthScores = []
+	const emittedStates = []
+	const cfg = { synthesizer: { drift_threshold: 0.10, ttl_ms: 86400000 } }
+	const synth = {
+		concurrency: 1,
+		synthesizeComposite: async function(_topic, state) {
+			synthScores.push(state.score)
+			if (synthScores.length === 1) {
+				db.topicState.upsert({
+					topic_id: "COMP_W",
+					owner_id: "",
+					score: 0.52,
+					confidence: 0.90,
+					factor_attribution: { LEAF_W: { norm_weight: 1.0, score: 0.52, confidence: 0.90, contribution: 0.52, evaluated: true } },
+					updated_at: now + 200
+				})
+			}
+			return { thesis: `Thesis for ${state.score}`, top_drivers: ["Wave catalyst"] }
+		}
+	}
+	await runCompositeSynthesisWaves({
+		db,
+		synthesizer: synth,
+		dirtyComposites: [
+			{ topic: compTopic, state: staleSnapshot, rank: 1 },
+			{ topic: compTopic, state: { ...staleSnapshot, score: 0.44 }, rank: 1 },
+			{ topic: compTopic, state: { ...staleSnapshot, score: 0.48 }, rank: 1 }
+		],
+		baselineCutoffMs: now - 3600000,
+		engineConfig: cfg,
+		onSynthesized: function(_topic, state) {
+			emittedStates.push(state)
+		}
+	})
+	assert.deepEqual(synthScores, [0.40, 0.52], "Queued waves must synthesize live state and skip redundant runs")
+	assert.equal(emittedStates.length, 2)
+	assert.equal(emittedStates[0].score, 0.52, "First synthesized event must broadcast live DB score instead of stale snapshot")
+	assert.equal(emittedStates[1].score, 0.52)
+	assert.equal(emittedStates[1].score_at_last_synthesis, 0.52)
 	db.close()
 })

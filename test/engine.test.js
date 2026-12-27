@@ -409,6 +409,8 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 	const executionOrder = []
 	let activeScorerCalls = 0
 	let maxConcurrentScorerCalls = 0
+	let releaseFirstScore
+	const firstScoreGate = new Promise(function (r) { releaseFirstScore = r })
 	const engine = new Engine({
 		db,
 		sources: [{
@@ -418,6 +420,7 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 			matchesUrl: RssSource.matchesUrl,
 			fetchArticles: async function () {
 				executionOrder.push("poll:fetch")
+				releaseFirstScore()
 				return [{
 					id: "art_poll_3",
 					title: "Apple Poll Catalyst",
@@ -437,7 +440,11 @@ test("Engine pipeline serialization: concurrent backfillTopic, ingestArticles, a
 					maxConcurrentScorerCalls = activeScorerCalls
 				}
 				executionOrder.push(`score:start:${article.id}`)
-				await new Promise(function (r) { setTimeout(r, 15) })
+				if (article.id === "art_hist_1") {
+					await firstScoreGate
+				} else {
+					await Promise.resolve()
+				}
 				executionOrder.push(`score:end:${article.id}`)
 				activeScorerCalls--
 				const map = new Map()
@@ -1017,6 +1024,12 @@ test("Engine reactive push: synthesis does not block ingest, bursty pushes coale
 	assert.equal(db.feeds.get("stream://events.example.org/grid-a"), null)
 	const now = Date.now()
 	const rebuildsBeforePush = rebuildCount
+	const batchSizes = []
+	const origIngestBatch = engine._ingestBatch.bind(engine)
+	engine._ingestBatch = function(entries) {
+		batchSizes.push(entries.length)
+		return origIngestBatch(entries)
+	}
 	const p1 = engine.ingestArticles({
 		id: "push_1",
 		title: "Grid A breaker trip",
@@ -1031,9 +1044,10 @@ test("Engine reactive push: synthesis does not block ingest, bursty pushes coale
 		source_instance: "stream://events.example.org/grid-a",
 		published_at: now - 100
 	})
-	const r1 = await p1
-	await p2
+	const [r1, r2] = await Promise.all([p1, p2])
 	assert.equal(r1.ingested, 1)
+	assert.equal(r2.ingested, 1)
+	assert.deepEqual(batchSizes, [2], "Simultaneous push calls must coalesce into a single batch")
 	assert.equal(rebuildCount, rebuildsBeforePush, "Cached SubscriptionIndex must not rebuild on live push ingest")
 	await synthStarted
 	const p3 = await engine.ingestArticles({
@@ -1054,4 +1068,223 @@ test("Engine reactive push: synthesis does not block ingest, bursty pushes coale
 	assert.deepEqual(latestSpecs, ["stream://events.example.org/grid-a", "stream://events.example.org/grid-b"])
 	engine.stop()
 	assert.equal(stopped, true, "engine.stop() must stop streaming sources")
+})
+
+test("Engine stop guards queued pipeline work, serializes synthesis with ensureTopicSynthesized, and prevents post-stop stream leaks", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "SOLAR_A",
+		owner_id: "",
+		name: "Solar Grid A",
+		sources: ["stream://events.example.org/solar-a"],
+		match: "Solar grid updates",
+		score: "Score solar grid stability",
+		synthesize: "Summarize solar grid"
+	})
+	db.topics.upsert({
+		id: "SOLAR_B",
+		owner_id: "",
+		name: "Solar Grid B",
+		sources: ["stream://events.example.org/solar-b"],
+		match: "Solar grid updates",
+		score: "Score solar grid stability",
+		synthesize: "Summarize solar grid"
+	})
+	let releaseStartA
+	let markStartAEntered
+	const startAEntered = new Promise(function(r) { markStartAEntered = r })
+	const startAGate = new Promise(function(r) { releaseStartA = r })
+	let stopACount = 0
+	let startBCalled = false
+	const unhandled = []
+	function onUnhandled(err) { unhandled.push(err) }
+	process.on("unhandledRejection", onUnhandled)
+	try {
+		const engineA = new Engine({
+			db,
+			sources: [
+				{
+					name: "SlowStreamA",
+					sourceId: "SLOW_A",
+					scheduled: false,
+					allowDomainMatch: false,
+					matchesUrl: function(url) { return typeof url === "string" && url.startsWith("stream://") },
+					start: async function() {
+						markStartAEntered()
+						await startAGate
+					},
+					stop: async function() {
+						stopACount++
+						throw new Error("expected async stop error")
+					}
+				},
+				{
+					name: "StreamB",
+					sourceId: "SLOW_B",
+					scheduled: false,
+					allowDomainMatch: false,
+					matchesUrl: function() { return false },
+					start: async function() {
+						startBCalled = true
+					}
+				}
+			],
+			scorer: new Scorer({
+				name: "MockScorer",
+				evaluateArticleMultiTopic: async function(_art, list) {
+					const map = new Map()
+					for (const entry of list) {
+						map.set(entry.qualifiedTopic, { match: true, score_delta: 0.3, confidence: 0.9, reason: "ok" })
+					}
+					return map
+				}
+			}, { dedup: false })
+		})
+		engineA.addWatchedTopic("SOLAR_A")
+		const startPromise = engineA.start()
+		await startAEntered
+		engineA.stop()
+		assert.equal(stopACount, 1)
+		releaseStartA()
+		await startPromise
+		await Promise.resolve()
+		assert.equal(stopACount, 2, "engine.start() must re-stop a source whose start() resolved after stop()")
+		assert.equal(startBCalled, false, "engine.start() must not start later sources after stop()")
+		assert.equal(unhandled.length, 0, "Async source.stop() rejection must not become unhandled")
+	} finally {
+		process.off("unhandledRejection", onUnhandled)
+	}
+	const db2 = createDb(":memory:")
+	db2.topics.upsert({
+		id: "WIND_A",
+		owner_id: "",
+		name: "Wind Grid A",
+		sources: ["stream://events.example.org/wind-a"],
+		match: "Wind grid updates",
+		score: "Score wind grid stability",
+		synthesize: "Summarize wind grid"
+	})
+	db2.topics.upsert({
+		id: "WIND_B",
+		owner_id: "",
+		name: "Wind Grid B",
+		sources: ["stream://events.example.org/wind-b"],
+		match: "Wind grid updates",
+		score: "Score wind grid stability",
+		synthesize: "Summarize wind grid"
+	})
+	let releaseScore
+	let markScoreStarted
+	const scoreStarted = new Promise(function(r) { markScoreStarted = r })
+	const scoreGate = new Promise(function(r) { releaseScore = r })
+	let releaseSynth
+	let markSynthStarted
+	const synthStarted = new Promise(function(r) { markSynthStarted = r })
+	const synthGate = new Promise(function(r) { releaseSynth = r })
+	let activeSynths = 0
+	let maxConcurrentSynths = 0
+	let totalSynths = 0
+	const updateCalls = []
+	let releaseFirstUpdate
+	let markFirstUpdateStarted
+	const firstUpdateStarted = new Promise(function(r) { markFirstUpdateStarted = r })
+	const firstUpdateGate = new Promise(function(r) { releaseFirstUpdate = r })
+	let activeUpdates = 0
+	let maxConcurrentUpdates = 0
+	const engine2 = new Engine({
+		db: db2,
+		pollIntervalMs: 60000,
+		engineConfig: { lazy_synthesis: false, synthesizer: { drift_threshold: 0.05, ttl_ms: 86400000 } },
+		sources: [{
+			name: "AsyncStream",
+			sourceId: "ASYNC_STREAM",
+			scheduled: false,
+			allowDomainMatch: false,
+			matchesUrl: function(url) { return typeof url === "string" && url.startsWith("stream://") },
+			start: async function() {},
+			updateSpecs: async function(specs) {
+				activeUpdates++
+				if (activeUpdates > maxConcurrentUpdates) maxConcurrentUpdates = activeUpdates
+				const urls = specs.map(function(s) { return s.url }).sort()
+				updateCalls.push(urls)
+				if (updateCalls.length === 1) {
+					markFirstUpdateStarted()
+					await firstUpdateGate
+				}
+				activeUpdates--
+			}
+		}],
+		scorer: new Scorer({
+			name: "GatedScorer",
+			evaluateArticleMultiTopic: async function(art, list) {
+				if (art.id === "w1") {
+					markScoreStarted()
+					await scoreGate
+				}
+				const map = new Map()
+				for (const entry of list) {
+					map.set(entry.qualifiedTopic, { match: true, score_delta: 0.3, confidence: 0.9, reason: art.id })
+				}
+				return map
+			}
+		}, { dedup: false }),
+		synthesizer: {
+			synthesizeLeafTopic: async function() {
+				activeSynths++
+				if (activeSynths > maxConcurrentSynths) maxConcurrentSynths = activeSynths
+				totalSynths++
+				markSynthStarted()
+				await synthGate
+				activeSynths--
+				return { thesis: "Unified thesis", top_drivers: ["Wind catalyst"] }
+			}
+		}
+	})
+	engine2.addWatchedTopic("WIND_A")
+	await engine2.start()
+	engine2.invalidateSubscriptions()
+	await firstUpdateStarted
+	engine2.addWatchedTopic("WIND_B")
+	await Promise.resolve()
+	await Promise.resolve()
+	releaseFirstUpdate()
+	await engine2._streamLock
+	assert.equal(maxConcurrentUpdates, 1, "Async updateSpecs calls must execute strictly sequentially")
+	assert.deepEqual(updateCalls[updateCalls.length - 1], ["stream://events.example.org/wind-a", "stream://events.example.org/wind-b"])
+	const pW1 = engine2.ingestArticles({ id: "w1", title: "Wind first", source: "AsyncStream", source_instance: "stream://events.example.org/wind-a", published_at: Date.now() - 200 })
+	await scoreStarted
+	const pEnsure = (async function() {
+		releaseScore()
+		await pW1
+		await synthStarted
+		return engine2.ensureTopicSynthesized("WIND_A")
+	})()
+	await synthStarted
+	const lazyCheck = engine2.ensureTopicSynthesized("WIND_A")
+	await Promise.resolve()
+	assert.equal(maxConcurrentSynths, 1, "ensureTopicSynthesized must serialize with detached synthesis on _synthesisLock")
+	releaseSynth()
+	const [ensured1, ensured2] = await Promise.all([pEnsure, lazyCheck])
+	await engine2.flush()
+	assert.equal(totalSynths, 1, "ensureTopicSynthesized must skip redundant LLM work once detached synthesis satisfied threshold")
+	assert.equal(ensured1.thesis, "Unified thesis")
+	assert.equal(ensured2.thesis, "Unified thesis")
+	let releaseBlock
+	let markBlockStarted
+	const blockStarted = new Promise(function(r) { markBlockStarted = r })
+	const blockGate = new Promise(function(r) { releaseBlock = r })
+	const pBlock = engine2._enqueuePipeline(async function() {
+		markBlockStarted()
+		await blockGate
+	})
+	await blockStarted
+	const pQueuedIngest = engine2.ingestArticles({ id: "w2", title: "Queued before stop", source: "AsyncStream", source_instance: "stream://events.example.org/wind-a", published_at: Date.now() })
+	const pQueuedBackfill = engine2.backfillUnevaluatedArticles(["WIND_A"])
+	const pQueuedRecompute = engine2.recompute({ topics: ["WIND_A"] })
+	engine2.stop()
+	releaseBlock()
+	const [qIngest, qBackfill, qRecompute] = await Promise.all([pQueuedIngest, pQueuedBackfill, pQueuedRecompute, pBlock])
+	assert.deepEqual(qIngest, { ingested: 0, articles: [] })
+	assert.deepEqual(qBackfill, { evaluated: 0 })
+	assert.equal(qRecompute, null)
 })
