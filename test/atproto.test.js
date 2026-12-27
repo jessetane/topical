@@ -318,7 +318,10 @@ test("List caching, transient reconcile failure preserves healthy socket, and so
 	const listSpecs = partitionTopicSources([{ id: "L", owner_id: "", sources: ["https://bsky.app/profile/owner.bsky.social/lists/3k1"] }], [src], db).get(src)
 	await src.start({ db, specs: listSpecs, emit: function () {} })
 	// First WebSocket ctor threw synchronously; retry timer opens socket cleanly
-	await new Promise(function (r) { setTimeout(r, 40) })
+	const openDeadline = Date.now() + 500
+	while (instances.length < 1 && Date.now() < openDeadline) {
+		await new Promise(function (r) { setTimeout(r, 5) })
+	}
 	assert.equal(instances.length, 1)
 	assert.equal(listCalls, 1)
 	const liveWs = instances[0]
