@@ -2,7 +2,7 @@
 A general-purpose, domain-agnostic intelligence engine.
 
 ## Why
-Watching fast-moving feeds directly means drowning in raw headlines, maintaining brittle scrapers, or burning frontier-model tokens on duplicate noise. `topical` turns continuous RSS/Atom feeds, filings, and webhooks into stateful topics you define in JSON—handling ingestion, deduplication, relevance gating, structured extraction, rolling scores, and narrative synthesis across arbitrary domains:
+Watching fast-moving feeds directly means drowning in raw headlines, maintaining brittle scrapers, or burning frontier-model tokens on duplicate noise. `topical` turns continuous RSS/Atom feeds, real-time ATProto/Bluesky streams, filings, and webhooks into stateful topics you define in JSON—handling ingestion, deduplication, relevance gating, structured extraction, rolling scores, and narrative synthesis across arbitrary domains:
 
 * **Event & cultural radars** - Watch neighborhood blogs, museum calendars, and arts feeds to extract gallery openings, venues, and dates into a structured table.
 * **Commercial lead generation** - Monitor planning feeds and permit wires for construction filings, extracting project names, developers, architects, and project stages.
@@ -15,7 +15,7 @@ Watching fast-moving feeds directly means drowning in raw headlines, maintaining
 * **MCP-first interface** - Designed around a single self-documenting `http_api` tool over Streamable HTTP (`/mcp`) instead of dozens of per-endpoint tool schemas. Connecting an agent discovers the full REST surface, query conventions, and OpenAPI spec via `initialize` instructions.
 * **Two-stage evaluation** - Gates and scores incoming items across candidate topics in parallel with `Jev` System 1, then runs `Gemini` System 2 only on matched topics that request structured `extract` fields or narrative `thesis` synthesis.
 * **Stateful math & DAG rollups** - Accumulates directional scores in bounded `atanh`/`tanh` space with adaptive frequency decay, burst dampening, and zero-token weighted composite rollups.
-* **Demand-driven scheduler & SQLite** - Polls shared feeds on an `ETag` / `If-Modified-Since` schedule only for topics active in a watchlist (or its composite dependencies), backed by `node:sqlite` WAL mode and FTS5 deduplication.
+* **Demand-driven scheduler & live streams** - Polls shared feeds on an `ETag` / `If-Modified-Since` schedule alongside persistent Jetstream WebSocket streams (`at://`, `jetstream://`, and Bluesky profiles/lists) only for topics active in a watchlist (or its composite dependencies), backed by `node:sqlite` WAL mode and FTS5 deduplication.
 * **REST, SSE, UI & CLI** - Everything exposed through `http_api` is also available directly via `/api/*`, `/api/sse`, the Web UI, and `bin/cli`.
 
 ## Install

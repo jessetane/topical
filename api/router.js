@@ -653,7 +653,7 @@ addRoute("POST", "/api/topics", {
 			extends: { type: "string" },
 			is_template: { type: "boolean" },
 			is_public: { type: "boolean" },
-			sources: { type: "array", description: "Array of source URL/ID strings or { url, max_interval_ms } objects" },
+			sources: { type: "array", description: "Array of RSS/Atom URLs, ATProto/Jetstream/Bluesky source URLs (`at://`, `jetstream://`, `bsky.app/profile/...`), built-in source IDs, or { url, max_interval_ms } objects" },
 			themes: { type: "array", items: { type: "string" } },
 			meta: { type: "object" },
 			dependencies: { type: "object" },
@@ -719,7 +719,7 @@ const TOPIC_UPDATE_ROUTE = {
 			description: { type: "string" },
 			extends: { type: "string" },
 			is_public: { type: "boolean" },
-			sources: { type: "array", description: "Array of source URL/ID strings or { url, max_interval_ms } objects" },
+			sources: { type: "array", description: "Array of RSS/Atom URLs, ATProto/Jetstream/Bluesky source URLs (`at://`, `jetstream://`, `bsky.app/profile/...`), built-in source IDs, or { url, max_interval_ms } objects" },
 			themes: { type: "array", items: { type: "string" } },
 			meta: { type: "object" },
 			dependencies: { type: "object" },
@@ -852,7 +852,7 @@ addRoute("GET", "/api/sources", {
 	schema: {
 		type: "object",
 		properties: {
-			mode: { type: "string", description: "Optional filter: 'pull' or 'push'" }
+			mode: { type: "string", description: "Optional filter: 'pull', 'push', or 'stream'" }
 		}
 	},
 	handler: function (params) {

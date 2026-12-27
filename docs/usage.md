@@ -65,6 +65,17 @@ Combine existing topics using weighted `dependencies` to track a broader theme w
 }
 ```
 
+### Streaming Sources (`mode: "stream"`)
+
+In addition to scheduled RSS/Atom feeds, filings, and push webhooks, topics can subscribe to real-time ATProto Jetstream streams with on-demand HTTP backfill:
+
+* **Bluesky profiles & lists:** `https://bsky.app/profile/<actor>` and `https://bsky.app/profile/<actor>/lists/<rkey>` (resolved via Bluesky's AppView, including custom domains verified by DNS TXT).
+* **Generic ATProto repositories & streams:** `at://<actor>[/<collection>[/<rkey>]]` and `jetstream://<host>[/subscribe]?wantedCollections=...&wantedDids=...`. Raw `at://` handles check `/.well-known/atproto-did` unless a handle resolver is configured, so DNS-TXT-only domains should pass their `did:...` directly or use a Bluesky URL.
+
+Streaming sources run persistently over WebSocket rather than entering the `feeds` poll scheduler, replay safely via per-endpoint cursors clamped to `maxAgeMs`, and enforce public-host checks with no HTTP redirect following (discovered PDS endpoints must use `https:`). Manual backfills (`POST /api/topics/:topic/backfill`) fetch recent repository history over HTTP; switching an already-warm topic from RSS to a streaming source does not automatically backfill prior stream history.
+
+> **Note:** Setting `sources` on a child topic replaces the parent template's `sources` array rather than appending to it, so include any inherited entries you want to keep.
+
 ## CLI (`bin/cli`)
 
 Start the HTTP server, `/mcp` endpoint, and background feed ingestion loop:
