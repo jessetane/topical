@@ -248,7 +248,9 @@ test("Ordered FIFO cursor commits strictly after async emit, halts on failure, a
 	})
 	const ws = instances[0]
 	assert.equal(ws.url, "wss://jetstream.example.test/subscribe?requireHello=true")
+	const beforeOpenUs = Date.now() * 1000
 	ws.open()
+	const afterOpenUs = Date.now() * 1000
 	assert.deepEqual(ws.sent, [{ type: "options_update", payload: { wantedDids: ["did:plc:alice"], wantedCollections: ["app.bsky.feed.post"] } }])
 	const cursorKey = "atproto_jetstream_cursor:wss://jetstream.example.test/subscribe"
 	function sendPost (timeUs, rkey) {
@@ -276,7 +278,9 @@ test("Ordered FIFO cursor commits strictly after async emit, halts on failure, a
 	assert.equal(instances.length, 2)
 	const ws2 = instances[1]
 	ws2.open()
-	assert.equal(new URL(ws2.url).searchParams.get("cursor"), null)
+	const anchorCursor = Number(new URL(ws2.url).searchParams.get("cursor"))
+	assert.ok(Number.isSafeInteger(anchorCursor) && anchorCursor >= beforeOpenUs && anchorCursor <= afterOpenUs, "Cold-start reconnect must anchor cursor to first open time without persisting a synthetic cursor")
+	assert.equal(db.kv.get(cursorKey, null), null)
 	pending.length = 0
 	ws2.emitMessage({ did: "did:plc:alice", time_us: 1766700000600000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "p3", record: { text: "Post p3", createdAt: "2026-12-26T12:00:00.000Z" } } })
 	ws2.emitMessage({ did: "did:plc:alice", time_us: 1766700000700000, kind: "identity" })

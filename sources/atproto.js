@@ -169,7 +169,8 @@ function buildSubscriptionKey (state) {
 function buildJetstreamUrl (endpoint, state) {
 	const u = new URL(endpoint)
 	u.searchParams.set("requireHello", "true")
-	if (Number.isSafeInteger(state.lastCursorUs) && state.lastCursorUs > 0) u.searchParams.set("cursor", String(state.lastCursorUs))
+	const cursor = state.lastCursorUs ?? state.reconnectAnchorUs
+	if (Number.isSafeInteger(cursor) && cursor > 0) u.searchParams.set("cursor", String(cursor))
 	return u.toString()
 }
 
@@ -480,7 +481,7 @@ export class AtprotoSource extends BaseSource {
 		if (!this._running || conn.reconnectTimer) return
 		const delay = Math.min(this.reconnectMaxMs, this.reconnectBaseMs * Math.pow(2, Math.min(conn.reconnectAttempt, 20)))
 		conn.reconnectAttempt = Math.min(conn.reconnectAttempt + 1, 20)
-		console.log(`[AtprotoSource] Reconnecting to Jetstream ${conn.endpoint} in ${delay}ms (attempt=${conn.reconnectAttempt}, cursor=${conn.lastCursorUs ?? "live"})`)
+		console.log(`[AtprotoSource] Reconnecting to Jetstream ${conn.endpoint} in ${delay}ms (attempt=${conn.reconnectAttempt}, cursor=${conn.lastCursorUs ?? conn.reconnectAnchorUs ?? "live"})`)
 		conn.reconnectTimer = setTimeout(function () {
 			conn.reconnectTimer = null
 			if (!this._running || this._connections.get(conn.endpoint) !== conn) return
@@ -494,7 +495,7 @@ export class AtprotoSource extends BaseSource {
 		conn.cursorHalted = false
 		conn.cursorQueue = []
 		conn.openedAt = null
-		console.log(`[AtprotoSource] Connecting to Jetstream ${conn.endpoint} (dids=${conn.unfilteredDids ? "*" : conn.wantedDids.size}, collections=${conn.unfilteredCollections ? "*" : conn.wantedCollections.size}, routes=${conn.routes.length}, cursor=${conn.lastCursorUs ?? "live"})`)
+		console.log(`[AtprotoSource] Connecting to Jetstream ${conn.endpoint} (dids=${conn.unfilteredDids ? "*" : conn.wantedDids.size}, collections=${conn.unfilteredCollections ? "*" : conn.wantedCollections.size}, routes=${conn.routes.length}, cursor=${conn.lastCursorUs ?? conn.reconnectAnchorUs ?? "live"})`)
 		let ws
 		try {
 			const WebSocketImpl = this._WebSocketImpl || globalThis.WebSocket
@@ -508,7 +509,9 @@ export class AtprotoSource extends BaseSource {
 		conn.ws = ws
 		ws.addEventListener("open", function () {
 			if (conn.ws !== ws) return
-			conn.openedAt = Date.now()
+			const now = Date.now()
+			conn.openedAt = now
+			if (conn.lastCursorUs === null && conn.reconnectAnchorUs === null) conn.reconnectAnchorUs = now * 1000
 			if (!conn.holdBackoff) conn.reconnectAttempt = 0
 			try {
 				const frame = JSON.stringify(buildOptionsUpdate(conn))
@@ -643,6 +646,7 @@ export class AtprotoSource extends BaseSource {
 				unfilteredCollections: group.unfilteredCollections,
 				subscriptionKey: nextKey,
 				lastCursorUs: savedCursor,
+				reconnectAnchorUs: existing ? existing.reconnectAnchorUs : null,
 				flushedCursorUs: existing ? existing.flushedCursorUs : savedCursor,
 				lastCursorFlushAt: existing ? existing.lastCursorFlushAt : Date.now(),
 				cursorQueue: [],
