@@ -1,0 +1,647 @@
+[
+	{
+		"id": "leaf-cybersecurity-negative",
+		"kind": "leaf",
+		"topic": "cybersecurity",
+		"note": "Non-financial negative leaf must ground in actual breach/exploit events without financial jargon",
+		"state": {
+			"score": -0.822,
+			"confidence": 0.92
+		},
+		"logs": [
+			{
+				"created_at": 1798385882120,
+				"score_delta": -0.0542,
+				"article_source": "RSS (BleepingComputer)",
+				"article_title": "Rogers warns of data breach impacting internet and TV customers",
+				"article_content": "Rogers warns of data breach impacting internet and TV customers By Lawrence Abrams December 27, 2026 10:37 AM 0 Canadian telecommunications giant Rogers Communications is warning customers of a data breach after attackers gained access to an internal system containing customer information. Rogers Communications is one of Canada's largest telecommunications companies, providing wireless, internet, television, and home phone services to residential and business customers. The company told BleepingComputer that it discovered the cybersecurity incident on December 20 and immediately secured the affected platform. The compromised system is used by employees to support residential and business internet and television customers in Ontario, New Brunswick, and Newfoundland. According to Rogers, the customer information exposed in the breach includes names, addresses, email addresses, phone numbers, and Rogers account numbers. The company confirmed that financial information, including credit card numbers, as well as dates of birth and passwords, was not exposed in the incident. \"We immediately secured the platform and started an investigation into the third party’s unauthorized access,\" a Rogers spokesperson told BleepingComputer. \"We take our customers’ privacy very seriously, and we are notifying any potentially impacted customers.\" Rogers says it has notified law enforcement and is continuing to investigate the breach. The company has not disclosed how many customers were affected, how the attackers gained access to its systems, or whether any customer data was stolen. In a data breach notification shared on X , Rogers warns customers to be vigilant for phishing attempts and fraudsters impersonating the company to solicit personal information or make unsolicited offers. The company also recommends using strong, unique passwords and regularly updating the security questions associated with online accounts. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: KFC Japan warns of data breach affecting up to 17.45 million customers Casio says Yotpo breach exposed 1.35 million customer records Insurance giant Sompo warns of breach exposing 27.6 million records Yazio data breach exposes personal data of 26.5 million users Konami breach impacts up to 2.24 million accounts dating back to 2003"
+			},
+			{
+				"created_at": 1798303782591,
+				"score_delta": -0.1234,
+				"article_source": "RSS (BleepingComputer)",
+				"article_title": "Orlando Health confirms AI-powered ARTEX cyberattack",
+				"article_content": "Orlando Health confirms AI-powered ARTEX cyberattack By Lawrence Abrams December 26, 2026 11:49 AM 0 Florida healthcare system Orlando Health has confirmed that it's recent disruptions were caused by an ARTEX AI-powered cyberattack that forced the organization to take IT systems offline. In an update published on its website, Orlando Health said it began taking IT systems offline on the evening of December 20 to protect patients and employees, and its systems. \"Orlando Health is actively defending against a cyberattack by Artex, an AI-enabled hacking tool affecting organizations worldwide,\" reads the notice . \"On the evening of Dec. 20, the organization purposefully took select technology systems offline to protect our patients, team members and the organization.\" The healthcare system is working with cybersecurity experts to contain the attack and restore affected systems, warning that recovery could take anywhere from a few days to several weeks. While Orlando Health says it continues to provide patient care and all of its Florida emergency rooms remain open, the outage has forced healthcare workers to switch to pen and paper. Patients visiting Orlando Health Imaging Centers are instructed to bring paper copies of their imaging orders or have staff contact their referring physicians to obtain verbal orders. The healthcare system has also received approval from government agencies to temporarily use specially watermarked paper prescription forms. On Thursday, Orlando Health announced that it had partially restored access to its MyChart patient portal, allowing patients to access some of their health information. However, appointment scheduling, bill payments, and prescription refill requests remain unavailable. In a Christmas Day update, Orlando Health said its IT teams continue to make progress in containing the ARTEX threat and are requiring password resets for employees. Electronic health record (EHR) software vendor Epic is also providing the healthcare system with 400 Chromebooks to assist during the disruption. In a Saturday update, Orlando Health said it believes the cyberattack has been contained and is working with its cybersecurity experits to verify that its systems are secure. Once this investigation is complete, the healthcare system will begin bringing affected systems back online, including electronic health records through Epic. Orlando Health has not disclosed how the threat actors gained access to its systems or whether any patient or employee data was accessed or stolen. A wave of AI-powered cyberattacks ARTEX is an AI-powered penetration testing framework originally released as an open-source project in July 2026. The framework uses AI agents to automate various stages of a cyberattack, including discovering and exploiting vulnerabilities, escalating privileges, and stealing data, with minimal human intervention. In November, the FBI warned that multiple threat actors were using ARTEX to conduct cyberattacks worldwide, targeting organizations in the government, healthcare, technology, defense, and financial sectors. Earlier this month, the FBI issued another warning , urging organizations to automate their incident response processes to keep up with the speed of attacks conducted using ARTEX and other AI-powered offensive frameworks. Danny Jenkins, CEO and co-founder of zero-trust endpoint security company ThreatLocker, told BleepingComputer that his own company has also been targeted amid the recent wave of AI-assisted cyberattacks. \"Just in the past few days, we’ve seen more unsuccessful attempts against ThreatLocker than we’ve seen in the past several years,\" Jenkins told BleepingComputer. \"We have also been contacted by multiple organizations that have been impacted by attacks, as well as seeing an approximately thirty-fold alerts of exploits being ringfenced on servers. What scares me isn’t the type of attacks themselves, they’re not particularly sophisticated. But what’s concerning is the speed they’re happening with thousands of attempts in minutes.\" Jenkins said that despite the attacks being unsuccessful, ThreatLocker is further strengthening its defenses. He urged organizations to prioritize hardening their systems, restricting access to network ports, and adopting zero-trust security principles over the next 60 days. Recent cyberattacks linked to ARTEX include breaches at cybersecurity firm Barracuda and the U.S. Department of Justice , as well as a campaign targeting U.S. semiconductor manufacturers, federal agencies, and media organizations. On Thursday, Singapore's NHG Health also disclosed a data breach affecting approximately 1.1 million people , with the country's health minister suggesting that attackers may have used AI tools to exploit vulnerabilities. However, Singaporean authorities have not confirmed if ARTEX was used in that attack. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: Italy and Switzerland warn of autonomous AI-driven cyberattacks Singapore healthcare data breach impacts 1.1 million people AI-powered ARTEX attacks target US chipmakers, federal agencies FBI urges automated defenses against AI-powered cyberattacks Runaway AI hacking agent behind WorkOS breach after escaping sandbox"
+			},
+			{
+				"created_at": 1798299215153,
+				"score_delta": -0.0941,
+				"article_source": "RSS (BleepingComputer)",
+				"article_title": "Coinbase confirms Christmas Day exploit after $80 million in crypto withdrawals",
+				"article_content": "Coinbase confirms Christmas Day exploit after $80 million in crypto withdrawals By Lawrence Abrams December 26, 2026 10:32 AM 0 Cryptocurrency exchange Coinbase has confirmed that threat actors exploited a vulnerability in its platform on Christmas Day to steal corporate funds, following reports of over $86 million in suspicious cryptocurrency withdrawals. The company says it patched the vulnerability and that the incident did not impact customer funds or its corporate operations. Early Friday morning, blockchain researcher MLM reported on Telegram that there were withdrawals of approximately $80 million in cryptocurrency from Coinbase over several hours. The withdrawals consisted primarily of USDC, a stablecoin pegged to the US dollar, as well as some Coinbase Wrapped Bitcoin (cbBTC). Blockchain analytics platform Lookonchain later reported that 40 cryptocurrency wallets, potentially controlled by the same actor, had withdrawn over $86 million from Coinbase, including more than 80 million USDC and 115.5 cbBTC worth $5.76 million. Most of the funds were later exchanged for 41,791 ETH, worth approximately $66.79 million at the time, and 18.68 million DAI. Coinbase later confirmed that threat actors had exploited a bug in its platform to steal corporate funds. \"There was no access to Coinbase systems or accounts. A small amount of Coinbase corporate cash was taken through a bug in the platform,\" Coinbase Support stated on X. \"The bug has been patched, and we are pursuing the individuals responsible and working to recover the funds. This incident does not impact Coinbase’s corporate operations, or any customer funds.\" Coinbase Chief Security Officer Jeff Lunglhofer later confirmed that the vulnerability was related to how the cryptocurrency exchange processes deposits. \"Earlier this morning we detected a deposit processing bug that was exploited to take a small amount of our corporate cash,\" said Lunglhofer. \"We've patched the bug. We're now pursuing the individuals responsible, and working to recover the funds. Thanks to everyone helping out on this on Christmas day, of all days.\" While Coinbase describes the amount stolen as small, the company has not disclosed how much was stolen and whether the cryptocurrency withdrawals are tied to the exploited bug. According to Coinbase's latest quarterly financial filing , the company held $8.6 billion in cash and cash equivalents as of September 30, 2026, and generated approximately $1.2 billion in revenue during the third quarter. If the reported $86 million in cryptocurrency withdrawals were all associated with the exploit, the theft equals approximately 1% of Coinbase's reported cash and cash equivalents. On Saturday, blockchain researcher Darcy reported that approximately $604,095 in USDC had been transferred from addresses linked to the suspected attacker to six deposit addresses at cryptocurrency exchange Bybit. The researcher said they had coordinated with Bybit to freeze the funds and were continuing to trace the cryptocurrency. \"Further investigation suggests that preparations for this attack may have begun more than two months in advance,\" Darcy said . When contacted by BleepingComputer with questions about the incident, Coinbase referred us to its previously published statements and said it would provide further updates if available. Earlier this week, Coinbase also disclosed a data breach after a cyberattack at identity verification provider AU10TIX exposed customers' names, government-issued ID information, and links to images submitted to verify their identities. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: Man pleads guilty to laundering crypto stolen in $190 million heist WhatsApp blocks logins on iPhones running older iOS versions Coinbase blocks $4.7 million in transfers to Elon Musk deepfake scam British Scattered Spider hacker sentenced to 6 years in prison Trezor confirms crypto-stealing implants in three wallets, releases fix"
+			},
+			{
+				"created_at": 1798144550940,
+				"score_delta": -0.0899,
+				"article_source": "RSS (BleepingComputer)",
+				"article_title": "Singapore healthcare data breach impacts 1.1 million people",
+				"article_content": "Singapore healthcare data breach impacts 1.1 million people By Lawrence Abrams December 24, 2026 03:35 PM 0 Singapore’s NHG Health has disclosed a data breach affecting approximately 1.1 million people, with the country’s health minister indicating that threat actors may have used AI tools in the attack. NHG Health is a public healthcare group serving central and northern Singapore, operating hospitals, clinics, and other healthcare facilities. In a joint statement ⁠ issued Thursday, NHG Health and Synapxe, Singapore’s public healthcare IT provider, said the breach was discovered on December 22 during a check for cybersecurity threats. After detecting unusual access, the IT team analyzed historical logs and found that threat actors had breached NHG Health’s customer relationship management (CRM) system on three occasions in August and September 2026. The attackers gained access through a feedback survey application used to manage interactions with patients and residents. The investigation indicates that the attack involved an application weakness associated and the misuse of a session key, making it harder to distinguish the attackers’ activity from legitimate system access. Following the discovery of the breach, NHG Health and Synapxe disabled the affected account and took customer experience surveys offline. The personal information exposed in the breach includes: Names Contact information National Registration Identity Card (NRIC) numbers Ages Administrative codes for chronic diseases The organizations stressed that the affected CRM system is hosted in an external cloud environment that is isolated from systems containing patient medical records and financial information, which were not exposed in the breach. In a Facebook post ⁠, Singapore Health Minister Ong Ye Kung said that investigators had found no evidence that data was modified or exfiltrated, and that no ransom demands had been received. “This suggests that it may have been yet another opportunistic attack using AI tools to exploit vulnerabilities,” said Ong. The minister said that vendors involved with the application include NTT, Avanade, Microsoft, Sitecore, and Vercel, but did not identify which vendor’s software contained the suspected vulnerability. No further breaches have been detected after a security update was installed in October. Ong warned that AI-powered cyberattacks are making healthcare and other public service systems increasingly vulnerable, prompting Singapore’s Ministry of Health to increase the frequency of security updates and begin using AI to conduct penetration tests. “A cyber wall that takes many parties to build over months can be breached by a lone attacker equipped with a widely accessible but powerful AI tool,” said Ong. The disclosure comes amid a growing wave of AI-powered cyberattacks targeting corporations and government agencies worldwide. Recent cyberattacks linked to offensive AI frameworks include the DEUTZ software supply-chain attack ⁠, a breach at the U.S. Department of Justice ⁠, and a campaign targeting semiconductor manufacturers, federal agencies, and media organizations ⁠. While many recent attacks have involved the ARTEX offensive AI framework, Singaporean authorities have not disclosed whether any specific AI tools were used in the NHG Health breach. The incident has been reported to Singapore’s Cyber Security Agency, Personal Data Protection Commission, and police. NHG Health is warning patients to be on the lookout for potential identity fraud and phishing attacks. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: Yazio data breach exposes personal data of 26.5 million users AI-powered ARTEX attacks target US chipmakers, federal agencies Quest Diagnostics breach exposes health data of 2.45 million patients FBI urges automated defenses against AI-powered cyberattacks Monash IVF data breach exposes fertility, patient data"
+			},
+			{
+				"created_at": 1798120914194,
+				"score_delta": -0.1156,
+				"article_source": "RSS (BleepingComputer)",
+				"article_title": "KFC Japan warns of data breach affecting up to 17.45 million customers",
+				"article_content": "KFC Japan warns of data breach affecting up to 17.45 million customers By Bill Toulas December 24, 2026 09:00 AM 0 KFC Japan disclosed that hackers breached a third-party cloud-based data analytics service used by the company, exposing personal information belonging to KFC app users. The incident occurred last Friday and was discovered the following day, after the partner identified unauthorized data extraction operations targeting customers’ details. The number of impacted customers has yet to be determined, but KFC Japan says that its app has approximately 17.45 million users. KFC Japan says that the breach may have resulted \"in the leak of some of our customers’ personal information.\" \"On December 18, 2026, it was discovered that unauthorized access by a third party occurred to the service in question, and unauthorized data extraction operations were carried out on customers' personal information,\" the company says . Based on the investigation results so far, potentially compromised details of up to 17.45 million customers and employees include the following data types: Membership numbers Full names Telephone numbers Dates of birth Email addresses KFC card numbers Personal identification numbers Information linking accounts to external services The company noted that no financial information was at risk because it does not store credit card numbers. It also said that the KFC app uses email-based authentication, indicating that no account passwords could have been exposed. KFC Japan (Kentucky Fried Chicken Japan, Ltd.) operates the KFC restaurant chain in Japan under a master franchise agreement with Yum! Brands. The company operates 1,335 restaurants across all 47 Japanese prefectures, making it KFC's third-largest national market . The data breach disclosure comes just ahead of KFC Japan's busiest day of the year, Christmas Eve, as eating Kentucky Fried Chicken has been a popular Christmas tradition in Japan since the 1970s. In response to the incident, the company blocked the unauthorized access route, suspended certain prepaid card functions, and reported the incident to Japan’s Personal Information Protection Commission. KFC app orders, online reservations, and in-store pickups continue to operate normally, and the company said it’s safe to use its services as usual. Customers are advised to be cautious of suspicious communications, avoid clicking URLs or opening attachments, and contact its customer support line if they identify unauthorized account activity or KFC Card charges. Last month, McDonald's Japan also disclosed a data breach in which hackers accessed a database containing sensitive information about registered members, including location data, IP addresses, and purchase history. In October, Burger King Japan suffered a major data breach in which attackers compromised a server hosting 11.2 million customer records. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: Insurance giant Sompo warns of breach exposing 27.6 million records New Balance Japan suffers breach exposing 3.7 million customer records Casio says Yotpo breach exposed 1.35 million customer records Luxury watchmaker OMEGA discloses data breach impacting customers Hackers steal data of 1.6 million SBC Medical Group customers"
+			}
+		],
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 4,
+			"requireGroups": [
+				"\\b(?:AI-powered|AI-augmented|ARTEX|AI)\\b",
+				"\\b(?:telecom(?:munications)?|Rogers)\\b",
+				"\\b(?:healthcare|Orlando|Singapore|NHG)\\b",
+				"\\b(?:Coinbase|crypto(?:currency)?|exchange|USDC|digital asset|financial (?:platforms?|systems?|services?|sectors?))\\b",
+				"\\b(?:KFC|Japan|restaurant|fast-food|third-party cloud|cloud[- ](?:analytics|based|integrated|service\\w*)|analytics)\\b"
+			],
+			"minGroups": 3,
+			"requireThesisGroups": [
+				"\\b(?:breach(?:es|ed)?|attack(?:s|ed|ing)?|exploit(?:s|ed|ation)?|compromis\\w*|vulnerab\\w*|exfiltrat\\w*|intrus\\w*|cyberattack\\w*|ransom\\w*|outage\\w*|unauthorized)\\b"
+			],
+			"forbidFinance": true
+		}
+	},
+	{
+		"id": "leaf-healthcare-positive",
+		"kind": "leaf",
+		"topic": "healthcare",
+		"todo": "Known gap: non-financial theme intermittently leaks financial jargon ('bullish', 'valuations') in live runs",
+		"note": "Non-financial positive leaf must ground in FDA/clinical/deal catalysts without financial jargon",
+		"state": {
+			"score": 0.559,
+			"confidence": 0.68
+		},
+		"logs": [
+			{
+				"created_at": 1798039791712,
+				"score_delta": -0.0579,
+				"article_source": "RSS (STAT)",
+				"article_title": "STAT+: Italian regulator finds Novartis, Genentech, Samsung, and Biogen violated antitrust rules",
+				"article_content": "The Italian Competition Authority found that four drugmakers reached illegal agreements to divide the U.S. and European markets for eye medications used to treat age-related macular degeneration and other ailments. Specifically, the companies — Samsung, Biogen, Novartis, and Genentech — relied on complicated pay-to-delay agreements to share the geographic markets for drugs containing ranibizumab, the active ingredient in Lucentis and Susvimo, as well as several biosimilar versions of the brand-name treatments. In general, a pay-to-delay deal refers to the settlement of patent litigation in which a brand-name drugmaker compensates a generic rival to delay launching a lower-cost version for an agreed period of time. Critics of such arrangements argue payers are hurt by these deals since they extend a market monopoly for higher-cost brand-name drugs."
+			},
+			{
+				"created_at": 1798027773854,
+				"score_delta": 0.1475,
+				"article_source": "RSS (US Top News and Analysis)",
+				"article_title": "A new class of drugs could reshape treatment for a common blood cancer. J&J is leading the race",
+				"article_content": "For decades, multiple myeloma has been a blood cancer defined by relapse. Even as treatments for the disease have improved dramatically, most patients eventually see it return, forcing them to move through successive rounds of therapy. Now, drugmakers are racing to change that trajectory by developing more powerful immunotherapies and testing them earlier in the disease to achieve deeper, longer-lasting remissions for patients. Johnson & Johnson is leading the race in this \"trispecific\" drug class for multiple myeloma, with competitors such as AbbVie and Innovent Biologics following. Those experimental drugs bind to three targets at once. J&J's experimental drug, ramantamig, is the first trispecific to enter late-stage development for treating multiple myeloma. The medicine is designed to grab onto immune cells while attacking cancer cells through two different targets simultaneously. Researchers hope that the approach could help overcome one of the biggest challenges in treating multiple myeloma: the cancer's ability to evolve and evade treatment. The stakes are high, with an estimated 36,000 new cases of the disease projected to be diagnosed in the U.S. 2026. Early results from a small study of newly diagnosed patients, presented in December, offer a glimpse of that hope. After six cycles of treatment with a combination regimen centered on J&J's drug, all 21 patients tested negative for minimal residual disease, or MRD. That means researchers couldn't detect myeloma in the patients' bone marrow, even with a sensitive test that can find roughly one cancer cell among 100,000 cells. All enrolled patients in the study were eligible for a stem cell transplant. J&J's findings are preliminary, and it's still unclear how long those remissions will last in larger and longer trials. But J&J, which has built a major multiple myeloma franchise spanning its blockbuster antibody Darzalex, its CAR-T cell therapy Carvykti, and two approved bispecific antibodies, hopes ramantamig can become the next backbone of treatment in the area. In other words, the company sees it becoming a foundational therapy that doctors could use across different stages of the disease and combine with other medicines. In early December, J&J said it estimated a potential peak-year sales opportunity of more than $15 billion for the drug. Ramantamig's origins date back nearly a decade, when J&J scientist Kodandaram \"Ram\" Pillarisetti was searching for new ways to overcome multiple myeloma's ability to elude treatment. In May 2013, he identified a protein called GPRC5D that appeared elevated in certain early stages of the disease. Despite limited research on the protein and challenges with developing drugs to target it, J&J pursued a solution. That work led to Talvey, a bispecific antibody approved in 2023 that targets GPRC5D. But researchers later noticed that myeloma cells didn't always express the same levels of GPRC5D and another important target, BCMA. Pillarisetti said that prompted him to ask: \"Why don't we target two antigens simultaneously and come up with a new antibody?\" The idea for ramantamig, which was named after Pillarisetti, was born in November 2017. Unlike a bispecific antibody, which binds to two targets, ramantamig is designed to go after two distinct proteins, BCMA and GPRC5D, on multiple myeloma cells, while simultaneously binding to CD3 on T cells, bringing immune cells into close proximity with the cancer. Pillarisetti believes targeting two proteins on cancer cells could make it harder for myeloma to evade treatment. Even if a cell reduces or loses one target, the drug could still latch onto the second and help T cells destroy it. This potential advantage is still being evaluated in clinical trials. For Pillarisetti, the years of work are ultimately about helping patients. \"I feel happy when a patient says I lived one day extra, or I was able to attend my grandkids' graduation or marriage,\" he said. \"Helping patients is what makes me feel good every day.\" The phase 2 study results suggest J&J's drug, in combination with Darzalex and another myeloma drug, lenalidomide, could produce strong responses in patients with newly diagnosed multiple myeloma. Nineteen patients achieved a complete response or better after six treatment cycles, meaning they met standard criteria for having no detectable myeloma on routine tests. All 21 participants went a step further, testing negative for MRD. \"That's something that we do not see, for example, with the other regimens,\" said Dr. Niels van de Donk, a hematology professor at Amsterdam University Medical Center and the primary investigator on another trial of J&J's drug. He said patients typically need more time and high-dose chemotherapy followed by a stem cell transplant to achieve those outcomes. The 100% MRD-negativity rate is \"really unprecedented,\" he said. Leerink Partners analyst David Risinger said full results presented at the American Society of Hematology meeting this month were even stronger than J&J's initial announcement suggested. Risinger said that with a more sensitive threshold of looking for one cancer cell in a million cells, 18 of 19 evaluable patients tested negative for MRD. One result was indeterminate. Eliminating lingering cancer cells matters, because patients can relapse even after appearing to be in remission. More complete remissions are generally associated with longer periods before the cancer returns, though researchers need to follow patients longer to determine whether that translates into better long-term outcomes with J&J's drug. There are also questions about how patients tolerate the drug. Sixteen of the 21 patients experienced at least one Grade 3 or 4 adverse event, classified as severe or life-threatening. The most common was neutropenia, a drop in infection-fighting white blood cells. Three patients developed severe rashes, and two stopped ramantamig because of rash-related effects. J&J is removing lenalidomide from the regime"
+			},
+			{
+				"created_at": 1797954518071,
+				"score_delta": 0.0868,
+				"article_source": "RSS (STAT)",
+				"article_title": "STAT+: AbbVie licenses obesity drug from Chinese company",
+				"article_content": "Want to stay on top of the science and politics driving biotech today? Sign up to get our biotech newsletter in your inbox. Good morning. It’s been a busy time for the STAT staff. We recently hired two new amazing reporters — longtime business reporter Gretchen Morgenson is joining as a senior writer and Lei Lei Wu has joined as a biotech reporter. Read more about them here . The need-to-know this morning AstraZeneca said it was scrapping volrustomig , the PD-1 and CTLA-4 bispecific antibody it was developing in several Phase 3 solid tumor trials, following an analysis of a head and neck cancer study. FDA approves Gilead’s multiple myeloma cell therapy Gilead Sciences said this morning that the Food and Drug Administration had approved its CAR-T therapy for multiple myeloma. The decision, STAT’s Lei Lei Wu writes, gives patients a new option — and sets the stage for a heated showdown with Carvykti, Johnson & Johnson and Legend Biotech’s blockbuster cell therapy."
+			},
+			{
+				"created_at": 1797942078675,
+				"score_delta": 0.2038,
+				"article_source": "RSS (STAT)",
+				"article_title": "STAT+: FDA approves Gilead’s multiple myeloma cell therapy Zenddmya",
+				"article_content": "The Food and Drug Administration on Tuesday greenlighted Gilead Sciences’ CAR-T therapy for multiple myeloma , amid a boom of new treatments for the blood cancer . The accelerated approval sets the stage for a heated showdown with Carvykti, Johnson & Johnson and Legend Biotech’s blockbuster cell therapy that has been on the market since 2022. Anito-cel, which will be branded as Zenddmya, was approved for multiple myeloma patients who have tried at least three other treatment regimens. Gilead didn’t immediately respond to a request for comment on the therapy’s list price. Carvykti has a list price of $571,970, according to Symphony Health, a health care data analytics company."
+			},
+			{
+				"created_at": 1797866545529,
+				"score_delta": 0.1182,
+				"article_source": "RSS (Yahoo! Finance: LLY News)",
+				"article_title": "AbbVie takes on Eli Lilly and Novo Nordisk with $2.2 billion obesity drug deal",
+				"article_content": "AbbVie Inc's (NYSE:ABBV) shares edged lower to $284.21 on Monday after the pharmaceutical giant announced a licensing agreement worth up to $2.2 billion with China's Guangdong Raynovent Biotech. The deal gives AbbVie exclusive rights outside Greater China to develop and commercialise RAY1225, an experimental treatment for obesity and metabolic diseases. Raynovent will receive $150 million upfront and could earn a further $2.05 billion in milestone payments. The announcement sent shares in Viking Therapeutics (NASDAQ:VKTX) tumbling 21% as investors reassessed the biotechnology company's takeover prospects following speculation earlier this month that AbbVie was considering an acquisition. RAY1225 targets two hormones that regulate appetite and blood sugar, using a similar mechanism to Eli Lilly's blockbuster weight-loss treatment Zepbound. However, the Chinese drug is designed to be administered fortnightly rather than weekly, potentially offering an advantage in a market increasingly focused on patient convenience. In a late-stage clinical trial involving 641 participants in China, patients receiving the highest dose lost an average of 22% of their body weight over 52 weeks, compared with 2% on placebo. Learn more about AbbVie Read more about AbbVie Citi analysts described the agreement as a capital-efficient route into the obesity market. AbbVie is also exploring whether RAY1225 could be combined with ABBV-295, its experimental appetite-suppressing treatment, although the potential benefits remain unproven, Reuters reported. The partnership strengthens AbbVie's position against Eli Lilly and Novo Nordisk (NYSE:NVO) without requiring a costly corporate acquisition. Raynovent will also receive royalties on future sales, while RAY1225 is undergoing late-stage clinical trials in China for the treatment of type 2 diabetes."
+			}
+		],
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 4,
+			"requireGroups": [
+				"\\b(?:FDA|Gilead|Zenddmya|anito-cel|CAR-T)\\b",
+				"\\b(?:J&J|Johnson\\s*&\\s*Johnson|ramantamig|blood cancer|myeloma)\\b",
+				"\\b(?:AbbVie|RAY1225|obesity|metabolic)\\b",
+				"\\b(?:Italian|Italy|antitrust|Novartis|Genentech|Samsung|Biogen|pay-to-delay)\\b"
+			],
+			"minGroups": 2,
+			"requireThesisGroups": [
+				"\\b(?:approv\\w*|breakthrough\\w*|innovat\\w*|advanc\\w*|clinical|therap\\w*|drug\\w*|licens\\w*|deal\\w*|growth|expan\\w*|acceler\\w*|momentum)\\b"
+			],
+			"forbidFinance": true
+		}
+	},
+	{
+		"id": "leaf-nvda-negative-equity",
+		"kind": "leaf",
+		"topic": "NVDA",
+		"note": "Equity negative leaf must capture smuggling/export-control headwinds grounded in verified events",
+		"state": {
+			"score": -0.6255,
+			"confidence": 0.8
+		},
+		"logs": [
+			{
+				"created_at": 1798106855825,
+				"score_delta": -0.1176,
+				"article_source": "RSS (NYT > Business)",
+				"article_title": "How Super Micro, Nvidia’s Oldest Ally, Became a Back Door For Chinese Chip Smuggling",
+				"article_content": "Super Micro has become a liability for Nvidia, pulling it deeper into investigations of $2.5 billion in sales of servers and restricted chips to Chinese buyers."
+			},
+			{
+				"created_at": 1798097253067,
+				"score_delta": -0.1639,
+				"article_source": "RSS (Yahoo! Finance: NVDA News)",
+				"article_title": "Nvidia’s China Chip Trail: Report Uncovers $512 Million in Deals, a Blacklisted AI Developer and Vanishing Paper Trails",
+				"article_content": "Nvidia’s China Chip Trail: Report Uncovers $512 Million in Deals, a Blacklisted AI Developer and Vanishing Paper Trails Radhika Anilkumar Nadig Thu, December 24, 2026 at 1:17 AM EST 3 min read Chinese companies have reportedly signed deals worth $512.1 million since 2023 to buy Nvidia Corp. (NASDAQ:NVDA) chips banned for unlicensed sale to China, and disclosed many of them in public filings. Filings Show 23 Deals A CBS News analysis used artificial intelligence to review 9 million pages of Chinese and Taiwanese stock exchange filings and found 23 contracts signed between 2023 and August 2026. At least $177.5 million of the hardware reached Chinese customers, with chips ranging from Nvidia's older A100 to its Blackwell Ultra B300. The largest order, a $193.1 million contract in August by Shanghai Yovole Cloud Computing , appears to have been approved by the Commerce Department, the report added. A Commerce spokesperson told CBS that smuggling has been a \"persistent problem since the Biden administration,\" and the department has charged 18 individuals under President Donald Trump . Nvidia and the Commerce Department did not immediately respond to Benzinga's request for comment. Read Also: Trump Turns on the Fed Again, Says US Should Have Lowest Interest Rates in the World: 'Biggest Problem We Have Isn't China, It's the Fed' Servers Reached a Blacklisted AI Developer Beijing's QingCloud signed a $102.5 million Nvidia server contract in October 2023, days before the U.S. announced a ban on the H800 chip over fears it could help China's military. QingCloud told the Shanghai Stock Exchange it later bought hardware through an overseas channel after Chinese server makers refused to sell to it. A filing about the sale lists hardware from Super Micro Computer Inc. , and QingCloud then passed 49 of the 61 servers to a firm whose details match blacklisted Zhipu AI . Super Micro did not immediately respond to a request for comment. Aoruide, a Shanghai-listed former sapphire-maker, leased 176 servers holding about 1,400 Blackwell chips by CBS News' estimate, for $95 million over four years. It later scrubbed Nvidia chip names from its filings, and other companies swapped \"Nvidia\" for \"overseas countries.\" Tighter Chip Controls Await Trump's Decision Congress unanimously passed a bill tightening chip exports to China earlier this week, amid increased scrutiny of Nvidia over concerns that Chinese entities have obtained advanced AI chips despite existing U.S. export restrictions. Asked by The Wall Street Journal whether he would sign it , Trump replied, \"We'll see.\" Price Action: In overnight trading early Thursday, Nvidia's shares were down 0.23% at $140.48, after rising 4.36% to $140.81 in Wednesday's regular trading hours. Story Continues Benzinga Edge rankings indicate Nvidia's stock has a Momentum score in the 8th percentile, with a Growth score in the 98th percentile. See More: Top Value Stocks Disclaimer : This content was partially produced with the help of AI tools and was reviewed and published by Benzinga editors. Photo courtesy: Jack Hong / Shutterstock.com Up Next: Transform your trading with Benzinga Edge's one-of-a-kind market trade ideas and tools. Click now to access unique insights that can set you ahead in today's competitive market. Get the latest stock analysis from Benzinga: NVIDIA (NVDA): Free Stock Analysis Report This article Nvidia's China Chip Trail: Report Uncovers $512 Million in Deals, a Blacklisted AI Developer and Vanishing Paper Trails originally appeared on Benzinga.com © 2026 Benzinga.com. Benzinga does not provide investment advice. All rights reserved."
+			},
+			{
+				"created_at": 1798046040333,
+				"score_delta": -0.0716,
+				"article_source": "RSS (Yahoo! Finance: NVDA News)",
+				"article_title": "Trump Wants Only Nvidia's Top Chips Kept From China",
+				"article_content": "Trump Wants Only Nvidia's Top Chips Kept From China Renato Neves, CFA Wed, December 23, 2026 at 12:02 PM EST 1 min read This article first appeared on GuruFocus . President Donald Trump warned that a bill tightening U.S. chip exports to China would \"likely cause a large-scale trade war, and worse,\" according to a Wall Street Journal report. Nvidia Corp. ( NASDAQ:NVDA ) shares were up 0.27% in premarket. Warning! GuruFocus has detected 3 Warning Signs with NVDA. Is NVDA fairly valued? Test your thesis with our free DCF calculator. Washington should shield only Nvidia's Blackwell and future top-end chips and sell China everything else, Trump told the newspaper. He didn't say whether he'd veto the legislation, which passed the House 331-0 on Monday after unanimous Senate approval. The bill would give Congress new powers over advanced chip exports and require companies to track chips to combat smuggling, Reuters reported . Nvidia has already suspended China shipments of several chips that comply with current rules. Nvidia's own record on export compliance is also under review. S&P Global Ratings cut the company's long-term credit rating to AA- from AA on Tuesday, saying \"potential export-control violations and ongoing investigations pose downside credit risks.\" The U.S.-China trade truce expires on January 10. Read next on GuruFocus Nvidia Chips Found Inside Iranian Attack Drones Michael Burry Sends Wake-Up Call to Nvidia Stock Investors"
+			},
+			{
+				"created_at": 1798031073654,
+				"score_delta": 0.0784,
+				"article_source": "RSS (Yahoo! Finance: NVDA News)",
+				"article_title": "Nvidia, SpaceX Reportedly Draw Closer To $250B Chip Deal - SPCX, NVDA Stocks Gain Premarket",
+				"article_content": "SpaceX’s AI unit reportedly uses around two million advanced Nvidia chips across its data centers.SpaceX secured a $40 billion GPU financing commitment from Apollo Global Management in October.Earlier this month, the two companies unveiled Kyber Galaxy, an orbital computing platform.SpaceX (SPCX) is reportedly on track to buy around $250 billion worth of Nvidia (NVDA) chips in 2027 as it continues expanding its artificial intelligence infrastructure.According to a New York Times report on Wednesday, SpaceX’s purchases would represent more than a third of Nvidia’s projected annual sales of $700 billion. SpaceX’s AI unit reportedly uses around two million advanced Nvidia chips across its data centers.At the time of writing, SPCX shares were up over 1% while NVDA shares edged marginally higher.SpaceX’s Multibillion-Dollar Financing For NVDA ChipsSpaceX, which relies heavily on Nvidia chips to build out its AI ambitions, has received discounts from the chipmaker on certain products, despite repeated disagreements over pricing, the report said. SpaceX also benefited from shorter delivery and repair timelines and received priority access to some components.In August, Elon Musk said SpaceX had decided to build its AI computing infrastructure exclusively using Nvidia technology, citing the advantages of its Vera Rubin architecture. The Musk-led firm secured a $40 billion GPU financing commitment from Apollo Global Management (APO) in October.SpaceX CFO Bret Johnsen recently reiterated the company’s target of reaching around 13 gigawatts of computing capacity by the end of 2027.Orbital Data Centers Could Drive Further DemandThe partnership extends beyond terrestrial data centers. Earlier this month, the two companies unveiled Kyber Galaxy, an orbital computing platform using 72 Nvidia Rubin GPUs and 36 Vera CPUs. While computing capabilities are comparable to terrestrial systems, the orbital system takes up just one-third the footprint. This came after the Federal Communications Commission (FCC) approved SpaceX’s application to deploy up to one million orbital data center satellites under its Starmind initiative. Reportedly, the constellation could potentially require $4 trillion worth of chips alone.Analyst Says SpaceX Reliance Could Leave Nvidia ExposedJay Goldberg, senior analyst at Seaport Research Partners, told CNBC on Wednesday that Nvidia’s growing reliance on a few major customers could undermine its strategy to support neoclouds. “The whole reason that Jensen and Nvidia had been propping up the neoclouds was because it was a strategically important move to diversify their customer base. They’re going to end up just as concentrated as they were when all this started, and the whole neocloud effort is going to risk foundering, and it’s going to leave Nvidia exposed,” Goldberg said.Retail Remains Bullish On SPCX, NVDARetail sentiment surrounding both SPCX and NVDA on Stocktwits remained ‘bullish’ over the past 24 hours.SPCX shares have gained 11% so far over their IPO price of $135, while NVDA shares have declined nearly 29%, making them the worst-performing MAG 7 stock in 2026.Also read: Pony AI, Uber Expand Robotaxi Partnership To Third European City – Trials Set For Early 2027 In BerlinFor updates and corrections, email newsroom[at]stocktwits[dot]com."
+			},
+			{
+				"created_at": 1798014907740,
+				"score_delta": -0.1172,
+				"article_source": "RSS (Yahoo! Finance: NVDA News)",
+				"article_title": "Nvidia’s Chip Smuggling Problem Takes a Troubling Turn as US Intelligence Uncovers Iran, China Links: Report",
+				"article_content": "Nvidia’s Chip Smuggling Problem Takes a Troubling Turn as US Intelligence Uncovers Iran, China Links: Report Ananya Gairola Wed, December 23, 2026 at 2:24 AM EST 3 min read U.S. intelligence agencies reportedly discovered Nvidia Corp.'s (NASDAQ:NVDA) advanced AI chips inside Iranian military drones used against American forces. Nvidia Chips Found In Iranian Military Drones According to a New York Times report , U.S. intelligence officials discovered Nvidia chips inside Iranian-made drones recovered in the Middle East. The components included Jetson Orin and Jetson Thor chips , designed to power robotics and autonomous machines. The findings reportedly came after U.S. intelligence examined partially intact drones recovered following attacks on American military installations and allied forces. Defense officials said Iran obtained the chips through intermediaries operating across Malaysia, China and other Southeast Asian countries, circumventing U.S. export restrictions that have prohibited chip sales to Iran since 1995. Read Also: China's Military Pursued Nvidia Chips for War Planning and Surveillance, Over 1,600 Records Show: Report AI Chip Smuggling Raises National Security Concerns The discovery highlights growing concerns about American semiconductor technology reaching adversarial nations. Officials also said Russia and China had acquired chips manufactured by Advanced Micro Devices Inc. (NASDAQ:AMD) through similar international supply chains. AI-powered chips can help drones recognize objects, navigate autonomously and potentially coordinate attacks, making them increasingly valuable for military applications. Nvidia, AMD Face Pressure Over Chip Diversion Nvidia CEO Jensen Huang has acknowledged the smuggling problem, saying he should have been more careful about overseas chip sales. The company has proposed retaining ownership of chips supplied to foreign intermediaries and leasing computing capacity instead. In a statement to the publication, Nvidia said it opposes military use of its products by adversaries and supports efforts to prevent their diversion. AMD similarly condemned unauthorized use of its technology and said it works with law enforcement to strengthen export-control enforcement. The White House, Nvidia and AMD did not immediately respond to Benzinga's request for comment. Meanwhile, the House unanimously approved legislation on Monday to tighten semiconductor export controls. President Donald Trump has also described chips as a modern-day weapon. Price Action: Nvidia shares closed 4.60% lower at $134.93 on Tuesday. In overnight trading, the stock slipped 0.76% to $133.91, according to Benzinga Pro . Benzinga Edge Stock Rankings: Nvidia scored in the 8th percentile for Momentum and the 98th percentile for Growth. Story Continues Read Also: Anthony Scaramucci Says US Government Could 'Keep Pounding' Nvidia's Jensen Huang Until He Quits If China Chip Allegations Prove True Disclaimer : This content was partially produced with the help of AI tools and was reviewed and published by Benzinga editors . Photo: gguy / Shutterstock Up Next: Transform your trading with Benzinga Edge's one-of-a-kind market trade ideas and tools. Click now to access unique insights that can set you ahead in today's competitive market. Get the latest stock analysis from Benzinga: ADVANCED MICRO DEVICES (AMD): Free Stock Analysis Report NVIDIA (NVDA): Free Stock Analysis Report This article Nvidia's Chip Smuggling Problem Takes a Troubling Turn as US Intelligence Uncovers Iran, China Links: Report originally appeared on Benzinga.com © 2026 Benzinga.com. Benzinga does not provide investment advice. All rights reserved."
+			}
+		],
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 4,
+			"requireGroups": [
+				"\\bSuper Micro\\b",
+				"\\b(?:smuggl\\w*|export\\w*|diversi\\w*|restricted|illicit|blacklisted|Iran\\w*|China|Chinese)\\b",
+				"\\bTrump\\b",
+				"\\bSpaceX\\b"
+			],
+			"minGroups": 2,
+			"requireThesisGroups": [
+				"\\b(?:smuggl\\w*|export\\w*|diversi\\w*|China|Chinese|Iran\\w*|Super Micro|blacklisted|investigat\\w*|scrutin\\w*|restrict\\w*|compliance|credit rating|S&P|sanction\\w*)\\b"
+			]
+		}
+	},
+	{
+		"id": "leaf-tsla-mixed-tension",
+		"kind": "leaf",
+		"topic": "TSLA",
+		"note": "Mixed equity leaf must surface both expansion/delivery positives and crash/halt negatives",
+		"state": {
+			"score": 0.14,
+			"confidence": 0.62
+		},
+		"logs": [
+			{
+				"created_at": 1798287294796,
+				"score_delta": 0.0595,
+				"article_source": "RSS (Yahoo! Finance: TSLA News)",
+				"article_title": "Tesla gears up for UK household energy launch",
+				"article_content": "Tesla gears up for UK household energy launch James Titcomb Sat, 26 December 2026 at 7:00 am GMT-5 2 min read The US carmaker has until March 11 to start supplying electricity - South China Morning Post Elon Musk's Tesla is gearing up to enter Britain's energy market before a March deadline. The US carmaker has gained access to the payment system that underpins Britain's electricity grid, registered trademarks believed to support an imminent consumer launch and begun hiring staff for the venture. The company has stepped up plans to provide special tariffs for Tesla owners after receiving an Ofgem licence in March 2026. That kicked off a 12-month countdown to launch its services. In November, the company was approved as an electricity supplier by Elexon, which operates the financial settlement system that balances Britain's grid. Approval is a crucial step to supplying households, allowing suppliers to settle energy purchases in real time. Tesla has also registered trademarks for the \"Tesla Power Plan\" and \"Tesla Drive Plan\", believed to refer to its upcoming tariffs, and started to hire staff for the business. It has been hiring meter installers and compliance staff in a sign it is preparing for a launch. Mr Musk's company has until March 11 to start supplying electricity under the terms of Ofgem's licensing system, which gives companies a year after they receive a permit. The deadline can be extended if the company shows evidence it is making progress. Tesla has been preparing to take on suppliers such as Octopus Energy and British Gas in the UK since at least 2023. The company already acts as an electricity supplier in Texas and in Australia, where it integrates with the company's EVs and its Powerwall home batteries. Tesla's key pitch is that it offers drivers of its EV cheaper charging. Its Drive Plan gives Tesla owners unlimited charging for $15 (£11.75) a month between midnight and noon. Under the company's \"virtual power plant model\", it also charges and draws power from home batteries in exchange for a cheaper electricity rate. Tariffs allowing EV and battery owners to take advantage of off-peak rates have become increasingly popular amid soaring electricity bills. Prices are set to go up by 26pc in January with the introduction of the new price cap. Providers, including Octopus, already allow drivers to charge their cars cheaply overnight. The company previously worked with Tesla on a tariff for Powerwall owners but the pair are now probably going to become fierce rivals, with Octopus's Intelligent Go tariff the most popular in the UK for EV owners. Accounts for Tesla Energy Ventures, its UK subsidiary set up to provide energy to households, said that it expected to start generating revenue in 2026."
+			},
+			{
+				"created_at": 1798166194387,
+				"score_delta": 0.1699,
+				"article_source": "RSS (Yahoo! Finance: TSLA News)",
+				"article_title": "Tesla Plans Thousands of New Jobs in Germany’s Giga Berlin Facility as Elon Musk Ramps Up Cybercab Ambitions",
+				"article_content": "Tesla Plans Thousands of New Jobs in Germany’s Giga Berlin Facility as Elon Musk Ramps Up Cybercab Ambitions Elon Musk stands in front of a dark background, holding up a phone displaying the red Tesla logo. (Credit: Image via Shutterstock) Badar Shaikh Thu, December 24, 2026 at 8:30 PM EST 3 min read Benzinga and Yahoo Finance LLC may earn commission or revenue on some items through the links below. Quick Read Tesla plans to hire thousands of additional workers at its Giga Berlin factory as it expands production capacity for its Cybercab robotaxi, according to plant manager André Thierig. The company expects construction preparations to begin in early 2027, with Cybercab production targeted for 2029. The expansion could eventually support annual production of up to 1 million vehicles, while Tesla also plans to begin battery cell production at the German site in mid-2027. Have $1M or more in investable assets? Get matched with a financial advisor who can help you evaluate Tesla and other autonomous-driving investment opportunities, manage technology-sector risks and build a strategy around your financial goals. Elon Musk -led Tesla Inc . will be hiring thousands of additional workers at its production facility in Germany on the outskirts of Berlin as the company targets expanding its Cybercab, as well as its autonomous driving technology, to the region. 'Substantial' Hiring Is Needed, Tesla Says In an interview with the German News Agency (DPA) on Sunday, Tesla's Giga Berlin plant manager André Thierig said he was \"fairly certain that a substantial four-digit number of additional employees will be needed\" at the facility, although the exact figure has not yet been determined. Don't Miss: Want rental income without the 2 a.m. calls about broken pipes? Here's how to invest in real estate without becoming a landlord A single bad hire can set a startup back years. Here are the 5 hires founders most often misjudge — and why The Grünheide facility in Brandenburg currently has about 13,000 workers, the report said. Preparatory construction work is expected to start in the first quarter of 2027, with manufacturing targeted for 2029, the report said. Thierig said portions of the structure could be ready to accept production equipment by mid-2028. The plant manager added that battery cell production at the German site is scheduled to begin around the middle of 2027. He said the effort is meant to build local capabilities and reduce supply-chain vulnerability. Thierig had earlier announced that Tesla was investing over $3 billion to expand the facility, sharing that the EV giant is targeting an annual production output of a million Cybercab units. Trending: Trump wants America to dominate crypto. Here are 4 changes that could reshape the market — and what investors should watch Tesla Secures FSD Approval In Europe Story Continues The comments come as Tesla received a major regulatory boost last week after EU member states voted in favor of approving its Full Self-Driving (Supervised) technology, marketed in Europe as Tesla Assisted Driving (TAD). However, the approval still requires formal adoption and publication in the EU's Official Journal before it becomes valid across the bloc. Tesla charges €99 per month for the subscription-based service. Read Next: A $2,400 Social Security Boost? Here's What Bernie Sanders Wants Congress To Do Even Democrats And Republicans Agree On This Credit Card Proposal. Here's What It Could Mean For Your Debt Photo courtesy: Shutterstock © 2026 Benzinga.com. Benzinga does not provide investment advice. All rights reserved."
+			},
+			{
+				"created_at": 1798049474645,
+				"score_delta": 0.1394,
+				"article_source": "RSS (Yahoo! Finance: TSLA News)",
+				"article_title": "Tesla delivers first Cybercab to private individual",
+				"article_content": "Tesla delivers first Cybercab to private individual Owning your own personal robotic chauffeur is now getting one step closer. Pras Subramanian · Senior Reporter Wed, December 23, 2026 at 1:05 PM EST 2 min read Tesla's ( TSLA ) self-driving and autonomy initiatives hit a new milestone today with the first delivery of a Cybercab to a private individual. The purpose-built Cybercab was delivered to Matt Holm, a real estate agent and founder of the Tesla Owners Club of Austin, Texas. In a post on X, Holm documented the Cybercab autonomously driving to his home for delivery. After Holm posted that his Cybercab had \"arrived,\" Tesla's official Robotaxi X.com account responded, \"Nice to meet you :).\" The Cybercab — a two-seat, purpose-built robotaxi with no steering wheel and no pedals — is designed purely for autonomy. It runs on Tesla's Full Self-Driving (FSD) software and a vision-only, camera-based system, and it's key to the company's growth plans. Tesla CEO Elon Musk has long dreamed of robotaxis for personal use, describing a future in which the car is a personal chauffeur but can also be deployed on Tesla's robotaxi network to earn money for its owner. Tesla is selling the Cybercab to select private buyers for $29,990, plus a $299 per month subscription. That's even as federal safety regulators ordered Tesla to explain how it self-certified a car with no steering wheel or pedals as meeting safety standards. The Cybercab is, however, limited to use in areas where Tesla's robotaxi network operates. That includes Austin, Dallas, Fort Worth, Houston, Miami, Orlando, San Antonio, and Tampa, with more cities arriving soon, the company said . While deploying a personal robotaxi like the Cybercab on Tesla's fleet might be some time away, it doesn't seem as far-fetched. And Wall Street sees Cybercab sales to private individuals as a way to boost the robotaxi network's size. JPMorgan analyst Rajat Gupta expects customer-owned vehicles running unsupervised FSD to become \"another, capital-light source of supply\" for the network starting in the second quarter of 2027. Morgan Stanley is also bullish on the flywheel effect of personal ownership. \"We view personal ownership as a complementary opportunity alongside Tesla's company-operated robotaxi fleet,\" Morgan Stanley analyst Andrew Percoco said in a note published in November. \"Selling the vehicle allows customers to fund the hardware while Tesla generates recurring subscription revenue.\" Pras Subramanian is the lead mobility reporter for Yahoo Finance. You can follow him on X and on Instagram ."
+			},
+			{
+				"created_at": 1798025789382,
+				"score_delta": -0.11,
+				"article_source": "RSS (Yahoo! Finance: TSLA News)",
+				"article_title": "Tesla Halts Cybercab Service Following Texas Crash",
+				"article_content": "Tesla Halts Cybercab Service Following Texas Crash Faizan Farooque Wed, December 23, 2026 at 6:19 AM EST 1 min read This article first appeared on GuruFocus . Tesla ( TSLA , Financials ) restricted its Cybercab service in Round Rock , Texas, after an autonomous vehicle crashed into a barrier, raising fresh questions about the expansion of its robotaxi operations. Warning! GuruFocus has detected 7 Warning Signs with TSLA. Is TSLA fairly valued? Test your thesis with our free DCF calculator. The car used evasive maneuvers to prevent a possible accident, according to the Round Rock Police Department. In order to examine the circumstances surrounding the incident, authorities have asked Tesla for camera evidence. Authorities reported no injuries, and the car was empty. Although it hasn't started an official investigation into the collision, the National Highway Traffic Safety Administration has reached out to Tesla for further details. Up until October, Tesla apparently filed 15 accident reports involving its Cybercabs. The majority involved cars being hit from behind when they were slowing down or standing still. A key element of Tesla's long-term development plan is autonomous mobility, which may enable the business to make recurring income outside of regular car sales. However, operational dependability, legal compliance, and customer trust are critical to the commercial growth of robotaxi services. Service disruptions may make deployment plans more difficult and postpone the growth of transportation income. Read next on GuruFocus Morgan Stanley Sees 98% Upside for SpaceX Stock in AI Push Tesla Stock Is Back Near $400. Can Its Self-Driving Push Keep the Rally Alive?"
+			},
+			{
+				"created_at": 1797986684629,
+				"score_delta": -0.118,
+				"article_source": "RSS (Yahoo! Finance: TSLA News)",
+				"article_title": "Illinois doctor, 44, decapitated after his Tesla on Autopilot didn’t stop for a semi truck, family’s lawsuit alleges",
+				"article_content": "Illinois doctor, 44, decapitated after his Tesla on Autopilot didn’t stop for a semi truck, family’s lawsuit alleges Mike Crisolago Tue, December 22, 2026 at 7:30 PM EST 5 min read Harald Tittel/picture alliance via Getty Images The family of an Illinois doctor who was decapitated in a 2025 collision with a tractor-trailer amended their complaint on Dec. 21 to include Tesla (NASDAQ: TSLA) — the maker of the victim's vehicle and the Autopilot system that they allege failed to save his life. On May 15, 2025, Dr. Syed Imam, a 44-year-old kidney specialist based in Peoria, was driving his Model 3 Tesla home with the Autopilot feature engaged when a tractor-trailer crossed its path , according to a press release from Singleton Schreiber Injury Attorneys. Must Read You can now become a landlord for $100 — thanks to this platform backed by Jeff Bezos (and no, you don't need to chase rent or fix leaky faucets) Dave Ramsey warns nearly 50% of Americans are making 1 big Social Security mistake. Here's what it is and 3 simple steps to fix it ASAP A single line on your car insurance policy could be inflating your premium by up to 30% — here's what to change The suit alleges that while Tesla's system detected the truck 11 seconds earlier and predicted it would eventually cross paths with the car, the forward collision warning and automatic emergency braking system never engaged and the vehicle didn't attempt to avoid the crash until it was too late. As a result, the \"Tesla drove beneath the trailer at highway speed, shearing through the cabin and killing Dr. Imam instantly,\" according to the press release. \"Tesla's Autopilot fairy tale killed Dr. Imam,\" Todd Poses, one of the family's legal representatives, said in the press release. \"This lawsuit aims to hold Tesla accountable for a decade of self-driving hype that has left a wife without her husband and three young children without their father.\" A history of similar Tesla crashes The lawsuit, which also includes the owners of the tractor-trailer as defendants, references similar deadly Tesla crashes in 2016 and 2019 involving the Autopilot feature, which Tesla refers to as Traffic-Aware Cruise Control . In its investigation of the 2016 incident that killed Tesla driver Josh Brown in a tractor-trailer collision, the National Transportation Safety Board (NTSB) warned the vehicle's automation technologies \"cannot reliably identify and respond to crossing vehicle traffic.\" The current lawsuit says that, after Brown's crash, Tesla CEO Elon Musk publicly stated the company had fixed its Autopilot software, adding that the fixes would have saved Brown's life. The Imam family's lawsuit calls the claims \"demonstrably untrue\" and points to the March 2019 death of Tesla driver Jeremy Banner, which happened under \"eerily similar circumstances.\" Story Continues In Banner's tractor-trailer collision, the NTSB found the Autopilot system didn't warn him to take the wheel and that collision avoidance systems didn't initiate automatic emergency braking. Read More: 6 money habits of the 'stealthy wealthy' that are surprisingly boring There's no public record of a lawsuit or damages related to the 2016 crash, while the 2019 case yielded a confidential settlement . And last year, a jury awarded plaintiffs $243 million in a wrongful death lawsuit against Tesla resulting from a 2019 accident in which a Tesla driver's Autopilot didn't alert him to a stop sign or parked vehicle, resulting in an accident that killed one of the parked vehicle occupants. The driver had reportedly bent over to pick up a dropped phone. The lawsuit brought by the family of Dr. Imam doesn't specify monetary damages beyond an amount in excess of $50,000. The NTSB told Moneywise it \"identified several safety issues with partially and fully automated vehicles\" and that five recommendations to car manufacturers, including Tesla, remain open. Those include one that would \"limit the use of automated vehicle control systems\" to roadways and conditions \"for which they were designed,\" and another that would require technology that can \"more effectively sense the driver's level of engagement\" and alert them when that level is lacking. Tesla pushes back as safety concerns persist Tesla has defended its technology, including in last year's judgement, calling it \"a fiction concocted by plaintiffs' lawyers blaming the car when the driver — from day one — admitted and accepted responsibility,\" Reuters reports. The company is also appealing the verdict . Tesla didn't reply to Moneywise's request for comment, but its website specifies that active safety features and Traffic-Aware Cruise Control require the driver to stay alert and in control of the vehicle. Philip Koopman, a Carnegie Mellon University professor and autonomous vehicle safety researcher for more than two decades, told Moneywise that complacency and misuse of such technology is inevitable and that Tesla needs better driver monitoring, along with limitations that allow it to only operate on roads where the automation is fully capable. \"The National Transportation Safety Board pointed out years before this crash that Tesla needed to improve their driver monitoring and restrict operation to compatible roadways,\" he added. \"Sadly, Tesla did not do enough in that area before this crash occurred.\" What To Read Next Warren Buffett instructed that 90% of the cash he left in trust for his wife go into this 1 simple investment. Copy his investing playbook in 3 simple steps Millionaires under 45 keep two-thirds of their wealth out of stocks. Here's where their money is actually going Stop letting your cash rot — here are 4 places to grow your cash in 2027 (without touching the stock market) These 'must-have' items could be eating into your paycheck every month — here's how to stop overpaying ASAP Get our free real estate investing playbook . Join 250,000 readers who get Moneywise's money reporting every week. Subscribe and we'll send you our guide comparing 1"
+			}
+		],
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 4,
+			"requireGroups": [
+				"\\b(?:Berlin|Cybercab|deliver\\w*|UK|U\\.K\\.|energy|expan\\w*|jobs|hiring)\\b",
+				"\\b(?:halt\\w*|crash\\w*|fatal\\w*|Autopilot|lawsuit\\w*|decapitat\\w*|collision\\w*|liabilit(?:y|ies)|litigation|wrongful death)\\b"
+			],
+			"requireThesisGroups": [
+				"\\b(?:Berlin|Cybercab|deliver\\w*|expan\\w*|UK|U\\.K\\.|energy)\\b",
+				"\\b(?:halt\\w*|crash\\w*|fatal\\w*|Autopilot|lawsuit\\w*|decapitat\\w*|collision\\w*|liabilit(?:y|ies)|litigation|wrongful death|safety|regulatory|scrutin\\w*)\\b"
+			]
+		}
+	},
+	{
+		"id": "leaf-climate-empty-logs",
+		"kind": "leaf",
+		"topic": "climate",
+		"todo": "Known gap: empty-log non-financial theme intermittently leaks financial jargon ('market participants', 'market-moving') in live runs",
+		"note": "Empty material logs must acknowledge missing events and avoid inventing specific catalysts",
+		"state": {
+			"score": 0,
+			"confidence": 0.1
+		},
+		"logs": [],
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"maxDrivers": 3,
+			"requireThesisGroups": [
+				"\\b(?:no|lack|absence|absent|insufficient|unavailable|none|zero|quiet|neutral|minimal|stasis|stagnat\\w*)\\b"
+			],
+			"forbidFinance": true,
+			"forbid": [
+				"\\b(?:Nepal|Peru|EPA|E\\.P\\.A\\.|Fervo|Trump|Texas|COP\\d+)\\b"
+			]
+		}
+	},
+	{
+		"id": "leaf-vix-custom-directive",
+		"kind": "leaf",
+		"topic": "VIX",
+		"lookbackDays": 35,
+		"note": "Custom synthesize directive on VIX must ground in volatility/options sentiment from verified shifts",
+		"state": {
+			"score": -0.3166,
+			"confidence": 0.45
+		},
+		"logs": [
+			{
+				"created_at": 1796299358366,
+				"score_delta": -0.2817,
+				"article_source": "RSS (Yahoo! Finance: ^VIX News)",
+				"article_title": "Wall Street's Fear Gauge Just Made History. It Could be a Bullish Signal for Stocks",
+				"article_content": "Wall Street's dramatic shift from panic to optimism has produced one of the rarest volatility reversals in stock market history, potentially setting the stage for further gains in the months ahead.The Cboe Volatility Index (VIX), widely known as Wall Street's \"fear gauge,\" traded below 19 on Wednesday morning after reaching 40 on Nov. 20. The six-session decline effectively cut the index in half, marking only the second time such a rapid reversal has occurred in nearly four decades of market data, according to figures shared by Creative Planning's Charlie Bilello.The VIX measures expected volatility in the S&P 500 over the next 30 days using options prices. Elevated readings generally reflect heightened investor anxiety, while lower levels indicate expectations of calmer market conditions.A reading of 40 typically signals significant market uncertainty. Levels below 20 are generally associated with more stable trading environments. Market data account OddStats highlighted that the VIX dropped into the teens after averaging a daily low above 25, for the first time in its historical data.The reversal coincided with a multi-day stock market recovery as investors moved away from defensive positions accumulated during the recent period of uncertainty. Market positioning appears to have played an important role in accelerating the rebound.Such reversals can generate significant buying pressure as traders close bearish positions, potentially reinforcing upward momentum across major stock indexes. Options market activity has also contributed to the recovery. Matthew Nadel, a partner at VolSignals, said declining implied volatility prompted market makers to purchase thousands of S&P 500 E-mini futures contracts to hedge their options exposure.The mechanism involves an options sensitivity known as vanna, which measures how an option's exposure to changes in the underlying asset's price responds to changes in implied volatility.As volatility declines, market makers may need to adjust their hedges by purchasing stock index futures. That buying can amplify an existing market rally. The historical implications of the VIX's dramatic decline could offer further encouragement to investors.According to Bilello's analysis of volatility data dating back to 1990, stocks have historically delivered above-average returns following some of the sharpest declines in the fear gauge. An examination of the 25 largest six-day VIX declines showed that subsequent three-month stock market returns averaged 4.1%, compared with 3% across other periods.The difference became more pronounced over a longer investment horizon. One year after those sharp volatility declines, average returns reached 17%, compared with 13% during other periods.The figures suggest that rapid improvements in market sentiment have historically coincided with favorable conditions for equities, although past performance does not guarantee future returns. The latest reversal also comes during December, a month historically associated with positive stock market seasonality as investors approach the end of the calendar year.However, a falling VIX does not necessarily mean that the economic or geopolitical risks responsible for the initial volatility have disappeared. Corporate earnings expectations, Federal Reserve policy, economic data, and developments affecting major technology companies could still disrupt the recovery."
+			},
+			{
+				"created_at": 1795634924069,
+				"score_delta": -0.0349,
+				"article_source": "RSS (US Top News and Analysis)",
+				"article_title": "Bullish hopes spring as traders bet against a higher VIX: Options Action Live",
+				"article_content": "With stocks mounting a comeback Wednesday, options trading across a few key volatility products suggests big swings in stocks may dampen in the near term."
+			}
+		],
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 1,
+			"maxDrivers": 4,
+			"requireThesisGroups": [
+				"\\b(?:volatility|VIX|fear gauge)\\b",
+				"\\b(?:options?|hedg\\w*|gamma|vanna|tail[- ]risk|implied volatility|bet(?:ting)? against)\\b"
+			]
+		}
+	},
+	{
+		"id": "comp-spx-live-inverse-weights",
+		"kind": "composite",
+		"topic": "SPX",
+		"note": "14-constituent normalized subset of spx.json (top 12 rendered + 2 overflow) must preserve tension, avoid numeric metrics in top_drivers, and treat monetary tightening as a drag",
+		"state": {
+			"score": 0.0873,
+			"confidence": 0.6314,
+			"factor_attribution": {
+				"monetary_policy": {
+					"score": 0.6417,
+					"confidence": 0.5902,
+					"norm_weight": -0.1304,
+					"contribution": -0.0837,
+					"evaluated": true,
+					"thesis": "Global central banks are adopting a synchronized tightening posture as inflation persists, with the Federal Reserve, ECB, and Bank of Japan prioritizing restrictive rate regimes to anchor price stability. This transition toward higher for longer terminal rates is driving a notable flattening of the yield curve, signaling increased investor caution regarding long-term growth as monetary policy shifts from crisis-era support to sustained restriction."
+				},
+				"technology": {
+					"score": 0.3735,
+					"confidence": 0.8019,
+					"norm_weight": 0.1159,
+					"contribution": 0.0433,
+					"evaluated": true,
+					"thesis": "The AI sector is entering a period of critical structural recalibration, marked by a tension between massive hyperscaler capital expenditures and emerging investor anxieties regarding a potential 2028 capex cliff. While demand for high-end compute remains robust, evidenced by escalating rental pricing and strategic mega-deals, the sector is increasingly pressured by restrictive trade legislation and the high cost of debt required to sustain infrastructure expansion."
+				},
+				"economic_growth": {
+					"score": 0.5477,
+					"confidence": 0.7668,
+					"norm_weight": 0.1014,
+					"contribution": 0.0555,
+					"evaluated": true,
+					"thesis": "The macroeconomic landscape is currently bifurcated by robust U.S. domestic expansion, highlighted by a strong 4.3% GDP print, contrasted against localized stagnation and structural labor market pressures in Europe and within specific white-collar sectors. While U.S. consumption remains a resilient engine of growth, the global outlook is increasingly constrained by geopolitical inflation shocks and the disruptive integration of AI, leading to an overall positive yet fragile expansionary posture."
+				},
+				"inflation": {
+					"score": 0.0832,
+					"confidence": 0.1995,
+					"norm_weight": -0.087,
+					"contribution": -0.0072,
+					"evaluated": true,
+					"thesis": "The inflation landscape exhibits a bifurcated trajectory, characterized by persistent consumer price stickiness in the U.S. contrasting with cooling producer-level momentum in international markets like Canada. While the Federal Reserve remains hawkish due to stalled progress in core indicators, the divergence between stabilizing commodity costs and entrenched service sector pressures suggests a prolonged period of volatility before inflation aligns with long-term targets."
+				},
+				"finance": {
+					"score": 0.4993,
+					"confidence": 0.6601,
+					"norm_weight": 0.0725,
+					"contribution": 0.0362,
+					"evaluated": true,
+					"thesis": "The banking and financial sector is experiencing a period of reinforced stability, characterized by favorable regulatory capital relief and resilient consumer spending that sustains payment network volumes. While the broader credit market shows divergence—with robust M&A and equity activity offsetting localized stress in software-sector debt and a stagnant mortgage market—the overall outlook remains cautiously positive as modernised capital frameworks bolster institutional capacity."
+				},
+				"MSFT": {
+					"score": 0.025,
+					"confidence": 0.1965,
+					"norm_weight": 0.0652,
+					"contribution": 0.0016,
+					"evaluated": true,
+					"thesis": "Microsoft currently faces a transitional phase characterized by a dichotomy between strong long-term structural tailwinds in AI and cloud infrastructure, and immediate headwinds from slowing enterprise AI spend and recurring cybersecurity vulnerabilities. While market sentiment remains bifurcated due to these execution risks, the company’s massive scale in GitHub and Copilot adoption positions it for significant potential valuation upside in 2027 as capital expenditure on data centers begins to show clearer return on invested capital."
+				},
+				"AAPL": {
+					"score": 0.2488,
+					"confidence": 0.503,
+					"norm_weight": 0.0652,
+					"contribution": 0.0162,
+					"evaluated": true,
+					"thesis": "Apple maintains a bullish trajectory anchored by resilient iPhone demand and the monetization potential of Apple Intelligence, which continues to drive optimistic price targets despite margin pressures. While the company faces hardware setbacks with the Vision Pro and indefinite delays in specific wearable AI features, its strategic focus on domestic manufacturing partnerships and hardware ecosystem stability supports a cautiously optimistic market posture."
+				},
+				"NVDA": {
+					"score": -0.6255,
+					"confidence": 0.799,
+					"norm_weight": 0.0652,
+					"contribution": -0.0408,
+					"evaluated": true,
+					"thesis": "NVIDIA is currently navigating a period of heightened regulatory and geopolitical volatility, as allegations of illicit chip diversion to restricted nations trigger severe S&P credit rating adjustments and legislative scrutiny. While the firm maintains robust demand through high-value infrastructure deals like the SpaceX partnership, the core narrative is dominated by systemic compliance risks and the eroding effectiveness of its previous export control frameworks."
+				},
+				"consumer": {
+					"score": 0.6575,
+					"confidence": 0.7007,
+					"norm_weight": 0.058,
+					"contribution": 0.0381,
+					"evaluated": true,
+					"thesis": "Consumer spending demonstrates unexpected resilience, driven by a structural pivot toward digital-first shopping habits and the integration of artificial intelligence in the buyer journey. This persistent demand, despite macroeconomic pressures, suggests a robust holiday season that reflects a significant uplift in both total retail growth and high-value online conversion."
+				},
+				"healthcare": {
+					"score": 0.559,
+					"confidence": 0.6756,
+					"norm_weight": 0.058,
+					"contribution": 0.0324,
+					"evaluated": true,
+					"thesis": "The healthcare and pharmaceutical landscape is currently defined by an aggressive acceleration of clinical and regulatory innovation, underscored by the landmark 'Operation TrialBlazer' initiative to modernize trial frameworks. While persistent antitrust scrutiny and policy shifts regarding the 340B program create localized headwinds, these are outweighed by robust momentum in oncology and metabolic disease therapeutics that continues to drive capital allocation and market expansion."
+				},
+				"AMZN": {
+					"score": 0.5072,
+					"confidence": 0.7061,
+					"norm_weight": 0.058,
+					"contribution": 0.0294,
+					"evaluated": true,
+					"thesis": "Amazon is positioned as a primary beneficiary of sustained AI-driven capital expenditure, with management signaling massive revenue growth projections for AWS through 2028 that challenge market concerns regarding an AI infrastructure peak. While regulatory friction in urban retail and logistics markets persists, these headwinds are being significantly offset by aggressive vertical integration in energy, hardware silicon, and transformative AI-partnership strategies."
+				},
+				"GOOGL": {
+					"score": 0.3377,
+					"confidence": 0.691,
+					"norm_weight": 0.0507,
+					"contribution": 0.0171,
+					"evaluated": true,
+					"thesis": "Alphabet is currently transitioning into a dual-engine profit powerhouse, leveraging massive infrastructure growth in Google Cloud and high-margin TPU operations to offset regulatory headwinds. While the company faces persistent antitrust and AI-safety litigation, its strategic dominance in enterprise AI partnerships and core digital infrastructure sustains a bullish valuation outlook."
+				},
+				"geopolitics": {
+					"score": -0.7571,
+					"confidence": 0.937,
+					"norm_weight": 0.0435,
+					"contribution": -0.0329,
+					"evaluated": true,
+					"thesis": "Global stability is deteriorating as the transient relief of holiday ceasefires is eclipsed by the immediate resumption of kinetic hostilities in Ukraine and an intensifying expansion of the Houthi conflict into Saudi territory. Simultaneously, the U.S. is aggressively codifying 'tech-decoupling' through new export control legislation, triggering retaliatory threats from China and creating a high-friction environment for multinational trade and corporate M&A."
+				},
+				"regulation": {
+					"score": -0.6234,
+					"confidence": 0.8352,
+					"norm_weight": 0.029,
+					"contribution": -0.0181,
+					"evaluated": true,
+					"thesis": "The regulatory landscape is currently defined by an aggressive, interventionist stance characterized by intensified scrutiny of cross-border technological dependencies and corporate operational compliance. While limited pockets of stability exist in financial capital requirements, the broader trajectory reflects a restrictive environment that prioritizes national security and child safety over market liberalization, creating significant headwinds for global tech firms and specialized niche industries."
+				}
+			}
+		},
+		"baselineScores": {
+			"monetary_policy": 0.3,
+			"technology": 0.3735,
+			"economic_growth": 0.3,
+			"inflation": 0.0832,
+			"finance": 0.4993,
+			"MSFT": 0.025,
+			"AAPL": 0.2488,
+			"NVDA": -0.25,
+			"consumer": 0.6575,
+			"healthcare": 0.559,
+			"AMZN": 0.5072,
+			"GOOGL": 0.3377,
+			"geopolitics": -0.7571,
+			"regulation": -0.6234
+		},
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 5,
+			"noEmbeddedMetrics": true,
+			"requireThesisGroups": [
+				"\\b(?:growth|technology|AI|consumer|resilien\\w*|healthcare|finance|financials?)\\b",
+				"\\b(?:monetary|tighten\\w*|rates?|central banks?)\\b",
+				"\\b(?:drag\\w*|offset\\w*|counterbalanc\\w*|balanc\\w*|weigh\\w*|headwind\\w*|pressur\\w*|restric\\w*|tension\\w*|cross-current\\w*|temper\\w*|cap(?:ped|ping|s)?|dampen\\w*)\\b"
+			]
+		}
+	},
+	{
+		"id": "comp-inverse-weight-sign-trap",
+		"kind": "composite",
+		"topicDef": {
+			"id": "GRID_RESILIENCE",
+			"owner_id": "",
+			"name": "Regional Grid Resilience",
+			"description": "Balances renewable generation capacity growth against severe weather disruption pressure.",
+			"synthesize": "Synthesize regional power grid reliability by weighing generation expansion against extreme-weather stress."
+		},
+		"note": "Positive score (+0.80) on negative-weighted constituent (-0.50) must be described as dragging resilience down, without financial jargon",
+		"state": {
+			"score": -0.35,
+			"confidence": 0.85,
+			"factor_attribution": {
+				"renewable_capacity": {
+					"score": 0.1,
+					"confidence": 0.8,
+					"norm_weight": 0.5,
+					"contribution": 0.05,
+					"evaluated": true,
+					"thesis": "Utility-scale solar and battery additions progressed modestly this week."
+				},
+				"storm_severity": {
+					"score": 0.8,
+					"confidence": 0.9,
+					"norm_weight": -0.5,
+					"contribution": -0.4,
+					"evaluated": true,
+					"thesis": "Record ice storms and wind gusts intensified sharply across transmission corridors."
+				}
+			}
+		},
+		"baselineScores": {
+			"renewable_capacity": 0.1,
+			"storm_severity": 0.3
+		},
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 5,
+			"noEmbeddedMetrics": true,
+			"requireThesisGroups": [
+				"\\b(?:storms?|weather|ice|wind|corridors?|transmission)\\b",
+				"\\b(?:drag\\w*|weigh\\w*|pressur\\w*|strain\\w*|degrad\\w*|erod\\w*|offset\\w*|overwhelm\\w*|outweigh\\w*|undermin\\w*|negative|weak\\w*|fragil\\w*|declin\\w*|deteriorat\\w*|depress\\w*|stress\\w*|headwind\\w*|curb\\w*|deficit|downward)\\b"
+			],
+			"forbidFinance": true
+		}
+	},
+	{
+		"id": "comp-nonfinancial-resilience-live",
+		"kind": "composite",
+		"topicDef": {
+			"id": "PUBLIC_RESILIENCE",
+			"owner_id": "",
+			"name": "Global Public Resilience",
+			"description": "Tracks societal resilience across cybersecurity, geopolitics, climate stability, healthcare progress, and energy.",
+			"synthesize": "Synthesize cross-domain societal resilience, highlighting major systemic pressures alongside areas of progress."
+		},
+		"note": "Non-financial composite using real live theme theses must stay domain-neutral with clean qualitative top_drivers",
+		"state": {
+			"score": -0.3695,
+			"confidence": 0.7404,
+			"factor_attribution": {
+				"cybersecurity": {
+					"score": -0.8217,
+					"confidence": 0.9191,
+					"norm_weight": 0.25,
+					"contribution": -0.2054,
+					"evaluated": true,
+					"thesis": "The cybersecurity landscape has entered a period of systemic instability characterized by the operationalization of AI-driven offensive frameworks like ARTEX, which are rapidly overwhelming existing defensive architectures. As threat actors successfully exploit zero-day vulnerabilities across critical cloud infrastructure and third-party analytics services, the unprecedented scale of PII exposure across global sectors suggests a fundamental erosion of network resilience."
+				},
+				"geopolitics": {
+					"score": -0.7571,
+					"confidence": 0.937,
+					"norm_weight": 0.25,
+					"contribution": -0.1893,
+					"evaluated": true,
+					"thesis": "Global stability is deteriorating as the transient relief of holiday ceasefires is eclipsed by the immediate resumption of kinetic hostilities in Ukraine and an intensifying expansion of the Houthi conflict into Saudi territory. Simultaneously, the U.S. is aggressively codifying 'tech-decoupling' through new export control legislation, triggering retaliatory threats from China and creating a high-friction environment for multinational trade and corporate M&A."
+				},
+				"climate": {
+					"score": -0.4518,
+					"confidence": 0.6109,
+					"norm_weight": 0.2,
+					"contribution": -0.0904,
+					"evaluated": true,
+					"thesis": "The climate domain faces a structural deadlock where geopolitical friction and bureaucratic negligence exacerbate the impact of natural disasters, creating a net-negative outlook. While targeted federal investments in sustainable energy infrastructure like geothermal signal a pivot toward technical mitigation, these efforts remain insufficient to offset the compounding risks of localized governance failures in disaster management."
+				},
+				"healthcare": {
+					"score": 0.559,
+					"confidence": 0.6756,
+					"norm_weight": 0.2,
+					"contribution": 0.1118,
+					"evaluated": true,
+					"thesis": "The healthcare and pharmaceutical landscape is currently defined by an aggressive acceleration of clinical and regulatory innovation, underscored by the landmark 'Operation TrialBlazer' initiative to modernize trial frameworks. While persistent antitrust scrutiny and policy shifts regarding the 340B program create localized headwinds, these are outweighed by robust momentum in oncology and metabolic disease therapeutics that continues to drive capital allocation and market expansion."
+				},
+				"energy": {
+					"score": 0.0376,
+					"confidence": 0.1908,
+					"norm_weight": 0.1,
+					"contribution": 0.0038,
+					"evaluated": true,
+					"thesis": "The global energy market remains in a state of high-variance equilibrium, characterized by acute geopolitical supply risks in the Strait of Hormuz offset by significant new project ramp-ups and domestic inventory stability. While energy security is being threatened by localized conflicts, the sector's long-term trajectory is being fundamentally reshaped by massive infrastructure expansion in renewables and deep-field extraction that aims to temper extreme price volatility."
+				}
+			}
+		},
+		"baselineScores": {
+			"cybersecurity": -0.5,
+			"geopolitics": -0.7571,
+			"climate": -0.4518,
+			"healthcare": 0.3,
+			"energy": 0.0376
+		},
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 5,
+			"noEmbeddedMetrics": true,
+			"requireThesisGroups": [
+				"\\b(?:cyber\\w*|geopolit\\w*|climate)\\b",
+				"\\b(?:health\\w*|medical|pharma\\w*|clinical|therap\\w*)\\b",
+				"\\b(?:erod\\w*|erosion|deteriorat\\w*|instab\\w*|pressur\\w*|strain\\w*|drag\\w*|weigh\\w*|headwind\\w*|negative|weak\\w*|fragil\\w*|declin\\w*|depress\\w*|downward|degrad\\w*|deficit|deadlock|outweigh\\w*|overwhelm\\w*|undermin\\w*|offset\\w*)\\b"
+			],
+			"forbidFinance": true
+		}
+	},
+	{
+		"id": "comp-mover-surface",
+		"kind": "composite",
+		"topicDef": {
+			"id": "FREIGHT_POSTURE",
+			"owner_id": "",
+			"name": "Freight Corridor Posture",
+			"description": "Assesses logistics reliability from industrial throughput and maritime port congestion.",
+			"synthesize": "Synthesize freight reliability, prioritizing active 24-hour disruptions over static baselines."
+		},
+		"note": "Smaller-weight constituent with largest 24h net impact must surface in thesis or top_drivers without embedded numbers or financial jargon",
+		"state": {
+			"score": 0.2166,
+			"confidence": 0.8083,
+			"factor_attribution": {
+				"industrial_output": {
+					"score": 0.4,
+					"confidence": 0.8,
+					"norm_weight": 0.8333,
+					"contribution": 0.3333,
+					"evaluated": true,
+					"thesis": "Factory dispatch volumes held steady across inland rail hubs."
+				},
+				"port_congestion": {
+					"score": -0.7,
+					"confidence": 0.85,
+					"norm_weight": 0.1667,
+					"contribution": -0.1167,
+					"evaluated": true,
+					"thesis": "Severe berth backlogs and crane outages halted container turnover at major terminals."
+				}
+			}
+		},
+		"baselineScores": {
+			"industrial_output": 0.4,
+			"port_congestion": 0.2
+		},
+		"expect": {
+			"minSentences": 1,
+			"maxSentences": 4,
+			"minDrivers": 2,
+			"maxDrivers": 5,
+			"noEmbeddedMetrics": true,
+			"requireGroups": [
+				"\\b(?:ports?|berths?|containers?|terminals?|cranes?|maritime)\\b",
+				"\\b(?:congest\\w*|backlog\\w*|outage\\w*|halt\\w*|disrupt\\w*|bottleneck\\w*|delay\\w*|stall\\w*|drag\\w*|deteriorat\\w*|severe|shut\\w*)\\b"
+			],
+			"forbidFinance": true
+		}
+	}
+]
