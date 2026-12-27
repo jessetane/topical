@@ -425,7 +425,7 @@ test("Deduplication - Sequential SQLite batch and >20-article IDF + recency retr
 	db.close()
 })
 
-test("Deduplication - Semantic verifier defers until post-hydration, widens snippet to 1800 chars, and honors 0.7 threshold", async function () {
+test("Deduplication - Semantic verifier defers until post-hydration, widens snippet to 3000 chars, and honors 0.7 threshold", async function () {
 	const db = createDb(":memory:")
 	db.topics.upsert({ id: "INFRA", owner_id: "", name: "Grid Infrastructure", match: "Match grid updates", score: "Score grid updates" })
 	let verifyCalls = 0
@@ -464,7 +464,7 @@ test("Deduplication - Semantic verifier defers until post-hydration, widens snip
 		}
 	})
 	assert.equal(jev.dupVerifyThreshold, 0.7)
-	assert.equal(jev.dupSnippetChars, 1800)
+	assert.equal(jev.dupSnippetChars, 3000)
 	const scorer = new Scorer(jev)
 	const now = Date.now()
 	const prior = {
@@ -516,7 +516,7 @@ test("Deduplication - Semantic verifier defers until post-hydration, widens snip
 	const deferredRes = await scorer.evaluateArticle(db, "INFRA", deferredDistinct)
 	assert.equal(htmlFetches, 2)
 	assert.equal(verifyCalls, 1, "Semantic verification must run once post-hydration rather than twice or pre-hydration")
-	assert.ok(lastVerifyState.includes("DISTINCT_TAIL_EVIDENCE_1200C"), "Verifier must receive content past 700 chars up to 1800 chars")
+	assert.ok(lastVerifyState.includes("DISTINCT_TAIL_EVIDENCE_1200C"), "Verifier must receive content past 700 chars up to 3000 chars")
 	assert.equal(deferredRes.duplicate, undefined, "0.62 post-hydration noul below 0.7 threshold must not be falsely dropped")
 	assert.ok(deferredRes.score_delta > 0)
 	db.close()

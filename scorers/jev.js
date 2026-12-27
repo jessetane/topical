@@ -75,7 +75,7 @@ export class JevScorer extends BaseScorer {
 		const rawDupThreshold = typeof options.dupVerifyThreshold === "number" ? options.dupVerifyThreshold : Number(cfg.scorer?.dedup_verify_threshold ?? 0.7)
 		this.dupVerifyThreshold = !isNaN(rawDupThreshold) && rawDupThreshold >= 0 ? rawDupThreshold : 0.7
 		this.maxDupCandidates = options.maxDupCandidates || cfg.scorer?.max_dup_candidates || 12
-		this.dupSnippetChars = options.dupSnippetChars || cfg.scorer?.dup_snippet_chars || 1800
+		this.dupSnippetChars = options.dupSnippetChars || cfg.scorer?.dup_snippet_chars || 3000
 		this.fetchTimeoutMs = options.fetchTimeoutMs || cfg.scorer?.timeout_ms || 30000
 		this.twoPassMinTopics = typeof options.twoPassMinTopics === "number" ? options.twoPassMinTopics : (cfg.scorer?.two_pass_min_topics || 4)
 		this.engineConfig = cfg
@@ -172,7 +172,7 @@ export class JevScorer extends BaseScorer {
 		const verdicts = new Map()
 		if (!article || !Array.isArray(candidates) || candidates.length === 0) return verdicts
 		const chunkSize = Math.max(1, this.maxDupCandidates || 12)
-		const snippetLimit = this.dupSnippetChars || 1800
+		const snippetLimit = this.dupSnippetChars || 3000
 		const incBody = (article.content || "").trim().slice(0, snippetLimit)
 		const minNoul = this.dupVerifyThreshold
 		for (let offset = 0; offset < candidates.length; offset += chunkSize) {

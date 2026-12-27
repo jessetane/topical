@@ -341,8 +341,7 @@
 			"incoming": "rss_2d26ea8cead5bb10",
 			"expect": {
 				"rss_d61aecd4957a8b82": false
-			},
-			"todo": "Known gap: weekly roundup headline leads with the opening and footer label sits past 1800-char snippet cap"
+			}
 		},
 		{
 			"id": "fineart-guggenheim-open-vs-struggles",
