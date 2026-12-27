@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { BaseSource, BoundedCache } from "./base.js"
 import { loadSourceConfig, resolveUserAgent } from "../config.js"
 import { normalizeHttpUrl } from "./url.js"
+import { isSafePublicHttpUrl } from "./article_text.js"
 
 const atprotoConfig = loadSourceConfig("atproto")
 const DEFAULT_JETSTREAM_URL = "wss://jetstream2.us-east.bsky.network/subscribe"
@@ -198,13 +199,20 @@ function buildRouteSources (routes, atUri) {
 	return Array.from(new Set(sources))
 }
 
+async function assertSafePublicUrl (rawUrl, label) {
+	const checkUrl = rawUrl.replace(/^ws(s?):/i, "http$1:")
+	if (await isSafePublicHttpUrl(checkUrl)) return
+	console.warn(`[AtprotoSource] Blocked unsafe outbound ${label}: ${rawUrl}`)
+	throw new Error(`Blocked unsafe outbound ${label}: ${rawUrl}`)
+}
+
 function extractPdsEndpoint (didDoc, did) {
 	const services = Array.isArray(didDoc?.service) ? didDoc.service : []
 	const pds = services.find(function (svc) {
 		return svc && typeof svc === "object" && (svc.id === "#atproto_pds" || svc.id === `${did}#atproto_pds` || svc.type === "AtprotoPersonalDataServer")
 	})
 	if (!pds || typeof pds.serviceEndpoint !== "string") throw new Error(`DID document missing #atproto_pds service endpoint for ${did}`)
-	return validateEndpointUrl(pds.serviceEndpoint, ["http:", "https:"], `PDS endpoint for ${did}`)
+	return validateEndpointUrl(pds.serviceEndpoint, ["https:"], `PDS endpoint for ${did}`)
 }
 
 function extractHandleFromDidDoc (didDoc) {
@@ -288,12 +296,20 @@ export class AtprotoSource extends BaseSource {
 	}
 
 	async _fetchResponse (url, accept, signal = null) {
+		await assertSafePublicUrl(url, "HTTP request")
 		const impl = this._fetchImpl || globalThis.fetch
 		if (typeof impl !== "function") throw new Error("fetch implementation is not available")
 		const res = await impl(url, {
 			headers: { "User-Agent": this.userAgent, "Accept": accept },
+			redirect: "manual",
 			signal: this._buildSignal(signal)
 		})
+		if (res && res.status >= 300 && res.status < 400) {
+			const loc = res.headers?.get?.("location") || "unknown"
+			if (res.body) await res.arrayBuffer().catch(function () {})
+			console.warn(`[AtprotoSource] Rejected HTTP ${res.status} redirect for ${url} -> ${loc}`)
+			throw new Error(`HTTP ${res.status} redirect rejected for ${url}`)
+		}
 		if (!res || !res.ok) {
 			const status = res?.status || 0
 			if (res?.body) await res.arrayBuffer().catch(function () {})
@@ -354,6 +370,7 @@ export class AtprotoSource extends BaseSource {
 		const parsed = this.parseSpecUrl(spec.url)
 		if (!parsed) throw new Error(`Unsupported ATProto source URI: ${spec.url}`)
 		if (parsed.kind === "jetstream") {
+			await assertSafePublicUrl(parsed.endpoint, "Jetstream endpoint")
 			const dids = new Set()
 			for (const rawActor of parsed.wantedDids) dids.add(await this.resolveDid(rawActor, signal))
 			return {

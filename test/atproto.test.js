@@ -664,3 +664,53 @@ test("AtprotoSource logs full Jetstream WebSocket lifecycle transitions", async 
 		db.close()
 	}
 })
+
+test("AtprotoSource blocks unsafe outbound URLs, non-HTTPS PDS endpoints, and HTTP redirects", async function () {
+	const { FakeWebSocket, instances } = createFakeWebSocketClass()
+	const warns = []
+	const origWarn = console.warn
+	console.warn = function (...args) { warns.push(args.join(" ")) }
+	const fetched = []
+	const src = new AtprotoSource({
+		jetstreamUrl: "wss://jetstream.example.test/subscribe",
+		WebSocketImpl: FakeWebSocket,
+		fetchImpl: async function (url, opts) {
+			fetched.push({ url, redirect: opts.redirect })
+			if (url.includes("redirect.example.test")) {
+				return {
+					ok: false,
+					status: 302,
+					headers: { get: function (k) { return k.toLowerCase() === "location" ? "http://127.0.0.1/secret" : null } },
+					body: {},
+					arrayBuffer: async function () { return new ArrayBuffer(0) }
+				}
+			}
+			if (url.endsWith("/did%3Aplc%3Ahttppds")) {
+				return jsonResponse({ id: "did:plc:httppds", service: [{ id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "http://pds.example.test" }] })
+			}
+			if (url.endsWith("/did%3Aplc%3Aprivpds")) {
+				return jsonResponse({ id: "did:plc:privpds", service: [{ id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "https://169.254.169.254" }] })
+			}
+			throw new Error(`unexpected fetch: ${url}`)
+		}
+	})
+	try {
+		await assert.rejects(function () { return src.compileSpec({ url: "jetstream://127.0.0.1:9222/subscribe" }) }, /Blocked unsafe outbound Jetstream endpoint/)
+		assert.equal(instances.length, 0)
+		await assert.rejects(function () { return src.resolveDid("127.0.0.1") }, /Blocked unsafe outbound HTTP request/)
+		await assert.rejects(function () { return src.resolvePdsEndpoint("did:web:127.0.0.1%3A8080") }, /Blocked unsafe outbound HTTP request/)
+		assert.equal(fetched.length, 0)
+		await assert.rejects(function () { return src.resolveDid("redirect.example.test") }, /HTTP 302 redirect rejected/)
+		assert.equal(fetched[0].redirect, "manual")
+		await assert.rejects(function () { return src.resolvePdsEndpoint("did:plc:httppds") }, /must use https: protocol/)
+		const privEndpoint = await src.resolvePdsEndpoint("did:plc:privpds")
+		assert.equal(privEndpoint, "https://169.254.169.254")
+		await assert.rejects(function () { return src.fetchSpecItems({ kind: "at", actor: "did:plc:privpds", did: "did:plc:privpds", collection: "org.example.note" }, 0, null) }, /Blocked unsafe outbound HTTP request/)
+		assert.ok(fetched.every(function (f) { return !f.url.includes("169.254.169.254") && !f.url.includes("127.0.0.1") }))
+		assert.ok(warns.some(function (m) { return m.includes("Blocked unsafe outbound Jetstream endpoint") }))
+		assert.ok(warns.some(function (m) { return m.includes("Blocked unsafe outbound HTTP request") }))
+		assert.ok(warns.some(function (m) { return m.includes("Rejected HTTP 302 redirect") && m.includes("http://127.0.0.1/secret") }))
+	} finally {
+		console.warn = origWarn
+	}
+})
