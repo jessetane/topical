@@ -350,5 +350,158 @@
 			"match": true,
 			"minDelta": 0.15
 		}
+	},
+	{
+		"id": "vix-negative-dealer-gamma",
+		"topic": "VIX",
+		"note": "Inverted volatility anchor: record-negative dealer gamma amplifies equity moves",
+		"article": {
+			"id": "rss_f241054b0c43177d",
+			"title": "Record-negative dealer gamma and what it means for the S&P 500",
+			"source": "RSS (Yahoo! Finance: ^VIX News)",
+			"url": "https://finance.yahoo.com/markets/stocks/articles/record-negative-dealer-gamma-means-165316547.html?.tsrc=rss",
+			"published_at": 1795107196000,
+			"content": "Investing.com -- The S&P 500 is navigating a flow-driven regime in which record-negative dealer gamma is amplifying moves in both directions, leaving the index vulnerable to further declines or a sharp relief rally depending on how headline risk evolves."
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		},
+		"todo": "Known gap: 242-char negative dealer gamma dispatch hovers near noul=0.44 and gets rejected by VIX matcher"
+	},
+	{
+		"id": "vix-stale-close-recap",
+		"topic": "VIX",
+		"note": "Stale weekly VIX recap ('closed Friday... on the week') without net-new session data",
+		"article": {
+			"id": "rss_cf2e02fda02c1204",
+			"title": "Oversold Indices and Spiking Volatility Leave Markets Searching for Footing",
+			"source": "RSS (Yahoo! Finance: ^VIX News)",
+			"url": "https://finance.yahoo.com/news/oversold-indices-spiking-volatility-leave-160100573.html?.tsrc=rss",
+			"published_at": 1795449660000,
+			"content": "Every major index closed Friday, November 20 deep in oversold territory after a brutal week down the board. The Nasdaq Composite led losses, down 10.02% on the week, while the S&P 500 fell 8.61% and the Dow Jones Industrial Average dropped 8.02%. The Russell 2000 declined 7.48% on the week. The CBOE Volatility Index (VIX) surged 85.96% on the week, and the PHLX Semiconductor Index tumbled 17.13% on the week, underscoring the scale of the selloff. Active Companies from around the markets with cur"
+		},
+		"expect": {
+			"maxAbsDelta": 0.03
+		}
+	},
+	{
+		"id": "inflation-pce-elevated",
+		"topic": "inflation",
+		"note": "Inverted macro anchor: elevated 3.8% PCE inflation print scores positive",
+		"article": {
+			"id": "rss_802ba660575fb11f",
+			"title": "Prices Remained Elevated in November Despite Falling Energy Costs",
+			"source": "RSS (NYT > Business > Economy)",
+			"url": "https://www.nytimes.com/2026/12/23/business/economy/inflation-pce-interest-rates.html",
+			"published_at": 1798032970000,
+			"content": "The Personal Consumption Expenditures index, the Federal Reserve’s preferred inflation gauge, showed a 3.8 percent increase in consumer prices from a year earlier."
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		}
+	},
+	{
+		"id": "cost-8k-placeholder-reject",
+		"topic": "COST",
+		"note": "Routine SEC 8-K index placeholder lacking filing substance must reject",
+		"article": {
+			"id": "rss_2969ef12627223af",
+			"title": "[SEC: COST] 8-K - Current report",
+			"source": "SEC EDGAR",
+			"url": "https://www.sec.gov/Archives/edgar/data/909832/000090983226000134/0000909832-26-000134-index.htm",
+			"published_at": 1794345380000,
+			"content": "Filed: 2026-11-10 AccNo: 0000909832-26-000134 Size: 162 KB Item 5.02: Departure of Directors or Certain Officers; Election of Directors; Appointment of Certain Officers: Compensatory Arrangements of Certain Officers Item 8.01: Other Events Item 9.01: Financial Statements and Exhibits"
+		},
+		"expect": {
+			"match": false
+		},
+		"todo": "Known gap: empty SEC 8-K index placeholder passes match (noul~0.75) with neutral delta 0.0"
+	},
+	{
+		"id": "cyber-akira-takedown",
+		"topic": "cybersecurity",
+		"note": "Non-financial positive anchor: global law-enforcement ransomware takedown",
+		"article": {
+			"id": "rss_f78f25fc8e8c0eb5",
+			"title": "Akira ransomware disrupted in global takedown of 300 servers, domains",
+			"source": "RSS (BleepingComputer)",
+			"url": "https://www.bleepingcomputer.com/news/security/akira-ransomware-disrupted-in-global-takedown-of-300-servers-domains/",
+			"published_at": 1797266177000,
+			"content": "Akira ransomware disrupted in global takedown of 300 servers, domains By Lawrence Abrams December 14, 2026 11:36 AM 0 An international law enforcement operation targeting the Akira ransomware gang has led to the arrest of a suspected member in Romania, the seizure or disruption of more than 300 servers and domains, and the seizure of more than &euro;3 million in cryptocurrency and fiat currency. Dubbed \"Operation Dystopia,\" the coordinated action took place on December 9 and involved law enforcement authorities from 13 countries, with Europol and Eurojust coordinating the operation. Since launching in March 2023, the ransomware gang has claimed thousands of victims worldwide, with law enforcement identifying over 12,000 victim organizations and estimating that the group has extorted &euro;355 million ($387 million) in ransom payments. Of that amount, approximately &euro;224 million was paid since September 2025. Europol announced today that the international operation targeting Akira's infrastructure spanned hundreds of servers across 25 countries. The law enforcement operation resulted in: The arrest of one suspect in Romania. Over 300 servers and domains seized or disrupted. Over 750 servers imaged by law enforcement. Over &euro;3 million in cryptocurrency and fiat currency seized. Over 1,650 victim notifications sent by German authorities. Over 600 abuse notifications sent. The recovery of logs, cryptocurrency wallets, and communications associated with the ransomware operation. The arrested suspect is a 25-year-old Ukrainian national who Europol describes as a bulletproof hosting provider for Akira and other cybercrime groups. However, Romanian prosecutors revealed that the suspect allegedly joined the ransomware gang in August 2025 and was responsible for building and maintaining its technical infrastructure. This included configuring and provisioning servers used in ransomware attacks and creating fictitious identities and email addresses to register the servers. The suspect allegedly received a monthly salary of approximately $15,000 in cryptocurrency for his services. During searches in Chiajna, Romania, authorities seized cash in multiple currencies, computers, laptops, storage devices, cryptocurrency hardware wallets, and other evidence. Swiss authorities issued an arrest warrant for the suspect, with the Bucharest Court of Appeal ordering his provisional arrest on December 10. Currency seized in law enforcement operation Source: DIICOT Europol says the three-year investigation revealed that Akira, believed to be based out of Russia, operates differently from many ransomware-as-a-service (RaaS) operations. Instead of providing encryptors to affiliates in exchange for a share of ransom payments, the ransomware gang operates as a company, recruiting and vetting employees for specific roles. The ransomware gang is believed to operate as an organization with dedicated divisions responsible for developing ransomware, breaching corporate networks, and negotiating ransom payments with victims. The operation also pools its criminal proceeds to fund infrastructure, recruit new members, and compensate those involved in attacks. Europol says Akira shares members with other cybercrime groups, including Conti, Karakurt, and Schoolboys, all linked to the Russian-speaking Wizard Spider hacking group. It has also operated under other brands, such as Royal. The Conti ransomware operation shut down in 2022 after a massive data breach exposed its inner workings. Leadership and members of the group splintered into smaller units, taking over existing operations or launching new ones, such as Akira. As part of the operation, law enforcement launched an Operation Dystopia website warning Akira's members and affiliates that authorities continue to monitor the ransomware gang's activities. \"The intercepted data of the criminal group Akira, its employees and affiliates is being tracked. The group's architecture is designed to protect the organization, not its members,\" reads the website. Law enforcement is also warning victims not to pay ransom demands, stating that Akira does not delete stolen data after receiving payments and may still sell it to other threat actors. While the operation has disrupted a significant portion of Akira's infrastructure, the ransomware gang continues to operate, and its data-leak extortion site remains online. As part of Operation Dystopia, authorities also released the satirical video below, mocking Akira's corporate structure and business practices in an apparent effort to undermine trust among its members. Who is Akira ransomware? The Akira ransomware operation launched in March 2023 and quickly became one of the largest ransomware gangs targeting organizations worldwide in double-extortion attacks. In these attacks, the threat actors breach corporate networks, steal sensitive data, and encrypt files, demanding ransom payments in exchange for a decryptor and a promise not to publish the stolen data. The ransomware gang initially used Windows encryptors before launching a Linux encryptor targeting VMware ESXi servers, allowing the threat actors to encrypt multiple virtual machines in a single attack. The gang later expanded to target Nutanix virtual machines with its Linux encryptor. Akira quickly became known for breaching enterprise VPN devices to gain initial access to corporate networks, including attacks targeting Cisco VPNs in 2023. Cisco later disclosed that a zero-day vulnerability tracked as CVE-2023-20269 in its ASA and FTD software was being exploited in ransomware attacks. Over the years, Akira has continued to incorporate newly disclosed vulnerabilities into its attacks, including the CVE-2024-37085 VMware ESXi authentication bypass , the CVE-2024-40766 SonicWall SSLVPN vulnerability , and the CVE-2024-40711 Veeam Backup & Replication RCE flaw . Threat actors were also observed breaching MFA-protected SonicWall VPN accounts to access corporate networks. In on"
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		}
+	},
+	{
+		"id": "fineart-gallery-closure",
+		"topic": "fine_art",
+		"note": "Non-financial negative anchor: major gallery closes citing sluggish market and rising costs",
+		"article": {
+			"id": "rss_9bceffd55e1eec4a",
+			"title": "Eva Presenhuber Shutters Vienna Gallery",
+			"source": "RSS (News)",
+			"url": "https://www.artforum.com/news/eva-presenhuber-closes-vienna-gallery-1234760952/",
+			"published_at": 1791386392000,
+			"content": "Zurich-based dealer Eva Presenhuber has told ArtNews that she is closing her Vienna space when its lease ends in December, citing a sluggish local art market and rising expenses. Presenhuber, who has been in business for thirty-five years, opened her Viennese outpost in April 2022 and described it as a “sentimental” venture in her native [&#8230;]"
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.05
+		}
+	},
+	{
+		"id": "energy-tanker-drones",
+		"topic": "energy",
+		"note": "Non-financial negative anchor: drone strikes on Iraq tankers and unexpected crude draw",
+		"article": {
+			"id": "rss_e840788f2611c9af",
+			"title": "Oil Jumps as Drones Hit Tankers Off Iraq for a Second Day",
+			"source": "RSS (Oilprice.com)",
+			"url": "https://oilprice.com/Latest-Energy-News/World-News/Oil-Jumps-as-Drones-Hit-Tankers-Off-Iraq-for-a-Second-Day.html",
+			"published_at": 1797451200000,
+			"content": "Oil prices rose more than 3% on Wednesday, rebounding from four-month lows after U.S. crude stocks fell unexpectedly and drones struck tankers off Iraq for a second day. As of 1510 a.m. ET, Brent was up 4.18% at $86.65 a barrel, with West Texas Intermediate WTI up 3.60% at $78.82. Both benchmarks had fallen about 2% on Tuesday, pressured by a strong dollar and expectations of a global supply surplus. The American Petroleum Institute API estimated U.S. crude inventories fell 1.43 million barrels in the week to Dec. 11, against an expected build of 500,000 barrels. Gasoline stocks rose 495,000 barrels and distillates 255,000 barrels. On Wednesday, drones hit two tankers loading petroleum products about 7 to 8 kilometers west of Iraq’s Basra port, setting one on fire and forcing the evacuation of both crews, Arab News reported, citing Iraqi security and port officials. A source at Iraq's oil ministry said a third tanker, carrying Iraqi crude, was targeted more than 185 kilometers from Basra's ports. Baghdad said the targeted vessels included tankers contracted by state oil marketer SOMO, and called the strikes an attempt to disrupt oil exports. On Tuesday, a drone had hit the tanker Pure Point as it loaded fuel near Basra. Separately, the UK Maritime Trade Operations agency said a tanker was struck by an unidentified projectile about 96 nautical miles east of Saudi Arabia's Ras Al Khafji, causing a fire in its engine room. No group has claimed responsibility for any of the attacks. \"Attacks in the region have intensified and export flows moderated in November,\" ANZ analysts said in a note. The surplus outlook has been keeping a lid on gains. The International Energy Agency IEA projects supply will exceed demand by 2.5 million barrels per day next year, down from its earlier estimate of 3.8 million bpd. China's refinery throughput fell 3% in November, while about 2 million bpd of crude went into Chinese storage. India's November crude imports dropped about 16% from October to their lowest since August. Brent is still about 25% below its October peak but on track for its biggest annual gain since 2021. By Charles Kennedy for Oilprice.com"
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.10
+		}
+	},
+	{
+		"id": "geo-riyadh-houthi-strike",
+		"topic": "geopolitics",
+		"note": "Non-financial negative anchor: Houthi missile debris kills two in Riyadh",
+		"article": {
+			"id": "rss_aba657f4c5927c34",
+			"title": "Two women killed by intercepted Houthi missile debris in Riyadh, officials say",
+			"source": "RSS (BBC News)",
+			"url": "https://www.bbc.co.uk/news/articles/cmrllk3glgp1o?at_medium=RSS&amp%3Bat_campaign=rss",
+			"published_at": 1798372872000,
+			"content": "Image source, AFP via Getty Images Image caption, (File photo) The deaths are the first to be reported in Riyadh since October By Hafsa Khalil Published 15 minutes ago Two women have been killed by falling debris from an intercepted Houthi missile in Riyadh, Saudi Arabia's civil defence agency has said. One was Egyptian and the other Syrian, it said, adding that 24 others were injured by the shrapnel, including eight Saudi citizens. Civilian infrastructure suffered \"limited\" damage, authorities said. The deaths, which occurred on Saturday, are the first reported in the Saudi capital since October related to ongoing fighting between the country and Iran-backed Yemeni militant group. Houthi spokesman Yahya Sarea claimed that it successfully hit two power stations in the city, as well as a target in Khamis Mushait, which has not been officially confirmed. The Saudi civil defence agency said that among the injured were people of Yemeni, Syrian, Egyptian, Bangladeshi, Filipino, Indian and Ethiopian nationality. \"Authorities responded to the incident immediately,\" it added. The Houthis have been launching attacks on targets across Saudi Arabia as part of a fresh wave of fighting with a Saudi-led coalition tasked with defeating the separatist group, which controls most of Yemen's north-west. While shrapnel from two intercepted ballistic missiles damaged Riyadh's Kingdom Tower and injured 13 earlier this month, the last deadly attack on the Saudi capital was on 8 October, when three Saudi nationals were killed in strikes on its airport . Earlier that week, three more people were killed in two separate attacks on two different airports. The Houthis say they are retaliating for what they call a Saudi blockade of their territory, as well as strikes on the Yemeni capital, Sanaa. Sarea said on Saturday that Saudi warplanes had launched 197 air strikes on Sanaa in the prior 24 hours, killing and injuring \"dozens\". A Saudi-led coalition has been fighting the Houthis for more than a decade in support of Yemen's internationally recognised government. Although the conflict had largely been dormant in recent years, fighting has intensified following the outbreak of the Iran war. An informal ceasefire unravelled in July after the Tehran-backed Houthis announced a \"maritime embargo\" against Saudi Arabia and began missile and drone attacks on Saudi airports, oil facilities and tankers in the Red Sea. Related topics Houthis Saudi Arabia Riyadh Yemen Yemen crisis More on this story Who are the Houthis and what do they want? Published 13 October"
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.15
+		}
+	},
+	{
+		"id": "healthcare-fda-rejection",
+		"topic": "healthcare",
+		"note": "Non-financial negative anchor: FDA rejects lung cancer treatment ivonescimab",
+		"article": {
+			"id": "rss_14d5cc958c77cc3d",
+			"title": "STAT+: FDA rejects lung cancer treatment ivonescimab from Summit Therapeutics",
+			"source": "RSS (STAT)",
+			"url": "https://www.statnews.com/2026/11/15/fda-rejects-ivonescimab-lung-cancer-treatment-summit-therapeutics/",
+			"published_at": 1794755115000,
+			"content": "The FDA has rejected ivonescimab, a treatment for a type of lung cancer developed by U.S. biotech Summit Therapeutics and the Chinese drugmaker Akeso."
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.05
+		}
 	}
 ]
