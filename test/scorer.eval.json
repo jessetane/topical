@@ -266,5 +266,89 @@
 			"minDelta": 0.03,
 			"maxDelta": 0.15
 		}
+	},
+	{
+		"id": "fineart-guggenheim-opening",
+		"topic": "fine_art",
+		"note": "Cultural positive anchor: Guggenheim Abu Dhabi opening",
+		"article": {
+			"id": "rss_fdf8f32169ed286b",
+			"title": "The new Guggenheim Abu Dhabi museum opens in the United Arab Emirates.",
+			"source": "RSS (NYT > Arts > Art & Design)",
+			"url": "https://www.nytimes.com/2026/12/11/arts/design/guggenheim-abu-dhabi-art-museum-united-arab-emirates-delayed.html",
+			"published_at": 1796996883000,
+			"content": "Opening of the new Guggenheim Abu Dhabi art museum designed by Frank Gehry on Saadiyat Island, Abu Dhabi."
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		}
+	},
+	{
+		"id": "fineart-pete-the-cat-reject",
+		"topic": "fine_art",
+		"note": "Cultural reject: trivial local children's museum promo",
+		"article": {
+			"id": "rss_d20b831611a703d9",
+			"title": "Meet Pete The Cat At Children\u2019s Museum Of New Hampshire - WOKQ",
+			"source": "Google News RSS (WOKQ)",
+			"url": "https://news.google.com/rss/articles/CBMiXkFVX3lxTE5DQkstZm9iMEVTTGFPZS1sek9FSHIyOUZITmd3Yk9TRTdMSTdUdlFycUloNVNKbDlIb0JQQlVTS0txTFNOMHhBMzhkR1FMTmR4TUJZV29HUXJuc29pV0E?oc=5",
+			"published_at": 1793811721000,
+			"content": "Meet Pete The Cat At Children\u2019s Museum Of New Hampshire WOKQ"
+		},
+		"expect": {
+			"match": false
+		}
+	},
+	{
+		"id": "climate-peru-potatoes-local",
+		"topic": "climate",
+		"note": "Localized weather disruption should stay below low threshold",
+		"article": {
+			"id": "rss_30acd83cfcc16815",
+			"title": "Warm Weather Disrupt Peru\u2019s Potato Harvests, Forcing Restaurants to Ration",
+			"source": "RSS (NYT > Business)",
+			"url": "https://www.nytimes.com/2026/12/27/world/americas/el-nino-weather-peru-potatoes.html",
+			"published_at": 1798365717000,
+			"content": "Warm weather disrupted Peru\u2019s potato harvests before Christmas, forcing Lima\u2019s chicken restaurants to alter or ration their fries."
+		},
+		"expect": {
+			"match": true,
+			"maxAbsDelta": 0.03
+		}
+	},
+	{
+		"id": "energy-hornsea-wind-farm",
+		"topic": "energy",
+		"note": "Non-financial critical positive anchor: world's largest wind farm",
+		"article": {
+			"id": "rss_bc84ab12eb6efdac",
+			"title": "World\u2019s Largest Wind Farm Begins Operations in North Sea",
+			"source": "RSS (Oilprice.com)",
+			"url": "https://oilprice.com/Alternative-Energy/Wind-Power/Worlds-Largest-Wind-Farm-Begins-Operations-in-North-Sea.html",
+			"published_at": 1798236000000,
+			"content": "The blades have started turning on the world's largest wind farm, located about 74 miles off England's Norfolk coast. First power was generated from the Hornsea 3 offshore wind farm project, which is jointly owned by Denmark's rsted and Apollo-managed funds. The site covers about 269 square miles or 696 square kilometers. According to a news release, when fully operational, Hornsea 3 will be capable of generating 2.9GW of renewable power, enough to supply more than 3.3 million UK homes. It is the third wind farm in rsted's Hornsea Zone following Hornsea 1 and Hornsea 2. In total, they will supply 5.2 million homes. Once the whole wind farm is online, Hornsea 3 will be rsted's 13th wind farm in the UK, together producing 10% of the UK's electricity. The farm will include 197 turbines, each rated at 15 megawatts, more than twice the power output of those on Hornsea 1 and 2. Each turbine will be sunk into the seabed and stand more than 278 meters above sea level, around twice the height of the London Eye. The blades will be 115m long, which is slightly longer than a Premier League football pitch. Manufactured by Omterra, formerly Siemens Gamesa, the SG 14-236 offshore wind turbines are the largest that rsted has installed on any of its European wind farms. Hornsea 3 is now feeding renewable energy into the UK national grid via more than 310 miles of cables that carry power to four converter stations two offshore and two onshore. Output will increase gradually as more wind turbines come online. Development permission was granted for the project in December 2020, with rsted making its final investment decision three years later. In November 2025, the company agreed to sell half of Hornsea 3 to Apollo Global Management for around $5.6 billion. Abu Dhabi's Mubadala later announced that it was investing $325 million. According to an earlier Oilprice article, the transaction underscores continued institutional investor appetite for large-scale renewable infrastructure, even as developers seek to balance capital discipline with aggressive growth targets. For Apollo, the deal expands its footprint in global clean energy assets amid growing private equity interest in European offshore wind. Offshore Wind Biz quoted Luke Bridgman, rsted's managing director for Hornsea 3, as saying the project took more than 10 years to deliver. He added that rsted continues to lead construction and will operate the farm from its Grimsby hub in England. Wind provides roughly 30% of Great Britain's electricity, generating over 85 terawatt-hours TWh in 2025, making it the country's largest single power source. Installed capacity reached about 32 GW last year split evenly at 16 GW onshore and 16 GW offshore with offshore wind alone supplying a record 17.7% of the mix 52 TWh. The UK's offshore wind farms are concentrated primarily in the North Sea, especially off Yorkshire, Lincolnshire, Norfolk, Suffolk, eastern Scotland and the Irish Sea, with smaller clusters in the Thames Estuary and English Channel. Full commercial operation at Hornsea 3 is expected in late 2027 or early 2028. Other contenders for the title of world's largest offshore wind farm include Hornsea 2, which, at around 1.39 GW, has long been cited as among the largest operational farms alongside China's Yangjiang Shapa at 1.7 GW. The Dogger Bank wind farm in the North Sea has a capacity of 3.6 GW across three phases. A joint venture of SSE, Equinor and Vrgrnn, it is designed to power around 6 million UK homes once finished. SSE is leading the development and construction of Dogger Bank, and Equinor will operate the wind farm on completion and during its expected life of around 35 years, according to a project page. By Andrew Topf for Oilprice.com"
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.25
+		}
+	},
+	{
+		"id": "healthcare-fda-approval",
+		"topic": "healthcare",
+		"note": "Non-financial approval catalyst that also notes shares jumping 3%",
+		"article": {
+			"id": "rss_32a92e65c0d9cbcb",
+			"title": "Gilead Sciences shares jump 3% after FDA approves blood cancer treatment",
+			"source": "RSS (Yahoo! Finance: JNJ News)",
+			"url": "https://www.proactiveinvestors.com/companies/news/1103988/gilead-sciences-shares-jump-3-after-fda-approves-blood-cancer-treatment-1103988.html?.tsrc=rss",
+			"published_at": 1797954000000,
+			"content": "Gilead Sciences Inc (NASDAQ:GILD, XETRA:GIS) shares rose 3% to $160.44 on Tuesday after American regulators approved a blood cancer treatment that formed the centrepiece of its $7.8 billion acquisition of Arcellx. The Food and Drug Administration (FDA) granted accelerated approval to Zenddmya, a cell therapy for adults with multiple myeloma whose cancer has returned or failed to respond to previous treatments. The decision opens a potentially lucrative market for the biopharmaceutical group, with BMO Capital Markets (NYSE:BMO) estimating peak annual sales of $4.6 billion. The treatment will compete directly with Carvykti, a therapy marketed by Johnson & Johnson (NYSE:JNJ) and Legend Biotech, increasing competitive pressure in the blood cancer market. Shares in Legend Biotech fell 11% following the announcement, while analysts at Oppenheimer warned that the new treatment could threaten more than half of Carvykti\u2019s American revenue. Gilead completed its acquisition of Arcellx in April, securing full control of the treatment and strengthening its oncology portfolio. Zenddmya uses genetically modified immune cells taken from patients to identify and destroy cancer cells, with treatment administered through a single infusion. Clinical trial results showed that 95% of 113 evaluable patients responded to the treatment, while 69% remained alive without their disease worsening at 18 months. Learn more about Gilead Sciences Read more about Gilead Sciences Gilead is also evaluating the therapy in patients at earlier stages of treatment, potentially expanding its commercial reach. However, continued regulatory approval may depend on further clinical trials confirming the treatment\u2019s benefits. The approval marks an important step in Gilead\u2019s efforts to revive growth in its cell therapy business and diversify beyond its established HIV franchise."
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		}
 	}
 ]
