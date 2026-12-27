@@ -43,6 +43,7 @@ export class Engine extends EventTarget {
 		this.lastSlowPoll = null
 		this._pipelineLock = Promise.resolve()
 		this._synthesisLock = Promise.resolve()
+		this._streamLock = Promise.resolve()
 		this._activeWarmups = new Set()
 		this._polling = false
 		this._closed = false
@@ -75,17 +76,23 @@ export class Engine extends EventTarget {
 	}
 
 	async _syncStreamSources(leafTopics = null, prePartitioned = null) {
-		if (!this._hasStreamingSources()) return
-		const activeLeaves = leafTopics || await this.getActiveLeafTopics()
-		const partitioned = prePartitioned || partitionTopicSources(activeLeaves, this.sources, this.db)
-		for (const source of this.sources) {
-			if (!source || typeof source.updateSpecs !== "function") continue
-			try {
-				await source.updateSpecs(partitioned.get(source) || [])
-			} catch (err) {
-				console.error(`[Engine] Error updating stream subscriptions for ${source.name}:`, err.message)
+		if (!this.running || this._closed || !this._hasStreamingSources()) return
+		return this._enqueueStream(async function() {
+			if (!this.running || this._closed) return
+			const usePrecomputed = Boolean(leafTopics && !this._subscriptionsDirty)
+			const activeLeaves = usePrecomputed ? leafTopics : await this.getActiveLeafTopics()
+			if (!this.running || this._closed) return
+			const partitioned = (usePrecomputed && prePartitioned) ? prePartitioned : partitionTopicSources(activeLeaves, this.sources, this.db)
+			for (const source of this.sources) {
+				if (!this.running || this._closed) return
+				if (!source || typeof source.updateSpecs !== "function") continue
+				try {
+					await source.updateSpecs(partitioned.get(source) || [])
+				} catch (err) {
+					console.error(`[Engine] Error updating stream subscriptions for ${source.name}:`, err.message)
+				}
 			}
-		}
+		}.bind(this))
 	}
 
 	invalidateSubscriptions() {
@@ -97,20 +104,26 @@ export class Engine extends EventTarget {
 		this._scheduleStreamSync()
 	}
 
-	_enqueuePipeline(fn) {
-		const next = this._pipelineLock.then(fn, fn)
-		this._pipelineLock = next.catch(function() {})
-		return next
-	}
-
-	_enqueueSynthesis(fn) {
-		const prev = this._synthesisLock
+	_enqueueLock(key, fn) {
+		const prev = this[key]
 		const next = (async function() {
 			await prev
 			return await fn()
 		})()
-		this._synthesisLock = next.catch(function() {})
+		this[key] = next.catch(function() {})
 		return next
+	}
+
+	_enqueuePipeline(fn) {
+		return this._enqueueLock("_pipelineLock", fn)
+	}
+
+	_enqueueSynthesis(fn) {
+		return this._enqueueLock("_synthesisLock", fn)
+	}
+
+	_enqueueStream(fn) {
+		return this._enqueueLock("_streamLock", fn)
 	}
 
 	async flush() {
@@ -300,10 +313,17 @@ export class Engine extends EventTarget {
 					const outcome = await this._enqueuePipeline(async function() {
 						batchEntries = this._pendingIngest.splice(0)
 						if (batchEntries.length === 0) return null
+						if (this._closed) return { closed: true }
 						return await this._ingestBatch(batchEntries)
 					}.bind(this))
 					if (!outcome) continue
-					if (outcome.pendingSynthesis) {
+					if (outcome.closed) {
+						for (const entry of batchEntries) {
+							entry.resolve({ ingested: 0, articles: [] })
+						}
+						continue
+					}
+					if (!this._closed && outcome.pendingSynthesis) {
 						this._runPendingSynthesis(outcome.pendingSynthesis).catch(function(err) {
 							console.error("[Engine] Synthesis error:", err.message)
 						})
@@ -319,9 +339,6 @@ export class Engine extends EventTarget {
 			}
 		} finally {
 			this._ingestDrainPromise = null
-			if (this._pendingIngest.length > 0) {
-				this._ingestDrainPromise = this._drainIngestQueue()
-			}
 		}
 	}
 
@@ -959,6 +976,7 @@ export class Engine extends EventTarget {
 		}
 		if (this._closed) return { totalFetched, totalInserted, totalRouted: 0, totalScored: 0 }
 		const { totalRouted, totalScored, pendingSynthesis } = await this._enqueuePipeline(async function() {
+			if (this._closed) return { totalRouted: 0, totalScored: 0, pendingSynthesis: null }
 			const scopedIndex = new SubscriptionIndex()
 			scopedIndex.rebuild(leafTopics, this.db, this.sources)
 			const maxSeqAtBackfill = this.db.articles.getMaxSeq()
@@ -1056,14 +1074,15 @@ export class Engine extends EventTarget {
 			}
 		}
 		const { totalFetched, totalInserted, totalRouted, totalScored } = await this._backfillLeafTopics(leafTopics, { lookbackMs, maxArticles, fetchFeeds, notify })
-		const targetTopic = this.db.topics.get(parsed.id, parsed.owner_id)
+		const targetTopic = this._closed ? null : this.db.topics.get(parsed.id, parsed.owner_id)
 		if (targetTopic && isCompositeTopic(targetTopic)) {
 			await this._enqueuePipeline(function() {
+				if (this._closed) return null
 				return this.hydrateCompositeMath(targetTopic)
 			}.bind(this))
 		}
-		const effectiveTarget = targetTopic ? resolveEffectiveTopic(targetTopic, this.db) : null
-		const state = (effectiveTarget && isScoredTopic(effectiveTarget, this.db)) ? this.db.topicState.get(parsed.id, parsed.owner_id) : null
+		const effectiveTarget = (!this._closed && targetTopic) ? resolveEffectiveTopic(targetTopic, this.db) : null
+		const state = (!this._closed && effectiveTarget && isScoredTopic(effectiveTarget, this.db)) ? this.db.topicState.get(parsed.id, parsed.owner_id) : null
 		return {
 			ok: true,
 			topic: qualified,
@@ -1081,6 +1100,7 @@ export class Engine extends EventTarget {
 
 	async backfillUnevaluatedArticles(targetTopics = [], options = {}) {
 		const res = await this._enqueuePipeline(function() {
+			if (this._closed) return { evaluated: 0, pendingSynthesis: null }
 			return this._backfillUnevaluatedArticles(targetTopics, options)
 		}.bind(this))
 		if (res.pendingSynthesis) {
@@ -1174,6 +1194,7 @@ export class Engine extends EventTarget {
 
 	async recompute(options = {}) {
 		const { result, pendingSynthesis } = await this._enqueuePipeline(function() {
+			if (this._closed) return { result: null, pendingSynthesis: null }
 			return this._recompute(options)
 		}.bind(this))
 		if (pendingSynthesis) {
@@ -1495,30 +1516,53 @@ export class Engine extends EventTarget {
 		}
 		if (!this.running || this._closed) return
 		if (this._hasStreamingSources()) {
-			const activeLeaves = await this.getActiveLeafTopics({ force: true })
-			const partitioned = partitionTopicSources(activeLeaves, this.sources, this.db)
-			for (const source of this.sources) {
-				if (!source || typeof source.start !== "function") continue
-				const srcName = source.name
-				try {
-					await source.start({
-						db: this.db,
-						specs: partitioned.get(source) || [],
-						emit: function(articles) {
-							return this.ingestArticles(articles).catch(function(err) {
-								console.error(`[Engine] Stream ingest error (${srcName}):`, err.message)
-							})
-						}.bind(this)
-					})
-				} catch (err) {
-					console.error(`[Engine] Error starting streaming source ${srcName}:`, err.message)
+			await this._enqueueStream(async function() {
+				if (!this.running || this._closed) return
+				const activeLeaves = await this.getActiveLeafTopics({ force: true })
+				if (!this.running || this._closed) return
+				const partitioned = partitionTopicSources(activeLeaves, this.sources, this.db)
+				for (const source of this.sources) {
+					if (!this.running || this._closed) break
+					if (!source || typeof source.start !== "function") continue
+					const srcName = source.name
+					try {
+						await source.start({
+							db: this.db,
+							specs: partitioned.get(source) || [],
+							emit: function(articles) {
+								return this.ingestArticles(articles).catch(function(err) {
+									console.error(`[Engine] Stream ingest error (${srcName}):`, err.message)
+								})
+							}.bind(this)
+						})
+						if (!this.running || this._closed) {
+							this._stopSource(source)
+							break
+						}
+					} catch (err) {
+						console.error(`[Engine] Error starting streaming source ${srcName}:`, err.message)
+					}
 				}
-			}
+			}.bind(this))
 		}
 		if (!this.running || this._closed) return
 		this.runPollCycle().catch(function(err) {
 			console.error("[Engine] Initial poll error:", err.message)
 		})
+	}
+
+	_stopSource(source) {
+		if (!source || typeof source.stop !== "function") return
+		try {
+			const res = source.stop()
+			if (res && typeof res.catch === "function") {
+				res.catch(function(err) {
+					console.error(`[Engine] Error stopping source ${source.name}:`, err.message)
+				})
+			}
+		} catch (err) {
+			console.error(`[Engine] Error stopping source ${source.name}:`, err.message)
+		}
 	}
 
 	stop() {
@@ -1527,12 +1571,7 @@ export class Engine extends EventTarget {
 		this._loopDelay.disable()
 		if (this.timer) clearTimeout(this.timer)
 		for (const source of this.sources) {
-			if (!source || typeof source.stop !== "function") continue
-			try {
-				source.stop()
-			} catch (err) {
-				console.error(`[Engine] Error stopping source ${source.name}:`, err.message)
-			}
+			this._stopSource(source)
 		}
 		if (this.scorer && typeof this.scorer.shutdown === "function") {
 			this.scorer.shutdown()
