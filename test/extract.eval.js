@@ -15,7 +15,10 @@ if ("articleFetchImpl" in stage1Provider) stage1Provider.articleFetchImpl = null
 
 function loadArticle (ref) {
 	const [source, id] = ref.split(":")
-	const base = source === "scorer" ? scorerById.get(id) : dedupFixture.articles[id]
+	let base
+	if (source === "scorer") base = scorerById.get(id)
+	else if (source === "dedup") base = dedupFixture.articles[id]
+	else assert.fail(`Unknown article source in ref: ${ref}`)
 	assert.ok(base, `Unknown article ref: ${ref}`)
 	return { ...base }
 }
@@ -55,6 +58,9 @@ function assertExpectation (label, res, exp) {
 	if (exp.exactDelta !== undefined) {
 		assert.equal(res.score_delta, exp.exactDelta, `${label}: expected score_delta === ${exp.exactDelta}, got ${res.score_delta}`)
 	}
+	if (exp.exactConfidence !== undefined) {
+		assert.equal(res.confidence, exp.exactConfidence, `${label}: expected confidence === ${exp.exactConfidence}, got ${res.confidence}`)
+	}
 	if (exp.minDelta !== undefined) {
 		assert.ok(res.score_delta >= exp.minDelta, `${label}: expected score_delta >= ${exp.minDelta}, got ${res.score_delta}`)
 	}
@@ -90,7 +96,7 @@ for (const c of cases) {
 				stage1Provider.geminiScorer = {
 					evaluateAnalysis: async function (...args) {
 						stage2Calls++
-						return origStage2.evaluateAnalysis(...args)
+						return extractScorer.evaluateAnalysis(...args)
 					}
 				}
 			}
