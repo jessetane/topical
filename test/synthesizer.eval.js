@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { GoogleGenAI } from "@google/genai"
-import { calculateTier1Rollup } from "../composite.js"
+import { calculateNetImpact, calculateTier1Rollup } from "../composite.js"
 import { createDefaultSynthesizer } from "../synthesizer.js"
 import { STANDARD_TOPICS, resolveEffectiveTopic } from "../topic.js"
 
@@ -40,36 +40,75 @@ function checkCompositeFixture (c) {
 }
 
 function formatInputContext (c, topic) {
+	const customPrompt = typeof topic?.synthesize === "string" ? topic.synthesize.trim() : ""
 	if (c.kind === "leaf") {
-		const events = (c.logs || []).length === 0
-			? "(No verified events in the lookback window)"
-			: c.logs.map(function (l) {
-				const snippet = (l.article_content || "").replace(/\s+/g, " ").trim().slice(0, 320)
-				return `- (${l.score_delta >= 0 ? "+" : ""}${Number(l.score_delta).toFixed(2)}) "${l.article_title}": ${snippet}`
+		const lookbackDays = c.lookbackDays ?? 14
+		const logs = c.logs || []
+		const events = logs.length === 0
+			? "  (No verified shift events recorded in the lookback window)"
+			: logs.map(function (l) {
+				const ts = l.created_at ? new Date(l.created_at) : null
+				const dateStr = (ts && !isNaN(ts.getTime())) ? `${ts.toISOString().slice(0, 16).replace("T", " ")}Z` : "Recent"
+				const deltaStr = l.score_delta > 0 ? `+${Number(l.score_delta).toFixed(2)}` : Number(l.score_delta).toFixed(2)
+				const sigStr = l.significance ? ` [${l.significance}]` : ""
+				const srcStr = l.article_source ? ` (${l.article_source})` : ""
+				const titleStr = l.article_title || "News Event"
+				const cleanContent = typeof l.article_content === "string" ? l.article_content.replace(/\s+/g, " ").trim() : ""
+				const hasDistinctContent = cleanContent && cleanContent.toLowerCase() !== titleStr.toLowerCase()
+				const snippetStr = hasDistinctContent ? `\n    Summary: ${cleanContent.length > 320 ? cleanContent.slice(0, 320) + "..." : cleanContent}` : ""
+				const reasonStr = l.reason ? `\n    Impact: ${l.reason}` : ""
+				return `  - [${dateStr}] (${deltaStr})${sigStr} "${titleStr}"${srcStr}${snippetStr}${reasonStr}`
 			}).join("\n")
-		return `TOPIC: ${topic.name || topic.id}\nDESCRIPTION: ${topic.description || ""}\nSCORE: ${c.state.score}\nCONFIDENCE: ${c.state.confidence}\nEVENTS:\n${events}`
+		const customSection = customPrompt ? `\nCUSTOM TOPIC DIRECTIVES:\n${customPrompt}` : ""
+		return `TOPIC: ${topic.name || topic.id}\nDESCRIPTION: ${topic.description || ""}\nLOOKBACK_DAYS: ${lookbackDays}\nSCORE: ${c.state.score > 0 ? "+" : ""}${c.state.score.toFixed(2)}\nCONFIDENCE: ${(c.state.confidence * 100).toFixed(0)}%\nEVENTS:\n${events}${customSection}`
 	}
-	const rows = Object.entries(c.state.factor_attribution).map(function ([id, attr]) {
-		const base = c.baselineScores?.[id] ?? attr.score
-		const summary = (attr.thesis || "").length > 100 ? attr.thesis.slice(0, 97) + "..." : (attr.thesis || "")
-		return `- ${id} (weight ${(attr.norm_weight * 100).toFixed(1)}%, score ${attr.score}, baseline ${base}, contrib ${attr.contribution}): ${summary}`
-	}).join("\n")
-	return `COMPOSITE: ${topic.name || topic.id}\nDESCRIPTION: ${topic.description || ""}\nSCORE: ${c.state.score}\nCONFIDENCE: ${c.state.confidence}\nCONSTITUENTS:\n${rows}`
+	const attribution = c.state.factor_attribution || {}
+	const moverRows = calculateNetImpact(attribution, new Map(Object.entries(c.baselineScores || {}))).slice(0, 8)
+	const moverLines = moverRows.map(function (m) {
+		const tagStr = m.tag ? ` [${m.tag}]` : ""
+		return `  * ${m.constituent}: weight ${(m.norm_weight * 100).toFixed(1)}%, score ${m.current_score > 0 ? "+" : ""}${m.current_score.toFixed(2)}, net impact ${m.net_impact > 0 ? "+" : ""}${m.net_impact.toFixed(3)}${tagStr}`
+	})
+	const entries = Object.entries(attribution).sort(function (a, b) { return Math.abs(b[1].norm_weight || 0) - Math.abs(a[1].norm_weight || 0) })
+	const detailLines = entries.slice(0, 12).map(function ([id, attr]) {
+		const depThesis = attr.thesis || ""
+		const sumStr = depThesis ? ` -> "${depThesis.length > 100 ? depThesis.slice(0, 97) + "..." : depThesis}"` : ""
+		return `  - ${id} (Weight: ${(attr.norm_weight * 100).toFixed(1)}%, Score: ${attr.score > 0 ? "+" : ""}${attr.score.toFixed(2)}, Contrib: ${attr.contribution > 0 ? "+" : ""}${attr.contribution.toFixed(3)}):${sumStr}`
+	})
+	if (entries.length > 12) {
+		detailLines.push(`  ... and ${entries.length - 12} other smaller constituent topic(s)`)
+	}
+	const customSection = customPrompt ? `\nCUSTOM STRATEGY DIRECTIVES:\n${customPrompt}` : ""
+	return `COMPOSITE: ${topic.name || topic.id}\nDESCRIPTION: ${topic.description || ""}\nSCORE: ${c.state.score > 0 ? "+" : ""}${c.state.score.toFixed(2)}\nCONFIDENCE: ${(c.state.confidence * 100).toFixed(0)}%\nCONSTITUENTS:\n${detailLines.join("\n")}\nMOVERS:\n${moverLines.join("\n") || "  (No mover data)"}${customSection}`
 }
 
 async function judgeSynthesis (context, res, checks) {
+	const keys = Object.keys(checks)
 	const checkList = Object.entries(checks).map(function ([key, criterion]) {
 		return `- ${key}: ${criterion}`
 	}).join("\n")
 	const drivers = res.top_drivers.map(function (d) { return `- ${d}` }).join("\n")
 	const prompt = `Evaluate whether each criterion holds for the synthesized output below.\n\nINPUT CONTEXT:\n${context}\n\nOUTPUT:\nTHESIS: ${res.thesis}\nTOP_DRIVERS:\n${drivers}\n\nCRITERIA:\n${checkList}\n\nRespond ONLY with JSON mapping every criterion key to {"pass": boolean, "reason": string}.`
+	const properties = Object.fromEntries(keys.map(function (key) {
+		return [key, {
+			type: "object",
+			properties: {
+				pass: { type: "boolean" },
+				reason: { type: "string" }
+			},
+			required: ["pass", "reason"]
+		}]
+	}))
 	const response = await judgeAi.models.generateContent({
 		model: judgeModel,
 		contents: prompt,
-		config: { responseMimeType: "application/json" }
+		config: {
+			temperature: 0,
+			responseMimeType: "application/json",
+			responseJsonSchema: { type: "object", properties, required: keys }
+		}
 	})
 	const verdicts = JSON.parse(response.text)
-	for (const key of Object.keys(checks)) {
+	for (const key of keys) {
 		assert.ok(verdicts && typeof verdicts[key] === "object" && typeof verdicts[key].pass === "boolean", `Judge omitted boolean verdict for "${key}"`)
 	}
 	return verdicts
