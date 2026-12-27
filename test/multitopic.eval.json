@@ -1,0 +1,135 @@
+[
+	{
+		"id": "one-pass-amzn-nuclear",
+		"note": "1-pass multi-topic batching (K=3 < twoPassMinTopics) sends match and score together in one request; energy rejects single-company contract PR",
+		"article": "scorer:amzn-second-name-nuclear",
+		"topics": ["AMZN", "energy", "cybersecurity"],
+		"expectRequests": 1,
+		"expect": {
+			"AMZN": { "match": true, "minDelta": 0.03 },
+			"energy": { "match": false },
+			"cybersecurity": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-trump-ai-chips",
+		"note": "2-pass multi-topic routing on AI chip export bill matches NVDA and rejects fine_art",
+		"article": "dedup:rss_7841ce590728ce5f",
+		"topics": ["NVDA", "AMD", "technology", "geopolitics", "regulation", "fine_art"],
+		"expectRequests": 2,
+		"expect": {
+			"NVDA": { "match": true, "maxDelta": -0.03 },
+			"geopolitics": { "match": true },
+			"fine_art": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-oil-trump-iran",
+		"note": "2-pass multi-topic routing on mixed oil article (dip on no immediate strikes vs 4 tanker attacks, Houthi strikes, inventory draw)",
+		"article": "dedup:rss_04eccfc247ab6c82",
+		"topics": ["energy", "geopolitics", "inflation", "XOM", "healthcare", "fine_art"],
+		"expectRequests": 2,
+		"expect": {
+			"energy": { "match": true, "minDelta": -0.15, "maxDelta": 0.10 },
+			"healthcare": { "match": false },
+			"fine_art": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-cyber-kfc",
+		"note": "2-pass parity check: KFC breach preserves negative magnitude and rejects unrelated themes",
+		"article": "scorer:cyber-kfc-breach",
+		"topics": ["cybersecurity", "technology", "regulation", "consumer", "healthcare", "energy"],
+		"expectRequests": 2,
+		"expect": {
+			"cybersecurity": { "match": true, "maxDelta": -0.25 },
+			"healthcare": { "match": false },
+			"energy": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-guggenheim-nonfin",
+		"note": "2-pass non-financial routing: Guggenheim opening matches fine_art with parity and rejects geopolitics/cybersecurity",
+		"article": "dedup:rss_2d26ea8cead5bb10",
+		"topics": ["fine_art", "entertainment", "real_estate", "geopolitics", "cybersecurity"],
+		"expectRequests": 2,
+		"expect": {
+			"fine_art": { "match": true, "minDelta": 0.15 },
+			"geopolitics": { "match": false },
+			"cybersecurity": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-tsla-vix-reject",
+		"note": "2-pass routing keeps single-stock TSLA parity while VIX rejects isolated single-stock news",
+		"article": "scorer:tsla-dual-signal-eu-china",
+		"topics": ["TSLA", "VIX", "energy", "healthcare", "fine_art"],
+		"expectRequests": 2,
+		"expect": {
+			"TSLA": { "match": true, "minDelta": 0.03, "maxDelta": 0.15 },
+			"VIX": { "match": false },
+			"energy": { "match": false },
+			"healthcare": { "match": false },
+			"fine_art": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-dedup-suppress",
+		"note": "2-pass filterMatchedTopics omits suppressed NVDA before scoring while sibling geopolitics and regulation still score",
+		"article": "dedup:rss_7841ce590728ce5f",
+		"topics": ["NVDA", "geopolitics", "regulation", "fine_art"],
+		"suppress": ["NVDA"],
+		"expectRequests": 2,
+		"expect": {
+			"geopolitics": { "match": true, "maxDelta": -0.03 },
+			"regulation": { "match": true, "maxDelta": -0.03 },
+			"fine_art": { "match": false }
+		}
+	},
+	{
+		"id": "two-pass-mixed-unscored",
+		"note": "Inline unscored topic matches with zero delta alongside scored siblings in 2-pass mode",
+		"article": "scorer:amzn-second-name-nuclear",
+		"topics": [
+			"AMZN",
+			"energy",
+			"cybersecurity",
+			"fine_art",
+			{
+				"id": "nuclear_watch",
+				"name": "Nuclear Power Agreements",
+				"description": "Long-term nuclear power purchase agreements and reactor feasibility studies.",
+				"match": "Match articles reporting concrete nuclear power contracts, PPAs, or reactor studies."
+			}
+		],
+		"expectRequests": 2,
+		"expect": {
+			"nuclear_watch": { "match": true, "exactDelta": 0 },
+			"AMZN": { "match": true, "minDelta": 0.03 },
+			"fine_art": { "match": false }
+		}
+	},
+	{
+		"id": "hydration-energy-stub",
+		"note": "Truncated stub triggers pre-score hydration, re-matches on full body, and scores Hornsea 3 positively",
+		"article": "scorer:energy-hornsea-wind-farm",
+		"truncateTo": 200,
+		"topics": ["energy"],
+		"expectRequests": 2,
+		"expectHydrated": true,
+		"expect": {
+			"energy": { "match": true, "minDelta": 0.25 }
+		}
+	},
+	{
+		"id": "hydration-unhydratable-stub",
+		"note": "Unhydratable truncated stub is rejected with zero delta",
+		"article": "scorer:energy-hornsea-wind-farm",
+		"truncateTo": 200,
+		"hydrateStatus": 404,
+		"topics": ["energy"],
+		"expect": {
+			"energy": { "match": false, "exactDelta": 0 }
+		}
+	}
+]
