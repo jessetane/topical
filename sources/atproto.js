@@ -167,10 +167,9 @@ function buildSubscriptionKey (state) {
 	return `${dids}|${cols}`
 }
 
-function buildJetstreamUrl (endpoint, state) {
+function buildJetstreamUrl (endpoint, cursor) {
 	const u = new URL(endpoint)
 	u.searchParams.set("requireHello", "true")
-	const cursor = state.lastCursorUs ?? state.reconnectAnchorUs
 	if (Number.isSafeInteger(cursor) && cursor > 0) u.searchParams.set("cursor", String(cursor))
 	return u.toString()
 }
@@ -401,14 +400,7 @@ export class AtprotoSource extends BaseSource {
 
 	_loadCursor (cursorKey) {
 		if (!this._db?.kv || typeof this._db.kv.get !== "function") return null
-		const saved = parsePositiveSafeInt(this._db.kv.get(cursorKey, null))
-		if (!saved) return null
-		const minCursorUs = Math.max(1, (Date.now() - this.maxAgeMs) * 1000)
-		if (saved < minCursorUs) {
-			console.warn(`[AtprotoSource] Clamping stale Jetstream cursor for ${cursorKey} from ${saved} to ${minCursorUs} (maxAgeMs=${this.maxAgeMs})`)
-			return minCursorUs
-		}
-		return saved
+		return parsePositiveSafeInt(this._db.kv.get(cursorKey, null))
 	}
 
 	_flushCursor (conn) {
@@ -519,12 +511,19 @@ export class AtprotoSource extends BaseSource {
 		conn.cursorHalted = false
 		conn.cursorQueue = []
 		conn.openedAt = null
-		console.log(`[AtprotoSource] Connecting to Jetstream ${conn.endpoint} (dids=${conn.unfilteredDids ? "*" : conn.wantedDids.size}, collections=${conn.unfilteredCollections ? "*" : conn.wantedCollections.size}, routes=${conn.routes.length}, cursor=${conn.lastCursorUs ?? conn.reconnectAnchorUs ?? "live"})`)
+		const rawCursor = conn.lastCursorUs ?? conn.reconnectAnchorUs
+		const minCursorUs = Math.max(1, (Date.now() - this.maxAgeMs) * 1000)
+		let connectCursor = rawCursor
+		if (Number.isSafeInteger(rawCursor) && rawCursor > 0 && rawCursor < minCursorUs) {
+			console.warn(`[AtprotoSource] Clamping stale Jetstream cursor for ${conn.cursorKey} from ${rawCursor} to ${minCursorUs} (maxAgeMs=${this.maxAgeMs})`)
+			connectCursor = minCursorUs
+		}
+		console.log(`[AtprotoSource] Connecting to Jetstream ${conn.endpoint} (dids=${conn.unfilteredDids ? "*" : conn.wantedDids.size}, collections=${conn.unfilteredCollections ? "*" : conn.wantedCollections.size}, routes=${conn.routes.length}, cursor=${connectCursor ?? "live"})`)
 		let ws
 		try {
 			const WebSocketImpl = this._WebSocketImpl || globalThis.WebSocket
 			if (typeof WebSocketImpl !== "function") throw new Error("WebSocket implementation is not available")
-			ws = new WebSocketImpl(buildJetstreamUrl(conn.endpoint, conn))
+			ws = new WebSocketImpl(buildJetstreamUrl(conn.endpoint, connectCursor))
 		} catch (err) {
 			console.error(`[AtprotoSource] Failed to open Jetstream WebSocket on ${conn.endpoint}: ${err.message}`)
 			this._scheduleReconnect(conn)

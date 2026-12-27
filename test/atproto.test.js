@@ -655,6 +655,17 @@ test("AtprotoSource logs full Jetstream WebSocket lifecycle transitions", async 
 		const clampedCursor = Number(new URL(instances[2].url).searchParams.get("cursor"))
 		assert.ok(clampedCursor >= beforeMinUs && clampedCursor <= afterMinUs)
 		assert.ok(warns.some(function (m) { return m.includes("Clamping stale Jetstream cursor") }))
+		// Reconnect must re-clamp an aged reconnectAnchorUs / lastCursorUs on every open
+		const conn = src._connections.get("wss://jetstream.example.test/subscribe")
+		conn.lastCursorUs = null
+		conn.reconnectAnchorUs = staleCursor
+		warns.length = 0
+		const reconnBeforeUs = (Date.now() - src.maxAgeMs) * 1000
+		src._openConnection(conn)
+		const reconnAfterUs = (Date.now() - src.maxAgeMs) * 1000
+		const reconnCursor = Number(new URL(instances[3].url).searchParams.get("cursor"))
+		assert.ok(reconnCursor >= reconnBeforeUs && reconnCursor <= reconnAfterUs)
+		assert.ok(warns.some(function (m) { return m.includes("Clamping stale Jetstream cursor") }))
 		src.stop()
 		assert.equal(db.kv.get(cursorKey), staleCursor, "Clamped synthetic cursor must not overwrite db.kv before a real frame arrives")
 	} finally {
