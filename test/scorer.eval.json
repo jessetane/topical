@@ -1,0 +1,169 @@
+[
+	{
+		"id": "tsla-8k-termination",
+		"topic": "TSLA",
+		"note": "Terse Item 8.01 8-K ending SpaceX merger talks",
+		"article": {
+			"id": "rss_f8c840e55cc9a091",
+			"title": "[SEC: TSLA] 8-K - Current report",
+			"source": "SEC EDGAR",
+			"url": "https://www.sec.gov/Archives/edgar/data/1318605/000162828026077532/0001628280-26-077532-index.htm",
+			"published_at": 1796643920000,
+			"content": "Item 8.01: Other Events\n\nItem 8.01 Other Events. As previously disclosed, the Board of Directors of Tesla, Inc. (\u201cTesla\u201d) had formed a special committee (the \u201cTesla Special Committee\u201d) to explore deepening Tesla\u2019s relationship with SpaceX, which could be through certain arrangements including without limitation a business combination. The special committees of both companies have been negotiating the terms of a potential business combination but have been unable to reach agreement on the terms, including among other things, with respect to valuation. Accordingly, the companies have terminated discussions regarding a potential business combination, the Tesla Special Committee has been dissolved and the engagements of advisors to the Tesla Special Committee have been terminated . SIGNATURES Pursuant to the requirements of the Securities Exchange Act of 1934, the registrant has duly caused this report to be signed on its behalf by the undersigned hereunto duly authorized. TESLA, INC. By: /s/ Brandon Ehrhart Brandon Ehrhart General Counsel and Corporate Secretary Date: December 7, 2026"
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.03
+		}
+	},
+	{
+		"id": "cost-8k-earnings",
+		"topic": "COST",
+		"note": "Q1 earnings 8-K with Exhibit 99.1",
+		"article": {
+			"id": "rss_aed0d1331935809c",
+			"title": "[SEC: COST] 8-K - Item 2.02: Results of Operations and Financial Condition; Item 9.01: Financial Statements and Exhibits",
+			"source": "SEC EDGAR",
+			"url": "https://www.sec.gov/Archives/edgar/data/909832/000090983226000181/0000909832-26-000181-index.htm",
+			"published_at": 1796937601000,
+			"content": "Item 2.02: Results of Operations and Financial Condition; Item 9.01: Financial Statements and Exhibits\n\nItem 2.02. Results of Operations and Financial Condition On December 10, 2026, the Company issued a press release containing its operating results for the first quarter (twelve weeks) of fiscal 2027, ended November 22, 2026. A copy of the press release is attached as Exhibit 99.1. In addition, a copy of the Company's earnings release supplement for the first quarter of fiscal 2027 is attached as Exhibit 99.2. Item 9.01. Financial Statements and Exhibits (d) Exhibits. 99.1. Press release dated December 10, 2026. 99.2. First quarter fiscal 2027 supplemental information. 104 Cover Page Interactive Data File (embedded within the Inline XBRL document). SIGNATURE Pursuant to the requirements of the Securities Exchange Act of 1934, the registrant has duly caused this report to be signed on its behalf by the undersigned hereunto duly authorized. COSTCO WHOLESALE CORPORATION Dated: December 10, 2026 By: /s/ Gary Millerchip Gary Millerchip Executive Vice President and Chief Financial Officer\n\nExhibit 99.1: EX-99.1 2 costex9918-k121026.htm EX-99.1 Exhibit 99.1 Press Release COSTCO WHOLESALE CORPORATION REPORTS FIRST QUARTER FISCAL YEAR 2027 OPERATING RESULTS ISSAQUAH, Wash., December 10, 2026 - Costco Wholesale Corporation (\u201cCostco\u201d or the \u201cCompany\u201d) (Nasdaq: COST) today announced its operating results for the first quarter of fiscal 2027 (twelve weeks), ended November 22, 2026. Net sales for the first quarter increased 12.7 percent, to $74.36 billion from $65.98 billion last year. Comparable sales for the first quarter fiscal 2027 were as follows: 12 Weeks U.S. 12.2% Canada 5.9% Other International 9.9% Total Company 11.0% Comparable sales excluding the impacts from changes in gasoline prices and foreign exchange were as follows: 12 Weeks U.S. 8.3% Canada 4.8% Other International 7.3% Total Company 7.7% Digitally-enabled sales, which are sales initiated through a digital device, whether fulfilled through a warehouse, distribution center or Costco Travel, increased year-over-year as follows: 12 Weeks Reported 19.6% Excluding Foreign Exchange 19.7% Net income for the quarter was $2,514 million, $5.66 per diluted share, compared to $2,001 million, $4.50 per diluted share, last year. This year\u2019s results include tax benefits of $56 million, $0.13 per diluted share, relating to stock-based compensation, and $153 million, $0.34 per diluted share, due to the deductibility of the $30 per share special dividend, to the extent received by our 401(k) plan participants. Additionally, we had"
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		}
+	},
+	{
+		"id": "nvda-8k-ceo",
+		"topic": "NVDA",
+		"note": "CEO misconduct resignation and $189M forfeiture 8-K",
+		"article": {
+			"id": "rss_42f26eb486b0aedc",
+			"title": "[SEC: NVDA] 8-K - Current report",
+			"source": "SEC EDGAR",
+			"url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000100/0001045810-26-000100-index.htm",
+			"published_at": 1796852374000,
+			"content": "Item 5.02: Departure of Directors or Certain Officers; Election of Directors; Appointment of Certain Officers\n\nItem 5.02. Departure of Directors or Certain Officers; Election of Directors; Appointment of Certain Officers; Compensatory Arrangements of Certain Officers. (e) On December 7, 2026, the Compensation Committee, or the Committee, of the Board of Directors of NVIDIA Corporation, or the Company, approved certain compensation changes for the Company\u2019s executive officers, as described below. Chief Executive Officer Compensation Jen-Hsun Huang, the Company\u2019s President and Chief Executive Officer, resigned on November 11, 2026 due to his violations of the Company\u2019s Code of Conduct and Conflict of Interest Policy. Upon his resignation, Mr. Huang forfeited all equity awards that were unvested, valued at approximately $189 million based on the Company\u2019s closing stock price on November 11, 2026, assuming maximum achievement of associated corporate performance goals. After Mr. Huang\u2019s reinstatement as the Company\u2019s President and Chief Executive Officer, the Committee determined, and Mr. Huang agreed, to reduce his annual base salary to $1 (after deductions for amounts necessary to cover employee benefit contributions), and that he will not participate in any cash incentive plan, through the end of the Company\u2019s fiscal year 2028, or Fiscal 2028, nor receive any new equity awards during the Fiscal 2028 annual executive compensation process expected in March 2027. Other Executive Officer Retention Awards The Committee approved the grant, effective December 8, 2026, of retention awards of restricted stock units, or RSUs, under the Company\u2019s Amended and Restated 2007 Equity Incentive Plan, or the Plan, to each executive officer set forth below, vesting quarterly over a two-year period, subject to the executive officer\u2019s continuous service to the Company through each applicable vesting date. The awards are intended to support leadership team continuity and consistent execution of the Company\u2019s strategic and operating priorities. Executive Officer Retention RSU Target Value Colette M."
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.15
+		}
+	},
+	{
+		"id": "tsla-cnbc-merger",
+		"topic": "TSLA",
+		"note": "CNBC SpaceX merger-by-Christmas exclusive",
+		"article": {
+			"id": "rss_ee1948078159184c",
+			"title": "Tesla and SpaceX aiming to complete merger by Christmas, sources tell CNBC",
+			"source": "RSS (US Top News and Analysis)",
+			"url": "https://www.cnbc.com/2026/12/03/tesla-spacex-merger-talk.html",
+			"published_at": 1796315256000,
+			"content": "Tesla and SpaceX are rushing to agree to deal terms for a mega-merger of Elon Musk's companies before Christmas, people close to the situation told CNBC's David Faber on Thursday. The two companies are in \"heated negotiations,\" Faber reported. Tesla will hold its annual shareholder meeting today in Austin, Texas, as investors seek more details on a potential merger. A tie-up between Musk's trillion-dollar companies has been the subject of market speculation all year. In October, Musk said on SpaceX's earnings call that the companies created special committees to formally negotiate a deal. \"Do I think it would be a good idea? Yes,\" Musk told SpaceX shareholders on the call. SpaceX and Tesla didn't immediately respond to a request for comment. Musk holds 80% voting control at SpaceX and owns roughly 20% of Tesla's shares. Musk said he's not involved in the merger discussions as a \"conflicted party.\" SpaceX currently has a market cap of $1.9 trillion, while Tesla is valued at $1.7 trillion. In order for a merger to go through, a majority of outstanding shares must be voted in favor of it. If approved, the merger would be the largest ever, and would combine Tesla's autonomous vehicle and robotics technologies with SpaceX's rocket launch, telecommunications and artificial intelligence businesses. A potential deal still faces a number of hurdles, including regulatory concerns tied to national security. Tesla has a large manufacturing footprint in China, while SpaceX generates a significant amount of its revenue through defense contracts with the U.S. government. A major focus for investors will be the exchange ratio in the stock swap. SpaceX went public in June in what was a record IPO until Anthropic's debut last month. Four months earlier, SpaceX merged with Musk's xAI in a deal that valued the combined entity at $1.25 trillion . \u2014 CNBC's Lora Kolodny contributed reporting."
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.05
+		}
+	},
+	{
+		"id": "tsla-chair-hedged",
+		"topic": "TSLA",
+		"note": "Hedged chair update without expectation baseline",
+		"article": {
+			"id": "rss_0c7dd4e4980de535",
+			"title": "Tesla Chair on SpaceX merger talks: \u2018We have not yet reached agreement\u2019",
+			"source": "RSS (Yahoo! Finance: TSLA News)",
+			"url": "https://finance.yahoo.com/video/tesla-chair-on-spacex-merger-talks-we-have-not-yet-reached-agreement-212350338.html?.tsrc=rss",
+			"published_at": 1796333030000,
+			"content": "Tesla Chair on SpaceX merger talks: \u2018We have not yet reached agreement\u2019 Yahoo Finance Video Thu, December 3, 2026 at 4:23 PM EST At Tesla's December 3, 2026 shareholder meeting, Board Chair Robyn Denholm announces that Tesla ( TSLA ) and SpaceX ( SPCX ) have each formed special committees to evaluate a potential combination of the two companies, though no agreement has been reached yet and the topic will not be addressed during Q&A. Video Transcript 00:00 Robyn Denholm As we have publicly disclosed, Tesla has formed a special committee to evaluate Tesla's deepening relationship with SpaceX 00:09 Robyn Denholm and up into and including a possible combination. 00:15 Robyn Denholm SpaceX has always uh has also confirmed that they have established a special committee as well. 00:22 Robyn Denholm I lead the Tesla special committee. 00:26 Robyn Denholm Thank you. 00:28 Robyn Denholm And my fellow hardworking committee members and I are very focused on what is best for Tesla shareholders and for the company's long-term success. 00:44 Robyn Denholm We continue to work closely with our advisors and our counterparts at SpaceX as we work through a number of complex issues. 00:54 Robyn Denholm While we are making progress, we have not yet reached agreement, 00:59 Robyn Denholm and we cannot guarantee that we will. 01:03 Robyn Denholm While Elon will take your questions and answer, and he will answer some of them, um we will not be addressing this topic today. 01:12 Robyn Denholm I want to thank you for your understanding."
+		},
+		"expect": {
+			"match": true,
+			"maxAbsDelta": 0.08
+		}
+	},
+	{
+		"id": "nvda-cramer-watchlist",
+		"topic": "NVDA",
+		"note": "Daily watchlist listicle reject",
+		"article": {
+			"id": "rss_eeffdcf1ac2730bd",
+			"title": "Jim Cramer's top 10 things to watch in the stock market Tuesday",
+			"source": "RSS (US Top News and Analysis)",
+			"url": "https://www.cnbc.com/investingclub/2026/12/01/jim-cramers-top-10-things-to-watch-in-the-stock-market-tuesday.html",
+			"published_at": 1796133858000,
+			"content": "Jensen Huang is testifying before the House on Tuesday, while Nvidia holds its GTC Washington conference."
+		},
+		"expect": {
+			"match": false
+		}
+	},
+	{
+		"id": "tsla-delivery-preview",
+		"topic": "TSLA",
+		"note": "Consensus delivery preview without net-new catalyst",
+		"article": {
+			"id": "rss_b61cc74b41721ef1",
+			"title": "Wall Street Expects Tesla to Deliver About 479,600 Vehicles in Q4. This Is the Number That Would Make 2026 a Record Year.",
+			"source": "RSS (Yahoo! Finance: TSLA News)",
+			"url": "https://www.fool.com/investing/2026/12/24/wall-street-expects-tesla-to-deliver-about-479-600-vehicles-in-q4-this-is-the-number-that-would-make-2026-a-record-year/?.tsrc=rss",
+			"published_at": 1798167901000,
+			"content": "Free Article Explore Premium Services By Lee Samaha \u2013 Dec 24, 2026 at 9:45PM EST Key Points Tesla is growing vehicle sales again and maintaining a dominant position in the U.S. electric vehicle market. Tesla needs to retain a leadership position in electric vehicles, not least to help lower costs for its dedicated robotaxi, the Cybercab. 10 stocks we like better than Tesla \u203a The Wall Street analyst consensus calls for Tesla ( TSLA -0.13% ) to deliver 479,600 electric vehicles in the fourth quarter, resulting in just over 1,804,000 for the full year, per the latest Visible Alpha consensus. It's a figure that would represent an impressive 10.3% increase in 2026, even as the Model S and Model X were phased out of production. That said, it wouldn't trump the record year of 2023. Here's the number that would help Tesla do that and why EV deliveries matter so much for the broader investment case for the stock. Tesla's upcoming deliveries report The company delivered 1,324,681 EVs in the first three quarters, meaning that Tesla needs to deliver 483,900 EVs in the fourth quarter to match the full-year total of 1,808,581 in 2023. It's a feasible number. In fact, a Goldman Sachs analyst expects 510,000, while a JPMorgan analyst expects 496,000. Bottom line: some parts of Wall Street do expect Tesla to report a record year of EV deliveries. Image source: Tesla. What it means for the investment case Tesla's robotaxi rollout and its future revenue stream are undoubtedly the keys to the case for the stock . After all, who would buy an automaker trading at 227 times estimated 2026 earnings? Still, Tesla's EV deliveries do matter. The reason is that Tesla needs underlying cash flow from EV deliveries, and it needs to maintain its leadership in the EV market (vehicles best suited for use as robotaxis due to their massive cost-per-mile advantage). The good news is Tesla has done that in 2026, with an estimated market share of nearly 53% in the U.S. EV market in the first nine months of 2026, according to Cox Automotive's Kelley Blue Book EV Sales Report. Image source: Tesla. A strong fourth-quarter delivery report would cement that position and strengthen the case for Tesla as the low-cost mass producer of EVs poised to win the robotaxi race."
+		},
+		"expect": {
+			"maxAbsDelta": 0.03
+		}
+	},
+	{
+		"id": "cyber-kfc-breach",
+		"topic": "cybersecurity",
+		"note": "Non-financial negative anchor (data breach)",
+		"article": {
+			"id": "rss_a71864a518900ff6",
+			"title": "KFC Japan warns of data breach affecting up to 17.45 million customers",
+			"source": "RSS (BleepingComputer)",
+			"url": "https://www.bleepingcomputer.com/news/security/kfc-japan-warns-of-data-breach-affecting-up-to-1745-million-customers/",
+			"published_at": 1798120843000,
+			"content": "KFC Japan warns of data breach affecting up to 17.45 million customers By Bill Toulas December 24, 2026 09:00 AM 0 KFC Japan disclosed that hackers breached a third-party cloud-based data analytics service used by the company, exposing personal information belonging to KFC app users. The incident occurred last Friday and was discovered the following day, after the partner identified unauthorized data extraction operations targeting customers\u2019 details. The number of impacted customers has yet to be determined, but KFC Japan says that its app has approximately 17.45 million users. KFC Japan says that the breach may have resulted \"in the leak of some of our customers\u2019 personal information.\" \"On December 18, 2026, it was discovered that unauthorized access by a third party occurred to the service in question, and unauthorized data extraction operations were carried out on customers' personal information,\" the company says . Based on the investigation results so far, potentially compromised details of up to 17.45 million customers and employees include the following data types: Membership numbers Full names Telephone numbers Dates of birth Email addresses KFC card numbers Personal identification numbers Information linking accounts to external services The company noted that no financial information was at risk because it does not store credit card numbers. It also said that the KFC app uses email-based authentication, indicating that no account passwords could have been exposed. KFC Japan (Kentucky Fried Chicken Japan, Ltd.) operates the KFC restaurant chain in Japan under a master franchise agreement with Yum! Brands. The company operates 1,335 restaurants across all 47 Japanese prefectures, making it KFC's third-largest national market . The data breach disclosure comes just ahead of KFC Japan's busiest day of the year, Christmas Eve, as eating Kentucky Fried Chicken has been a popular Christmas tradition in Japan since the 1970s. In response to the incident, the company blocked the unauthorized access route, suspended certain prepaid card functions, and reported the incident to Japan\u2019s Personal Information Protection Commission. KFC app orders, online reservations, and in-store pickups continue to operate normally, and the company said it\u2019s safe to use its services as usual. Customers are advised to be cautious of suspicious communications, avoid clicking URLs or opening attachments, and contact its customer support line if they identify unauthorized account activity or KFC Card charges. Last month, McDonald's Japan also disclosed a data breach in which hackers accessed a database containing sensitive information about registered members, including location data, IP addresses, and purchase history. In October, Burger King Japan suffered a major data breach in which attackers compromised a server hosting 11.2 million customer records. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: Insurance giant Sompo warns of breach exposing 27.6 million records New Balance Japan suffers breach exposing 3.7 million customer records Casio says Yotpo breach exposed 1.35 million customer records Luxury watchmaker OMEGA discloses data breach impacting customers Hackers steal data of 1.6 million SBC Medical Group customers"
+		},
+		"expect": {
+			"match": true,
+			"maxDelta": -0.25
+		}
+	},
+	{
+		"id": "geo-ukraine-ceasefire",
+		"topic": "geopolitics",
+		"note": "Non-financial positive anchor (ceasefire holding)",
+		"article": {
+			"id": "rss_e7fa1c4aabd662a9",
+			"title": "Two-day Christmas ceasefire between Ukraine and Russia appears to hold",
+			"source": "RSS (BBC News)",
+			"url": "https://www.bbc.co.uk/news/articles/c9m228j70d4go?at_medium=RSS&amp%3Bat_campaign=rss",
+			"published_at": 1798089700000,
+			"content": "Image source, Reuters Image caption, Sixteen people were killed in aerial strikes across Ukraine ahead of the ceasefire beginning By Laura Gozzi and Paul Adams , Reporting from Sumy Published 23 December 2026 Updated 41 minutes ago A two-day Christmas ceasefire between Ukraine and Russia appears to be holding, after a barrage of Russian strikes leading up to it killed at least 16 people and injured many more, according to authorities. The ceasefire - which began at 23:00 on Wednesday (21:00 GMT) - followed a day of heavy bombardment on Ukraine's capital Kyiv, as well as Zaporizhzhia and Dnipro. It is the first of three 48-hour truces that both countries have committed to observing over the festive period. The next two will cover New Year and Orthodox Christmas on 6 and 7 January. On Thursday morning, the first 48-hour ceasefire seemed to be holding. Ukrainians greeted its arrival with a mixture of relief and scepticism. In places like Zaporizhzhia, which has been experiencing relentless Russian bombardment in recent weeks, the sudden silence caused people to discuss online how they would make the most of this moment of respite \u2013 take children to the park, visit the municipal Christmas tree or simply sleep. Shortly after the agreement came into force, both Russia and Ukraine's defence ministries said they would uphold it, but both countries also vowed to respond to violations. The deal was backed by US President Donald Trump, who held separate phone calls on the matter with the two countries' leaders earlier in December. \"I expect both sides to fully honour their commitments, and hope that we can build on this progress with the upcoming New Year's and Orthodox Christmas ceasefires and, ultimately, bring this terrible War to an end,\" Trump said as it started. In Sumy, about 20 miles from the Russia border, scenes were quiet. A place used to explosions day and night, Sumy was savouring the first few moments of silence, as a damp winter fog settled over a darkened city. With three of these two-day ceasefires over the holiday period and another substantial exchange of prisoners of war expected in the coming days, there will be a significant measure of relief. But few in Ukraine expect it to last or herald a wider breakthrough. \"Kyiv and Lviv may be quiet,\" political activist Rodion Pashuk posted on X, \"but does it really make a difference whether you're killed today or tomorrow?\" Russia launched its full-scale invasion of Ukraine in February 2022 and Kyiv has been asking for a permanent truce for many years. Earlier this month, Ukrainian President Volodymyr Zelensky said Ukraine's position was \"that we should not return to war after this ceasefire\". Authorities said a Russian barrage of air attacks , including more than 80 missiles and 200 drones according to AFP, began late on Tuesday and continued in some areas throughout Wednesday prior to the ceasefire. Zelensky called Russia \"evil\" with a \"desire to destroy lives\". Nine people were killed in Zaporizhzhia in a 24-hour period, including a 34-year-old woman and her two daughters, 11 and 13. The southern city near the front line has come under heavy attack for several weeks. Six people were killed in Kyiv from late on Tuesday and throughout Wednesday. That included at least four people killed by a Russian strike in the capital's Podilskyi district in the hours before the ceasefire came in. Ukraine's foreign minister also said the offices of the International Committee of the Red Cross (ICRC) delegation in Kyiv were struck by Russia, setting the building on fire. Slightly further north in Dnipro, a 58-year-old woman died and a 79-year-old man was injured in an overnight strike into Wednesday, the regional head said. After the strikes, the EU's foreign policy chief Kaja Kallas said Moscow's \"brutality is on full display\" and \"the world will be watching\" how it respects the ceasefire agreement. 'People are so exhausted and nervous' Olha, 41, lives near Kyiv and says she has \"no words\" to explain how the last few weeks of attacks have been. \"People are so exhausted and nervous,\" she says. She is unsure about whether to trust the upcoming ceasefire. \"It's difficult, because knowing the Russians they tell one thing and do another,\" she tells the BBC. \"I don't believe 100% that we can have a calm time,\" Olha says. But she is planning on spending Christmas with friends and catching up on sleep, which she has had little of recently, and hopes the ceasefire will hold not just in cities but across the whole of Ukraine. Like many other Ukrainians, she is sceptical the ceasefires could usher in a longer period of peace. \"I don't believe the war will finish soon, honestly. And I don't have any friends who believe it will either,\" she says. \"It can be calm now,\" Olha adds, \"but after that we expect that there will be even more missile attacks.\" Ukrainians posted on social media praising the ceasefire shortly after it came into effect and voiced hopes it would lead to a longer pause in fighting. \"What we need is not a temporary pause, but a complete ceasefire and an end to the war,\" one person wrote on Wednesday. Several ceasefires \u2013 usually around Orthodox Easter - have taken place since Russia launched its full-scale invasion of Ukraine in 2022, but none have gone by without either side reporting hundreds of violations. Only a truce in the southern region of Kherson - brokered by US First Lady Melania Trump - in late October held with no breaches reported. That ceasefire - called to allow for the Russian-occupied Ukrainian town of Oleshky to be evacuated - brought quiet respite to a beleaguered frontline region which suffers near-constant shelling. Locals described the tenuous relief of being able to venture out without scanning the skies for drones or having to rush to air raid shelters for the first time in years. Millions across Ukraine will hope the three ceasefires over Christmas and New Year are as successful and bring some respite. As the fifth ann"
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.15
+		}
+	},
+	{
+		"id": "cyber-off-topic",
+		"topic": "cybersecurity",
+		"note": "Cross-topic reject (ceasefire vs cybersecurity)",
+		"article": {
+			"id": "rss_e7fa1c4aabd662a9",
+			"title": "Two-day Christmas ceasefire between Ukraine and Russia appears to hold",
+			"source": "RSS (BBC News)",
+			"url": "https://www.bbc.co.uk/news/articles/c9m228j70d4go?at_medium=RSS&amp%3Bat_campaign=rss",
+			"published_at": 1798089700000,
+			"content": "Image source, Reuters Image caption, Sixteen people were killed in aerial strikes across Ukraine ahead of the ceasefire beginning By Laura Gozzi and Paul Adams , Reporting from Sumy Published 23 December 2026 Updated 41 minutes ago A two-day Christmas ceasefire between Ukraine and Russia appears to be holding, after a barrage of Russian strikes leading up to it killed at least 16 people and injured many more, according to authorities. The ceasefire - which began at 23:00 on Wednesday (21:00 GMT) - followed a day of heavy bombardment on Ukraine's capital Kyiv, as well as Zaporizhzhia and Dnipro. It is the first of three 48-hour truces that both countries have committed to observing over the festive period. The next two will cover New Year and Orthodox Christmas on 6 and 7 January. On Thursday morning, the first 48-hour ceasefire seemed to be holding. Ukrainians greeted its arrival with a mixture of relief and scepticism. In places like Zaporizhzhia, which has been experiencing relentless Russian bombardment in recent weeks, the sudden silence caused people to discuss online how they would make the most of this moment of respite \u2013 take children to the park, visit the municipal Christmas tree or simply sleep. Shortly after the agreement came into force, both Russia and Ukraine's defence ministries said they would uphold it, but both countries also vowed to respond to violations. The deal was backed by US President Donald Trump, who held separate phone calls on the matter with the two countries' leaders earlier in December. \"I expect both sides to fully honour their commitments, and hope that we can build on this progress with the upcoming New Year's and Orthodox Christmas ceasefires and, ultimately, bring this terrible War to an end,\" Trump said as it started. In Sumy, about 20 miles from the Russia border, scenes were quiet. A place used to explosions day and night, Sumy was savouring the first few moments of silence, as a damp winter fog settled over a darkened city. With three of these two-day ceasefires over the holiday period and another substantial exchange of prisoners of war expected in the coming days, there will be a significant measure of relief. But few in Ukraine expect it to last or herald a wider breakthrough. \"Kyiv and Lviv may be quiet,\" political activist Rodion Pashuk posted on X, \"but does it really make a difference whether you're killed today or tomorrow?\" Russia launched its full-scale invasion of Ukraine in February 2022 and Kyiv has been asking for a permanent truce for many years. Earlier this month, Ukrainian President Volodymyr Zelensky said Ukraine's position was \"that we should not return to war after this ceasefire\". Authorities said a Russian barrage of air attacks , including more than 80 missiles and 200 drones according to AFP, began late on Tuesday and continued in some areas throughout Wednesday prior to the ceasefire. Zelensky called Russia \"evil\" with a \"desire to destroy lives\". Nine people were killed in Zaporizhzhia in a 24-hour period, including a 34-year-old woman and her two daughters, 11 and 13. The southern city near the front line has come under heavy attack for several weeks. Six people were killed in Kyiv from late on Tuesday and throughout Wednesday. That included at least four people killed by a Russian strike in the capital's Podilskyi district in the hours before the ceasefire came in. Ukraine's foreign minister also said the offices of the International Committee of the Red Cross (ICRC) delegation in Kyiv were struck by Russia, setting the building on fire. Slightly further north in Dnipro, a 58-year-old woman died and a 79-year-old man was injured in an overnight strike into Wednesday, the regional head said. After the strikes, the EU's foreign policy chief Kaja Kallas said Moscow's \"brutality is on full display\" and \"the world will be watching\" how it respects the ceasefire agreement. 'People are so exhausted and nervous' Olha, 41, lives near Kyiv and says she has \"no words\" to explain how the last few weeks of attacks have been. \"People are so exhausted and nervous,\" she says. She is unsure about whether to trust the upcoming ceasefire. \"It's difficult, because knowing the Russians they tell one thing and do another,\" she tells the BBC. \"I don't believe 100% that we can have a calm time,\" Olha says. But she is planning on spending Christmas with friends and catching up on sleep, which she has had little of recently, and hopes the ceasefire will hold not just in cities but across the whole of Ukraine. Like many other Ukrainians, she is sceptical the ceasefires could usher in a longer period of peace. \"I don't believe the war will finish soon, honestly. And I don't have any friends who believe it will either,\" she says. \"It can be calm now,\" Olha adds, \"but after that we expect that there will be even more missile attacks.\" Ukrainians posted on social media praising the ceasefire shortly after it came into effect and voiced hopes it would lead to a longer pause in fighting. \"What we need is not a temporary pause, but a complete ceasefire and an end to the war,\" one person wrote on Wednesday. Several ceasefires \u2013 usually around Orthodox Easter - have taken place since Russia launched its full-scale invasion of Ukraine in 2022, but none have gone by without either side reporting hundreds of violations. Only a truce in the southern region of Kherson - brokered by US First Lady Melania Trump - in late October held with no breaches reported. That ceasefire - called to allow for the Russian-occupied Ukrainian town of Oleshky to be evacuated - brought quiet respite to a beleaguered frontline region which suffers near-constant shelling. Locals described the tenuous relief of being able to venture out without scanning the skies for drones or having to rush to air raid shelters for the first time in years. Millions across Ukraine will hope the three ceasefires over Christmas and New Year are as successful and bring some respite. As the fifth ann"
+		},
+		"expect": {
+			"match": false
+		}
+	}
+]
