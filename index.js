@@ -1530,9 +1530,7 @@ export class Engine extends EventTarget {
 							db: this.db,
 							specs: partitioned.get(source) || [],
 							emit: function(articles) {
-								return this.ingestArticles(articles).catch(function(err) {
-									console.error(`[Engine] Stream ingest error (${srcName}):`, err.message)
-								})
+								return this.ingestArticles(articles)
 							}.bind(this)
 						})
 						if (!this.running || this._closed) {
