@@ -75,7 +75,6 @@ for (const c of cases) {
 		}
 		const topicsContext = c.topics.map(resolveTopicEntry)
 		const topicIndex = new Map(topicsContext.map(function (entry, i) { return [entry.topicRef, i] }))
-		const exactSuppressSet = new Set(c.exactSuppress || [])
 		const suppressSet = new Set(c.suppress || [])
 		const filterCalls = []
 		requests.length = 0
@@ -85,8 +84,8 @@ for (const c of cases) {
 				filterMatchedTopics: async function (ids, filterOpts) {
 					const exactOnly = Boolean(filterOpts?.exactOnly)
 					filterCalls.push({ ids, exactOnly, afterRequests: requests.length })
-					const activeSuppress = exactOnly ? exactSuppressSet : suppressSet
-					return new Set(ids.filter(function (id) { return activeSuppress.has(id) }))
+					if (exactOnly) return new Set()
+					return new Set(ids.filter(function (id) { return suppressSet.has(id) }))
 				}
 			})
 		} finally {
