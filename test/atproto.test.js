@@ -147,7 +147,7 @@ test("Pure AtprotoSource layering, config trimming, registry priority, and optio
 	assert.ok(bskyUrls[1].includes("public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=alice.bsky.social"))
 	// RssSource.normalizeUrl delegates to normalizeHttpUrl while preserving invalid-URL fallback
 	const rss = new RssSource()
-	assert.equal(rss.normalizeUrl("https://example.org/story?utm_source=feed&a=1#frag"), "https://example.org/story?a=1")
+	assert.equal(rss.normalizeUrl("https://example.org/story?utm_source=feed&UTM_ID=7&mrfcid=abc&at_medium=RSS&at_campaign=rss&fbclid=x&gclid=y&a=1#frag"), "https://example.org/story?a=1")
 	assert.equal(rss.normalizeUrl("not a url"), "not a url")
 })
 

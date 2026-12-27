@@ -1,5 +1,6 @@
 const URI_SCHEME_REGEX = /^[a-z][a-z0-9+.-]*:\/\//i
 const HTTP_URL_REGEX = /^https?:\/\//i
+const TRACKING_PARAMS = new Set(["fbclid", "gclid", "mrfcid", "at_medium", "at_campaign"])
 
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
 	"co.uk", "org.uk", "gov.uk", "ac.uk", "net.uk", "me.uk", "plc.uk", "ltd.uk",
@@ -46,11 +47,10 @@ export function normalizeHttpUrl (raw, baseUrl = null) {
 	}
 	if (u.protocol !== "http:" && u.protocol !== "https:") return null
 	u.hash = ""
-	u.searchParams.delete("utm_source")
-	u.searchParams.delete("utm_medium")
-	u.searchParams.delete("utm_campaign")
-	u.searchParams.delete("utm_content")
-	u.searchParams.delete("utm_term")
+	for (const key of Array.from(u.searchParams.keys())) {
+		const lower = key.toLowerCase()
+		if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) u.searchParams.delete(key)
+	}
 	return u.toString()
 }
 
