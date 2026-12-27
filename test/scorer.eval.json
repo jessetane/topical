@@ -165,5 +165,106 @@
 		"expect": {
 			"match": false
 		}
+	},
+	{
+		"id": "meta-rbc-with-stock-move",
+		"topic": "META",
+		"note": "Analyst Best Idea headline that also notes shares rising 3%",
+		"article": {
+			"id": "rss_cc59a7c594fbaec7",
+			"title": "RBC Names Meta a 2027 Best Idea as Meta Stock Rises 3%",
+			"source": "RSS (Yahoo! Finance: META News)",
+			"url": "https://finance.yahoo.com/markets/stocks/articles/rbc-names-meta-2027-best-192626312.html?.tsrc=rss",
+			"published_at": 1797881186000,
+			"content": "RBC Names Meta a 2027 Best Idea as Meta Stock Rises 3% Khac Phu Nguyen Mon, December 21, 2026 at 2:26 PM EST 2 min read This article first appeared on GuruFocus . Meta Platforms ( NASDAQ:META ) shares rose 2.98% to $733.71 at 10:35 a.m. ET on Monday after RBC named the company a top \"Best Idea\" for 2027. RBC pointed to growing use of Meta's Muse AI products before they're fully monetized, extra commercial opportunities and better computing efficiency. It's the second big endorsement in a week: JPMorgan had already picked Meta as one of only two Magnificent Seven names among its top 2027 ideas. Meta has also just taken Muse to India , its biggest WhatsApp market, with paid plans of 1,599 and 8,999 rupees a month, about $17 and $98, alongside a free tier. Warning! GuruFocus has detected 5 Warning Signs with META. Is META fairly valued? Test your thesis with our free DCF calculator. Muse is still new, so its numbers are small next to the rest of Meta. On the third-quarter call, Mark Zuckerberg said more than 10 million people in the U.S. and Canada had set up Muse accounts and about 25% of them use it on any given day. Shopping is the leading use, with more than a quarter of users buying through it and average purchases above $200 . Meanwhile the core business is paying for the build-out. Meta reported third-quarter revenue of $64.6 billion, up 26%, and capital spending of $34.91 billion, which pushed free cash flow to negative $2.12 billion. It guided to $73 billion to $76 billion of fourth-quarter revenue and $135 billion to $145 billion of capital spending for 2026. Here's the scale problem, and the opportunity, in one calculation. Ten million accounts with 25% daily use is about 2.5 million people a day, while Meta's family of apps averaged 3.64 billion daily users last quarter. Muse reaches less than a tenth of a percent of Meta's daily audience so far. That's what \"ahead of full monetization\" means: the bet is on India, the EU and the paid tiers turning a small, engaged user base into a meaningful revenue line before the spending bill catches up. The GuruFocus summary page gives Meta a GF Score of 99/100, with top marks for profitability and a strong balance sheet. At $733.71 the shares trade about 19% below the GF Value of $906.42, which GuruFocus calls modestly undervalued, so the model sees room even before Muse earns much. The fourth-quarter report should show whether revenue lands in the $73 billion to $76 billion range and whether Meta gives Muse a revenue number for the first time. Read next on GuruFocus Meta Loses UK Court Fight Over 10% Revenue Penalty Rules Cathie Wood sends wake-up call to Nvidia stock investors"
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.03
+		}
+	},
+	{
+		"id": "amzn-second-name-nuclear",
+		"topic": "AMZN",
+		"note": "Primary 20-year Amazon deal where headline leads with Vistra",
+		"article": {
+			"id": "rss_ab395b7bb1ea6ffb",
+			"title": "Vistra Soars 6% on 20-Year Amazon Nuclear Deal and 12-Reactor Beaver Valley Study",
+			"source": "RSS (Yahoo! Finance: AMZN News)",
+			"url": "https://www.tikr.com/blog/vistra-soars-6-on-20-year-amazon-nuclear-deal-and-12-reactor-beaver-valley-study?ref=yahoofinance&amp%3Btlnk=yf-261221-934gq7w8&amp%3B.tsrc=rss",
+			"published_at": 1797863479000,
+			"content": "Key Takeaways Vistra stock jumped 6% after Amazon signed a 20-year contract for Beaver Valley\u2019s nearly 1,900 MW of existing nuclear capacity. The near-term money is in those existing reactors. The 960 MW X-energy plant is still only a feasibility study. Amazon signed a PJM nuclear deal with Constellation Energy in September, and Vistra\u2019s growth is shifting to PJM. Vistra trades near its five-year average multiple and well below Constellation\u2019s, which leaves room for more upside. Vistra ( VST ) is up 6% today after Amazon ( AMZN ) signed a 20-year power purchase agreement for Beaver Valley\u2019s nearly 1,900 MW of existing nuclear capacity. Amazon will also fund a study with X-energy ( XE ) of a 12-reactor, 960 MW plant at the same Pennsylvania site. It\u2019s Amazon\u2019s second PJM nuclear deal since September, after a 20-year, 690 MW contract with Constellation Energy ( CEG ) at its Calvert Cliffs plant. The money is in the reactors already running Beaver Valley was the biggest block of Vistra\u2019s nuclear power without a long-term buyer. \u201cWe still have not contracted Beaver Valley,\u201d Vistra\u2019s Stacey Dore said on the company\u2019s third-quarter call in November. Now Amazon is buying that output for 20 years, at a price Vistra didn\u2019t give. Analysts already expected Vistra\u2019s normalized EPS to nearly double this year and keep climbing through 2028: Vistra (VST): normalized EPS, actual and consensus estimates, $ per share, fiscal 2023-2028 ( TIKR ) Those estimates came before the deal. Analysts can\u2019t add much to them until Vistra shares the terms. The 960 MW plant is still a study: Amazon will buy its power only if the feasibility work says it can go ahead. It\u2019s X-energy\u2019s third project like this with Amazon, and X-energy\u2019s first plant only got its construction permit this year. X-energy had $1.8 billion of liquidity and no debt at the end of September, so it can wait, but it has no firm order for these 12 reactors yet. TIKR tracks 25 analysts on Vistra. How many say \u201cBuy\u201d? See the full breakdown of Buy, Hold, and Sell ratings on Vistra, along with Wall Street\u2019s revenue and earnings estimates, all in one place. More than 500,000 investors use TIKR to research stocks like this one. See Vistra\u2019s Analyst Ratings Vistra\u2019s growth is moving to PJM Beaver Valley now joins Meta\u2019s 2,609 MW deal, mostly from Vistra\u2019s Ohio reactors, in PJM. Vistra\u2019s East segment, which includes PJM, already out-earned Texas in the first nine months of 2026: $2.42 billion of adjusted EBITDA against $2.12 billion. Investors still aren\u2019t paying up for any of it: Vistra (VST): forward (NTM) P/E, last 5 years ( TIKR ) Vistra traded at 15x forward earnings at the Dec. 18 close, right at its five-year average, and today\u2019s jump takes it to only about 16x. Constellation trades at 23x. The way I see it, today\u2019s jump looks earned, and there\u2019s room for more. Comanche Peak\u2019s remaining 1,200 MW is the last big nuclear block Vistra has to sell. Once Vistra shares Beaver Valley\u2019s price, we\u2019ll know what that block could fetch. So what is Vistra stock actually worth? TIKR lets you forecast the future price of any stock in less than a minute. Just enter a few assumptions into TIKR\u2019s valuation model and see what Vistra could be worth. Start from Wall Street consensus estimates, or adjust the inputs to reflect your own view of the business. It\u2019s free to use. Value Vistra for free Disclaimer: Please note that the articles on TIKR are not intended to serve as investment or financial advice from TIKR or our content team, nor are they recommendations to buy or sell any stocks. We create our content based on TIKR Terminal\u2019s investment data and analysts\u2019 estimates. Our analysis might not include recent company news or important updates. TIKR has no position in any of the stocks mentioned. Thank you for reading, and happy investing!"
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.03
+		}
+	},
+	{
+		"id": "msft-vendor-pr",
+		"topic": "MSFT",
+		"note": "Third-party ecosystem vendor PR mentioning Azure",
+		"article": {
+			"id": "rss_ef31df4dfc619ed6",
+			"title": "Azure Customers of Cloud Solution Providers Can Now Achieve Greater Savings Automatically With ProsperOps",
+			"source": "RSS (Yahoo! Finance: MSFT News)",
+			"url": "https://finance.yahoo.com/technology/articles/azure-customers-cloud-solution-providers-140000271.html?.tsrc=rss",
+			"published_at": 1794924000000,
+			"content": "now works alongside Microsoft Cloud Solution Provider partners to autonomously manage Azure commitments for the customers they serveAUSTIN, TX / ACCESS Newswire / November 17, 2026 / , a Flexera company, today announced support for Azure Microsoft Partner Agreements (MPA) billing accounts. Now, organizations that buy Azure products and services through a Cloud Solution Provider (CSP) can have autonomously manage their Azure Reservations and Savings Plans."
+		},
+		"expect": {
+			"match": false
+		}
+	},
+	{
+		"id": "nvda-broadcast-commentary",
+		"topic": "NVDA",
+		"note": "Broadcast commentary clip promo hovering near 0.5 match threshold",
+		"article": {
+			"id": "rss_4c790790cf7e396e",
+			"title": "Fmr. Intel CLO on What Boards Can Learn From Nvidia",
+			"source": "RSS (Yahoo! Finance: NVDA News)",
+			"url": "https://finance.yahoo.com/video/fmr-intel-clo-boards-learn-222431164.html?.tsrc=rss",
+			"published_at": 1796941471000,
+			"content": "Jensen Huang is meeting behind closed doors with the House Intelligence Committee as NVIDIA faces questions following a delayed 10-Q filing. April Miller Boyce, Former Chief Legal Officer at Intel, says compliance risks of this kind should reach the audit committee and full board if material. She speaks with Romaine Bostick on \"The Close.\""
+		},
+		"expect": {
+			"maxAbsDelta": 0.03
+		}
+	},
+	{
+		"id": "nvda-rhetorical-can",
+		"topic": "NVDA",
+		"note": "Rhetorical 'Can NVDA Keep the Pace?' teaser rehashing sales jump",
+		"article": {
+			"id": "rss_75c434202c67bafe",
+			"title": "NVIDIA's Data Center Sales Jump 110%: Can NVDA Keep the Pace Ahead?",
+			"source": "RSS (Yahoo! Finance: NVDA News)",
+			"url": "https://finance.yahoo.com/markets/stocks/articles/nvidias-data-center-sales-jump-122800006.html?.tsrc=rss",
+			"published_at": 1795696080000,
+			"content": "NVDA's Data Center revenues soar 110% to a record $107.6 billion, but can booming AI demand and new product ramp-ups sustain growth amid supply constraints?"
+		},
+		"expect": {
+			"maxAbsDelta": 0.03
+		},
+		"todo": "Known gap: 156-char rhetorical teaser passes match and scores ~+0.19"
+	},
+	{
+		"id": "tsla-dual-signal-eu-china",
+		"topic": "TSLA",
+		"note": "Mixed EU surge + PT raise vs Q4 China forecast cut",
+		"article": {
+			"id": "rss_eb7a898b34554b69",
+			"title": "Tesla\u2019s EU Registrations Soar 141% In November, But Piper Sandler Cuts Q4 Delivery Forecast On China Weakness",
+			"source": "RSS (Yahoo! Finance: TSLA News)",
+			"url": "https://stocktwits.com/news-articles/markets/equity/tesla-eu-registrations-soar-in-november-but-piper-sandler-cuts-q4-delivery-forecast-on-china-weakness/cNdhjMWRaIb?.tsrc=rss",
+			"published_at": 1797952900000,
+			"content": "Piper Sandler raised its price target to $490 from $475, and maintained an \u2018Overweight\u2019 rating.Tesla\u2019s market share in the EU rose to 3.1% in November from 1.4% in the previous corresponding period.Over the past 11 months, Tesla\u2019s EU registrations increased by more than 76%Tesla (TSLA) new car registrations surged in the European Union (EU) in November, while its market share more than doubled, but sluggish demand in China prompted Piper Sandler to lower its fourth-quarter (Q4) delivery forecast for the electric vehicle maker.The firm lowered its Q4 delivery estimate to 482,500 vehicles from 489,000 units, citing broader weakness in China\u2019s automotive market and limited market share gains for Tesla. The revised estimate implies a 15% year-over-year growth but a marginal decline from Q3.Still, Piper Sandler raised its price target to $490 from $475, and maintained an \u2018Overweight\u2019 rating, according to TheFly. Piper\u2019s price target is significantly higher than Wall Street\u2019s 12-month consensus estimate of $407.02, according to Koyfin.Twenty one of the 47 analysts covering the stock have a \u2018Buy\u2019 or \u2018Strong Buy\u2019 rating, 23 have \u2018Hold,\u2019 while three have a \u2018Sell\u2019 or Strong Sell\u2019 rating. TSLA shares were down around 1% at the time of writing, amid broader market weakness.Tesla\u2019s European Market Share More Than DoublesAccording to European Automobile Manufacturers\u2019 Association (ACEA) data on Tuesday, Tesla\u2019s new car registrations in the EU surged 140.7% year-over-year to 29,183 units in November, with its market share rising to 3.1% from 1.4%.Over the past 11 months, Tesla\u2019s EU registrations increased 76.4% to 227,525 vehicles.Tesla reported sharp growth across its major markets in the EU, with registrations surging nearly 257% in Germany and 479% in France.Piper Says US And Europe Could Drive Margin Growth In 2027Piper Sandler believes Tesla\u2019s growing market share in the U.S. and Europe, where the company enjoys higher margins, could help offset weakness in China. If current trends continue into next year, Tesla\u2019s revenue per vehicle and profit margins could exceed the firm\u2019s expectations.Last week, Cox Automotive said it expects Tesla\u2019s full-year U.S. sales to decline a little over 10% in 2026. However, its Q4 U.S. sales are expected to rise 3.5%.Retail Remains \u2018Bearish\u2019Retail sentiment for TSLA on Stocktwits remained in the \u2018bearish\u2019 zone over the past 24 hours.TSLA shares have shed more than 13% so far in 2026. Only Nvidia (NVDA) has declined more among its Magnificent 7 peers.Also read: GILD Stock Climbs After FDA Clears Myeloma Drug At The Center Of Its $7.8B Arcellx AcquisitionFor updates and corrections, email newsroom[at]stocktwits[dot]com."
+		},
+		"expect": {
+			"match": true,
+			"minDelta": 0.03,
+			"maxDelta": 0.15
+		}
 	}
 ]

@@ -21,7 +21,7 @@ function formatOutcome (c, res) {
 }
 
 for (const c of cases) {
-	test(`eval: ${c.id} (${c.topic})`, async function () {
+	test(`eval: ${c.id} (${c.topic})`, { todo: c.todo || false }, async function () {
 		const topic = topicById.get(c.topic)
 		assert.ok(topic, `Unknown topic: ${c.topic}`)
 		const res = await provider.evaluateAnalysis(c.topic, null, { ...c.article }, topic, { topic })
