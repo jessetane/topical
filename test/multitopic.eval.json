@@ -13,13 +13,14 @@
 	},
 	{
 		"id": "two-pass-trump-ai-chips",
-		"note": "2-pass multi-topic routing on AI chip export bill matches NVDA and rejects fine_art",
+		"note": "2-pass multi-topic routing on AI chip export bill matches NVDA, geopolitics, and regulation and rejects fine_art",
 		"article": "dedup:rss_7841ce590728ce5f",
 		"topics": ["NVDA", "AMD", "technology", "geopolitics", "regulation", "fine_art"],
 		"expectRequests": 2,
 		"expect": {
 			"NVDA": { "match": true, "maxDelta": -0.03 },
-			"geopolitics": { "match": true },
+			"geopolitics": { "match": true, "maxDelta": -0.03 },
+			"regulation": { "match": true, "maxDelta": -0.03 },
 			"fine_art": { "match": false }
 		}
 	},
@@ -49,7 +50,7 @@
 	},
 	{
 		"id": "two-pass-guggenheim-nonfin",
-		"note": "2-pass non-financial routing: Guggenheim opening matches fine_art with parity and rejects geopolitics/cybersecurity",
+		"note": "2-pass non-financial routing: Guggenheim Dezeen opening matches fine_art and rejects geopolitics/cybersecurity",
 		"article": "dedup:rss_2d26ea8cead5bb10",
 		"topics": ["fine_art", "entertainment", "real_estate", "geopolitics", "cybersecurity"],
 		"expectRequests": 2,
@@ -74,21 +75,37 @@
 		}
 	},
 	{
+		"id": "two-pass-zero-match",
+		"note": "2-pass short-circuits after Pass 1 with no scoring request when no rubric topics match",
+		"article": "scorer:fineart-pete-the-cat-reject",
+		"topics": ["NVDA", "TSLA", "energy", "cybersecurity", "healthcare", "geopolitics"],
+		"expectRequests": 1,
+		"expect": {
+			"NVDA": { "match": false, "scoreAsked": false },
+			"TSLA": { "match": false, "scoreAsked": false },
+			"energy": { "match": false, "scoreAsked": false },
+			"cybersecurity": { "match": false, "scoreAsked": false },
+			"healthcare": { "match": false, "scoreAsked": false },
+			"geopolitics": { "match": false, "scoreAsked": false }
+		}
+	},
+	{
 		"id": "two-pass-dedup-suppress",
-		"note": "2-pass filterMatchedTopics omits suppressed NVDA before scoring while sibling geopolitics and regulation still score",
+		"note": "2-pass filterMatchedTopics omits suppressed NVDA before Pass 2 scoring while sibling geopolitics and regulation still score",
 		"article": "dedup:rss_7841ce590728ce5f",
 		"topics": ["NVDA", "geopolitics", "regulation", "fine_art"],
 		"suppress": ["NVDA"],
 		"expectRequests": 2,
+		"expectFilterPhases": [false],
 		"expect": {
-			"geopolitics": { "match": true, "maxDelta": -0.03 },
-			"regulation": { "match": true, "maxDelta": -0.03 },
-			"fine_art": { "match": false }
+			"geopolitics": { "match": true, "maxDelta": -0.03, "scoreAsked": true },
+			"regulation": { "match": true, "maxDelta": -0.03, "scoreAsked": true },
+			"fine_art": { "match": false, "scoreAsked": false }
 		}
 	},
 	{
 		"id": "two-pass-mixed-unscored",
-		"note": "Inline unscored topic matches with zero delta alongside scored siblings in 2-pass mode",
+		"note": "Inline unscored topic matches with zero delta and skips scoring alongside scored siblings in 2-pass mode",
 		"article": "scorer:amzn-second-name-nuclear",
 		"topics": [
 			"AMZN",
@@ -104,32 +121,68 @@
 		],
 		"expectRequests": 2,
 		"expect": {
-			"nuclear_watch": { "match": true, "exactDelta": 0 },
-			"AMZN": { "match": true, "minDelta": 0.03 },
-			"fine_art": { "match": false }
+			"nuclear_watch": { "match": true, "exactDelta": 0, "scoreAsked": false },
+			"AMZN": { "match": true, "minDelta": 0.03, "scoreAsked": true },
+			"fine_art": { "match": false, "scoreAsked": false }
 		}
 	},
 	{
 		"id": "hydration-energy-stub",
-		"note": "Truncated stub triggers pre-score hydration, re-matches on full body, and scores Hornsea 3 positively",
+		"note": "Truncated stub triggers pre-score hydration, feeds full body and re-match question to Pass 2, and scores Hornsea 3 positively",
 		"article": "scorer:energy-hornsea-wind-farm",
 		"truncateTo": 200,
 		"topics": ["energy"],
 		"expectRequests": 2,
 		"expectHydrated": true,
+		"expectFilterPhases": [true, false],
+		"expectPass2Contains": "197 turbines",
 		"expect": {
-			"energy": { "match": true, "minDelta": 0.25 }
+			"energy": { "match": true, "minDelta": 0.25, "scoreAsked": true, "rematched": true }
 		}
 	},
 	{
 		"id": "hydration-unhydratable-stub",
-		"note": "Unhydratable truncated stub is rejected with zero delta",
+		"note": "Unhydratable truncated stub attempts hydration, skips Pass 2, and rejects with stub reason and zero delta",
 		"article": "scorer:energy-hornsea-wind-farm",
 		"truncateTo": 200,
 		"hydrateStatus": 404,
 		"topics": ["energy"],
+		"expectRequests": 1,
+		"expectHydrated": true,
+		"expectFilterPhases": [true],
 		"expect": {
-			"energy": { "match": false, "exactDelta": 0 }
+			"energy": { "match": false, "exactDelta": 0, "reasonContains": "Truncated stub could not be hydrated", "scoreAsked": false }
+		}
+	},
+	{
+		"id": "hydration-suppress-exact-only",
+		"note": "Two-phase dedup only suppresses semantic duplicates after hydration, so energy still hydrates before Pass 2 is skipped",
+		"article": "scorer:energy-hornsea-wind-farm",
+		"truncateTo": 200,
+		"topics": ["energy"],
+		"suppress": ["energy"],
+		"expectRequests": 1,
+		"expectHydrated": true,
+		"expectFilterPhases": [true, false]
+	},
+	{
+		"id": "hydration-bait-switch",
+		"note": "Pass 1 matches a museum opening teaser, then hydrated body flips fine_art re-match to false",
+		"article": {
+			"id": "eval_hydration_bait_switch",
+			"title": "Guggenheim Abu Dhabi Announces Major Opening Exhibition",
+			"source": "RSS (Arts News)",
+			"published_at": 1796996883000,
+			"content": "Opening of the new Guggenheim Abu Dhabi art museum designed by Frank Gehry on Saadiyat Island, featuring landmark contemporary sculpture and..."
+		},
+		"hydrateContent": "Editor's note: This URL was redirected to an unrelated community notice advertising a free Saturday children's craft workshop hosted at the Dover community library basement, featuring Pete the Cat coloring sheets, cardboard puppet making, and juice boxes for toddlers ages three to six. There is no museum acquisition, gallery expansion, auction sale, or fine art exhibition on this page. Parents should RSVP through the local recreation department newsletter before Friday afternoon to reserve a table seat and glue sticks.",
+		"topics": ["fine_art"],
+		"expectRequests": 2,
+		"expectHydrated": true,
+		"expectFilterPhases": [true, false],
+		"expectPass2Contains": "children's craft workshop",
+		"expect": {
+			"fine_art": { "match": false, "exactDelta": 0, "scoreAsked": true, "rematched": true }
 		}
 	}
 ]

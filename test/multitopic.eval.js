@@ -11,16 +11,21 @@ const scorerById = new Map(scorerCases.map(function (c) { return [c.id, c.articl
 const topicById = new Map(STANDARD_TOPICS.map(function (t) { return [t.id, resolveEffectiveTopic(t)] }))
 const provider = createDefaultScorerProvider()
 const realFetch = provider.fetchImpl
-let requestCount = 0
+const requests = []
 provider.fetchImpl = async function (url, opts) {
-	requestCount++
+	const payload = JSON.parse(opts.body)
+	requests.push({ state: payload.state, questionKeys: Object.keys(payload.questions) })
 	return realFetch(url, opts)
 }
 if ("articleFetchImpl" in provider) provider.articleFetchImpl = null
 
 function loadArticle (ref) {
+	if (ref && typeof ref === "object") return { ...ref }
 	const [source, id] = ref.split(":")
-	const base = source === "scorer" ? scorerById.get(id) : dedupFixture.articles[id]
+	let base
+	if (source === "scorer") base = scorerById.get(id)
+	else if (source === "dedup") base = dedupFixture.articles[id]
+	else assert.fail(`Unknown article source in ref: ${ref}`)
 	assert.ok(base, `Unknown article ref: ${ref}`)
 	return { ...base }
 }
@@ -53,49 +58,75 @@ for (const c of cases) {
 		const article = loadArticle(c.article)
 		let hydratedFetched = false
 		const prevArticleFetch = provider.articleFetchImpl
-		if (c.truncateTo) {
-			const fullText = article.content
-			article.content = fullText.slice(0, c.truncateTo).trimEnd() + "..."
+		if (c.truncateTo || c.hydrateContent) {
+			const fullText = c.hydrateContent || article.content
+			if (c.truncateTo) {
+				article.content = article.content.slice(0, c.truncateTo).trimEnd() + "..."
+			}
 			article.url = `https://example.com/${c.id}`
+			const status = c.hydrateStatus ?? 200
 			provider.articleFetchImpl = async function () {
 				hydratedFetched = true
-				if (c.hydrateStatus === 404) {
-					return new Response("Not Found", { status: 404, headers: { "content-type": "text/plain" } })
+				if (status !== 200) {
+					return new Response(`HTTP ${status}`, { status, headers: { "content-type": "text/plain" } })
 				}
 				return new Response(makeStubHtml(fullText), { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })
 			}
 		}
 		const topicsContext = c.topics.map(resolveTopicEntry)
+		const topicIndex = new Map(topicsContext.map(function (entry, i) { return [entry.topicRef, i] }))
+		const exactSuppressSet = new Set(c.exactSuppress || [])
 		const suppressSet = new Set(c.suppress || [])
 		const filterCalls = []
-		const before = requestCount
+		requests.length = 0
 		let results
 		try {
 			results = await provider.evaluateArticleMultiTopic(article, topicsContext, {
-				filterMatchedTopics: async function (ids) {
-					filterCalls.push(ids)
-					return new Set(ids.filter(function (id) { return suppressSet.has(id) }))
+				filterMatchedTopics: async function (ids, filterOpts) {
+					const exactOnly = Boolean(filterOpts?.exactOnly)
+					filterCalls.push({ ids, exactOnly, afterRequests: requests.length })
+					const activeSuppress = exactOnly ? exactSuppressSet : suppressSet
+					return new Set(ids.filter(function (id) { return activeSuppress.has(id) }))
 				}
 			})
 		} finally {
 			provider.articleFetchImpl = prevArticleFetch
 		}
-		const calls = requestCount - before
+		const calls = requests.length
 		console.log(formatSummary(c, results, calls))
 		if (c.expectRequests !== undefined) {
 			assert.equal(calls, c.expectRequests, `${c.note}: expected ${c.expectRequests} request(s), got ${calls}`)
 		}
-		if (c.minRequests !== undefined) {
-			assert.ok(calls >= c.minRequests, `${c.note}: expected >= ${c.minRequests} request(s), got ${calls}`)
-		}
 		if (c.expectHydrated !== undefined) {
 			assert.equal(hydratedFetched, c.expectHydrated, `${c.note}: expected hydratedFetched=${c.expectHydrated}, got ${hydratedFetched}`)
 		}
+		if (c.expectFilterPhases !== undefined) {
+			assert.deepEqual(
+				filterCalls.map(function (f) { return f.exactOnly }),
+				c.expectFilterPhases,
+				`${c.note}: unexpected filterMatchedTopics exactOnly phases`
+			)
+		}
+		if (c.expectPass2Contains !== undefined) {
+			assert.ok(requests.length >= 2, `${c.note}: expected >= 2 requests to inspect Pass 2 state`)
+			assert.ok(
+				requests[1].state.includes(c.expectPass2Contains),
+				`${c.note}: expected Pass 2 state to include ${JSON.stringify(c.expectPass2Contains)}`
+			)
+		}
 		for (const suppressedId of c.suppress || []) {
+			const idx = topicIndex.get(suppressedId)
+			assert.notEqual(idx, undefined, `${c.note}: suppressed topic ${suppressedId} not in topics`)
 			assert.equal(results.has(suppressedId), false, `${c.note}: suppressed topic ${suppressedId} must be omitted from results`)
-			assert.ok(filterCalls.flat().includes(suppressedId), `${c.note}: expected filterMatchedTopics to observe ${suppressedId}`)
+			const matchedPhase = filterCalls.find(function (f) { return !f.exactOnly && f.ids.includes(suppressedId) })
+			assert.ok(matchedPhase, `${c.note}: expected non-exactOnly filterMatchedTopics call to observe ${suppressedId}`)
+			assert.equal(matchedPhase.afterRequests, 1, `${c.note}: expected ${suppressedId} to be filtered right after Pass 1`)
+			const scoreKey = `t_${idx}_score`
+			const askedScore = requests.some(function (r) { return r.questionKeys.includes(scoreKey) })
+			assert.equal(askedScore, false, `${c.note}: suppressed topic ${suppressedId} must not send ${scoreKey}`)
 		}
 		for (const [topicId, rule] of Object.entries(c.expect || {})) {
+			const idx = topicIndex.get(topicId)
 			const res = results.get(topicId)
 			assert.ok(res, `${c.note}: missing result for topic ${topicId}`)
 			if (rule.match !== undefined) {
@@ -109,6 +140,22 @@ for (const c of cases) {
 			}
 			if (rule.exactDelta !== undefined) {
 				assert.equal(res.score_delta, rule.exactDelta, `${c.note} (${topicId}): expected score_delta === ${rule.exactDelta}, got ${res.score_delta}`)
+			}
+			if (rule.reasonContains !== undefined) {
+				assert.ok(
+					String(res.reason || "").includes(rule.reasonContains),
+					`${c.note} (${topicId}): expected reason to include ${JSON.stringify(rule.reasonContains)}, got ${JSON.stringify(res.reason)}`
+				)
+			}
+			if (rule.scoreAsked !== undefined) {
+				const scoreKey = `t_${idx}_score`
+				const askedScore = requests.some(function (r) { return r.questionKeys.includes(scoreKey) })
+				assert.equal(askedScore, rule.scoreAsked, `${c.note} (${topicId}): expected scoreAsked=${rule.scoreAsked}, got ${askedScore}`)
+			}
+			if (rule.rematched !== undefined) {
+				const matchKey = `t_${idx}_match`
+				const rematched = requests.slice(1).some(function (r) { return r.questionKeys.includes(matchKey) })
+				assert.equal(rematched, rule.rematched, `${c.note} (${topicId}): expected rematched=${rule.rematched}, got ${rematched}`)
 			}
 		}
 	})
