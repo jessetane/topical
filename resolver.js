@@ -223,7 +223,7 @@ export function validateAndQualifyThemes(themes, user = null, db = null, selfTop
 function extractArticleDomainDescriptors(article, sourceTypes) {
 	const sourceInstance = article.source_instance ? String(article.source_instance).toLowerCase().trim() : null
 	const sourceTemplate = article.source_template ? String(article.source_template).toLowerCase().trim() : null
-	if ((sourceInstance && !allowsDomainMatch(sourceInstance, sourceTypes)) || (sourceTemplate && !allowsDomainMatch(sourceTemplate, sourceTypes))) return []
+	if ((sourceInstance && isSourceUri(sourceInstance) && !allowsDomainMatch(sourceInstance, sourceTypes)) || (sourceTemplate && isSourceUri(sourceTemplate) && !allowsDomainMatch(sourceTemplate, sourceTypes))) return []
 	const articleUrl = article.url ? String(article.url).toLowerCase().trim() : null
 	const domains = []
 	if (sourceInstance) domains.push(...extractDomainDescriptors(sourceInstance))

@@ -577,5 +577,18 @@ test("SubscriptionIndex and isArticleSourceAllowedForTopic block domain leaks fr
 	assert.deepEqual(idx.matchArticle(aliceTemplateOnlyPost).map(function (t) { return t.id }), ["ALICE_BSKY"])
 	assert.equal(isArticleSourceAllowedForTopic(bskyRssTopic, aliceTemplateOnlyPost), false)
 	assert.deepEqual(idx.matchArticle(rssPost).map(function (t) { return t.id }), ["BSKY_RSS"])
+	const wireTopic = { id: "WIRE_RSS", owner_id: "", name: "Wire RSS", sources: ["https://www.reuters.com/rss"] }
+	db.topics.upsert(wireTopic)
+	idx.rebuild([wireTopic], db)
+	const plainLabelPost = {
+		id: "manual_reuters_1",
+		url: "https://www.reuters.com/world/story",
+		source: "Reuters",
+		source_instance: "Reuters",
+		source_template: "Reuters",
+		sources: ["Reuters"]
+	}
+	assert.equal(isArticleSourceAllowedForTopic(wireTopic, plainLabelPost), true)
+	assert.deepEqual(idx.matchArticle(plainLabelPost).map(function (t) { return t.id }), ["WIRE_RSS"])
 	db.close()
 })
