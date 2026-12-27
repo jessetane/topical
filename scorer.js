@@ -56,6 +56,7 @@ export class Scorer {
 			: analysisResult
 		const articleConfidence = typeof normalizedAnalysis?.confidence === "number" && !isNaN(normalizedAnalysis.confidence) ? normalizedAnalysis.confidence : 0.8
 		const hasScoring = isScoredTopic(effectiveTopic, db)
+		const shouldApplyScore = hasScoring && analysisResult?.score_delta !== null
 		let state = null
 		let baseScore = null
 		let newScore = null
@@ -69,79 +70,81 @@ export class Scorer {
 		if (hasScoring) {
 			const isLeaf = !isCompositeTopic(effectiveTopic)
 			const currentState = db.topicState.get(parsed.id, parsed.owner_id, { raw: true })
-			const oldScore = currentState ? currentState.score : 0.0
-			const oldConf = currentState && typeof currentState.confidence === "number" ? currentState.confidence : 0.0
-			const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
-			const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
-			delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
-			const eventAnchorMs = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
-			let effectiveUpdatedAt = eventAnchorMs
-			let blendedConf = oldConf
-			if (isLeaf) {
-				const recentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
-					? db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
-					: []
-				const step = applyLeafShift({
-					oldScore,
-					oldConfidence: oldConf,
-					lastUpdatedMs: validLastUpdated,
-					hasPriorState: Boolean(currentState),
-					rawDelta: delta,
-					articleConfidence,
-					eventTimeMs: validArticleTime,
-					commitTimeMs: liveCommitTimeMs,
-					resolveHalfLifeMs: function(refTime) {
-						return typeof db.topicState.resolveHalfLifeMs === "function"
-							? db.topicState.resolveHalfLifeMs(effectiveTopic, refTime)
-							: computeDynamicHalfLifeMs(0)
-					},
-					recentBurstShifts: recentBurst
-				})
-				baseScore = step.baseScore
-				newScore = step.newScore
-				effectiveDelta = step.effectiveDelta
-				appliedDelta = step.appliedDelta
-				burstFactor = step.burstFactor
-				ageFactor = step.ageFactor
-				effectiveUpdatedAt = step.anchorMs
-				isShift = step.isShift
-				blendedConf = step.newConfidence
-				if (liveCommitTimeMs && step.anchorMs > eventAnchorMs && (step.isShift || baseScore !== oldScore || (delta !== 0 && ageFactor < 1.0))) {
-					commitAnchoredAt = step.anchorMs
-				}
-			} else {
-				baseScore = oldScore
-				effectiveDelta = delta
-				newScore = applyScoreDelta(baseScore, effectiveDelta)
-				appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
-				isShift = appliedDelta !== 0
-				if (isShift) {
-					blendedConf = applyConfidenceUpdate(baseScore, oldConf, effectiveDelta, articleConfidence)
-				}
-			}
 			state = currentState
-			if (isShift) {
-				const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
-				const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
-				state = {
-					topic_id: parsed.id,
-					owner_id: parsed.owner_id,
-					score: newScore,
-					confidence: blendedConf,
-					score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
-					synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
-					score_at_last_shift: newScore,
-					thesis: finalThesis,
-					top_drivers: finalTopDrivers,
-					factor_attribution: currentState?.factor_attribution || null,
-					last_article_id: article.id,
-					updated_at: effectiveUpdatedAt
+			if (shouldApplyScore) {
+				const oldScore = currentState ? currentState.score : 0.0
+				const oldConf = currentState && typeof currentState.confidence === "number" ? currentState.confidence : 0.0
+				const lastUpdated = currentState?.updated_at ? (typeof currentState.updated_at === "number" ? currentState.updated_at : new Date(currentState.updated_at).getTime()) : validArticleTime
+				const validLastUpdated = (!isNaN(lastUpdated) && lastUpdated > 0) ? lastUpdated : validArticleTime
+				delta = (analysisResult && typeof analysisResult.score_delta === "number") ? analysisResult.score_delta : 0.0
+				const eventAnchorMs = currentState ? Math.max(validLastUpdated, validArticleTime) : validArticleTime
+				let effectiveUpdatedAt = eventAnchorMs
+				let blendedConf = oldConf
+				if (isLeaf) {
+					const recentBurst = (delta !== 0 && typeof db.logs?.getRecentBurstShifts === "function")
+						? db.logs.getRecentBurstShifts(parsed.id, parsed.owner_id, validArticleTime, BURST_LOOKBACK_MS)
+						: []
+					const step = applyLeafShift({
+						oldScore,
+						oldConfidence: oldConf,
+						lastUpdatedMs: validLastUpdated,
+						hasPriorState: Boolean(currentState),
+						rawDelta: delta,
+						articleConfidence,
+						eventTimeMs: validArticleTime,
+						commitTimeMs: liveCommitTimeMs,
+						resolveHalfLifeMs: function(refTime) {
+							return typeof db.topicState.resolveHalfLifeMs === "function"
+								? db.topicState.resolveHalfLifeMs(effectiveTopic, refTime)
+								: computeDynamicHalfLifeMs(0)
+						},
+						recentBurstShifts: recentBurst
+					})
+					baseScore = step.baseScore
+					newScore = step.newScore
+					effectiveDelta = step.effectiveDelta
+					appliedDelta = step.appliedDelta
+					burstFactor = step.burstFactor
+					ageFactor = step.ageFactor
+					effectiveUpdatedAt = step.anchorMs
+					isShift = step.isShift
+					blendedConf = step.newConfidence
+					if (liveCommitTimeMs && step.anchorMs > eventAnchorMs && (step.isShift || baseScore !== oldScore || (delta !== 0 && ageFactor < 1.0))) {
+						commitAnchoredAt = step.anchorMs
+					}
+				} else {
+					baseScore = oldScore
+					effectiveDelta = delta
+					newScore = applyScoreDelta(baseScore, effectiveDelta)
+					appliedDelta = Math.round((newScore - baseScore) * 10000) / 10000
+					isShift = appliedDelta !== 0
+					if (isShift) {
+						blendedConf = applyConfidenceUpdate(baseScore, oldConf, effectiveDelta, articleConfidence)
+					}
 				}
-				db.topicState.upsert(state)
+				if (isShift) {
+					const finalThesis = (currentState && currentState.thesis) ? currentState.thesis : ""
+					const finalTopDrivers = (currentState && Array.isArray(currentState.top_drivers)) ? currentState.top_drivers : []
+					state = {
+						topic_id: parsed.id,
+						owner_id: parsed.owner_id,
+						score: newScore,
+						confidence: blendedConf,
+						score_at_last_synthesis: currentState?.score_at_last_synthesis !== undefined ? currentState.score_at_last_synthesis : null,
+						synthesized_at: currentState?.synthesized_at !== undefined ? currentState.synthesized_at : null,
+						score_at_last_shift: newScore,
+						thesis: finalThesis,
+						top_drivers: finalTopDrivers,
+						factor_attribution: currentState?.factor_attribution || null,
+						last_article_id: article.id,
+						updated_at: effectiveUpdatedAt
+					}
+					db.topicState.upsert(state)
+				}
 			}
 		}
-		const appliedBurstFactor = (hasScoring && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) ? burstFactor : undefined
-		const appliedAgeFactor = (hasScoring && delta !== null && delta !== 0 && ageFactor < 1.0) ? ageFactor : undefined
+		const appliedBurstFactor = (shouldApplyScore && effectiveDelta !== null && effectiveDelta !== 0 && burstFactor < 1.0) ? burstFactor : undefined
+		const appliedAgeFactor = (shouldApplyScore && delta !== null && delta !== 0 && ageFactor < 1.0) ? ageFactor : undefined
 		let logId = null
 		let committedAt = null
 		if (article.id) {
@@ -160,9 +163,9 @@ export class Scorer {
 				article_id: article.id,
 				topic_id: parsed.id,
 				owner_id: parsed.owner_id,
-				old_score: hasScoring ? baseScore : null,
-				new_score: hasScoring ? newScore : null,
-				score_delta: hasScoring ? appliedDelta : null,
+				old_score: shouldApplyScore ? baseScore : null,
+				new_score: shouldApplyScore ? newScore : null,
+				score_delta: shouldApplyScore ? appliedDelta : null,
 				confidence: articleConfidence,
 				reason: normalizedAnalysis?.summary || normalizedAnalysis?.reason || "",
 				entities: normalizedEntities,
@@ -178,10 +181,10 @@ export class Scorer {
 			ownerId: parsed.owner_id,
 			qualifiedId: qTopic,
 			state: state,
-			analyzed: hasScoring ? { ...(normalizedAnalysis || {}), old_score: baseScore, new_score: newScore } : normalizedAnalysis,
-			applied: hasScoring ? isShift : undefined,
+			analyzed: shouldApplyScore ? { ...(normalizedAnalysis || {}), old_score: baseScore, new_score: newScore } : normalizedAnalysis,
+			applied: shouldApplyScore ? isShift : undefined,
 			isShift: isShift,
-			score_delta: hasScoring ? appliedDelta : null,
+			score_delta: shouldApplyScore ? appliedDelta : null,
 			burst_factor: appliedBurstFactor,
 			age_factor: appliedAgeFactor,
 			match: true

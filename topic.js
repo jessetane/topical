@@ -118,21 +118,32 @@ export function extractFormulaVariables (formula) {
 
 export function evaluateFormula (formula, variables = {}) {
 	if (!formula || typeof formula !== "string") return 0.0
+	let missingVar = false
 	const sanitized = formula.replace(/[a-zA-Z_][a-zA-Z0-9_]*/g, function (varName) {
 		if (Object.prototype.hasOwnProperty.call(FORMULA_MATH_CONTEXT, varName)) {
 			return `_ctx.${varName}`
 		}
-		const val = variables && variables[varName] !== undefined && variables[varName] !== null ? Number(variables[varName]) : 0.0
-		return isNaN(val) ? "0.0" : String(val)
+		const raw = variables ? variables[varName] : undefined
+		if (raw === undefined || raw === null) {
+			missingVar = true
+			return "0.0"
+		}
+		const val = Number(raw)
+		if (isNaN(val)) {
+			missingVar = true
+			return "0.0"
+		}
+		return String(val)
 	})
 	const stripped = sanitized.replace(/_ctx\.[a-zA-Z_][a-zA-Z0-9_]*/g, "0")
 	if (!/^[\d\s\+\-\*\/\(\)\.\,]+$/.test(stripped)) {
 		throw new Error(`Invalid score_formula syntax: "${formula}"`)
 	}
+	if (missingVar) return null
 	try {
 		const res = Function("_ctx", `"use strict"\nreturn (${sanitized})`)(FORMULA_MATH_CONTEXT)
 		const num = Number(res)
-		if (isNaN(num)) return 0.0
+		if (isNaN(num)) return null
 		const clamped = Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
 		return clamped === 0 ? 0.0 : clamped
 	} catch (err) {

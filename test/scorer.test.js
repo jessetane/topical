@@ -351,7 +351,58 @@ test("BaseScorer: evaluateAnalysisBatch, buildAnalysisPrompt, and evaluateFormul
 	assert.ok(prompt.includes("Match GPU and AI hardware"))
 	assert.equal(evaluateFormula("min(a, max(b, -0.5))", { a: 0.8, b: 0.3 }), 0.3)
 	assert.equal(evaluateFormula("avg(a, b) + abs(c)", { a: 0.2, b: 0.4, c: -0.1 }), 0.4)
-	assert.equal(Object.is(evaluateFormula("-clamp(a, 0, 1)", { a: null }), 0), true)
+	assert.equal(evaluateFormula("-clamp(a, 0, 1)", { a: null }), null)
+	assert.equal(evaluateFormula("clamp(a / 10, 0, 1)", {}), null)
+	assert.equal(evaluateFormula("clamp(a / 10, 0, 1)", { a: "not-a-number" }), null)
+	assert.equal(evaluateFormula("clamp(a / 10, 0, 1)", { a: 0 }), 0)
+	assert.equal(Object.is(evaluateFormula("-clamp(a, 0, 1)", { a: 0 }), 0), true)
+	assert.throws(function() {
+		evaluateFormula("a + ;", { a: null })
+	}, /Invalid score_formula syntax/)
+})
+
+test("Scorer skips state update and logs null score_delta when score_formula variable is missing", async function() {
+	const db = createDb(":memory:")
+	try {
+		db.topics.upsert({
+			id: "INCIDENT_TRACKER",
+			owner_id: "",
+			name: "Incident Tracker",
+			match: "Confirmed incidents",
+			extract: { org: "string", severity: "number" },
+			score_formula: "clamp(severity / 10, 0, 1)"
+		})
+		const now = Date.now()
+		db.topicState.upsert({
+			topic_id: "INCIDENT_TRACKER",
+			owner_id: "",
+			score: 0.4,
+			confidence: 0.8,
+			updated_at: now - 3600000
+		})
+		const mock = new MockScorer({
+			evaluator: async function() {
+				return { match: true, confidence: 0.9, reason: "Matched without severity", entities: { org: "Acme" } }
+			}
+		})
+		const scorer = new Scorer(mock, { dedup: false })
+		const article = { id: "art_null_formula", title: "Incident reported at Acme", content: "Details pending.", published_at: now }
+		db.articles.insert(article)
+		const res = await scorer.evaluateArticle(db, "INCIDENT_TRACKER", article)
+		assert.equal(res.score_delta, null)
+		assert.equal(res.isShift, false)
+		assert.equal(res.applied, undefined)
+		const stateAfter = db.topicState.get("INCIDENT_TRACKER", "", { raw: true })
+		assert.equal(stateAfter.score, 0.4)
+		const logs = db.logs.list({ articleId: "art_null_formula", event: "analyzed" })
+		assert.equal(logs.length, 1)
+		assert.equal(logs[0].score_delta, null)
+		assert.equal(logs[0].old_score, null)
+		assert.equal(logs[0].new_score, null)
+		assert.deepEqual(logs[0].entities, { org: "Acme" })
+	} finally {
+		db.close()
+	}
 })
 
 test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluation", async function() {

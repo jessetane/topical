@@ -219,8 +219,7 @@
 	{
 		"id": "extract-null-formula-var",
 		"mode": "single",
-		"todo": "Pending contract decision: topic.js silently coerces null/undefined formula variables to 0.0 (and produces -0 for negated formulas)",
-		"note": "Missing numeric field referenced by score_formula currently coerces to 0.0 instead of failing or returning null",
+		"note": "Missing numeric field referenced by score_formula skips scoring and returns null score_delta",
 		"article": "scorer:cyber-kfc-breach",
 		"topic": {
 			"id": "RANSOM_TRACKER",
@@ -237,7 +236,7 @@
 			"match": true,
 			"contains": { "organization": "KFC" },
 			"absent": ["ransom_demanded_usd"],
-			"exactDelta": 0
+			"exactDelta": null
 		}
 	},
 	{

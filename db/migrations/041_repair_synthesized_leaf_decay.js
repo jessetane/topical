@@ -72,6 +72,7 @@ export function up ({ sqlite, db }) {
 				const jev = metaObj?.jev
 				if (effective?.score_formula) {
 					rawDelta = evaluateFormula(effective.score_formula, entitiesObj || {})
+					if (rawDelta === null) continue
 				} else if (jev && (typeof jev.raw_score === "number" || typeof jev.score?.score === "number" || typeof jev.score === "number")) {
 					const scoreAns = jev.score
 					const rawScore = typeof jev.raw_score === "number" ? jev.raw_score : (typeof scoreAns?.score === "number" ? scoreAns.score : scoreAns)
