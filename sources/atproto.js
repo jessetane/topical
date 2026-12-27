@@ -315,14 +315,14 @@ export class AtprotoSource extends BaseSource {
 		return payload.did
 	}
 
-	async resolveDid (actor, signal = null) {
+	async resolveDid (actor, signal = null, resolverUrl = this.handleResolverUrl) {
 		if (typeof actor !== "string" || !actor.trim()) throw new Error(`Invalid ATProto actor: ${actor}`)
 		const trimmed = actor.trim()
 		if (isDid(trimmed)) return trimmed
 		const cached = this._readCache(this._didCache, trimmed.toLowerCase())
 		if (cached) return cached
 		if (!trimmed.includes(".") || BAD_AUTHORITY_REGEX.test(trimmed)) throw new Error(`Invalid ATProto handle: ${trimmed}`)
-		if (this.handleResolverUrl) return await this._resolveHandleViaXrpc(this.handleResolverUrl, trimmed, signal)
+		if (resolverUrl) return await this._resolveHandleViaXrpc(resolverUrl, trimmed, signal)
 		const res = await this._fetchResponse(`https://${trimmed}/.well-known/atproto-did`, "text/plain", signal)
 		const did = (await res.text()).trim()
 		if (!isDid(did)) throw new Error(`Invalid .well-known/atproto-did response for ${trimmed}`)

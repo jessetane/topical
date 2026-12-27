@@ -130,6 +130,21 @@ test("Pure AtprotoSource layering, config trimming, registry priority, and optio
 	})
 	assert.equal(await pure.resolveDid("lab.example.org"), "did:plc:lab123")
 	assert.deepEqual(seenUrls, ["https://lab.example.org/.well-known/atproto-did"])
+	// BlueskySource keeps at:// specs on .well-known/atproto-did and uses AppView only for bsky.app specs
+	const bskyUrls = []
+	const bsky = new BlueskySource({
+		fetchImpl: async function (url) {
+			const u = String(url)
+			bskyUrls.push(u)
+			if (u === "https://lab.example.org/.well-known/atproto-did") return textResponse("did:plc:lab123\n")
+			if (u.includes("public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=alice.bsky.social")) return jsonResponse({ did: "did:plc:alice" })
+			throw new Error(`Unexpected fetch: ${u}`)
+		}
+	})
+	await bsky.compileSpec({ url: "at://lab.example.org/org.example.note" })
+	await bsky.compileSpec({ url: "https://bsky.app/profile/alice.bsky.social" })
+	assert.equal(bskyUrls[0], "https://lab.example.org/.well-known/atproto-did")
+	assert.ok(bskyUrls[1].includes("public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=alice.bsky.social"))
 	// RssSource.normalizeUrl delegates to normalizeHttpUrl while preserving invalid-URL fallback
 	const rss = new RssSource()
 	assert.equal(rss.normalizeUrl("https://example.org/story?utm_source=feed&a=1#frag"), "https://example.org/story?a=1")

@@ -130,7 +130,7 @@ export class BlueskySource extends AtprotoSource {
 
 	constructor (options = {}) {
 		const appviewUrl = validateEndpointUrl(options.appviewUrl || BSKY_DEFAULT_APPVIEW_URL, ["http:", "https:"], "appviewUrl")
-		super({ ...options, handleResolverUrl: options.handleResolverUrl || appviewUrl })
+		super(options)
 		this.appviewUrl = appviewUrl
 		this.maxListMembers = validateNumber(options.maxListMembers ?? DEFAULT_MAX_LIST_MEMBERS, "maxListMembers")
 		this._listCache = new BoundedCache(500)
@@ -177,8 +177,13 @@ export class BlueskySource extends AtprotoSource {
 
 	async compileSpec (spec, signal = null) {
 		const parsed = this.parseSpecUrl(spec.url)
+		const bskyResolver = this.handleResolverUrl || this.appviewUrl
+		if (parsed?.kind === "bsky_profile") {
+			await this.resolveDid(parsed.actor, signal, bskyResolver)
+			return await super.compileSpec(spec, signal)
+		}
 		if (parsed?.kind !== "bsky_list") return await super.compileSpec(spec, signal)
-		const did = await this.resolveDid(parsed.actor, signal)
+		const did = await this.resolveDid(parsed.actor, signal, bskyResolver)
 		const listUri = `at://${did}/${BSKY_LIST_COLLECTION}/${parsed.rkey}`
 		const members = await this.resolveListMembers(listUri, signal)
 		return {
@@ -222,12 +227,13 @@ export class BlueskySource extends AtprotoSource {
 	}
 
 	async fetchSpecItems (parsed, cutoff, signal) {
+		const bskyResolver = this.handleResolverUrl || this.appviewUrl
 		if (parsed.kind === "bsky_profile") {
-			const did = await this.resolveDid(parsed.actor, signal)
+			const did = await this.resolveDid(parsed.actor, signal, bskyResolver)
 			return await this._fetchBlueskyFeed("app.bsky.feed.getAuthorFeed", { actor: did, filter: "posts_and_author_threads" }, cutoff, signal)
 		}
 		if (parsed.kind === "bsky_list") {
-			const did = await this.resolveDid(parsed.actor, signal)
+			const did = await this.resolveDid(parsed.actor, signal, bskyResolver)
 			return await this._fetchBlueskyFeed("app.bsky.feed.getListFeed", { list: `at://${did}/${BSKY_LIST_COLLECTION}/${parsed.rkey}` }, cutoff, signal)
 		}
 		return await super.fetchSpecItems(parsed, cutoff, signal)
