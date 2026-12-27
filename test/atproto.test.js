@@ -532,3 +532,40 @@ test("Engine does not swallow stream ingest rejections so AtprotoSource holds pe
 		process.off("unhandledRejection", onUnhandled)
 	}
 })
+
+test("AtprotoSource refuses oversized subscriptions past Jetstream limits while keeping healthy connections", async function () {
+	const db = createDb(":memory:")
+	const { FakeWebSocket, instances } = createFakeWebSocketClass()
+	const errors = []
+	const origError = console.error
+	console.error = function (...args) { errors.push(args.join(" ")) }
+	try {
+		const src = new AtprotoSource({
+			jetstreamUrl: "wss://jetstream.example.test/subscribe",
+			WebSocketImpl: FakeWebSocket
+		})
+		const dids = []
+		for (let i = 0; i < 10001; i++) dids.push(`did:plc:user${i}`)
+		const oversizedSpec = {
+			url: `jetstream://jetstream.example.test/subscribe?wantedCollections=org.example.note&${dids.map(function (d) { return `wantedDids=${d}` }).join("&")}`,
+			templates: new Set()
+		}
+		await src.start({ db, specs: [oversizedSpec], emit: async function () {} })
+		assert.equal(instances.length, 0, "Oversized fresh subscription must not open a doomed socket")
+		assert.ok(errors.some(function (msg) { return msg.includes("Subscription limit exceeded") }))
+		errors.length = 0
+		const healthySpec = { url: "at://did:plc:alice/org.example.note", templates: new Set() }
+		await src.updateSpecs([healthySpec])
+		assert.equal(instances.length, 1)
+		const ws = instances[0]
+		ws.open()
+		await src.updateSpecs([oversizedSpec])
+		assert.equal(ws.closed, false, "Oversized update must preserve existing healthy connection")
+		assert.equal(instances.length, 1)
+		assert.ok(errors.some(function (msg) { return msg.includes("Subscription limit exceeded") }))
+		src.stop()
+	} finally {
+		console.error = origError
+		db.close()
+	}
+})

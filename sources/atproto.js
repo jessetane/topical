@@ -11,6 +11,8 @@ const DEFAULT_CURSOR_FLUSH_MS = 5000
 const DEFAULT_MAX_RECORDS_PER_REPO = 50
 const DEFAULT_RECONNECT_BASE_MS = 1000
 const DEFAULT_RECONNECT_MAX_MS = 30000
+const MAX_JETSTREAM_DIDS = 10000
+const MAX_JETSTREAM_COLLECTIONS = 100
 const DID_REGEX = /^did:[a-z]+:[a-zA-Z0-9._:%-]+$/
 const BAD_AUTHORITY_REGEX = /[\/\\?#@\s]/
 const BAD_PATH_SEG_REGEX = /[\/\\?#\s]/
@@ -603,6 +605,10 @@ export class AtprotoSource extends BaseSource {
 			}
 		}
 		for (const [endpoint, group] of grouped.entries()) {
+			if ((!group.unfilteredDids && group.wantedDids.size > MAX_JETSTREAM_DIDS) || (!group.unfilteredCollections && group.wantedCollections.size > MAX_JETSTREAM_COLLECTIONS)) {
+				console.error(`[AtprotoSource] Subscription limit exceeded on ${endpoint} (${group.wantedDids.size}/${MAX_JETSTREAM_DIDS} DIDs, ${group.wantedCollections.size}/${MAX_JETSTREAM_COLLECTIONS} collections); refusing oversized subscription`)
+				continue
+			}
 			const nextKey = buildSubscriptionKey(group)
 			const existing = this._connections.get(endpoint)
 			if (existing && existing.subscriptionKey === nextKey && (existing.ws || existing.reconnectTimer)) {
