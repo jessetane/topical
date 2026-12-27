@@ -215,5 +215,52 @@
 			"match": false,
 			"exactDelta": 0
 		}
+	},
+	{
+		"id": "extract-null-formula-var",
+		"mode": "single",
+		"note": "Missing numeric field referenced by score_formula coerces to 0.0 instead of failing or guessing",
+		"article": "scorer:cyber-kfc-breach",
+		"topic": {
+			"id": "RANSOM_TRACKER",
+			"name": "Ransomware Demand Tracker",
+			"description": "Confirmed corporate data breaches and cyberattacks.",
+			"match": "Match primary disclosures of data breaches exposing personal records.",
+			"extract": {
+				"organization": "string (affected organization name)",
+				"ransom_demanded_usd": "number (exact ransom amount demanded in US dollars, or null if not stated)"
+			},
+			"score_formula": "clamp(ransom_demanded_usd / 1000000, 0, 1)"
+		},
+		"expect": {
+			"match": true,
+			"contains": { "organization": "KFC" },
+			"absent": ["ransom_demanded_usd"],
+			"exactDelta": 0
+		}
+	},
+	{
+		"id": "stage2-match-then-reject",
+		"mode": "stage2",
+		"note": "Stage-1 passes headline match while Stage-2 rejects on missing required extracted field and returns null score_delta/confidence without normalization",
+		"article": "scorer:energy-hornsea-wind-farm",
+		"topic": {
+			"id": "WIND_STRIKE_PRICE",
+			"name": "Offshore Wind Projects",
+			"description": "Utility-scale offshore wind farm construction and operational milestones.",
+			"match": "Match articles reporting concrete offshore wind farm capacity, turbine counts, or operational milestones.",
+			"extract": {
+				"project_name": "string (official name of the offshore wind farm)",
+				"strike_price_gbp_per_mwh": "number (required: government contract-for-difference strike price in GBP per MWh; return match=false if the article omits an explicit strike price)"
+			},
+			"score_formula": "clamp(strike_price_gbp_per_mwh / 100, 0, 1)"
+		},
+		"expectStage2Calls": 1,
+		"expect": {
+			"match": false,
+			"entities": null,
+			"exactDelta": null,
+			"exactConfidence": null
+		}
 	}
 ]
