@@ -162,6 +162,17 @@ export function resolveLeafSynthesisOptions(db, topicRef, state) {
 	}
 }
 
+export function resolveCompositeSynthesisOptions(db, topicRef, state, overrides = {}) {
+	const parsed = parseTopicId(topicRef)
+	const factorAttribution = overrides.factorAttribution !== undefined ? overrides.factorAttribution : (state?.factor_attribution || null)
+	const baselineAttribution = db?.logs?.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || state?.factor_attribution || null
+	return {
+		...overrides,
+		factorAttribution,
+		baselineAttribution
+	}
+}
+
 export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 	if (!state) return true
 	const scoreToCheck = options.score !== undefined ? options.score : state.score
@@ -192,16 +203,17 @@ export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafS
 	if (options.isClosed && options.isClosed()) return null
 	if (synthRes && !synthRes.failed) {
 		const synthNow = Date.now()
-		leafState.thesis = synthRes.thesis
-		leafState.top_drivers = synthRes.top_drivers
-		leafState.score_at_last_synthesis = leafState.score
-		leafState.synthesized_at = synthNow
-		db.topicState.updateSynthesis(parsed.id, parsed.owner_id, {
+		const updateRes = db.topicState.updateSynthesis(parsed.id, parsed.owner_id, {
 			thesis: synthRes.thesis,
 			top_drivers: synthRes.top_drivers,
 			score_at_last_synthesis: leafState.score,
 			synthesized_at: synthNow
 		})
+		if (!updateRes || updateRes.changes === 0) return null
+		leafState.thesis = synthRes.thesis
+		leafState.top_drivers = synthRes.top_drivers
+		leafState.score_at_last_synthesis = leafState.score
+		leafState.synthesized_at = synthNow
 		db.logs.insert({
 			event: "synthesized",
 			topic_id: parsed.id,
@@ -230,6 +242,13 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 	if (synthResult && !synthResult.failed) {
 		const synthNow = Date.now()
 		const regime = deriveRegimeMetricsFromAttribution(compState.factor_attribution, compState.score)
+		const updateRes = db.topicState.updateSynthesis(compTopic.id, compTopic.owner_id, {
+			thesis: synthResult.thesis,
+			top_drivers: synthResult.top_drivers,
+			score_at_last_synthesis: compState.score,
+			synthesized_at: synthNow
+		})
+		if (!updateRes || updateRes.changes === 0) return null
 		compState.thesis = synthResult.thesis
 		compState.top_drivers = synthResult.top_drivers
 		compState.score_at_last_synthesis = compState.score
@@ -240,12 +259,6 @@ export async function synthesizeAndPersistComposite(db, synthesizer, compTopic, 
 			compState.conflict = regime.conflict
 			compState.dispersion = regime.dispersion
 		}
-		db.topicState.updateSynthesis(compTopic.id, compTopic.owner_id, {
-			thesis: synthResult.thesis,
-			top_drivers: synthResult.top_drivers,
-			score_at_last_synthesis: compState.score,
-			synthesized_at: synthNow
-		})
 		db.logs.insert({
 			event: "synthesized",
 			topic_id: compTopic.id,
@@ -517,6 +530,7 @@ export async function runCompositeSynthesisWaves({
 	synthesizer,
 	dirtyComposites = [],
 	baselineCutoffMs = null,
+	engineConfig = null,
 	onSynthesized = null,
 	isClosed = null
 } = {}) {
@@ -543,13 +557,16 @@ export async function runCompositeSynthesisWaves({
 			waveQueue.push(async function() {
 				if (isClosed && isClosed()) return
 				const compTopic = item.topic
-				const compState = item.state
 				const compQualified = toQualifiedTopicId(compTopic)
 				try {
-					const synthResult = await synthesizeAndPersistComposite(db, synthesizer, compTopic, compState, cutoff, "Composite wave narrative synthesis", { isClosed })
+					const freshState = db.topicState.get(compTopic.id, compTopic.owner_id, { raw: true })
+					if (!freshState) return
+					if (engineConfig && !needsSynthesis(freshState, engineConfig, resolveCompositeSynthesisOptions(db, compTopic, freshState))) return
+					const synthResult = await synthesizeAndPersistComposite(db, synthesizer, compTopic, freshState, cutoff, "Composite wave narrative synthesis", { isClosed })
 					if (isClosed && isClosed()) return
 					if (synthResult && !synthResult.failed && typeof onSynthesized === "function") {
-						onSynthesized(compTopic, compState)
+						const liveState = db.topicState.get(compTopic.id, compTopic.owner_id)
+						if (liveState) onSynthesized(compTopic, liveState)
 					}
 				} catch (err) {
 					console.error(`[Composite] Wave synthesis error for ${compQualified}:`, err.message)
@@ -664,12 +681,10 @@ export async function rollupAndSynthesizeComposites({
 				onShift(shift, triggerArticle)
 			}
 		}
-		const baselineAttribution = db.logs?.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || previousState?.factor_attribution || null
-		const compNeedsSynth = needsSynthesis(previousState, engineConfig, {
+		const compNeedsSynth = needsSynthesis(previousState, engineConfig, resolveCompositeSynthesisOptions(db, parsed, previousState, {
 			score: rollup.score,
-			factorAttribution: rollup.factor_attribution,
-			baselineAttribution: baselineAttribution
-		})
+			factorAttribution: rollup.factor_attribution
+		}))
 		const updatedState = {
 			topic_id: parsed.id,
 			owner_id: parsed.owner_id,
@@ -698,7 +713,7 @@ export async function rollupAndSynthesizeComposites({
 		}
 	}
 	if (dirtyComposites.length > 0 && !deferSynthesis) {
-		await runCompositeSynthesisWaves({ db, synthesizer, dirtyComposites, baselineCutoffMs, onSynthesized })
+		await runCompositeSynthesisWaves({ db, synthesizer, dirtyComposites, baselineCutoffMs, engineConfig, onSynthesized })
 	}
 	return {
 		stateMap,

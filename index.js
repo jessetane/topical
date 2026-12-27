@@ -6,7 +6,7 @@ import { createDefaultSources, partitionTopicSources, syncFeedSchedules } from "
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
 import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
-import { needsSynthesis, resolveLeafSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites, runCompositeSynthesisWaves } from "./composite.js"
+import { needsSynthesis, resolveLeafSynthesisOptions, resolveCompositeSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites, runCompositeSynthesisWaves } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
@@ -868,7 +868,10 @@ export class Engine extends EventTarget {
 				if (synthRes && !synthRes.failed && !this._closed) {
 					console.log(`[Engine] Updated thesis narrative for ${item.ref}`)
 					if (pending.shouldNotify) {
-						this.broadcastEvent("synthesized", { topic_id: item.parsed.id, owner_id: item.parsed.owner_id, state: freshState })
+						const liveState = this.db.topicState.get(item.parsed.id, item.parsed.owner_id)
+						if (liveState) {
+							this.broadcastEvent("synthesized", { topic_id: item.parsed.id, owner_id: item.parsed.owner_id, state: liveState })
+						}
 					}
 				}
 			}
@@ -877,6 +880,7 @@ export class Engine extends EventTarget {
 					db: this.db,
 					synthesizer: this.synthesizer,
 					dirtyComposites: pending.dirtyComposites,
+					engineConfig: pending.effectiveConfig,
 					isClosed,
 					onSynthesized: function(compTopic, compState) {
 						if (!pending.shouldNotify || this._closed) return
@@ -893,35 +897,39 @@ export class Engine extends EventTarget {
 	}
 
 	async ensureTopicSynthesized(topicRef) {
-		if (!topicRef) return null
+		if (!topicRef || this._closed) return null
 		const parsed = parseTopicId(topicRef)
 		const rawTopic = this.db.topics.get(parsed.id, parsed.owner_id)
 		if (!rawTopic) return this.db.topicState.get(parsed.id, parsed.owner_id)
 		const effective = resolveEffectiveTopic(rawTopic, this.db)
 		const isComp = isCompositeTopic(effective)
-		let state = isComp ? await this.hydrateCompositeMath(effective) : this.db.topicState.get(parsed.id, parsed.owner_id)
+		const state = isComp ? await this.hydrateCompositeMath(effective) : this.db.topicState.get(parsed.id, parsed.owner_id)
 		if (!state) return null
 		const effectiveConfig = this.engineConfig || engineConfig
-		const synthOpts = { requireThesis: true }
-		if (isComp) {
-			synthOpts.factorAttribution = state.factor_attribution
-			synthOpts.baselineAttribution = this.db.logs?.getLatestSynthesized(parsed.id, parsed.owner_id)?.metadata_json?.factor_attribution || state.factor_attribution || null
-		} else {
-			Object.assign(synthOpts, resolveLeafSynthesisOptions(this.db, parsed, state))
-		}
+		const synthOpts = isComp
+			? resolveCompositeSynthesisOptions(this.db, parsed, state, { requireThesis: true })
+			: { requireThesis: true, ...resolveLeafSynthesisOptions(this.db, parsed, state) }
 		if (!needsSynthesis(state, effectiveConfig, synthOpts)) return state
-		if (isComp) {
-			const synthRes = await synthesizeAndPersistComposite(this.db, this.synthesizer, effective, state, Date.now() - 86400000, "Lazy on-read composite synthesis")
-			if (synthRes && !synthRes.failed) {
-				this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, state: state })
+		if (!isComp && !effective.synthesize) return state
+		return this._enqueueSynthesis(async function() {
+			if (this._closed) return null
+			const freshState = isComp ? await this.hydrateCompositeMath(effective) : this.db.topicState.get(parsed.id, parsed.owner_id)
+			if (!freshState) return null
+			const freshOpts = isComp
+				? resolveCompositeSynthesisOptions(this.db, parsed, freshState, { requireThesis: true })
+				: { requireThesis: true, ...resolveLeafSynthesisOptions(this.db, parsed, freshState) }
+			if (!needsSynthesis(freshState, effectiveConfig, freshOpts)) return freshState
+			const isClosed = function() { return this._closed }.bind(this)
+			const synthRes = isComp
+				? await synthesizeAndPersistComposite(this.db, this.synthesizer, effective, freshState, Date.now() - 86400000, "Lazy on-read composite synthesis", { isClosed })
+				: await synthesizeAndPersistLeaf(this.db, this.synthesizer, effective, freshState, "Lazy on-read leaf synthesis", { isClosed })
+			if (this._closed) return null
+			const liveState = this.db.topicState.get(parsed.id, parsed.owner_id)
+			if (synthRes && !synthRes.failed && liveState) {
+				this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, state: liveState })
 			}
-		} else if (effective.synthesize) {
-			const synthRes = await synthesizeAndPersistLeaf(this.db, this.synthesizer, effective, state, "Lazy on-read leaf synthesis")
-			if (synthRes && !synthRes.failed) {
-				this.broadcastEvent("synthesized", { topic_id: parsed.id, owner_id: parsed.owner_id, state: state })
-			}
-		}
-		return state
+			return liveState
+		}.bind(this))
 	}
 
 	async backfillTopic(topicRef, options = {}) {
