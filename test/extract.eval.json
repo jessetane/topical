@@ -219,7 +219,8 @@
 	{
 		"id": "extract-null-formula-var",
 		"mode": "single",
-		"note": "Missing numeric field referenced by score_formula coerces to 0.0 instead of failing or guessing",
+		"todo": "Pending contract decision: topic.js silently coerces null/undefined formula variables to 0.0 (and produces -0 for negated formulas)",
+		"note": "Missing numeric field referenced by score_formula currently coerces to 0.0 instead of failing or returning null",
 		"article": "scorer:cyber-kfc-breach",
 		"topic": {
 			"id": "RANSOM_TRACKER",
@@ -242,6 +243,7 @@
 	{
 		"id": "stage2-match-then-reject",
 		"mode": "stage2",
+		"todo": "Pending contract decision: stage-2 rejection skips validateAnalysisOutput and returns null score_delta/confidence instead of 0.0",
 		"note": "Stage-1 passes headline match while Stage-2 rejects on missing required extracted field and returns null score_delta/confidence without normalization",
 		"article": "scorer:energy-hornsea-wind-farm",
 		"topic": {
