@@ -174,14 +174,13 @@ export class Synthesizer {
 				const ts = log.created_at ? new Date(log.created_at) : null
 				const dateStr = (ts && !isNaN(ts.getTime())) ? `${ts.toISOString().slice(0, 16).replace("T", " ")}Z` : "Recent"
 				const deltaStr = log.score_delta > 0 ? `+${Number(log.score_delta).toFixed(2)}` : Number(log.score_delta).toFixed(2)
-				const sigStr = log.significance ? ` [${log.significance}]` : ""
 				const srcStr = log.article_source ? ` (${log.article_source})` : ""
 				const titleStr = log.article_title || "News Event"
 				const cleanContent = typeof log.article_content === "string" ? log.article_content.replace(/\s+/g, " ").trim() : ""
 				const hasDistinctContent = cleanContent && cleanContent.toLowerCase() !== titleStr.toLowerCase()
 				const snippetStr = hasDistinctContent ? `\n    Summary: ${cleanContent.length > 320 ? cleanContent.slice(0, 320) + "..." : cleanContent}` : ""
 				const reasonStr = log.reason ? `\n    Impact: ${log.reason}` : ""
-				eventLines.push(`  - [${dateStr}] (${deltaStr})${sigStr} "${titleStr}"${srcStr}${snippetStr}${reasonStr}`)
+				eventLines.push(`  - [${dateStr}] (${deltaStr}) "${titleStr}"${srcStr}${snippetStr}${reasonStr}`)
 			}
 		}
 		const customPrompt = typeof leafTopic?.synthesize === "string" ? leafTopic.synthesize : ""

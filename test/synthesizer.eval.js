@@ -50,14 +50,13 @@ function formatInputContext (c, topic) {
 				const ts = l.created_at ? new Date(l.created_at) : null
 				const dateStr = (ts && !isNaN(ts.getTime())) ? `${ts.toISOString().slice(0, 16).replace("T", " ")}Z` : "Recent"
 				const deltaStr = l.score_delta > 0 ? `+${Number(l.score_delta).toFixed(2)}` : Number(l.score_delta).toFixed(2)
-				const sigStr = l.significance ? ` [${l.significance}]` : ""
 				const srcStr = l.article_source ? ` (${l.article_source})` : ""
 				const titleStr = l.article_title || "News Event"
 				const cleanContent = typeof l.article_content === "string" ? l.article_content.replace(/\s+/g, " ").trim() : ""
 				const hasDistinctContent = cleanContent && cleanContent.toLowerCase() !== titleStr.toLowerCase()
 				const snippetStr = hasDistinctContent ? `\n    Summary: ${cleanContent.length > 320 ? cleanContent.slice(0, 320) + "..." : cleanContent}` : ""
 				const reasonStr = l.reason ? `\n    Impact: ${l.reason}` : ""
-				return `  - [${dateStr}] (${deltaStr})${sigStr} "${titleStr}"${srcStr}${snippetStr}${reasonStr}`
+				return `  - [${dateStr}] (${deltaStr}) "${titleStr}"${srcStr}${snippetStr}${reasonStr}`
 			}).join("\n")
 		const customSection = customPrompt ? `\nCUSTOM TOPIC DIRECTIVES:\n${customPrompt}` : ""
 		return `TOPIC: ${topic.name || topic.id}\nDESCRIPTION: ${topic.description || ""}\nLOOKBACK_DAYS: ${lookbackDays}\nSCORE: ${c.state.score > 0 ? "+" : ""}${c.state.score.toFixed(2)}\nCONFIDENCE: ${(c.state.confidence * 100).toFixed(0)}%\nEVENTS:\n${events}${customSection}`
