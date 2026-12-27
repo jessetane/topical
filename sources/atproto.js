@@ -392,6 +392,15 @@ export class AtprotoSource extends BaseSource {
 		conn.lastCursorFlushAt = Date.now()
 	}
 
+	_haltAndReconnect (conn) {
+		if (!this._running || this._connections.get(conn.endpoint) !== conn || conn.cursorHalted) return
+		conn.cursorHalted = true
+		conn.holdBackoff = true
+		conn.cursorQueue.length = 0
+		this._closeConnection(conn)
+		this._scheduleReconnect(conn)
+	}
+
 	_drainCursorQueue (conn) {
 		if (conn.cursorHalted) return
 		let shouldFlush = false
@@ -399,8 +408,7 @@ export class AtprotoSource extends BaseSource {
 			const head = conn.cursorQueue[0]
 			if (head.state === "pending") break
 			if (head.state === "failed") {
-				conn.cursorHalted = true
-				conn.cursorQueue.length = 0
+				this._haltAndReconnect(conn)
 				return
 			}
 			conn.cursorQueue.shift()
@@ -417,7 +425,13 @@ export class AtprotoSource extends BaseSource {
 	async _awaitEmitCursor (conn, entry, emitPromise) {
 		try {
 			await emitPromise
-			if (entry) entry.state = "ready"
+			if (entry) {
+				entry.state = "ready"
+				if (this._running && this._connections.get(conn.endpoint) === conn && conn.holdBackoff && !conn.cursorHalted) {
+					conn.holdBackoff = false
+					conn.reconnectAttempt = 0
+				}
+			}
 		} catch (err) {
 			if (entry) entry.state = "failed"
 			console.error(`[AtprotoSource] Stream emit error (cursor held at ${conn.lastCursorUs ?? "none"}): ${err?.message || err}`)
@@ -484,7 +498,7 @@ export class AtprotoSource extends BaseSource {
 		conn.ws = ws
 		ws.addEventListener("open", function () {
 			if (conn.ws !== ws) return
-			conn.reconnectAttempt = 0
+			if (!conn.holdBackoff) conn.reconnectAttempt = 0
 			try {
 				ws.send(JSON.stringify(buildOptionsUpdate(conn)))
 			} catch (err) {
@@ -537,7 +551,7 @@ export class AtprotoSource extends BaseSource {
 							if (res && typeof res.then === "function") emitPromise = res
 						} catch (err) {
 							console.error(`[AtprotoSource] Stream emit error (cursor held at ${conn.lastCursorUs ?? "none"}): ${err.message}`)
-							conn.cursorHalted = true
+							this._haltAndReconnect(conn)
 							return
 						}
 					}

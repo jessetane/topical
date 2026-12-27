@@ -247,15 +247,17 @@ test("Ordered FIFO cursor commits strictly after async emit, halts on failure, a
 	pending[1].resolve()
 	await new Promise(function (r) { setImmediate(r) })
 	assert.equal(db.kv.get(cursorKey, null), null)
-	// Rejecting p1 holds cursor and prevents advancing past p1 even for subsequent frames
+	// Rejecting p1 holds cursor, closes the socket, and automatically reconnects from last committed cursor
 	pending[0].reject(new Error("ingest down"))
 	await new Promise(function (r) { setImmediate(r) })
 	assert.equal(db.kv.get(cursorKey, null), null)
+	assert.equal(ws.closed, true)
 	ws.emitMessage({ did: "did:plc:alice", time_us: 1766700000500000, kind: "identity" })
 	assert.equal(db.kv.get(cursorKey, null), null)
-	// Reconnect resets halt flag and resumes from last committed cursor
-	ws.drop()
-	await new Promise(function (r) { setTimeout(r, 40) })
+	const deadline = Date.now() + 500
+	while (instances.length < 2 && Date.now() < deadline) {
+		await new Promise(function (r) { setTimeout(r, 5) })
+	}
 	assert.equal(instances.length, 2)
 	const ws2 = instances[1]
 	ws2.open()
@@ -470,6 +472,8 @@ test("Engine does not swallow stream ingest rejections so AtprotoSource holds pe
 		db.kv.set(cursorKey, initialCursor)
 		const src = new BlueskySource({
 			jetstreamUrl: "wss://jetstream.example.test/subscribe",
+			reconnectBaseMs: 10,
+			reconnectMaxMs: 50,
 			cursorFlushIntervalMs: 0,
 			fetchImpl: async function () { return jsonResponse({ did: "did:plc:alice" }) },
 			WebSocketImpl: FakeWebSocket
@@ -490,24 +494,39 @@ test("Engine does not swallow stream ingest rejections so AtprotoSource holds pe
 			if (failWrites) throw new Error("simulated sqlite write failure")
 			return origInsert(art)
 		}
-		// Rejecting commit with missing time_us must be observed and halt later commits
+		// Rejecting commit with missing time_us closes the socket, holds cursor, and schedules reconnect
 		ws.emitMessage({ did: "did:plc:alice", kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t0", record: { text: "Missing time_us failure", createdAt: "2026-12-26T15:59:00.000Z" } } })
 		await engine.flush()
 		await new Promise(function (r) { setImmediate(r) })
-		// Sustained write failures across t1 and t2 while cursorHalted is already true must produce zero unhandled rejections
-		ws.emitMessage({ did: "did:plc:alice", time_us: 1766700010100000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t1", record: { text: "First failing commit", createdAt: "2026-12-26T16:00:00.000Z" } } })
+		assert.equal(ws.closed, true)
+		assert.equal(db.kv.get(cursorKey), initialCursor)
+		async function waitForSocket (count) {
+			const end = Date.now() + 500
+			while (instances.length < count && Date.now() < end) {
+				await new Promise(function (r) { setTimeout(r, 5) })
+			}
+			assert.equal(instances.length, count)
+		}
+		await waitForSocket(2)
+		const ws2 = instances[1]
+		ws2.open()
+		// Sustained write failures across reconnects (and already-halted emits) must produce zero unhandled rejections
+		ws2.emitMessage({ did: "did:plc:alice", time_us: 1766700010100000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t1", record: { text: "First failing commit", createdAt: "2026-12-26T16:00:00.000Z" } } })
+		ws2.emitMessage({ did: "did:plc:alice", time_us: 1766700010200000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t2", record: { text: "Second failing commit", createdAt: "2026-12-26T16:01:00.000Z" } } })
 		await engine.flush()
 		await new Promise(function (r) { setImmediate(r) })
-		ws.emitMessage({ did: "did:plc:alice", time_us: 1766700010200000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t2", record: { text: "Second failing commit", createdAt: "2026-12-26T16:01:00.000Z" } } })
-		await engine.flush()
-		await new Promise(function (r) { setImmediate(r) })
-		// Subsequent healthy commit must still not advance cursor past the halted failure
+		assert.equal(db.kv.get(cursorKey), initialCursor)
+		// Reconnect after storage recovers replays from initialCursor and advances the cursor normally
 		failWrites = false
-		ws.emitMessage({ did: "did:plc:alice", time_us: 1766700010300000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t3", record: { text: "Post after recovery", createdAt: "2026-12-26T16:02:00.000Z" } } })
+		await waitForSocket(3)
+		const ws3 = instances[2]
+		assert.equal(new URL(ws3.url).searchParams.get("cursor"), String(initialCursor))
+		ws3.open()
+		ws3.emitMessage({ did: "did:plc:alice", time_us: 1766700010300000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t3", record: { text: "Post after recovery", createdAt: "2026-12-26T16:02:00.000Z" } } })
 		await engine.flush()
 		await new Promise(function (r) { setImmediate(r) })
 		assert.equal(unhandled.length, 0, "Rejecting stream emits must never trigger unhandledRejection")
-		assert.equal(db.kv.get(cursorKey), initialCursor, "Persisted cursor must remain held at initialCursor")
+		assert.equal(db.kv.get(cursorKey), 1766700010300000, "Persisted cursor must advance once reconnect recovers")
 		engine.stop()
 	} finally {
 		process.off("unhandledRejection", onUnhandled)
