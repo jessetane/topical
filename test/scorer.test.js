@@ -351,6 +351,7 @@ test("BaseScorer: evaluateAnalysisBatch, buildAnalysisPrompt, and evaluateFormul
 	assert.ok(prompt.includes("Match GPU and AI hardware"))
 	assert.equal(evaluateFormula("min(a, max(b, -0.5))", { a: 0.8, b: 0.3 }), 0.3)
 	assert.equal(evaluateFormula("avg(a, b) + abs(c)", { a: 0.2, b: 0.4, c: -0.1 }), 0.4)
+	assert.equal(Object.is(evaluateFormula("-clamp(a, 0, 1)", { a: null }), 0), true)
 })
 
 test("Scorer.evaluateArticleAcrossTopics and Engine.routeArticles batch evaluation", async function() {

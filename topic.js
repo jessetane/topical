@@ -132,7 +132,9 @@ export function evaluateFormula (formula, variables = {}) {
 	try {
 		const res = Function("_ctx", `"use strict"\nreturn (${sanitized})`)(FORMULA_MATH_CONTEXT)
 		const num = Number(res)
-		return isNaN(num) ? 0.0 : Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
+		if (isNaN(num)) return 0.0
+		const clamped = Math.max(-1.0, Math.min(1.0, Math.round(num * 10000) / 10000))
+		return clamped === 0 ? 0.0 : clamped
 	} catch (err) {
 		throw new Error(`Failed to evaluate score_formula "${formula}": ${err.message}`)
 	}
