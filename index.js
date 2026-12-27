@@ -396,7 +396,9 @@ export class Engine extends EventTarget {
 			const pollNow = Date.now()
 			const partitioned = partitionTopicSources(activeLeafTopics, this.sources, this.db)
 			syncFeedSchedules(this.db, partitioned, { prune: true })
-			await this._syncStreamSources(activeLeafTopics, partitioned)
+			this._syncStreamSources(activeLeafTopics, partitioned).catch(function(err) {
+				console.error("[Engine] Stream subscription sync error:", err.message)
+			})
 			const pollQueue = new Queue({ concurrency: this.pollConcurrency, autostart: false })
 			for (const source of this.sources) {
 				if (!source || source.scheduled === false) continue
@@ -1515,8 +1517,9 @@ export class Engine extends EventTarget {
 			console.error("[Engine] Scorer initialization error:", err.message)
 		}
 		if (!this.running || this._closed) return
+		let streamStartPromise = null
 		if (this._hasStreamingSources()) {
-			await this._enqueueStream(async function() {
+			streamStartPromise = this._enqueueStream(async function() {
 				if (!this.running || this._closed) return
 				const activeLeaves = await this.getActiveLeafTopics({ force: true })
 				if (!this.running || this._closed) return
@@ -1543,10 +1546,10 @@ export class Engine extends EventTarget {
 				}
 			}.bind(this))
 		}
-		if (!this.running || this._closed) return
 		this.runPollCycle().catch(function(err) {
 			console.error("[Engine] Initial poll error:", err.message)
 		})
+		if (streamStartPromise) await streamStartPromise
 	}
 
 	_stopSource(source) {

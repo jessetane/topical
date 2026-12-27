@@ -1288,3 +1288,68 @@ test("Engine stop guards queued pipeline work, serializes synthesis with ensureT
 	assert.deepEqual(qBackfill, { evaluated: 0 })
 	assert.equal(qRecompute, null)
 })
+
+test("Engine starts initial poll cycle without waiting on streaming source startup", async function() {
+	const db = createDb(":memory:")
+	db.topics.upsert({
+		id: "RIVER_A",
+		owner_id: "",
+		name: "River Monitoring A",
+		sources: ["stream://events.example.org/river-a", "https://feeds.example.org/river-a.xml"],
+		match: "River level and flow updates",
+		score: "Score hydrological significance",
+		synthesize: "Summarize river conditions"
+	})
+	let releaseStreamStart
+	let markStreamStartEntered
+	let streamStartResolved = false
+	let pollFetchCount = 0
+	let markPollDone
+	const streamStartEntered = new Promise(function(r) { markStreamStartEntered = r })
+	const streamStartGate = new Promise(function(r) { releaseStreamStart = r })
+	const pollDone = new Promise(function(r) { markPollDone = r })
+	const engine = new Engine({
+		db,
+		pollIntervalMs: 60000,
+		sources: [
+			{
+				name: "SlowStream",
+				sourceId: "SLOW_STREAM",
+				scheduled: false,
+				allowDomainMatch: false,
+				matchesUrl: function(url) { return typeof url === "string" && url.startsWith("stream://") },
+				start: async function() {
+					markStreamStartEntered()
+					await streamStartGate
+					streamStartResolved = true
+				},
+				updateSpecs: async function() {}
+			},
+			{
+				name: "MockFeed",
+				sourceId: "MOCK_FEED",
+				scheduled: true,
+				matchesUrl: function(url) { return typeof url === "string" && url.startsWith("https://feeds.example.org/") },
+				fetchArticles: async function() {
+					pollFetchCount++
+					return []
+				}
+			}
+		],
+		scorer: new Scorer({
+			name: "MockScorer",
+			evaluateArticleMultiTopic: async function() { return new Map() }
+		}, { dedup: false })
+	})
+	engine.addWatchedTopic("RIVER_A")
+	engine.addEventListener("poll_cycle_completed", function() { markPollDone() }, { once: true })
+	const startPromise = engine.start()
+	await streamStartEntered
+	await pollDone
+	assert.equal(pollFetchCount, 1, "Scheduled poll must run while streaming source start() is still pending")
+	assert.equal(streamStartResolved, false)
+	releaseStreamStart()
+	await startPromise
+	assert.equal(streamStartResolved, true)
+	engine.stop()
+})
