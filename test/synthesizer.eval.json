@@ -250,10 +250,9 @@
 		"id": "leaf-vix-custom-directive",
 		"kind": "leaf",
 		"topic": "VIX",
-		"lookbackDays": 35,
 		"note": "Custom synthesize directive on VIX must ground in volatility/options sentiment from verified shifts",
 		"state": {
-			"score": -0.3166,
+			"score": -0.2817,
 			"confidence": 0.45
 		},
 		"logs": [
@@ -263,13 +262,6 @@
 				"article_source": "RSS (Yahoo! Finance: ^VIX News)",
 				"article_title": "Wall Street's Fear Gauge Just Made History. It Could be a Bullish Signal for Stocks",
 				"article_content": "Wall Street's dramatic shift from panic to optimism has produced one of the rarest volatility reversals in stock market history, potentially setting the stage for further gains in the months ahead.The Cboe Volatility Index (VIX), widely known as Wall Street's \"fear gauge,\" traded below 19 on Wednesday morning after reaching 40 on Nov. 20. The six-session decline effectively cut the index in half, marking only the second time such a rapid reversal has occurred in nearly four decades of market data, according to figures shared by Creative Planning's Charlie Bilello.The VIX measures expected volatility in the S&P 500 over the next 30 days using options prices. Elevated readings generally reflect heightened investor anxiety, while lower levels indicate expectations of calmer market conditions.A reading of 40 typically signals significant market uncertainty. Levels below 20 are generally associated with more stable trading environments. Market data account OddStats highlighted that the VIX dropped into the teens after averaging a daily low above 25, for the first time in its historical data.The reversal coincided with a multi-day stock market recovery as investors moved away from defensive positions accumulated during the recent period of uncertainty. Market positioning appears to have played an important role in accelerating the rebound.Such reversals can generate significant buying pressure as traders close bearish positions, potentially reinforcing upward momentum across major stock indexes. Options market activity has also contributed to the recovery. Matthew Nadel, a partner at VolSignals, said declining implied volatility prompted market makers to purchase thousands of S&P 500 E-mini futures contracts to hedge their options exposure.The mechanism involves an options sensitivity known as vanna, which measures how an option's exposure to changes in the underlying asset's price responds to changes in implied volatility.As volatility declines, market makers may need to adjust their hedges by purchasing stock index futures. That buying can amplify an existing market rally. The historical implications of the VIX's dramatic decline could offer further encouragement to investors.According to Bilello's analysis of volatility data dating back to 1990, stocks have historically delivered above-average returns following some of the sharpest declines in the fear gauge. An examination of the 25 largest six-day VIX declines showed that subsequent three-month stock market returns averaged 4.1%, compared with 3% across other periods.The difference became more pronounced over a longer investment horizon. One year after those sharp volatility declines, average returns reached 17%, compared with 13% during other periods.The figures suggest that rapid improvements in market sentiment have historically coincided with favorable conditions for equities, although past performance does not guarantee future returns. The latest reversal also comes during December, a month historically associated with positive stock market seasonality as investors approach the end of the calendar year.However, a falling VIX does not necessarily mean that the economic or geopolitical risks responsible for the initial volatility have disappeared. Corporate earnings expectations, Federal Reserve policy, economic data, and developments affecting major technology companies could still disrupt the recovery."
-			},
-			{
-				"created_at": 1795634924069,
-				"score_delta": -0.0349,
-				"article_source": "RSS (US Top News and Analysis)",
-				"article_title": "Bullish hopes spring as traders bet against a higher VIX: Options Action Live",
-				"article_content": "With stocks mounting a comeback Wednesday, options trading across a few key volatility products suggests big swings in stocks may dampen in the near term."
 			}
 		],
 		"expect": {
