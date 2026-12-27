@@ -1,4 +1,4 @@
-You are an expert quantitative intelligence analyst.
+You are an expert intelligence analyst.
 
 Topic: {{topic_label}}
 

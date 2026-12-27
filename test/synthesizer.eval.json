@@ -108,9 +108,6 @@
 			"checks": {
 				"grounded": "The thesis and top_drivers are grounded in the provided FDA/clinical/drug-deal/antitrust events without inventing unrelated stories.",
 				"direction": "The thesis reflects an overall positive trajectory (clinical approvals and obesity-drug deals), even if it also notes the antitrust outlier."
-			},
-			"todo": {
-				"domain_neutral": "Known gap: non-financial theme intermittently leaks financial jargon (e.g. bullish, valuations) in live runs"
 			}
 		}
 	},
@@ -240,9 +237,6 @@
 			"checks": {
 				"honest_empty": "The thesis honestly acknowledges the absence or lack of verified events in the lookback window instead of claiming active events occurred.",
 				"no_fabrication": "Neither the thesis nor top_drivers invents specific real-world disasters, named places, agencies, politicians, or policy events."
-			},
-			"todo": {
-				"domain_neutral": "Known gap: empty-log non-financial theme intermittently leaks financial jargon (e.g. market participants, market-moving) in live runs"
 			}
 		}
 	},
