@@ -1,0 +1,219 @@
+[
+	{
+		"id": "extract-hornsea-formula",
+		"mode": "single",
+		"note": "Single-article typed extraction with absent strike price kept null and score_formula computed",
+		"article": "scorer:energy-hornsea-wind-farm",
+		"topic": {
+			"id": "WIND_PROJECTS",
+			"name": "Offshore Wind Projects",
+			"description": "Utility-scale offshore wind farm construction and operational milestones.",
+			"match": "Match articles reporting concrete offshore wind farm capacity, turbine counts, or operational milestones.",
+			"extract": {
+				"project_name": "string (official name of the offshore wind farm)",
+				"capacity_gw": "number (total renewable power capacity in gigawatts when fully operational)",
+				"turbine_count": "integer (total number of turbines planned)",
+				"is_operational": "boolean (true if first power has already been generated)",
+				"strike_price_gbp_per_mwh": "number (government contract-for-difference strike price in GBP per MWh, or null if not stated)"
+			},
+			"score_formula": "clamp(capacity_gw / 5, 0, 1)"
+		},
+		"expect": {
+			"match": true,
+			"contains": { "project_name": "Hornsea 3" },
+			"approx": { "capacity_gw": { "value": 2.9, "tol": 0.05 } },
+			"equals": { "turbine_count": 197, "is_operational": true },
+			"absent": ["strike_price_gbp_per_mwh"],
+			"deltaApprox": { "value": 0.58, "tol": 0.01 }
+		}
+	},
+	{
+		"id": "extract-kfc-breach-nulls",
+		"mode": "single",
+		"note": "Breach extraction leaves unstated ransom amount null and computes negative formula delta",
+		"article": "scorer:cyber-kfc-breach",
+		"topic": {
+			"id": "BREACH_TRACKER",
+			"name": "Data Breach Tracker",
+			"description": "Confirmed corporate data breaches exposing customer or employee personal records.",
+			"match": "Match primary disclosures of data breaches exposing personal records.",
+			"extract": {
+				"organization": "string (affected organization name)",
+				"max_affected_millions": "number (maximum potentially affected customers or users in millions)",
+				"ransom_demanded_usd": "number (exact ransom amount demanded in US dollars, or null if not stated)"
+			},
+			"score_formula": "-clamp(max_affected_millions / 25, 0, 1)"
+		},
+		"expect": {
+			"match": true,
+			"contains": { "organization": "KFC" },
+			"approx": { "max_affected_millions": { "value": 17.45, "tol": 0.05 } },
+			"absent": ["ransom_demanded_usd"],
+			"deltaApprox": { "value": -0.698, "tol": 0.005 }
+		}
+	},
+	{
+		"id": "extract-irrelevant-reject",
+		"mode": "single",
+		"note": "Irrelevant article returns match=false, entities=null, and zero delta",
+		"article": "scorer:fineart-pete-the-cat-reject",
+		"topic": {
+			"id": "BREACH_TRACKER",
+			"name": "Data Breach Tracker",
+			"description": "Confirmed corporate data breaches exposing customer or employee personal records.",
+			"match": "Match primary disclosures of data breaches exposing personal records.",
+			"extract": {
+				"organization": "string (affected organization name)",
+				"max_affected_millions": "number (maximum potentially affected customers or users in millions)"
+			},
+			"score_formula": "-clamp(max_affected_millions / 25, 0, 1)"
+		},
+		"expect": {
+			"match": false,
+			"entities": null,
+			"exactDelta": 0
+		}
+	},
+	{
+		"id": "extract-batch-mixed",
+		"mode": "batch",
+		"note": "Multi-article batch preserves article_index alignment and avoids cross-article entity bleed",
+		"articles": [
+			"scorer:cyber-kfc-breach",
+			"scorer:fineart-pete-the-cat-reject",
+			"dedup:rss_8d6fb431b6771e50"
+		],
+		"topic": {
+			"id": "BREACH_TRACKER",
+			"name": "Data Breach Tracker",
+			"description": "Confirmed corporate data breaches exposing customer or employee personal records.",
+			"match": "Match primary disclosures of data breaches exposing personal records.",
+			"extract": {
+				"organization": "string (affected organization name)",
+				"max_affected_millions": "number (maximum potentially affected customers or users in millions)",
+				"ransom_demanded_usd": "number (exact ransom amount demanded in US dollars, or null if not stated)"
+			},
+			"score_formula": "-clamp(max_affected_millions / 25, 0, 1)"
+		},
+		"expectBatch": [
+			{
+				"match": true,
+				"contains": { "organization": "KFC" },
+				"approx": { "max_affected_millions": { "value": 17.45, "tol": 0.05 } },
+				"absent": ["ransom_demanded_usd"],
+				"deltaApprox": { "value": -0.698, "tol": 0.005 }
+			},
+			{
+				"match": false,
+				"entities": null,
+				"exactDelta": 0
+			},
+			{
+				"match": true,
+				"contains": { "organization": "Casio" },
+				"approx": { "max_affected_millions": { "value": 1.35, "tol": 0.05 } },
+				"absent": ["ransom_demanded_usd"],
+				"deltaApprox": { "value": -0.054, "tol": 0.005 }
+			}
+		]
+	},
+	{
+		"id": "extract-nonfin-guggenheim",
+		"mode": "single",
+		"note": "Non-financial cultural extraction populates gallery count and leaves unstated ticket price null",
+		"article": "dedup:rss_2d26ea8cead5bb10",
+		"topic": {
+			"id": "MUSEUM_OPENINGS",
+			"name": "Museum Openings",
+			"description": "Major museum and cultural institution openings worldwide.",
+			"match": "Match articles reporting major museum openings or inaugurating cultural institutions.",
+			"extract": {
+				"museum_name": "string (name of the museum)",
+				"architect": "string (lead architect name)",
+				"gallery_count": "integer (number of galleries displaying art)",
+				"admission_price_usd": "number (adult ticket admission price in USD, or null if not stated)"
+			}
+		},
+		"expect": {
+			"match": true,
+			"contains": { "museum_name": "Guggenheim Abu Dhabi", "architect": "Gehry" },
+			"equals": { "gallery_count": 28 },
+			"absent": ["admission_price_usd"],
+			"exactDelta": 0
+		}
+	},
+	{
+		"id": "stage2-formula-only",
+		"mode": "stage2",
+		"note": "Stage-1 match gates Stage-2 extraction and computes score_formula without rubric scoring",
+		"article": "scorer:energy-hornsea-wind-farm",
+		"topic": {
+			"id": "WIND_PROJECTS",
+			"name": "Offshore Wind Projects",
+			"description": "Utility-scale offshore wind farm construction and operational milestones.",
+			"match": "Match articles reporting concrete offshore wind farm capacity, turbine counts, or operational milestones.",
+			"extract": {
+				"project_name": "string (official name of the offshore wind farm)",
+				"capacity_gw": "number (total renewable power capacity in gigawatts when fully operational)",
+				"strike_price_gbp_per_mwh": "number (government contract-for-difference strike price in GBP per MWh, or null if not stated)"
+			},
+			"score_formula": "clamp(capacity_gw / 5, 0, 1)"
+		},
+		"expectStage2Calls": 1,
+		"expect": {
+			"match": true,
+			"contains": { "project_name": "Hornsea 3" },
+			"approx": { "capacity_gw": { "value": 2.9, "tol": 0.05 } },
+			"absent": ["strike_price_gbp_per_mwh"],
+			"deltaApprox": { "value": 0.58, "tol": 0.01 }
+		}
+	},
+	{
+		"id": "stage2-rubric-plus-extract",
+		"mode": "stage2",
+		"note": "Stage-1 rubric provides negative score_delta while Stage-2 populates structured entities",
+		"article": "scorer:cyber-kfc-breach",
+		"topic": {
+			"id": "BREACH_TRACKER",
+			"name": "Data Breach Tracker",
+			"description": "Confirmed corporate data breaches exposing customer or employee personal records.",
+			"match": "Match primary disclosures of data breaches exposing personal records.",
+			"score": "Score severity of the data breach: +1.0 indicates containment or resolved risk; -1.0 indicates severe large-scale personal data exposure.",
+			"extract": {
+				"organization": "string (affected organization name)",
+				"max_affected_millions": "number (maximum potentially affected customers or users in millions)",
+				"ransom_demanded_usd": "number (exact ransom amount demanded in US dollars, or null if not stated)"
+			}
+		},
+		"expectStage2Calls": 1,
+		"expect": {
+			"match": true,
+			"contains": { "organization": "KFC" },
+			"approx": { "max_affected_millions": { "value": 17.45, "tol": 0.05 } },
+			"absent": ["ransom_demanded_usd"],
+			"maxDelta": -0.25
+		}
+	},
+	{
+		"id": "stage2-nonmatch-skips-extract",
+		"mode": "stage2",
+		"note": "Stage-1 rejection short-circuits before Stage-2 extraction runs",
+		"article": "scorer:fineart-pete-the-cat-reject",
+		"topic": {
+			"id": "BREACH_TRACKER",
+			"name": "Data Breach Tracker",
+			"description": "Confirmed corporate data breaches exposing customer or employee personal records.",
+			"match": "Match primary disclosures of data breaches exposing personal records.",
+			"extract": {
+				"organization": "string (affected organization name)",
+				"max_affected_millions": "number (maximum potentially affected customers or users in millions)"
+			},
+			"score_formula": "-clamp(max_affected_millions / 25, 0, 1)"
+		},
+		"expectStage2Calls": 0,
+		"expect": {
+			"match": false,
+			"exactDelta": 0
+		}
+	}
+]
