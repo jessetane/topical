@@ -61,6 +61,21 @@ test("Provider concurrency defaults: Jev uses 10, Gemini uses 3, with override s
 	assert.equal(customSynth.concurrency, 4)
 })
 
+test("GeminiScorer ignores scorer.model when engineConfig targets another provider", function() {
+	const prev = process.env.SCORER_MODEL
+	delete process.env.SCORER_MODEL
+	try {
+		const fallbackDefault = new GeminiScorer("dummy-key", null, { engineConfig: { scorer: { provider: "jev", model: "jev-latest" } } })
+		assert.equal(fallbackDefault.model, "gemini-2.5-flash")
+		const fallbackGeminiCfg = new GeminiScorer("dummy-key", null, { engineConfig: { scorer: { provider: "jev", model: "jev-latest" }, gemini: { model: "gemini-2.5-pro" } } })
+		assert.equal(fallbackGeminiCfg.model, "gemini-2.5-pro")
+		const explicitGeminiScorer = new GeminiScorer("dummy-key", null, { engineConfig: { scorer: { provider: "gemini", model: "gemini-2.5-flash-lite" } } })
+		assert.equal(explicitGeminiScorer.model, "gemini-2.5-flash-lite")
+	} finally {
+		if (prev !== undefined) process.env.SCORER_MODEL = prev
+	}
+})
+
 test("Scorer applies temporal elasticity / decay and symmetric additive score deltas based on article published_at", async function() {
 	const db = createDb(":memory:")
 	db.topics.upsert({

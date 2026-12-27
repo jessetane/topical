@@ -12,7 +12,8 @@ export class GeminiScorer extends BaseScorer {
 		const envModel = process.env.SCORER_MODEL
 		const envConcurrency = process.env.SCORER_CONCURRENCY
 		this.apiKey = apiKey || envKey || cfg.scorer?.api_key || cfg.gemini?.api_key || ""
-		this.model = model || envModel || cfg.scorer?.model || cfg.gemini?.model || "gemini-2.5-flash"
+		const cfgScorerModel = (cfg.scorer?.provider || "gemini").toLowerCase().trim() === "gemini" ? cfg.scorer?.model : null
+		this.model = model || envModel || cfgScorerModel || cfg.gemini?.model || "gemini-2.5-flash"
 		this.concurrency = (typeof options.concurrency === "number") ? options.concurrency : (envConcurrency ? parseInt(envConcurrency, 10) : (cfg.scorer?.concurrency || 3))
 		this.engineConfig = cfg
 		this.ai = null
