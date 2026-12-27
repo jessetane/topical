@@ -587,3 +587,59 @@ test("AtprotoSource refuses oversized subscriptions past Jetstream limits while 
 		db.close()
 	}
 })
+
+test("AtprotoSource logs full Jetstream WebSocket lifecycle transitions", async function () {
+	const db = createDb(":memory:")
+	const { FakeWebSocket, instances } = createFakeWebSocketClass()
+	const logs = []
+	const warns = []
+	const errors = []
+	const origLog = console.log
+	const origWarn = console.warn
+	const origError = console.error
+	console.log = function (...args) { logs.push(args.join(" ")) }
+	console.warn = function (...args) { warns.push(args.join(" ")) }
+	console.error = function (...args) { errors.push(args.join(" ")) }
+	try {
+		const src = new AtprotoSource({
+			jetstreamUrl: "wss://jetstream.example.test/subscribe",
+			WebSocketImpl: FakeWebSocket,
+			reconnectBaseMs: 500,
+			reconnectMaxMs: 5000
+		})
+		await src.start({
+			db,
+			specs: [{ url: "at://did:plc:alice/org.example.note", templates: new Set() }],
+			emit: async function () {}
+		})
+		const ws = instances[0]
+		ws.open()
+		ws.dispatchEvent(Object.assign(new Event("error"), { message: "socket reset" }))
+		ws.readyState = FakeWebSocket.CLOSED
+		ws.dispatchEvent(Object.assign(new Event("close"), { code: 1006, reason: "idle timeout", wasClean: false }))
+		assert.ok(logs.some(function (m) { return m.includes("Connecting to Jetstream") && m.includes("dids=1") && m.includes("cursor=live") }))
+		assert.ok(logs.some(function (m) { return m.includes("Connected to Jetstream") && m.includes("options_update:") }))
+		assert.ok(errors.some(function (m) { return m.includes("Jetstream WebSocket error") && m.includes("socket reset") }))
+		assert.ok(warns.some(function (m) { return m.includes("Jetstream WebSocket closed") && m.includes("code=1006") && m.includes("idle timeout") && m.includes("wasClean=false") }))
+		assert.ok(logs.some(function (m) { return m.includes("Reconnecting to Jetstream") && m.includes("in 500ms") && m.includes("attempt=1") }))
+		warns.length = 0
+		src.stop()
+		assert.equal(warns.length, 0, "Intentional stop must not log an unexpected close warning")
+		// Also verify intentional close logs reason=shutdown on an open socket
+		await src.start({
+			db,
+			specs: [{ url: "at://did:plc:alice/org.example.note", templates: new Set() }],
+			emit: async function () {}
+		})
+		instances[1].open()
+		logs.length = 0
+		src.stop()
+		assert.ok(logs.some(function (m) { return m.includes("Closing Jetstream WebSocket") && m.includes("reason=shutdown") }))
+		assert.equal(warns.length, 0)
+	} finally {
+		console.log = origLog
+		console.warn = origWarn
+		console.error = origError
+		db.close()
+	}
+})

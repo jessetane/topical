@@ -399,7 +399,7 @@ export class AtprotoSource extends BaseSource {
 		conn.cursorHalted = true
 		conn.holdBackoff = true
 		conn.cursorQueue.length = 0
-		this._closeConnection(conn)
+		this._closeConnection(conn, "emit_failure")
 		this._scheduleReconnect(conn)
 	}
 
@@ -460,7 +460,7 @@ export class AtprotoSource extends BaseSource {
 		if (emitPromise) this._awaitEmitCursor(conn, entry, emitPromise)
 	}
 
-	_closeConnection (conn) {
+	_closeConnection (conn, reason = "shutdown") {
 		this._flushCursor(conn)
 		if (conn.reconnectTimer) {
 			clearTimeout(conn.reconnectTimer)
@@ -468,13 +468,19 @@ export class AtprotoSource extends BaseSource {
 		}
 		const ws = conn.ws
 		conn.ws = null
-		if (ws && (ws.readyState === 0 || ws.readyState === 1)) ws.close()
+		if (ws && (ws.readyState === 0 || ws.readyState === 1)) {
+			const openMs = conn.openedAt ? (Date.now() - conn.openedAt) : 0
+			console.log(`[AtprotoSource] Closing Jetstream WebSocket on ${conn.endpoint} (reason=${reason}, openMs=${openMs}, cursor=${conn.lastCursorUs ?? "none"})`)
+			ws.close()
+		}
+		conn.openedAt = null
 	}
 
 	_scheduleReconnect (conn) {
 		if (!this._running || conn.reconnectTimer) return
 		const delay = Math.min(this.reconnectMaxMs, this.reconnectBaseMs * Math.pow(2, Math.min(conn.reconnectAttempt, 20)))
 		conn.reconnectAttempt = Math.min(conn.reconnectAttempt + 1, 20)
+		console.log(`[AtprotoSource] Reconnecting to Jetstream ${conn.endpoint} in ${delay}ms (attempt=${conn.reconnectAttempt}, cursor=${conn.lastCursorUs ?? "live"})`)
 		conn.reconnectTimer = setTimeout(function () {
 			conn.reconnectTimer = null
 			if (!this._running || this._connections.get(conn.endpoint) !== conn) return
@@ -487,6 +493,8 @@ export class AtprotoSource extends BaseSource {
 		if (!this._running) return
 		conn.cursorHalted = false
 		conn.cursorQueue = []
+		conn.openedAt = null
+		console.log(`[AtprotoSource] Connecting to Jetstream ${conn.endpoint} (dids=${conn.unfilteredDids ? "*" : conn.wantedDids.size}, collections=${conn.unfilteredCollections ? "*" : conn.wantedCollections.size}, routes=${conn.routes.length}, cursor=${conn.lastCursorUs ?? "live"})`)
 		let ws
 		try {
 			const WebSocketImpl = this._WebSocketImpl || globalThis.WebSocket
@@ -500,12 +508,15 @@ export class AtprotoSource extends BaseSource {
 		conn.ws = ws
 		ws.addEventListener("open", function () {
 			if (conn.ws !== ws) return
+			conn.openedAt = Date.now()
 			if (!conn.holdBackoff) conn.reconnectAttempt = 0
 			try {
-				ws.send(JSON.stringify(buildOptionsUpdate(conn)))
+				const frame = JSON.stringify(buildOptionsUpdate(conn))
+				ws.send(frame)
+				console.log(`[AtprotoSource] Connected to Jetstream ${conn.endpoint} (sent options_update: ${Buffer.byteLength(frame)} bytes)`)
 			} catch (err) {
 				console.error(`[AtprotoSource] Failed to send Jetstream options_update on ${conn.endpoint}: ${err.message}`)
-				this._closeConnection(conn)
+				this._closeConnection(conn, "options_update_error")
 				this._scheduleReconnect(conn)
 			}
 		}.bind(this))
@@ -513,14 +524,18 @@ export class AtprotoSource extends BaseSource {
 			if (conn.ws !== ws || !this._running) return
 			this._handleMessage(conn, event.data)
 		}.bind(this))
-		ws.addEventListener("error", function () {
+		ws.addEventListener("error", function (event) {
 			if (conn.ws !== ws || !this._running) return
-			console.error(`[AtprotoSource] Jetstream WebSocket error on ${conn.endpoint}`)
+			const detail = event?.message || event?.error?.message || ""
+			console.error(`[AtprotoSource] Jetstream WebSocket error on ${conn.endpoint}${detail ? `: ${detail}` : ""}`)
 		}.bind(this))
-		ws.addEventListener("close", function () {
+		ws.addEventListener("close", function (event) {
 			if (conn.ws !== ws) return
+			const openMs = conn.openedAt ? (Date.now() - conn.openedAt) : 0
 			conn.ws = null
+			conn.openedAt = null
 			this._flushCursor(conn)
+			console.warn(`[AtprotoSource] Jetstream WebSocket closed on ${conn.endpoint} (code=${event?.code ?? "none"}, reason=${JSON.stringify(event?.reason || "")}, wasClean=${Boolean(event?.wasClean)}, openMs=${openMs}, cursor=${conn.lastCursorUs ?? "none"})`)
 			if (this._running) this._scheduleReconnect(conn)
 		}.bind(this))
 	}
@@ -600,7 +615,7 @@ export class AtprotoSource extends BaseSource {
 		this._prevRoutesByUrl = nextRoutesByUrl
 		for (const [endpoint, conn] of Array.from(this._connections.entries())) {
 			if (!grouped.has(endpoint)) {
-				this._closeConnection(conn)
+				this._closeConnection(conn, "endpoint_removed")
 				this._connections.delete(endpoint)
 			}
 		}
@@ -615,7 +630,7 @@ export class AtprotoSource extends BaseSource {
 				existing.routes = group.routes
 				continue
 			}
-			if (existing) this._closeConnection(existing)
+			if (existing) this._closeConnection(existing, "subscription_changed")
 			const cursorKey = this._cursorKey(endpoint)
 			const savedCursor = existing ? existing.lastCursorUs : this._loadCursor(cursorKey)
 			const conn = {
@@ -632,6 +647,7 @@ export class AtprotoSource extends BaseSource {
 				lastCursorFlushAt: existing ? existing.lastCursorFlushAt : Date.now(),
 				cursorQueue: [],
 				cursorHalted: false,
+				openedAt: null,
 				ws: null,
 				reconnectTimer: null,
 				reconnectAttempt: 0
