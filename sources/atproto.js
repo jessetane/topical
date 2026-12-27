@@ -384,7 +384,14 @@ export class AtprotoSource extends BaseSource {
 
 	_loadCursor (cursorKey) {
 		if (!this._db?.kv || typeof this._db.kv.get !== "function") return null
-		return parsePositiveSafeInt(this._db.kv.get(cursorKey, null))
+		const saved = parsePositiveSafeInt(this._db.kv.get(cursorKey, null))
+		if (!saved) return null
+		const minCursorUs = Math.max(1, (Date.now() - this.maxAgeMs) * 1000)
+		if (saved < minCursorUs) {
+			console.warn(`[AtprotoSource] Clamping stale Jetstream cursor for ${cursorKey} from ${saved} to ${minCursorUs} (maxAgeMs=${this.maxAgeMs})`)
+			return minCursorUs
+		}
+		return saved
 	}
 
 	_flushCursor (conn) {

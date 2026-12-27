@@ -464,11 +464,12 @@ test("Large DID lists keep Jetstream URL short via requireHello + options_update
 		WebSocketImpl: FakeWebSocket
 	})
 	const cursorKey = "atproto_jetstream_cursor:wss://jetstream.example.test/subscribe"
-	db.kv.set(cursorKey, 1766700009000000)
+	const recentCursor = (Date.now() - 60_000) * 1000
+	db.kv.set(cursorKey, recentCursor)
 	const listSpecs = partitionTopicSources([{ id: "BIG", owner_id: "", sources: ["https://bsky.app/profile/owner.bsky.social/lists/3kbig"] }], [src], db).get(src)
 	await src.start({ db, specs: listSpecs, emit: function () {} })
 	const ws1 = instances[0]
-	assert.equal(ws1.url, "wss://jetstream.example.test/subscribe?requireHello=true&cursor=1766700009000000")
+	assert.equal(ws1.url, `wss://jetstream.example.test/subscribe?requireHello=true&cursor=${recentCursor}`)
 	ws1.open()
 	assert.deepEqual(ws1.sent, [{ type: "options_update", payload: { wantedDids: manyDids, wantedCollections: ["app.bsky.feed.post"] } }])
 	// Unfiltered jetstream:// omits wantedDids and wantedCollections keys from options_update
@@ -490,7 +491,7 @@ test("Engine does not swallow stream ingest rejections so AtprotoSource holds pe
 	try {
 		db.topics.upsert({ id: "ALICE", owner_id: "", name: "Alice", sources: ["https://bsky.app/profile/alice.bsky.social"] })
 		const cursorKey = "atproto_jetstream_cursor:wss://jetstream.example.test/subscribe"
-		const initialCursor = 1766700010000000
+		const initialCursor = (Date.now() - 60_000) * 1000
 		db.kv.set(cursorKey, initialCursor)
 		const src = new BlueskySource({
 			jetstreamUrl: "wss://jetstream.example.test/subscribe",
@@ -533,8 +534,8 @@ test("Engine does not swallow stream ingest rejections so AtprotoSource holds pe
 		const ws2 = instances[1]
 		ws2.open()
 		// Sustained write failures across reconnects (and already-halted emits) must produce zero unhandled rejections
-		ws2.emitMessage({ did: "did:plc:alice", time_us: 1766700010100000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t1", record: { text: "First failing commit", createdAt: "2026-12-26T16:00:00.000Z" } } })
-		ws2.emitMessage({ did: "did:plc:alice", time_us: 1766700010200000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t2", record: { text: "Second failing commit", createdAt: "2026-12-26T16:01:00.000Z" } } })
+		ws2.emitMessage({ did: "did:plc:alice", time_us: initialCursor + 100_000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t1", record: { text: "First failing commit", createdAt: "2026-12-26T16:00:00.000Z" } } })
+		ws2.emitMessage({ did: "did:plc:alice", time_us: initialCursor + 200_000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t2", record: { text: "Second failing commit", createdAt: "2026-12-26T16:01:00.000Z" } } })
 		await engine.flush()
 		await new Promise(function (r) { setImmediate(r) })
 		assert.equal(db.kv.get(cursorKey), initialCursor)
@@ -544,11 +545,11 @@ test("Engine does not swallow stream ingest rejections so AtprotoSource holds pe
 		const ws3 = instances[2]
 		assert.equal(new URL(ws3.url).searchParams.get("cursor"), String(initialCursor))
 		ws3.open()
-		ws3.emitMessage({ did: "did:plc:alice", time_us: 1766700010300000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t3", record: { text: "Post after recovery", createdAt: "2026-12-26T16:02:00.000Z" } } })
+		ws3.emitMessage({ did: "did:plc:alice", time_us: initialCursor + 300_000, kind: "commit", commit: { operation: "create", collection: "app.bsky.feed.post", rkey: "t3", record: { text: "Post after recovery", createdAt: "2026-12-26T16:02:00.000Z" } } })
 		await engine.flush()
 		await new Promise(function (r) { setImmediate(r) })
 		assert.equal(unhandled.length, 0, "Rejecting stream emits must never trigger unhandledRejection")
-		assert.equal(db.kv.get(cursorKey), 1766700010300000, "Persisted cursor must advance once reconnect recovers")
+		assert.equal(db.kv.get(cursorKey), initialCursor + 300_000, "Persisted cursor must advance once reconnect recovers")
 		engine.stop()
 	} finally {
 		process.off("unhandledRejection", onUnhandled)
@@ -640,6 +641,22 @@ test("AtprotoSource logs full Jetstream WebSocket lifecycle transitions", async 
 		src.stop()
 		assert.ok(logs.some(function (m) { return m.includes("Closing Jetstream WebSocket") && m.includes("reason=shutdown") }))
 		assert.equal(warns.length, 0)
+		// Verify stale cursors older than maxAgeMs clamp to the replay floor without rewriting db.kv prematurely
+		const staleCursor = (Date.now() - 48 * 3600_000) * 1000
+		const cursorKey = "atproto_jetstream_cursor:wss://jetstream.example.test/subscribe"
+		db.kv.set(cursorKey, staleCursor)
+		const beforeMinUs = (Date.now() - src.maxAgeMs) * 1000
+		await src.start({
+			db,
+			specs: [{ url: "at://did:plc:alice/org.example.note", templates: new Set() }],
+			emit: async function () {}
+		})
+		const afterMinUs = (Date.now() - src.maxAgeMs) * 1000
+		const clampedCursor = Number(new URL(instances[2].url).searchParams.get("cursor"))
+		assert.ok(clampedCursor >= beforeMinUs && clampedCursor <= afterMinUs)
+		assert.ok(warns.some(function (m) { return m.includes("Clamping stale Jetstream cursor") }))
+		src.stop()
+		assert.equal(db.kv.get(cursorKey), staleCursor, "Clamped synthetic cursor must not overwrite db.kv before a real frame arrives")
 	} finally {
 		console.log = origLog
 		console.warn = origWarn
