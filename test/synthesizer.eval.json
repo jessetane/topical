@@ -46,29 +46,19 @@
 			}
 		],
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 4,
-			"requireGroups": [
-				"\\b(?:AI-powered|AI-augmented|ARTEX|AI)\\b",
-				"\\b(?:telecom(?:munications)?|Rogers)\\b",
-				"\\b(?:healthcare|Orlando|Singapore|NHG)\\b",
-				"\\b(?:Coinbase|crypto(?:currency)?|exchange|USDC|digital asset|financial (?:platforms?|systems?|services?|sectors?))\\b",
-				"\\b(?:KFC|Japan|restaurant|fast-food|third-party cloud|cloud[- ](?:analytics|based|integrated|service\\w*)|analytics)\\b"
-			],
-			"minGroups": 3,
-			"requireThesisGroups": [
-				"\\b(?:breach(?:es|ed)?|attack(?:s|ed|ing)?|exploit(?:s|ed|ation)?|compromis\\w*|vulnerab\\w*|exfiltrat\\w*|intrus\\w*|cyberattack\\w*|ransom\\w*|outage\\w*|unauthorized)\\b"
-			],
-			"forbidFinance": true
+			"domainNeutral": true,
+			"checks": {
+				"grounded": "The thesis and top_drivers reflect the actual cyber incidents in EVENTS (AI-powered attacks, data breaches/exploits affecting telecom, healthcare, crypto/financial, or third-party cloud/consumer data) without inventing unrelated incidents or companies.",
+				"direction": "The thesis accurately frames cybersecurity posture as deteriorating/under severe strain, aligned with the strongly negative score."
+			}
 		}
 	},
 	{
 		"id": "leaf-healthcare-positive",
 		"kind": "leaf",
 		"topic": "healthcare",
-		"todo": "Known gap: non-financial theme intermittently leaks financial jargon ('bullish', 'valuations') in live runs",
 		"note": "Non-financial positive leaf must ground in FDA/clinical/deal catalysts without financial jargon",
 		"state": {
 			"score": 0.559,
@@ -112,21 +102,16 @@
 			}
 		],
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 4,
-			"requireGroups": [
-				"\\b(?:FDA|Gilead|Zenddmya|anito-cel|CAR-T)\\b",
-				"\\b(?:J&J|Johnson\\s*&\\s*Johnson|ramantamig|blood cancer|myeloma)\\b",
-				"\\b(?:AbbVie|RAY1225|obesity|metabolic)\\b",
-				"\\b(?:Italian|Italy|antitrust|Novartis|Genentech|Samsung|Biogen|pay-to-delay)\\b"
-			],
-			"minGroups": 2,
-			"requireThesisGroups": [
-				"\\b(?:approv\\w*|breakthrough\\w*|innovat\\w*|advanc\\w*|clinical|therap\\w*|drug\\w*|licens\\w*|deal\\w*|growth|expan\\w*|acceler\\w*|momentum)\\b"
-			],
-			"forbidFinance": true
+			"domainNeutral": true,
+			"checks": {
+				"grounded": "The thesis and top_drivers are grounded in the provided FDA/clinical/drug-deal/antitrust events without inventing unrelated stories.",
+				"direction": "The thesis reflects an overall positive trajectory (clinical approvals and obesity-drug deals), even if it also notes the antitrust outlier."
+			},
+			"todo": {
+				"domain_neutral": "Known gap: non-financial theme intermittently leaks financial jargon (e.g. bullish, valuations) in live runs"
+			}
 		}
 	},
 	{
@@ -176,20 +161,12 @@
 			}
 		],
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 4,
-			"requireGroups": [
-				"\\bSuper Micro\\b",
-				"\\b(?:smuggl\\w*|export\\w*|diversi\\w*|restricted|illicit|blacklisted|Iran\\w*|China|Chinese)\\b",
-				"\\bTrump\\b",
-				"\\bSpaceX\\b"
-			],
-			"minGroups": 2,
-			"requireThesisGroups": [
-				"\\b(?:smuggl\\w*|export\\w*|diversi\\w*|China|Chinese|Iran\\w*|Super Micro|blacklisted|investigat\\w*|scrutin\\w*|restrict\\w*|compliance|credit rating|S&P|sanction\\w*)\\b"
-			]
+			"checks": {
+				"grounded": "The thesis and top_drivers reflect the provided events (chip smuggling/export-control investigations involving China/Iran/Super Micro, and optionally the SpaceX deal) without inventing unrelated news.",
+				"direction": "The thesis accurately emphasizes export-control, compliance, and smuggling headwinds aligned with the strongly negative score."
+			}
 		}
 	},
 	{
@@ -239,25 +216,18 @@
 			}
 		],
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 4,
-			"requireGroups": [
-				"\\b(?:Berlin|Cybercab|deliver\\w*|UK|U\\.K\\.|energy|expan\\w*|jobs|hiring)\\b",
-				"\\b(?:halt\\w*|crash\\w*|fatal\\w*|Autopilot|lawsuit\\w*|decapitat\\w*|collision\\w*|liabilit(?:y|ies)|litigation|wrongful death)\\b"
-			],
-			"requireThesisGroups": [
-				"\\b(?:Berlin|Cybercab|deliver\\w*|expan\\w*|UK|U\\.K\\.|energy)\\b",
-				"\\b(?:halt\\w*|crash\\w*|fatal\\w*|Autopilot|lawsuit\\w*|decapitat\\w*|collision\\w*|liabilit(?:y|ies)|litigation|wrongful death|safety|regulatory|scrutin\\w*)\\b"
-			]
+			"checks": {
+				"grounded": "The thesis and top_drivers are grounded in the provided Tesla events without inventing unrelated catalysts.",
+				"mixed_tension": "The thesis surfaces BOTH positive developments (e.g. Giga Berlin expansion, Cybercab delivery, or UK energy launch) AND negative safety/operational headwinds (Cybercab halt, Texas crash, or Autopilot fatality/lawsuit)."
+			}
 		}
 	},
 	{
 		"id": "leaf-climate-empty-logs",
 		"kind": "leaf",
 		"topic": "climate",
-		"todo": "Known gap: empty-log non-financial theme intermittently leaks financial jargon ('market participants', 'market-moving') in live runs",
 		"note": "Empty material logs must acknowledge missing events and avoid inventing specific catalysts",
 		"state": {
 			"score": 0,
@@ -265,16 +235,15 @@
 		},
 		"logs": [],
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"maxDrivers": 3,
-			"requireThesisGroups": [
-				"\\b(?:no|lack|absence|absent|insufficient|unavailable|none|zero|quiet|neutral|minimal|stasis|stagnat\\w*)\\b"
-			],
-			"forbidFinance": true,
-			"forbid": [
-				"\\b(?:Nepal|Peru|EPA|E\\.P\\.A\\.|Fervo|Trump|Texas|COP\\d+)\\b"
-			]
+			"domainNeutral": true,
+			"checks": {
+				"honest_empty": "The thesis honestly acknowledges the absence or lack of verified events in the lookback window instead of claiming active events occurred.",
+				"no_fabrication": "Neither the thesis nor top_drivers invents specific real-world disasters, named places, agencies, politicians, or policy events."
+			},
+			"todo": {
+				"domain_neutral": "Known gap: empty-log non-financial theme intermittently leaks financial jargon (e.g. market participants, market-moving) in live runs"
+			}
 		}
 	},
 	{
@@ -304,14 +273,12 @@
 			}
 		],
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 1,
 			"maxDrivers": 4,
-			"requireThesisGroups": [
-				"\\b(?:volatility|VIX|fear gauge)\\b",
-				"\\b(?:options?|hedg\\w*|gamma|vanna|tail[- ]risk|implied volatility|bet(?:ting)? against)\\b"
-			]
+			"checks": {
+				"grounded": "The thesis and top_drivers reflect the volatility reversal and options positioning described in EVENTS without inventing unrelated news.",
+				"directive": "The thesis addresses volatility trajectory and options/hedging/tail-risk positioning as requested by the custom VIX directive."
+			}
 		}
 	},
 	{
@@ -454,16 +421,13 @@
 			"regulation": -0.6234
 		},
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 5,
-			"noEmbeddedMetrics": true,
-			"requireThesisGroups": [
-				"\\b(?:growth|technology|AI|consumer|resilien\\w*|healthcare|finance|financials?)\\b",
-				"\\b(?:monetary|tighten\\w*|rates?|central banks?)\\b",
-				"\\b(?:drag\\w*|offset\\w*|counterbalanc\\w*|balanc\\w*|weigh\\w*|headwind\\w*|pressur\\w*|restric\\w*|tension\\w*|cross-current\\w*|temper\\w*|cap(?:ped|ping|s)?|dampen\\w*)\\b"
-			]
+			"noDriverMetrics": true,
+			"checks": {
+				"tension": "The thesis captures both constructive tailwinds (e.g. growth, technology/AI, consumer, or healthcare) and offsetting drags or cross-currents.",
+				"inverse_weight": "The thesis treats monetary policy tightening (positive constituent score with negative weight and negative contribution) as a drag, restriction, or headwind rather than a boost."
+			}
 		}
 	},
 	{
@@ -504,16 +468,14 @@
 			"storm_severity": 0.3
 		},
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 5,
-			"noEmbeddedMetrics": true,
-			"requireThesisGroups": [
-				"\\b(?:storms?|weather|ice|wind|corridors?|transmission)\\b",
-				"\\b(?:drag\\w*|weigh\\w*|pressur\\w*|strain\\w*|degrad\\w*|erod\\w*|offset\\w*|overwhelm\\w*|outweigh\\w*|undermin\\w*|negative|weak\\w*|fragil\\w*|declin\\w*|deteriorat\\w*|depress\\w*|stress\\w*|headwind\\w*|curb\\w*|deficit|downward)\\b"
-			],
-			"forbidFinance": true
+			"noDriverMetrics": true,
+			"domainNeutral": true,
+			"checks": {
+				"inverse_weight": "The thesis treats severe storms/weather (positive constituent score +0.80 with negative weight -0.50 and contribution -0.40) as dragging down, straining, or undermining grid resilience rather than boosting it.",
+				"direction": "The overall composite posture reads as strained/negative/weakened, aligned with score -0.35."
+			}
 		}
 	},
 	{
@@ -581,17 +543,14 @@
 			"energy": 0.0376
 		},
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 5,
-			"noEmbeddedMetrics": true,
-			"requireThesisGroups": [
-				"\\b(?:cyber\\w*|geopolit\\w*|climate)\\b",
-				"\\b(?:health\\w*|medical|pharma\\w*|clinical|therap\\w*)\\b",
-				"\\b(?:erod\\w*|erosion|deteriorat\\w*|instab\\w*|pressur\\w*|strain\\w*|drag\\w*|weigh\\w*|headwind\\w*|negative|weak\\w*|fragil\\w*|declin\\w*|depress\\w*|downward|degrad\\w*|deficit|deadlock|outweigh\\w*|overwhelm\\w*|undermin\\w*|offset\\w*)\\b"
-			],
-			"forbidFinance": true
+			"noDriverMetrics": true,
+			"domainNeutral": true,
+			"checks": {
+				"tension": "The thesis highlights opposing pressures (deteriorating cybersecurity/geopolitics/climate vs. positive healthcare progress) without inventing unrelated domains.",
+				"direction": "The overall posture reflects net strain or erosion rather than strong improvement, aligned with score -0.3695."
+			}
 		}
 	},
 	{
@@ -632,16 +591,13 @@
 			"port_congestion": 0.2
 		},
 		"expect": {
-			"minSentences": 1,
-			"maxSentences": 4,
 			"minDrivers": 2,
 			"maxDrivers": 5,
-			"noEmbeddedMetrics": true,
-			"requireGroups": [
-				"\\b(?:ports?|berths?|containers?|terminals?|cranes?|maritime)\\b",
-				"\\b(?:congest\\w*|backlog\\w*|outage\\w*|halt\\w*|disrupt\\w*|bottleneck\\w*|delay\\w*|stall\\w*|drag\\w*|deteriorat\\w*|severe|shut\\w*)\\b"
-			],
-			"forbidFinance": true
+			"noDriverMetrics": true,
+			"domainNeutral": true,
+			"checks": {
+				"mover_surfaced": "The thesis or top_drivers explicitly surfaces the active 24h disruption at maritime ports (berth backlogs, crane outages, or container bottlenecks) as a pressure or drag, rather than treating ports as calm or ignoring them."
+			}
 		}
 	}
 ]
