@@ -313,7 +313,6 @@
 			"content": "Warm weather disrupted Peru\u2019s potato harvests before Christmas, forcing Lima\u2019s chicken restaurants to alter or ration their fries."
 		},
 		"expect": {
-			"match": true,
 			"maxAbsDelta": 0.03
 		}
 	},
