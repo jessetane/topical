@@ -563,7 +563,7 @@ test("matchSource, allowsDomainMatch, and createDefaultSources dispatch URLs by 
 	assert.equal(allowsDomainMatch("custom://actor/feed", orderedTypes), false)
 	assert.equal(allowsDomainMatch("https://data.sec.gov/submissions/CIKNVDA.json", orderedTypes), false)
 	assert.equal(allowsDomainMatch("https://www.sec.gov/news/pressreleases.rss", orderedTypes), true)
-	assert.deepEqual(createDefaultSources().map(function (s) { return s.sourceId }), ["SEC", "RSS"])
+	assert.deepEqual(createDefaultSources().map(function (s) { return s.sourceId }), ["SEC", "ATPROTO", "RSS"])
 })
 
 test("partitionTopicSources interpolates inherited template meta", function () {

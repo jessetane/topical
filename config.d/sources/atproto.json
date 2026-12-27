@@ -1,0 +1,10 @@
+{
+	"id": "atproto",
+	"name": "ATProto Jetstream",
+	"description": "Real-time ATProto repository event stream via Jetstream with PDS HTTP backfill",
+	"mode": "stream",
+	"jetstream_url": "wss://jetstream2.us-east.bsky.network/subscribe",
+	"plc_directory_url": "https://plc.directory",
+	"max_records_per_repo": 50,
+	"is_public": true
+}

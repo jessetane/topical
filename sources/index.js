@@ -1,15 +1,18 @@
 import { BaseSource, BoundedCache, matchSource } from "./base.js"
 import { SecSource } from "./sec.js"
+import { AtprotoSource } from "./atproto.js"
+import { BlueskySource } from "./bluesky.js"
 import { RssSource } from "./rss.js"
 import { isSourceUri, extractDomainDescriptors } from "./url.js"
 import { resolveEffectiveTopic, extractSourceSpec } from "../topic.js"
 import { loadSourceConfig } from "../config.js"
 import { resolveMaxIntervalMs } from "../db/feeds.js"
 
-export { BaseSource, BoundedCache, matchSource, SecSource, RssSource }
+export { BaseSource, BoundedCache, matchSource, SecSource, AtprotoSource, BlueskySource, RssSource }
 
 export const SOURCE_TYPES = [
 	SecSource,
+	BlueskySource,
 	RssSource
 ]
 
