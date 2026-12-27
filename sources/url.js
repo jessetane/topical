@@ -34,6 +34,26 @@ export function isHttpUrl (raw) {
 	return typeof raw === "string" && HTTP_URL_REGEX.test(raw.trim())
 }
 
+export function normalizeHttpUrl (raw, baseUrl = null) {
+	if (!raw || typeof raw !== "string") return null
+	const trimmed = raw.trim()
+	if (!trimmed) return null
+	let u
+	try {
+		u = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed)
+	} catch {
+		return null
+	}
+	if (u.protocol !== "http:" && u.protocol !== "https:") return null
+	u.hash = ""
+	u.searchParams.delete("utm_source")
+	u.searchParams.delete("utm_medium")
+	u.searchParams.delete("utm_campaign")
+	u.searchParams.delete("utm_content")
+	u.searchParams.delete("utm_term")
+	return u.toString()
+}
+
 export function extractDomainDescriptors (urlOrDomain) {
 	if (!urlOrDomain || typeof urlOrDomain !== "string") return []
 	const raw = urlOrDomain.trim()

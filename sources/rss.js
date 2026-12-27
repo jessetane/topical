@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { BaseSource } from "./base.js"
 import { resolveUserAgent } from "../config.js"
-import { extractDomainDescriptors, isHttpUrl } from "./url.js"
+import { extractDomainDescriptors, isHttpUrl, normalizeHttpUrl } from "./url.js"
 import { stripCdata, cleanHtmlText, isGoogleNewsUrl, extractArticleText, fetchArticleText } from "./article_text.js"
 import Queue from "queue"
 
@@ -42,19 +42,7 @@ export class RssSource extends BaseSource {
 
 	normalizeUrl(raw, baseUrl = null) {
 		if (!raw) return null
-		try {
-			const trimmed = raw.trim()
-			const u = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed)
-			u.hash = ""
-			u.searchParams.delete("utm_source")
-			u.searchParams.delete("utm_medium")
-			u.searchParams.delete("utm_campaign")
-			u.searchParams.delete("utm_content")
-			u.searchParams.delete("utm_term")
-			return u.toString()
-		} catch {
-			return raw.trim()
-		}
+		return normalizeHttpUrl(raw, baseUrl) || raw.trim()
 	}
 
 	formatFeedDescriptor(rawUrl) {
