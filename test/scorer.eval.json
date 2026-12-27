@@ -415,8 +415,7 @@
 		},
 		"expect": {
 			"match": false
-		},
-		"todo": "Known gap: empty SEC 8-K index placeholder passes match (noul~0.75) with neutral delta 0.0"
+		}
 	},
 	{
 		"id": "cyber-akira-takedown",
