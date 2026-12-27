@@ -1,3 +1,4 @@
+import { BaseSource } from "./sources/base.js"
 import { partitionTopicSources, syncFeedSchedules } from "./sources/index.js"
 
 function parseTimestamp(val) {
@@ -63,6 +64,9 @@ export async function fetchAndIngestFromSources(options = {}) {
 	const partitioned = partitionTopicSources(leafTopics, sources, db)
 	syncFeedSchedules(db, partitioned, { prune: false })
 	for (const source of sources) {
+		if (!source) continue
+		const hasFetch = typeof source.fetchArticles === "function" && source.fetchArticles !== BaseSource.prototype.fetchArticles
+		if (!hasFetch && source.scheduled === false) continue
 		try {
 			const articles = await source.fetchArticles({
 				db,

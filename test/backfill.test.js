@@ -787,3 +787,60 @@ test("Engine.backfillTopic preserves existing matched logs when unanalyzed is em
 	engine.stop()
 	db.close()
 })
+
+test("fetchAndIngestFromSources skips push-only non-scheduled sources, backfills hybrid ones, and fails loud on broken scheduled sources", async function() {
+	class PushOnlySource extends BaseSource {
+		static sourceId = "PUSH_ONLY"
+		static scheduled = false
+		static allowDomainMatch = false
+		static matchesUrl(url) { return typeof url === "string" && url.startsWith("push://") }
+	}
+	class HybridStreamSource extends BaseSource {
+		static sourceId = "HYBRID"
+		static scheduled = false
+		static allowDomainMatch = false
+		static matchesUrl(url) { return typeof url === "string" && url.startsWith("hybrid://") }
+		async fetchArticles({ specs }) {
+			return specs.map(function(spec) {
+				return {
+					id: "hybrid_hist_1",
+					url: "https://events.example.org/item-1",
+					title: "Historical stream item",
+					content: "Fetched via history API",
+					source: this.name,
+					source_instance: spec.url,
+					published_at: Date.now() - 1000
+				}
+			}, this)
+		}
+	}
+	class BrokenScheduledSource extends BaseSource {
+		static sourceId = "BROKEN_POLL"
+		static allowDomainMatch = false
+		static matchesUrl() { return false }
+	}
+	const db = createDb(":memory:")
+	const pushSource = new PushOnlySource("PushOnly")
+	const hybridSource = new HybridStreamSource("Hybrid")
+	const brokenSource = new BrokenScheduledSource("BrokenPoll")
+	const errors = []
+	const res = await fetchAndIngestFromSources({
+		db,
+		sources: [pushSource, hybridSource, brokenSource],
+		leafTopics: [
+			{ id: "LIVE_ONLY", owner_id: "", sources: ["push://events.example.org/feed"] },
+			{ id: "HYBRID_TOPIC", owner_id: "", sources: ["hybrid://events.example.org/feed"] }
+		],
+		lookbackMs: 3600000,
+		onSourceError: function(source, err) {
+			errors.push({ name: source.name, message: err.message })
+		}
+	})
+	assert.equal(res.totalInserted, 1)
+	assert.equal(res.breakdown.PushOnly, undefined, "Push-only non-scheduled source must be skipped cleanly")
+	assert.equal(res.breakdown.Hybrid.inserted, 1, "Hybrid non-scheduled source implementing fetchArticles must still backfill")
+	assert.equal(db.feeds.get("hybrid://events.example.org/feed"), null, "Hybrid source must not create db.feeds poll rows")
+	assert.deepEqual(errors.map(function(e) { return e.name }), ["BrokenPoll"], "Scheduled source missing fetchArticles must still fail loud")
+	assert.match(res.breakdown.BrokenPoll.error, /fetchArticles must be implemented/)
+	db.close()
+})
