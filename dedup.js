@@ -133,6 +133,22 @@ function resolvePriorImpactMagnitude(scoreDelta, metadataJson) {
 	return mag
 }
 
+function hydrateCandidateRows(db, ids) {
+	if (ids.length === 0) return []
+	const placeholders = ids.map(function () { return "?" }).join(", ")
+	const fullRows = db.sqlite.prepare(`
+		SELECT rowid AS seq, id, url, url_hash, fingerprint, title, content, source, author, sources, source_instance, source_template, published_at, ingested_at
+		FROM articles
+		WHERE id IN (${placeholders})
+	`).all(...ids)
+	const byId = new Map()
+	for (const row of fullRows) {
+		const hydrated = hydrateArticleRow(row)
+		if (hydrated?.id) byId.set(hydrated.id, hydrated)
+	}
+	return ids.map(function (id) { return byId.get(id) }).filter(Boolean)
+}
+
 export function findDuplicateCandidates(db, parsedTopic, article, options = {}) {
 	if (!db?.sqlite || !parsedTopic?.id || !article) return []
 	const lookbackMs = typeof options.lookbackMs === "number"
@@ -153,7 +169,8 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 	const minLogCreated = minPub - LOG_CREATED_GRACE_MS
 	const excludeId = article.id || null
 	const rows = db.sqlite.prepare(`
-		SELECT a.rowid AS seq, a.id, a.url, a.url_hash, a.fingerprint, a.title, a.content, a.source, a.author, a.sources, a.source_instance, a.source_template, a.published_at, a.ingested_at, l.score_delta AS prior_score_delta, l.metadata_json AS prior_metadata_json
+		SELECT a.id, a.title, SUBSTR(a.content, 1, 1024) AS content, l.score_delta AS prior_score_delta,
+		       CASE WHEN ? > 0 AND ABS(COALESCE(l.score_delta, 0)) < ? THEN l.metadata_json ELSE NULL END AS prior_metadata_json
 		FROM logs l INDEXED BY idx_logs_topic_event
 		JOIN articles a ON a.id = l.article_id
 		WHERE l.owner_id = ?
@@ -165,27 +182,24 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 		  AND COALESCE(a.published_at, l.created_at) <= ?
 		ORDER BY l.created_at DESC, l.id DESC
 		LIMIT 1000
-	`).all(parsedTopic.owner_id || "", parsedTopic.id, minLogCreated, excludeId, excludeId, minPub, maxPub)
+	`).all(minAbsDelta, minAbsDelta, parsedTopic.owner_id || "", parsedTopic.id, minLogCreated, excludeId, excludeId, minPub, maxPub)
 	if (rows.length === 0) return []
-	const finalizeRow = function (row) {
-		delete row.prior_score_delta
-		delete row.prior_metadata_json
-		return hydrateArticleRow(row)
-	}
 	const prior = []
 	const seenIds = new Set()
 	for (const row of rows) {
 		if (!row?.id || seenIds.has(row.id)) continue
 		seenIds.add(row.id)
 		if (isExactContentMatch(article, row)) {
-			return [finalizeRow(row)]
+			return hydrateCandidateRows(db, [row.id])
 		}
 		if (exactOnly) continue
 		if (minAbsDelta > 0 && resolvePriorImpactMagnitude(row.prior_score_delta, row.prior_metadata_json) < minAbsDelta) continue
 		prior.push(row)
 	}
 	if (exactOnly || prior.length === 0) return []
-	if (prior.length <= maxCandidates) return prior.map(finalizeRow)
+	if (prior.length <= maxCandidates) {
+		return hydrateCandidateRows(db, prior.map(function (p) { return p.id }))
+	}
 	const lexicalLimit = Math.max(1, maxCandidates - 1)
 	const selected = rankPriorCandidates(article, prior, lexicalLimit)
 	const selectedIds = new Set(selected.map(function (p) { return p.id }))
@@ -197,5 +211,5 @@ export function findDuplicateCandidates(db, parsedTopic, article, options = {}) 
 			break
 		}
 	}
-	return selected.map(finalizeRow)
+	return hydrateCandidateRows(db, selected.map(function (p) { return p.id }))
 }

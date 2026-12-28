@@ -718,3 +718,44 @@ test("Deduplication - 10d lookback and 1k cap surface matches beyond 200 newer r
 	assert.equal(candidates[0].prior_score_delta, undefined, "Internal prior_score_delta column must be stripped from returned candidates")
 	db.close()
 })
+
+test("Deduplication - two-phase findDuplicateCandidates preserves leading-whitespace exact match and damped metadata check", function () {
+	const db = createDb(":memory:")
+	db.topics.upsert({ id: "TECH", owner_id: "", name: "Tech", match: "Match tech", score: "Score tech" })
+	const now = Date.now()
+	const body = "Semiconductor supply chain shipments rose sharply across regional hubs as major foundries expanded packaging capacity, shortened wafer lead times, and reported stronger institutional order books throughout the quarter."
+	db.articles.insert({
+		id: "tech_damped",
+		title: "Quarterly foundry shipments accelerate across Asia",
+		content: "\n\t  " + body + " " + "detail ".repeat(400),
+		published_at: now - 3600000
+	})
+	db.logs.insert({
+		event: "analyzed",
+		article_id: "tech_damped",
+		topic_id: "TECH",
+		owner_id: "",
+		score_delta: 0.0,
+		metadata_json: { effective_delta: 0.12 },
+		created_at: now - 3600000
+	})
+	const exact = findDuplicateCandidates(db, { id: "TECH", owner_id: "" }, {
+		id: "tech_exact_in",
+		title: "Quarterly foundry shipments accelerate across Asia",
+		content: body,
+		published_at: now
+	}, { exactOnly: true, minAbsDelta: 0.02 })
+	assert.equal(exact.length, 1)
+	assert.equal(exact[0].id, "tech_damped")
+	assert.ok(exact[0].content.includes("detail detail"), "Returned winner must be fully hydrated")
+	const semantic = findDuplicateCandidates(db, { id: "TECH", owner_id: "" }, {
+		id: "tech_sem_in",
+		title: "Asian foundry shipments surge in latest quarter",
+		content: "Chipmakers reported higher regional wafer volumes.",
+		published_at: now
+	}, { minAbsDelta: 0.02 })
+	assert.equal(semantic.length, 1)
+	assert.equal(semantic[0].id, "tech_damped")
+	assert.equal(semantic[0].prior_metadata_json, undefined)
+	db.close()
+})
