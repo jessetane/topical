@@ -308,26 +308,35 @@ function getLatentShiftDelta (oldScore, newScore) {
 }
 
 export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 86400000, limit = 15, minMaterialDelta = 0.05) {
+	if (limit <= 0) return []
 	const parsed = parseTopicRef(topicId, ownerId)
 	const cutoff = Date.now() - lookbackMs
 	const matMin = typeof minMaterialDelta === "number" && !isNaN(minMaterialDelta) ? Math.abs(minMaterialDelta) : 0.05
-	const stmt = db.prepare(`
-		SELECT l.*, a.title as article_title, a.content as article_content, a.source as article_source, a.published_at as article_published_at
+	const scanStmt = db.prepare(`
+		SELECT l.id, l.old_score, l.new_score
 		FROM logs l
-		LEFT JOIN articles a ON l.article_id = a.id
 		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
 		  AND l.article_id IS NOT NULL AND l.score_delta IS NOT NULL AND l.score_delta != 0
 		  AND l.old_score IS NOT NULL AND l.new_score IS NOT NULL
 		  AND l.created_at >= ?
 		ORDER BY l.created_at DESC, l.id DESC
 	`)
-	const rows = []
-	for (const row of stmt.iterate(parsed.owner_id, parsed.id, cutoff)) {
+	const ids = []
+	for (const row of scanStmt.iterate(parsed.owner_id, parsed.id, cutoff)) {
 		if (getLatentShiftDelta(row.old_score, row.new_score) < matMin) continue
-		rows.push(hydrate(row))
-		if (rows.length >= limit) break
+		ids.push(row.id)
+		if (ids.length >= limit) break
 	}
-	return rows
+	if (ids.length === 0) return []
+	const placeholders = ids.map(function() { return "?" }).join(", ")
+	const rows = db.prepare(`
+		SELECT l.*, a.title as article_title, a.content as article_content, a.source as article_source, a.published_at as article_published_at
+		FROM logs l
+		LEFT JOIN articles a ON l.article_id = a.id
+		WHERE l.id IN (${placeholders})
+		ORDER BY l.created_at DESC, l.id DESC
+	`).all(...ids)
+	return rows.map(hydrate)
 }
 
 export function getShiftTurnoverSinceSynthesis (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = null, minMaterialDelta = 0.05) {

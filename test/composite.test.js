@@ -1109,6 +1109,8 @@ test("Leaf synthesis triggers on opposing whipsaw shift turnover without re-firi
 		}
 	}, { id: "SATURATED_LEAF", owner_id: "" }, db.topicState.get("SATURATED_LEAF", "", { raw: true }))
 	assert.deepEqual(capturedMaterialIds, ["sat_2", "sat_1"], "Leaf synthesis prompt receives compressed material shifts and excludes sub-material nibbles and null-endpoint rows")
+	assert.deepEqual(db.logs.getMaterialForTopic("SATURATED_LEAF", "", 14 * 86400000, 0), [], "limit <= 0 returns empty array")
+	assert.deepEqual(db.logs.getMaterialForTopic("SATURATED_LEAF", "", 14 * 86400000, 1).map(function(m) { return m.article_id }), ["sat_2"], "limit caps returned material shifts in newest-first order")
 	db.topics.upsert({ id: "LEGACY_CLAMP", owner_id: "", name: "Legacy Clamp", extends: "theme", score: "Score events" })
 	db.articles.insert({ id: "leg_1", title: "Legacy rail", published_at: now - 1000 })
 	db.logs.insert({ event: "synthesized", topic_id: "LEGACY_CLAMP", owner_id: "", old_score: 1.0, new_score: 1.0, score_delta: 0, created_at: now - 2000 })
