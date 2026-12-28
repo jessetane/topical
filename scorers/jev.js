@@ -60,6 +60,19 @@ function stripJevAnswerBloat (ans) {
 	return rest
 }
 
+function formatDedupSection (tag, art, snippetLimit) {
+	const body = (art?.content || "").trim().slice(0, snippetLimit)
+	const lines = [
+		`${tag}:`,
+		`Title: ${art?.title || ""}`
+	]
+	if (art?.published_at) {
+		lines.push(`Published At: ${new Date(art.published_at).toISOString()}`)
+	}
+	lines.push(`Content: ${body}`)
+	return lines.join("\n")
+}
+
 export class JevScorer extends BaseScorer {
 	constructor(apiKey = null, model = null, options = {}) {
 		super("JevScorer")
@@ -173,7 +186,6 @@ export class JevScorer extends BaseScorer {
 		if (!article || !Array.isArray(candidates) || candidates.length === 0) return verdicts
 		const chunkSize = Math.max(1, this.maxDupCandidates || 12)
 		const snippetLimit = this.dupSnippetChars || 3000
-		const incBody = (article.content || "").trim().slice(0, snippetLimit)
 		const minNoul = this.dupVerifyThreshold
 		for (let offset = 0; offset < candidates.length; offset += chunkSize) {
 			const batch = candidates.slice(offset, offset + chunkSize)
@@ -183,8 +195,7 @@ export class JevScorer extends BaseScorer {
 			for (let i = 0; i < batch.length; i++) {
 				const cand = batch[i]
 				const tag = isSingle ? "PRIOR ARTICLE" : `PRIOR ARTICLE ${i}`
-				const candBody = (cand.content || "").trim().slice(0, snippetLimit)
-				sections.push(`${tag}:\nTitle: ${cand.title || ""}\nContent: ${candBody}`)
+				sections.push(formatDedupSection(tag, cand, snippetLimit))
 				const qKey = `dup_${i}`
 				questions[qKey] = {
 					type: "noul",
@@ -193,7 +204,7 @@ export class JevScorer extends BaseScorer {
 						: `Compare INCOMING ARTICLE against ${tag}: ${JEV_DUPLICATE_GUIDANCE}`
 				}
 			}
-			sections.push(`INCOMING ARTICLE:\nTitle: ${article.title || ""}\nContent: ${incBody}`)
+			sections.push(formatDedupSection("INCOMING ARTICLE", article, snippetLimit))
 			const answers = await this._postSystemOne(sections.join("\n\n"), questions)
 			for (let i = 0; i < batch.length; i++) {
 				const ans = answers[`dup_${i}`]

@@ -309,12 +309,14 @@ test("Deduplication - Verifier rescues opposing moves, distinct events, and post
 	assert.equal(outcomeRes[0].duplicate, undefined, "Substantive outcome following empty schedule preview must be rescued by verifier")
 	assert.ok(outcomeRes[0].score_delta > 0)
 	let chunkCalls = 0
+	const chunkStates = []
 	const chunkJev = new JevScorer("test-key", "jev-latest", {
 		maxDupCandidates: 5,
 		articleFetch: null,
 		fetch: async function (_url, opts) {
 			chunkCalls++
 			const body = JSON.parse(opts.body)
+			chunkStates.push(body.state)
 			const qKeys = Object.keys(body.questions)
 			const ans = {}
 			for (const k of qKeys) {
@@ -335,6 +337,8 @@ test("Deduplication - Verifier rescues opposing moves, distinct events, and post
 	assert.equal(chunkCalls, 3, "Candidate sets exceeding maxDupCandidates must chunk cleanly without starving later topics")
 	assert.equal(chunkVerdicts.get("c_12"), true, "Candidate in final chunk must be verified rather than silently dropped")
 	assert.equal(chunkVerdicts.get("c_0"), false, "Missing noul field must fail open (false) rather than silently suppressing real articles")
+	assert.equal(chunkStates[0].includes("PRIOR ARTICLE 0:\nTitle: Prior 0\nPublished At:"), false, "Candidates without published_at omit Published At line")
+	assert.ok(chunkStates[0].includes(`INCOMING ARTICLE:\nTitle: ${vixRise.title}\nPublished At: ${new Date(vixRise.published_at).toISOString()}\nContent:`))
 	db.close()
 })
 
@@ -517,6 +521,8 @@ test("Deduplication - Semantic verifier defers until post-hydration, widens snip
 	assert.equal(htmlFetches, 2)
 	assert.equal(verifyCalls, 1, "Semantic verification must run once post-hydration rather than twice or pre-hydration")
 	assert.ok(lastVerifyState.includes("DISTINCT_TAIL_EVIDENCE_1200C"), "Verifier must receive content past 700 chars up to 3000 chars")
+	assert.ok(lastVerifyState.includes(`Published At: ${new Date(prior.published_at).toISOString()}`), "Verifier must receive prior Published At timestamp")
+	assert.ok(lastVerifyState.includes(`Published At: ${new Date(deferredDistinct.published_at).toISOString()}`), "Verifier must receive incoming Published At timestamp")
 	assert.equal(deferredRes.duplicate, undefined, "0.62 post-hydration noul below 0.7 threshold must not be falsely dropped")
 	assert.ok(deferredRes.score_delta > 0)
 	db.close()
