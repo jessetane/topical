@@ -134,19 +134,19 @@ export function insertBatch (db, logs) {
 }
 
 /**
- * Fetch the single analyzed/duplicate log row for an article-topic pair using idx_logs_article.
+ * Fetch the single analyzed/duplicate log row for an article-topic pair using idx_logs_article_topic_event.
  */
 export function getForArticleTopic (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analyzed") {
 	if (!articleId) return null
 	const parsed = parseTopicRef(topicId, ownerId)
-	const row = db.prepare("SELECT * FROM logs INDEXED BY idx_logs_article WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
+	const row = db.prepare("SELECT * FROM logs INDEXED BY idx_logs_article_topic_event WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
 	return hydrate(row)
 }
 
 export function hasLog (db, articleId, topicId, ownerId = DEFAULT_OWNER, event = "analyzed") {
 	if (!articleId) return false
 	const parsed = parseTopicRef(topicId, ownerId)
-	const row = db.prepare("SELECT id FROM logs INDEXED BY idx_logs_article WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
+	const row = db.prepare("SELECT id FROM logs INDEXED BY idx_logs_article_topic_event WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").get(articleId, parsed.owner_id, parsed.id, event)
 	return Boolean(row)
 }
 

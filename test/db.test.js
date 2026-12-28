@@ -4,6 +4,7 @@ import { createDb } from "../db/index.js"
 import { isAdmin, hasCapability, isPaid } from "../db/users.js"
 import { Scorer } from "../scorer.js"
 import { MockScorer } from "../scorers/mock.js"
+import { up as rebuildTopicEventIndex } from "../db/migrations/045_rebuild_logs_topic_event_index.js"
 
 test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
 	const testDb = createDb(":memory:")
@@ -718,5 +719,24 @@ test("db.articles.get returns hydrated article with sources", function() {
 	const updated = db.articles.get("art_store_test_1")
 	assert.equal(updated.sources.length, 3)
 	assert.ok(updated.sources.includes("https://example.com/b.xml"))
+	db.close()
+})
+
+test("db/logs uses idx_logs_article_topic_event and migration 045 adds id DESC to idx_logs_topic_event", function () {
+	const db = createDb(":memory:")
+	const getPlan = db.sqlite.prepare("EXPLAIN QUERY PLAN SELECT * FROM logs INDEXED BY idx_logs_article_topic_event WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").all("a", "", "t", "analyzed").map(function (r) { return r.detail }).join(" ")
+	assert.ok(getPlan.includes("idx_logs_article_topic_event"))
+	const hasPlan = db.sqlite.prepare("EXPLAIN QUERY PLAN SELECT id FROM logs INDEXED BY idx_logs_article_topic_event WHERE article_id = ? AND owner_id = ? AND topic_id = ? AND event = ? LIMIT 1").all("a", "", "t", "analyzed").map(function (r) { return r.detail }).join(" ")
+	assert.ok(hasPlan.includes("COVERING INDEX idx_logs_article_topic_event"))
+	db.articles.insert({ id: "art_idx_1", title: "Test", content: "Body", published_at: Date.now() })
+	db.logs.insert({ event: "analyzed", article_id: "art_idx_1", topic_id: "T", owner_id: "", score_delta: 0.2 })
+	assert.equal(db.logs.has("art_idx_1", "T", "", "analyzed"), true)
+	assert.equal(db.logs.get("art_idx_1", "T", "", "analyzed")?.score_delta, 0.2)
+	db.sqlite.exec("DROP INDEX idx_logs_topic_event; CREATE INDEX idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);")
+	rebuildTopicEventIndex({ sqlite: db.sqlite })
+	const rebuilt = db.sqlite.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_topic_event'").get()
+	assert.ok(rebuilt?.sql && /\bid\s+desc\b/i.test(rebuilt.sql), `Expected id DESC in rebuilt index, got: ${rebuilt?.sql}`)
+	const latestSynthPlan = db.sqlite.prepare("EXPLAIN QUERY PLAN SELECT * FROM logs WHERE owner_id = ? AND topic_id = ? AND event = 'synthesized' ORDER BY created_at DESC, id DESC LIMIT 1").all("", "T").map(function (r) { return r.detail }).join(" ")
+	assert.ok(!latestSynthPlan.includes("TEMP B-TREE"), `Unexpected temp B-tree in plan: ${latestSynthPlan}`)
 	db.close()
 })
