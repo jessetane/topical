@@ -2,7 +2,7 @@ import { loadEngineConfig } from "./config.js"
 import { normalizeTitle, hydrateArticleRow } from "./db/articles.js"
 import { mapJevScoreToDelta } from "./scorers/jev.js"
 
-export const DEFAULT_DEDUP_LOOKBACK_MS = 259200000
+export const DEFAULT_DEDUP_LOOKBACK_MS = 864000000
 export const MIN_SEMANTIC_DEDUP_DELTA = 0.02
 const LOG_CREATED_GRACE_MS = 7 * 86400000
 

@@ -680,19 +680,27 @@ test("Deduplication - findDuplicateCandidates omits raw hydration", function () 
 	db.close()
 })
 
-test("Deduplication - 72h lookback and 1k cap surface matches beyond 200 newer rows", function () {
+test("Deduplication - 10d lookback and 1k cap surface matches beyond 200 newer rows while excluding older history", function () {
 	const db = createDb(":memory:")
 	db.topics.upsert({ id: "SCIENCE", owner_id: "", name: "Science", match: "Match science", score: "Score science" })
 	const now = Date.now()
-	const targetTs = now - 48 * 3600000
+	const targetTs = now - 9 * 24 * 3600000
+	const expiredTs = now - 11 * 24 * 3600000
 	db.articles.insert({
-		id: "sci_48h_old",
+		id: "sci_11d_old",
+		title: "Observatory detects exoplanet atmospheric methane biosignature",
+		content: "Expired telescope reading from 11 days ago.",
+		published_at: expiredTs
+	})
+	db.logs.insert({ event: "analyzed", article_id: "sci_11d_old", topic_id: "SCIENCE", owner_id: "", score_delta: 0.25, created_at: expiredTs })
+	db.articles.insert({
+		id: "sci_9d_old",
 		title: "Observatory confirms exoplanet atmospheric biosignature candidates",
 		content: "Spectrographs recorded distinct methane signatures around the dwarf star. " + "filler ".repeat(400),
 		sources: [{ name: "Journal", url: "https://example.com/sci" }],
 		published_at: targetTs
 	})
-	db.logs.insert({ event: "analyzed", article_id: "sci_48h_old", topic_id: "SCIENCE", owner_id: "", score_delta: 0.25, created_at: targetTs })
+	db.logs.insert({ event: "analyzed", article_id: "sci_9d_old", topic_id: "SCIENCE", owner_id: "", score_delta: 0.25, created_at: targetTs })
 	for (let i = 0; i < 250; i++) {
 		const ts = now - (250 - i) * 60000
 		db.articles.insert({ id: `sci_new_${i}`, title: `Routine telescope calibration bulletin ${i}`, content: "Standard calibration log.", published_at: ts })
@@ -705,7 +713,7 @@ test("Deduplication - 72h lookback and 1k cap surface matches beyond 200 newer r
 		published_at: now
 	}, { minAbsDelta: 0.02, maxCandidates: 5 })
 	assert.equal(candidates.length, 1)
-	assert.equal(candidates[0].id, "sci_48h_old")
+	assert.equal(candidates[0].id, "sci_9d_old")
 	assert.ok(Array.isArray(candidates[0].sources) && candidates[0].sources[0].name === "Journal")
 	assert.equal(candidates[0].prior_score_delta, undefined, "Internal prior_score_delta column must be stripped from returned candidates")
 	db.close()
