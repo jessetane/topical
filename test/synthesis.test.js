@@ -669,3 +669,22 @@ test("Synthesizer.synthesizeComposite retains largest negative movers beyond 8 c
 	assert.match(capturedPrompt, /FACTOR_NEG:.*net impact -0\.050 \[TOP NEGATIVE DRIVER\]/)
 	assert.match(capturedPrompt, /FACTOR_POS:.*net impact \+0\.030 \[TOP POSITIVE DRIVER\]/)
 })
+
+test("Synthesizer.synthesizeLeafTopic renders latent event deltas for saturated shifts", async function() {
+	const synth = new Synthesizer({ provider: "mock" })
+	let capturedPrompt = ""
+	synth._executeInference = async function(prompt) {
+		capturedPrompt = prompt
+		return { thesis: "ok", top_drivers: [] }
+	}
+	await synth.synthesizeLeafTopic(
+		{ id: "SAT_TOPIC", owner_id: "", name: "Saturated Topic", description: "General events" },
+		{ score: -0.984, confidence: 0.9 },
+		[
+			{ created_at: 1798400000000, old_score: -0.98, new_score: -0.984, score_delta: -0.004, article_title: "Deep negative shock", article_source: "Wire" },
+			{ created_at: 1798400100000, old_score: null, new_score: null, score_delta: 0.12, article_title: "Fallback delta event", article_source: "Wire" }
+		]
+	)
+	assert.match(capturedPrompt, /\(-0\.11\) "Deep negative shock"/)
+	assert.match(capturedPrompt, /\(\+0\.12\) "Fallback delta event"/)
+})

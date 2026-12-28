@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai"
-import { parseTopicId, toQualifiedTopicId } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, scoreToLatent } from "./topic.js"
 import { calculateNetImpact } from "./composite.js"
 import { loadPromptTemplate, loadEngineConfig } from "./config.js"
 
@@ -173,7 +173,10 @@ export class Synthesizer {
 			for (const log of materialLogs) {
 				const ts = log.created_at ? new Date(log.created_at) : null
 				const dateStr = (ts && !isNaN(ts.getTime())) ? `${ts.toISOString().slice(0, 16).replace("T", " ")}Z` : "Recent"
-				const deltaStr = log.score_delta > 0 ? `+${Number(log.score_delta).toFixed(2)}` : Number(log.score_delta).toFixed(2)
+				const eventDelta = (log.old_score !== null && log.old_score !== undefined && log.new_score !== null && log.new_score !== undefined)
+					? (scoreToLatent(Number(log.new_score)) - scoreToLatent(Number(log.old_score)))
+					: Number(log.score_delta)
+				const deltaStr = eventDelta > 0 ? `+${eventDelta.toFixed(2)}` : eventDelta.toFixed(2)
 				const srcStr = log.article_source ? ` (${log.article_source})` : ""
 				const titleStr = log.article_title || "News Event"
 				const cleanContent = typeof log.article_content === "string" ? log.article_content.replace(/\s+/g, " ").trim() : ""
