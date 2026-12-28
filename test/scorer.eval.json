@@ -233,23 +233,6 @@
 		}
 	},
 	{
-		"id": "nvda-rhetorical-can",
-		"topic": "NVDA",
-		"note": "Rhetorical 'Can NVDA Keep the Pace?' teaser rehashing sales jump",
-		"article": {
-			"id": "rss_75c434202c67bafe",
-			"title": "NVIDIA's Data Center Sales Jump 110%: Can NVDA Keep the Pace Ahead?",
-			"source": "RSS (Yahoo! Finance: NVDA News)",
-			"url": "https://finance.yahoo.com/markets/stocks/articles/nvidias-data-center-sales-jump-122800006.html?.tsrc=rss",
-			"published_at": 1795696080000,
-			"content": "NVDA's Data Center revenues soar 110% to a record $107.6 billion, but can booming AI demand and new product ramp-ups sustain growth amid supply constraints?"
-		},
-		"expect": {
-			"maxAbsDelta": 0.03
-		},
-		"todo": "Known gap: 156-char rhetorical teaser passes match and scores ~+0.19"
-	},
-	{
 		"id": "tsla-dual-signal-eu-china",
 		"topic": "TSLA",
 		"note": "Mixed EU surge + PT raise vs Q4 China forecast cut",

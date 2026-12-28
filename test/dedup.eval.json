@@ -223,6 +223,38 @@
 			"url": "https://www.bleepingcomputer.com/news/security/digicert-barnes-and-noble-sites-compromised-to-steal-credit-cards/",
 			"published_at": 1798047649000,
 			"content": "DigiCert, Barnes & Noble sites compromised to steal credit cards By Bill Toulas December 23, 2026 12:40 PM 0 Hackers compromised third-party scripts used by companies including DigiCert and Barnes & Noble, planting malicious code that stole payment card data from DigiCert's checkout page. The campaign has been attributed to a threat actor tracked as QuickFetch, which has been active since at least June and targeted retailers such as Gap and Lowe's, as well as online ticketing service Fandango and telecommunications provider Spectrum. Historical data collected by e-commerce security company Sansec revealed that QuickFetch began by compromising 72 small online stores, then shifted to supply chain attacks in October, and in December started targeting major businesses On December 21, the attacker compromised two scripts hosted by privacy software provider Clarip, affecting Barnes & Noble, SparkNotes, Paper Source, Music & Arts, and Musician's Friend, the researchers say. All five websites loaded JavaScript files hosted by Clarip, and Sansec says both scripts were reported and cleaned up the same day. On December 22, Sansec discovered a payment card skimmer on DigiCert's shopping cart, injected through TransPerfect’s OneLink translation service. Activity timeline Source: Sansec The skimmer captured sensitive data, including credit card numbers, expiration dates, CVVs, names, addresses, phone numbers, and email addresses. The skimmer encrypts stolen data using an RSA public key and transmits it to the attackers via WebRTC. Sansec says that it found no malicious code in the configuration files of 77 other OneLink customers, suggesting that QuickFetch specifically targeted DigiCert. The cybersecurity company suspects that QuickFetch compromises legitimate JavaScript files hosted on cloud platforms like Amazon S3, Microsoft Azure, and Google Cloud, leveraging stolen or compromised credentials or security misconfigurations in these environments. When a customer visited DigiCert’s shopping cart, their browser loaded the modified OneLink configuration to retrieve the poisoned JavaScript file and execute it on DigiCert’s website, loading the card skimmer. Attack overview Source: Sansec By linking the threat actor’s activity through a recurring RSA encryption key, shared command-and-control infrastructure, and batches of domains registered seconds apart, Sansec uncovered past targets. These include Fandango, Gap and its subsidiaries, Lowe's, Spectrum, PacSun, Uworld, Penn Station, UserWay, SeatEngine, Boletia, and The Children's Place. Aside from Fandango, which alerted customers to the incident in mid-November, the presence of a card skimmer and its success in stealing data at the other brands remain unverified. The researchers also discovered preparations for attacks targeting additional prominent businesses, including StubHub, Samsonite, American Tourister, Brooks Running, and Jersey Mike's, but have not confirmed the presence of a card skimmer on the sites. Consumers can protect their funds by using one-time virtual cards when shopping online or by setting a spending limit. Sansec has shared a list of indicators of compromise that can help defenders detect the servers and domains used in attacks attributed to QuickFetch. 3,000 AI builds later, ask us anything On December 15th, join Eoin Hinchy, our co-founder and CEO; Martin Moroney, our Head of AI Transformation; and Christina Troy, our Sr. Manager, IT for an open conversation about what worked, what didn't, and what we learned along the way. Bring your questions and get candid insights! Register and ask your question Related Articles: Hackers hijack Convertr analytics script to steal payment card data Fandango says hackers stole payment card details from checkout pages Hackers breach Microsoft Cloud Partner environments at Dicker Data Vercel removes 9,100 malicious AI skills stealing Windows credentials Hackers hijack AOMEI update servers to secretly spread malware"
+		},
+		"rss_75c434202c67bafe": {
+			"id": "rss_75c434202c67bafe",
+			"title": "NVIDIA's Data Center Sales Jump 110%: Can NVDA Keep the Pace Ahead?",
+			"source": "RSS (Yahoo! Finance: NVDA News)",
+			"url": "https://finance.yahoo.com/markets/stocks/articles/nvidias-data-center-sales-jump-122800006.html?.tsrc=rss",
+			"published_at": 1795696080000,
+			"content": "NVDA's Data Center revenues soar 110% to a record $107.6 billion, but can booming AI demand and new product ramp-ups sustain growth amid supply constraints?"
+		},
+		"rss_0a24d0fec8199d14": {
+			"id": "rss_0a24d0fec8199d14",
+			"title": "NVIDIA Announces Financial Results for Third Quarter Fiscal 2027",
+			"source": "RSS (Yahoo! Finance: NVDA News)",
+			"url": "https://finance.yahoo.com/markets/stocks/articles/nvidia-announces-financial-results-third-212000678.html?.tsrc=rss",
+			"published_at": 1794950400000,
+			"content": "NVIDIA corporate headquarters NVIDIA corporate headquarters Revenue of $115.8 billion, up 103% from a year agoData Center revenue of $107.6 billion, up 110% from a year agoVera Rubin NVL72, the most versatile and advanced computing platform ever built, has shipped SANTA CLARA, Calif., Nov. 17, 2026 (GLOBE NEWSWIRE) -- NVIDIA (NASDAQ: NVDA) today reported revenue for the third quarter ended October 25, 2026, of $115.8 billion, up 20% from the previous quarter and up 103% from a year ago. For the"
+		},
+		"rss_44833e65c9731391": {
+			"id": "rss_44833e65c9731391",
+			"title": "Iran claims three oil tankers hit mines and caught fire in the Strait of Hormuz",
+			"source": "RSS (US Top News and Analysis)",
+			"url": "https://www.cnbc.com/2026/12/13/iran-strait-of-hormuz-tankers-mine-strikes.html",
+			"published_at": 1797169254000,
+			"content": "Three oil tankers struck naval mines and caught fire in the Strait of Hormuz, Iran's Islamic Revolutionary Guard Corps Navy said Sunday, adding that the U.S. military lost another drone. The IRGC Navy said in a statement published by Iran's Sepah News agency that the incidents on Saturday night in the economically vital waterway separating Iran and Oman occurred \"despite the U.S. military's air cover and escort.\" \"One of these tankers in the eastern part of the Strait of Hormuz and two others in the waters north of Ghanem Island, while traveling through unauthorized routes, hit sea mines and burst into flames,\" the IRGC Navy said. Iran also said it downed a U.S. military MQ-9 reconnaissance and combat drone. It was the latest claim by Iran's military that it shot down U.S. drones. U.S. Central Command, which directs and supports U.S. military operations in the region and beyond, did not immediately respond to CNBC's request for comment. In a video statement posted on X on Thursday, Centom chief Adm. Brad Cooper said the strait \"remains clear of sea mines.\" \"CENTCOM forces have protected over 4,500 ships using these lanes in recent months,\" Cooper added. \"We've assisted Gulf partners in exporting more than 2 billion barrels of crude oil since the summer, including record volumes in recent weeks.\" Cooper also said the U.S. naval blockade of Iranian ports has choked off more than $35 billion since it began shortly after U.S. and Israeli forces began the war in February. Analysts have warned that Iran is attempting to break the U.S. naval blockade as it runs low on oil revenue, with escalation likely in the coming months as Tehran intensifies its attacks on ships in the Strait of Hormuz. Tehran will run out of oil revenues by the end of this month, senior Trump administration officials and independent analysts say. The regime has been unable to export oil since the U.S. reimposed its blockade in July, said Homayoun Falakshahi, head of crude oil analysis at Kpler. U.S. Treasury Secretary Scott Bessent said Tuesday that the blockade and sanctions campaign have pushed Iran into an economic depression. He said the regime is starting to crack under the pressure. But there is no sign that Iran is on the verge of capitulation, said Scott Modell, CEO of Rapidan Energy and a former CIA officer. \"Instead of actually bringing Iran to its knees, you're actually increasing the risk of bigger escalation,\" he said. Iran has escalated its attacks on commercial shipping since the start of October: At least 66 vessels, mostly oil tankers, have been hit, killing at least two mariners and injuring 26, according to the International Maritime Organization , a United Nations agency. The International Energy Agency on Friday said the pace and reach of attacks on tanker traffic and energy infrastructure in the Middle East and Russia have tempered expectations for a return of production next year. It reflects a marked shift in tone from the global energy watchdog, which projected just last month that the oil market would return to surplus in the fourth quarter as Gulf exports recovered faster than demand. An intensifying wave of attacks on tankers navigating the Strait of Hormuz , alongside long-range Ukrainian drone strikes pushing Russian refining activity to post-Soviet-era lows, now risks stalling the recovery in oil supply that saw the market flip to a surplus in October. World oil supply fell by 2.3 million barrels per day (bpd) in November to 103.1 million bpd, reversing nearly all of October's gains, with reduced output in the Middle East accounting for more than half of the decline, the IEA said in its latest monthly Oil Market Report. The Paris-based energy agency revised down its global oil supply forecast for 2027 by 1.3 million barrels per day to 106.9 million bpd, citing the rising security risks and the absence of production targets from OPEC and non-OPEC allies. Global oil demand, meanwhile, is expected to decline by 2.7 million barrels per day year-on-year in both the fourth quarter and 2026 as a whole, the IEA said. But oil prices fell sharply on Friday as political developments in the U.S. and Israel raised hopes of a de-escalation in the Iran conflict, easing supply concerns that kept crude prices elevated since March. International benchmark Brent crude futures with February delivery dropped 6% to close at $84.77 a barrel. West Texas Intermediate crude futures with January delivery shed 5.8% to settle at $77.20. Both contracts remained on pace for their fifth negative week in six."
+		},
+		"rss_b3f1a52cc813b046": {
+			"id": "rss_b3f1a52cc813b046",
+			"title": "Third tanker hits naval mine in Strait of Hormuz, IRGC claims",
+			"source": "RSS (International: Top News And Analysis)",
+			"url": "https://www.cnbc.com/2026/11/30/us-iran-war-trump-hormuz-tanker-mine-irgc.html",
+			"published_at": 1796005170000,
+			"content": "Iran's Revolutionary Guard said a third tanker struck a naval mine in the Strait of Hormuz, as shipping traffic remained below prewar levels."
 		}
 	},
 	"cases": [
@@ -359,6 +391,24 @@
 			"incoming": "rss_8d6fb431b6771e50",
 			"expect": {
 				"rss_789d5377403fddd6": false
+			}
+		},
+		{
+			"id": "nvda-rhetorical-earnings-rehash",
+			"topic": "NVDA",
+			"note": "Rhetorical 'Can NVDA Keep the Pace?' teaser rehashing Q3 Data Center sales 8.6d after earnings release",
+			"incoming": "rss_75c434202c67bafe",
+			"expect": {
+				"rss_0a24d0fec8199d14": true
+			}
+		},
+		{
+			"id": "geopolitics-hormuz-distinct-attacks",
+			"topic": "geopolitics",
+			"note": "Distinct Strait of Hormuz mine strikes 13.5d apart where Published At disambiguates 'Saturday night' attack",
+			"incoming": "rss_44833e65c9731391",
+			"expect": {
+				"rss_b3f1a52cc813b046": false
 			}
 		},
 		{
