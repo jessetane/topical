@@ -96,4 +96,7 @@ bin/cli --topic GRID_RELIABILITY --window 24h
 ## Test
 ```sh
 npm test
+npm run eval # live model-backed eval suites (requires .env API keys)
 ```
+
+To run a single eval suite: `node --env-file=.env --test --test-reporter=spec test/scorer.eval.js`.

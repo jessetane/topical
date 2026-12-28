@@ -18,5 +18,6 @@ Topical is a **general-purpose, domain-agnostic intelligence engine**. It powers
 ## 2. Verification & Repository Conventions
 
 * **Run the Test Suite:** Run `npm test` (`NODE_ENV=test DB_PATH=:memory: node --test --test-reporter=dot --test-concurrency=1 test/*.test.js`) before concluding any change.
+* **Run Live Evals for Prompt/Scoring Changes:** Run `npm run eval` (`test/*.eval.js`, excluded from `npm test`, requires `.env` API keys) — or `node --env-file=.env --test --test-reporter=spec test/<name>.eval.js` for a single suite (`scorer`, `dedup`, `extract`, `multitopic`, `synthesizer`) — when changing prompts, rubrics, scorers, deduplication, extraction, or synthesis.
 * **Preserve Non-Financial Prompt Hygiene:** Verify that changes to `scorers/*`, `config.d/prompts/*`, or `config.d/topics/templates/theme.json` do not inject financial jargon into non-financial topics (such as `fine_art` or custom scientific/cultural topics).
 * **Architecture Reference:** See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the evaluation pipeline, two-stage subscription/theme index, state decay/burst math, and SQLite schema, and [`README.md`](./README.md) for topic configuration ergonomics.
