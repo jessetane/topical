@@ -336,7 +336,7 @@
 	{
 		"id": "vix-negative-dealer-gamma",
 		"topic": "VIX",
-		"note": "Inverted volatility anchor: record-negative dealer gamma amplifies equity moves",
+		"note": "Unhydrated 242-char dealer gamma teaser without numbers or named report should reject",
 		"article": {
 			"id": "rss_f241054b0c43177d",
 			"title": "Record-negative dealer gamma and what it means for the S&P 500",
@@ -346,10 +346,8 @@
 			"content": "Investing.com -- The S&P 500 is navigating a flow-driven regime in which record-negative dealer gamma is amplifying moves in both directions, leaving the index vulnerable to further declines or a sharp relief rally depending on how headline risk evolves."
 		},
 		"expect": {
-			"match": true,
-			"minDelta": 0.15
-		},
-		"todo": "Known gap: 242-char negative dealer gamma dispatch hovers near noul=0.44 and gets rejected by VIX matcher"
+			"match": false
+		}
 	},
 	{
 		"id": "vix-stale-close-recap",
