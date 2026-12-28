@@ -198,7 +198,7 @@ export function needsSynthesis(state, effectiveConfig = {}, options = {}) {
 export async function synthesizeAndPersistLeaf(db, synthesizer, leafTopic, leafState, reason = "Leaf narrative synthesis", options = {}) {
 	if (!synthesizer || !leafState || typeof synthesizer.synthesizeLeafTopic !== "function") return null
 	const parsed = parseTopicId(leafTopic)
-	const materialLogs = db.logs.getMaterialForTopic(parsed.id, parsed.owner_id, 14 * 86400000, 15)
+	const materialLogs = db.logs.getMaterialForTopic(parsed.id, parsed.owner_id, 14 * 86400000, 15, LEAF_MATERIAL_SHIFT_MIN)
 	const synthRes = await synthesizer.synthesizeLeafTopic(leafTopic, leafState, materialLogs)
 	if (options.isClosed && options.isClosed()) return null
 	if (synthRes && !synthRes.failed) {

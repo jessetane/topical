@@ -4,9 +4,9 @@ import { Synthesizer, createDefaultSynthesizer } from "./synthesizer.js"
 import { DAGResolver, resolveActiveWatchlistTopicRefs } from "./dag.js"
 import { createDefaultSources, partitionTopicSources, syncFeedSchedules } from "./sources/index.js"
 import { resolveTopicRef, isArticleSourceAllowedForTopic, SubscriptionIndex } from "./resolver.js"
-import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
+import { parseTopicId, toQualifiedTopicId, parseDependencies, isScoredTopic, isCompositeTopic, resolveEffectiveTopic, computeDynamicHalfLifeMs, decayScore, scoreToLatent, applyLeafShift, evaluateFormula, DECAY_LOOKBACK_WINDOW_MS, DEFAULT_OWNER } from "./topic.js"
 import { mapJevScoreToDelta, deriveJevConfidence } from "./scorers/jev.js"
-import { needsSynthesis, resolveLeafSynthesisOptions, resolveCompositeSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites, runCompositeSynthesisWaves } from "./composite.js"
+import { LEAF_MATERIAL_SHIFT_MIN, needsSynthesis, resolveLeafSynthesisOptions, resolveCompositeSynthesisOptions, synthesizeAndPersistLeaf, synthesizeAndPersistComposite, hydrateCompositeMath, rollupAndSynthesizeComposites, runCompositeSynthesisWaves } from "./composite.js"
 import { normalizeArticle, fetchAndIngestFromSources } from "./backfill.js"
 import { parseDurationMs } from "./util.js"
 import { loadEngineConfig } from "./config.js"
@@ -1394,9 +1394,11 @@ export class Engine extends EventTarget {
 						metadata_json: nextMetaStr
 					})
 					if (t >= materialCutoff) {
-						const wasMaterial = Math.abs(prevDelta || 0) >= 0.05
-						const isMaterial = Math.abs(appliedDelta) >= 0.05
-						if (wasMaterial !== isMaterial || (isMaterial && Math.abs(appliedDelta - (prevDelta || 0)) >= 0.05)) {
+						const prevLatent = (prevOld !== null && prevNew !== null) ? (scoreToLatent(prevNew) - scoreToLatent(prevOld)) : (prevDelta || 0)
+						const nextLatent = scoreToLatent(newScore) - scoreToLatent(baseScore)
+						const wasMaterial = Math.abs(prevLatent) >= LEAF_MATERIAL_SHIFT_MIN
+						const isMaterial = Math.abs(nextLatent) >= LEAF_MATERIAL_SHIFT_MIN
+						if (wasMaterial !== isMaterial || (isMaterial && Math.abs(nextLatent - prevLatent) >= LEAF_MATERIAL_SHIFT_MIN)) {
 							materialChanged = true
 						}
 					}

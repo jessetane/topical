@@ -1,4 +1,4 @@
-import { parseTopicId, parseTopicRef, resolveEffectiveTopic, BURST_LOOKBACK_MS, DEFAULT_OWNER } from "../topic.js"
+import { parseTopicId, parseTopicRef, resolveEffectiveTopic, scoreToLatent, BURST_LOOKBACK_MS, DEFAULT_OWNER } from "../topic.js"
 import { hydrateArticleRow } from "./articles.js"
 import { createBadOptionError, parseIntOption, parseNumberOption, parseBooleanOption, parseTimeOption } from "./options.js"
 import { isArticleSourceAllowedForTopic, resolveTopicRef } from "../resolver.js"
@@ -69,7 +69,7 @@ export function createLogs (db, bundleRef = null) {
 		getMatchedArticlesForTopic: function(topic, options) { return getMatchedArticlesForTopic(db, topic, options) },
 		getRecentForTopic: function(topicId, ownerId, limit) { return getRecentForTopic(db, topicId, ownerId, limit) },
 		getRecentBurstShifts: function(topicId, ownerId, eventTimeMs, lookbackMs) { return getRecentBurstShifts(db, topicId, ownerId, eventTimeMs, lookbackMs) },
-		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit) },
+		getMaterialForTopic: function(topicId, ownerId, lookbackMs, limit, minMaterialDelta) { return getMaterialForTopic(db, topicId, ownerId, lookbackMs, limit, minMaterialDelta) },
 		getShiftTurnoverSinceSynthesis: function(topicId, ownerId, sinceMs, minMaterialDelta) { return getShiftTurnoverSinceSynthesis(db, topicId, ownerId, sinceMs, minMaterialDelta) },
 		getWindowShiftStats: function(topicId, ownerId, sinceMs, untilMs) { return getWindowShiftStats(db, topicId, ownerId, sinceMs, untilMs) },
 		getAllWindowShiftStats: function(sinceMs, untilMs) { return getAllWindowShiftStats(db, sinceMs, untilMs) },
@@ -303,18 +303,31 @@ export function getRecentBurstShifts (db, topicId, ownerId = DEFAULT_OWNER, even
 	`).all(parsed.owner_id, parsed.id, minCreatedAt, refMs, winMs)
 }
 
-export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 86400000, limit = 15) {
+function getLatentShiftDelta (oldScore, newScore) {
+	return Math.abs(scoreToLatent(Number(newScore)) - scoreToLatent(Number(oldScore)))
+}
+
+export function getMaterialForTopic (db, topicId, ownerId = DEFAULT_OWNER, lookbackMs = 86400000, limit = 15, minMaterialDelta = 0.05) {
 	const parsed = parseTopicRef(topicId, ownerId)
 	const cutoff = Date.now() - lookbackMs
-	const rows = db.prepare(`
+	const matMin = typeof minMaterialDelta === "number" && !isNaN(minMaterialDelta) ? Math.abs(minMaterialDelta) : 0.05
+	const stmt = db.prepare(`
 		SELECT l.*, a.title as article_title, a.content as article_content, a.source as article_source, a.published_at as article_published_at
 		FROM logs l
 		LEFT JOIN articles a ON l.article_id = a.id
-		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed' AND l.created_at >= ? AND ABS(COALESCE(l.score_delta, 0)) >= 0.05
-		ORDER BY l.created_at DESC
-		LIMIT ?
-	`).all(parsed.owner_id, parsed.id, cutoff, limit)
-	return rows.map(hydrate)
+		WHERE l.owner_id = ? AND l.topic_id = ? AND l.event = 'analyzed'
+		  AND l.article_id IS NOT NULL AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.old_score IS NOT NULL AND l.new_score IS NOT NULL
+		  AND l.created_at >= ?
+		ORDER BY l.created_at DESC, l.id DESC
+	`)
+	const rows = []
+	for (const row of stmt.iterate(parsed.owner_id, parsed.id, cutoff)) {
+		if (getLatentShiftDelta(row.old_score, row.new_score) < matMin) continue
+		rows.push(hydrate(row))
+		if (rows.length >= limit) break
+	}
+	return rows
 }
 
 export function getShiftTurnoverSinceSynthesis (db, topicId, ownerId = DEFAULT_OWNER, sinceMs = null, minMaterialDelta = 0.05) {
@@ -332,22 +345,28 @@ export function getShiftTurnoverSinceSynthesis (db, topicId, ownerId = DEFAULT_O
 		? "l.created_at >= ? AND (l.created_at > ? OR l.id > ?)"
 		: "l.created_at > ?"
 	const params = useLogIdTiebreak
-		? [matMin, parsed.owner_id, parsed.id, cutoff, cutoff, latestSynth.id]
-		: [matMin, parsed.owner_id, parsed.id, cutoff]
-	const row = db.prepare(`
-		SELECT COALESCE(SUM(ABS(l.score_delta)), 0) AS turnover,
-		       COALESCE(SUM(CASE WHEN ABS(l.score_delta) >= ? THEN 1 ELSE 0 END), 0) AS material_count,
-		       COUNT(*) AS shift_count
+		? [parsed.owner_id, parsed.id, cutoff, cutoff, latestSynth.id]
+		: [parsed.owner_id, parsed.id, cutoff]
+	const rows = db.prepare(`
+		SELECT l.old_score, l.new_score
 		FROM logs l
 		WHERE l.owner_id = ? AND l.topic_id = ?
 		  AND l.event = 'analyzed' AND l.article_id IS NOT NULL
 		  AND l.score_delta IS NOT NULL AND l.score_delta != 0
+		  AND l.old_score IS NOT NULL AND l.new_score IS NOT NULL
 		  AND ${afterClause}
-	`).get(...params)
+	`).all(...params)
+	let turnover = 0
+	let materialCount = 0
+	for (const row of rows) {
+		const latentDelta = getLatentShiftDelta(row.old_score, row.new_score)
+		turnover += latentDelta
+		if (latentDelta >= matMin) materialCount++
+	}
 	return {
-		turnover: Math.round(Number(row?.turnover || 0) * 10000) / 10000,
-		materialCount: Number(row?.material_count || 0),
-		shiftCount: Number(row?.shift_count || 0)
+		turnover: Math.round(turnover * 10000) / 10000,
+		materialCount,
+		shiftCount: rows.length
 	}
 }
 
