@@ -1394,8 +1394,8 @@ export class Engine extends EventTarget {
 						metadata_json: nextMetaStr
 					})
 					if (t >= materialCutoff) {
-						const prevLatent = (prevOld !== null && prevNew !== null) ? (scoreToLatent(prevNew) - scoreToLatent(prevOld)) : (prevDelta || 0)
-						const nextLatent = scoreToLatent(newScore) - scoreToLatent(baseScore)
+						const prevLatent = (prevOld !== null && prevNew !== null && prevDelta !== null && prevDelta !== 0) ? (scoreToLatent(prevNew) - scoreToLatent(prevOld)) : 0
+						const nextLatent = appliedDelta !== 0 ? (scoreToLatent(newScore) - scoreToLatent(baseScore)) : 0
 						const wasMaterial = Math.abs(prevLatent) >= LEAF_MATERIAL_SHIFT_MIN
 						const isMaterial = Math.abs(nextLatent) >= LEAF_MATERIAL_SHIFT_MIN
 						if (wasMaterial !== isMaterial || (isMaterial && Math.abs(nextLatent - prevLatent) >= LEAF_MATERIAL_SHIFT_MIN)) {
