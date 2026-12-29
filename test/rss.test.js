@@ -288,28 +288,21 @@ test("SecSource resolves registered pull source sec from database and pulls comp
 			}
 		}
 		if (String(url).includes("submissions/CIK0000320193.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						cik: "0000320193",
-						tickers: ["AAPL"],
-						filings: {
-							recent: {
-								accessionNumber: ["0000320193-26-000100"],
-								acceptanceDateTime: [nowIso],
-								filingDate: [nowIso.slice(0, 10)],
-								form: ["8-K"],
-								primaryDocument: ["aapl-8k.htm"],
-								primaryDocDescription: ["8-K"],
-								items: ["2.02"]
-							}
-						}
+			return new Response(JSON.stringify({
+				cik: "0000320193",
+				tickers: ["AAPL"],
+				filings: {
+					recent: {
+						accessionNumber: ["0000320193-26-000100"],
+						acceptanceDateTime: [nowIso],
+						filingDate: [nowIso.slice(0, 10)],
+						form: ["8-K"],
+						primaryDocument: ["aapl-8k.htm"],
+						primaryDocDescription: ["8-K"],
+						items: ["2.02"]
 					}
 				}
-			}
+			}), { status: 200 })
 		}
 		return {
 			status: 200,
@@ -360,50 +353,36 @@ test("SecSource resolves sec source from store and fetches filings for ACI and A
 			}
 		}
 		if (String(url).includes("CIK0001646972.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						cik: "0001646972",
-						tickers: ["ACI"],
-						filings: {
-							recent: {
-								accessionNumber: ["0001646972-26-000011"],
-								acceptanceDateTime: [nowIso],
-								form: ["8-K"],
-								primaryDocument: ["aci-8k.htm"],
-								primaryDocDescription: ["8-K"],
-								items: ["2.02"]
-							}
-						}
+			return new Response(JSON.stringify({
+				cik: "0001646972",
+				tickers: ["ACI"],
+				filings: {
+					recent: {
+						accessionNumber: ["0001646972-26-000011"],
+						acceptanceDateTime: [nowIso],
+						form: ["8-K"],
+						primaryDocument: ["aci-8k.htm"],
+						primaryDocDescription: ["8-K"],
+						items: ["2.02"]
 					}
 				}
-			}
+			}), { status: 200 })
 		}
 		if (String(url).includes("CIK0001559720.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						cik: "0001559720",
-						tickers: ["ABNB"],
-						filings: {
-							recent: {
-								accessionNumber: ["0001559720-26-000022"],
-								acceptanceDateTime: [nowIso],
-								form: ["8-K"],
-								primaryDocument: ["abnb-8k.htm"],
-								primaryDocDescription: ["8-K"],
-								items: ["2.02"]
-							}
-						}
+			return new Response(JSON.stringify({
+				cik: "0001559720",
+				tickers: ["ABNB"],
+				filings: {
+					recent: {
+						accessionNumber: ["0001559720-26-000022"],
+						acceptanceDateTime: [nowIso],
+						form: ["8-K"],
+						primaryDocument: ["abnb-8k.htm"],
+						primaryDocDescription: ["8-K"],
+						items: ["2.02"]
 					}
 				}
-			}
+			}), { status: 200 })
 		}
 		return {
 			status: 200,
@@ -529,27 +508,20 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 			}
 		}
 		if (u.includes("CIK0002130357.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						cik: "0002130357",
-						tickers: ["ANT"],
-						filings: {
-							recent: {
-								accessionNumber: ["0002130357-26-000002", "0002130357-26-000001"],
-								acceptanceDateTime: [new Date(now - 2 * 60000).toISOString(), new Date(now - 18 * 3600000).toISOString()],
-								form: ["8-K", "8-K"],
-								primaryDocument: ["ant-fresh.htm", "ant-old.htm"],
-								primaryDocDescription: ["8-K", "8-K"],
-								items: ["8.01", "1.01"]
-							}
-						}
+			return new Response(JSON.stringify({
+				cik: "0002130357",
+				tickers: ["ANT"],
+				filings: {
+					recent: {
+						accessionNumber: ["0002130357-26-000002", "0002130357-26-000001"],
+						acceptanceDateTime: [new Date(now - 2 * 60000).toISOString(), new Date(now - 18 * 3600000).toISOString()],
+						form: ["8-K", "8-K"],
+						primaryDocument: ["ant-fresh.htm", "ant-old.htm"],
+						primaryDocDescription: ["8-K", "8-K"],
+						items: ["8.01", "1.01"]
 					}
 				}
-			}
+			}), { status: 200 })
 		}
 		if (u.includes("sec.gov/Archives")) {
 			return { status: 200, ok: true, headers: { get: function() { return null } }, text: async function() { return "<html><body>Item 8.01 IPO closing</body></html>" } }
@@ -612,6 +584,8 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 		db.sqlite.prepare("UPDATE feeds SET next_fetch_at = 0 WHERE source_id = 'SEC'").run()
 		const poll2SecRes = await sec.fetchArticles({ db, specs: antPart.get(sec), respectSchedule: true })
 		assert.equal(poll2SecRes.length, 0, "SEC Poll #2 returning HTTP 200 without ETag must still block 18h-old pre-watermark filing")
+		const backfillSecRes = await sec.fetchArticles({ db, specs: antPart.get(sec), lookbackMs: 3 * 86400000, forceFetch: true })
+		assert.equal(backfillSecRes.length, 1, "Backfill on unchanged SEC submissions body must bypass body-hash cache to return 18h-old filing")
 	} finally {
 		globalThis.fetch = originalFetch
 		db.close()

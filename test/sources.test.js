@@ -60,27 +60,20 @@ test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dy
 			}
 		}
 		if (String(url).includes("CIK0000320193.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						cik: "0000320193",
-						tickers: ["AAPL"],
-						filings: {
-							recent: {
-								accessionNumber: ["0000320193-26-000100"],
-								acceptanceDateTime: [nowIso],
-								form: ["8-K"],
-								primaryDocument: ["aapl-8k.htm"],
-								primaryDocDescription: ["8-K"],
-								items: ["2.02"]
-							}
-						}
+			return new Response(JSON.stringify({
+				cik: "0000320193",
+				tickers: ["AAPL"],
+				filings: {
+					recent: {
+						accessionNumber: ["0000320193-26-000100"],
+						acceptanceDateTime: [nowIso],
+						form: ["8-K"],
+						primaryDocument: ["aapl-8k.htm"],
+						primaryDocDescription: ["8-K"],
+						items: ["2.02"]
 					}
 				}
-			}
+			}), { status: 200 })
 		}
 		if (String(url).includes("sec.gov/Archives")) {
 			return {
@@ -284,27 +277,20 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 				}
 			}
 			if (String(url).includes("CIK0001045810.json")) {
-				return {
-					ok: true,
-					status: 200,
-					headers: { get: function () { return null } },
-					json: async function () {
-						return {
-							cik: "0001045810",
-							tickers: ["NVDA"],
-							filings: {
-								recent: {
-									accessionNumber: ["0001045810-26-000082"],
-									acceptanceDateTime: [nowIso],
-									form: ["8-K"],
-									primaryDocument: ["nvda-8k.htm"],
-									primaryDocDescription: ["8-K"],
-									items: ["5.02"]
-								}
-							}
+				return new Response(JSON.stringify({
+					cik: "0001045810",
+					tickers: ["NVDA"],
+					filings: {
+						recent: {
+							accessionNumber: ["0001045810-26-000082"],
+							acceptanceDateTime: [nowIso],
+							form: ["8-K"],
+							primaryDocument: ["nvda-8k.htm"],
+							primaryDocDescription: ["8-K"],
+							items: ["5.02"]
 						}
 					}
-				}
+				}), { status: 200 })
 			}
 			if (String(url).endsWith("-index.htm")) {
 				return {
@@ -722,12 +708,7 @@ test("SecSource keeps distinct filings unique across issuers, periods, and share
 			}
 			for (const [key, data] of Object.entries(payloads)) {
 				if (u.includes(`${key}.json`)) {
-					return {
-						status: 200,
-						ok: true,
-						headers: { get: function () { return null } },
-						json: async function () { return data }
-					}
+					return new Response(JSON.stringify(data), { status: 200 })
 				}
 			}
 			snippetFetches.push(u)

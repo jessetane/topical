@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { BaseSource } from "./base.js"
+import { BaseSource, BoundedCache } from "./base.js"
 import { loadSourceConfig, resolveUserAgent } from "../config.js"
 import { decodeHtmlEntities, cleanHtmlText } from "./article_text.js"
 import Queue from "queue"
@@ -125,6 +125,7 @@ export class SecSource extends BaseSource {
 		this.concurrency = 6
 		this.tickerToCik = new Map()
 		this.cikMapLoadedAt = 0
+		this.submissionsCache = new BoundedCache(1000)
 	}
 
 	hashId(input) {
@@ -280,7 +281,7 @@ export class SecSource extends BaseSource {
 		}
 	}
 
-	parseSubmissionsJson(payload, fallbackTicker = null) {
+	parseSubmissionsJson(payload, fallbackTicker = null, cutoffMs = 0) {
 		if (!payload || typeof payload !== "object") return []
 		const recent = payload.filings?.recent
 		if (!recent || !Array.isArray(recent.accessionNumber)) return []
@@ -299,9 +300,11 @@ export class SecSource extends BaseSource {
 			if (!this.watchedForms.has(rawForm) && !this.watchedForms.has(baseForm)) continue
 			const adsh = String(recent.accessionNumber[i] || "").trim()
 			if (!adsh) continue
-			const adshNoDash = adsh.replaceAll("-", "")
 			const acceptStr = recent.acceptanceDateTime?.[i] || recent.filingDate?.[i] || ""
-			const publishedAt = acceptStr ? Date.parse(acceptStr) : NaN
+			const parsedPublishedAt = acceptStr ? Date.parse(acceptStr) : NaN
+			const publishedAt = Number.isFinite(parsedPublishedAt) ? parsedPublishedAt : Date.now()
+			if (cutoffMs > 0 && publishedAt < cutoffMs) continue
+			const adshNoDash = adsh.replaceAll("-", "")
 			const indexUrl = `https://www.sec.gov/Archives/edgar/data/${cikInt}/${adshNoDash}/${adsh}-index.htm`
 			const primaryDoc = String(recent.primaryDocument?.[i] || "").trim()
 			const docLower = primaryDoc.toLowerCase()
@@ -317,7 +320,7 @@ export class SecSource extends BaseSource {
 			const title = entityTicker && !titleBase.toUpperCase().includes(entityTicker)
 				? `[SEC: ${entityTicker}] ${titleBase}`
 				: titleBase
-			const filingDate = String(recent.filingDate?.[i] || "").trim() || (Number.isFinite(publishedAt) ? new Date(publishedAt).toISOString().slice(0, 10) : "")
+			const filingDate = String(recent.filingDate?.[i] || "").trim() || new Date(publishedAt).toISOString().slice(0, 10)
 			const issuerLabel = entityTicker || `CIK ${cikInt}`
 			const contentHeader = filingDate
 				? `${issuerLabel} ${rawForm} filed ${filingDate} (${adsh}): ${detail}`
@@ -330,7 +333,7 @@ export class SecSource extends BaseSource {
 				primaryDocUrl,
 				summary,
 				contentHeader,
-				publishedAt: Number.isFinite(publishedAt) ? publishedAt : Date.now()
+				publishedAt
 			})
 		}
 		return out
@@ -405,8 +408,20 @@ export class SecSource extends BaseSource {
 						}
 						return
 					}
-					const payload = await res.json()
-					const parsedFilings = this.parseSubmissionsJson(payload, primarySpec.symbol)
+					const rawBuf = Buffer.from(await res.arrayBuffer())
+					const bodyHash = createHash("sha256").update(rawBuf).digest("hex")
+					const hasUnwatermarkedEstablishedSpec = specs.some(function(s) { return !s.watermarkAt && Boolean(s.lastFetchedAt) })
+					const minWatermarkAt = (!isLiveScheduledPoll || hasUnwatermarkedEstablishedSpec)
+						? 0
+						: Math.min(...specs.map(function(s) { return s.watermarkAt || 0 }))
+					const specCutoff = minWatermarkAt > 0 ? Math.max(cutoff, minWatermarkAt) : cutoff
+					const prevBody = this.submissionsCache.get(submissionsUrl)
+					let parsedFilings = []
+					if (forceFetch || !prevBody || prevBody.hash !== bodyHash || specCutoff < prevBody.cutoff) {
+						const payload = JSON.parse(rawBuf.toString("utf8"))
+						parsedFilings = this.parseSubmissionsJson(payload, primarySpec.symbol, specCutoff)
+						this.submissionsCache.set(submissionsUrl, { hash: bodyHash, cutoff: specCutoff })
+					}
 					const allTemplates = new Set()
 					const allInstances = []
 					for (const sp of specs) {
@@ -421,11 +436,6 @@ export class SecSource extends BaseSource {
 						...allTemplates
 					]))
 					let newItemCount = 0
-					const hasUnwatermarkedEstablishedSpec = specs.some(function(s) { return !s.watermarkAt && Boolean(s.lastFetchedAt) })
-					const minWatermarkAt = (!isLiveScheduledPoll || hasUnwatermarkedEstablishedSpec)
-						? 0
-						: Math.min(...specs.map(function(s) { return s.watermarkAt || 0 }))
-					const specCutoff = minWatermarkAt > 0 ? Math.max(cutoff, minWatermarkAt) : cutoff
 					for (const item of parsedFilings) {
 						if (item.publishedAt < specCutoff) continue
 						const art = {
