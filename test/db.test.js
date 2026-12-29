@@ -4,7 +4,6 @@ import { createDb } from "../db/index.js"
 import { isAdmin, hasCapability, isPaid } from "../db/users.js"
 import { Scorer } from "../scorer.js"
 import { MockScorer } from "../scorers/mock.js"
-import { up as rebuildTopicEventIndex } from "../db/migrations/045_rebuild_logs_topic_event_index.js"
 
 test("db/users and db/sessions - user creation, username derivation, and unified session lifecycle", function () {
 	const testDb = createDb(":memory:")
@@ -733,7 +732,9 @@ test("db/logs uses idx_logs_article_topic_event and migration 045 adds id DESC t
 	assert.equal(db.logs.has("art_idx_1", "T", "", "analyzed"), true)
 	assert.equal(db.logs.get("art_idx_1", "T", "", "analyzed")?.score_delta, 0.2)
 	db.sqlite.exec("DROP INDEX idx_logs_topic_event; CREATE INDEX idx_logs_topic_event ON logs(owner_id, topic_id, event, created_at DESC);")
-	rebuildTopicEventIndex({ sqlite: db.sqlite })
+	db.runMigrations()
+	const applied045 = db.sqlite.prepare("SELECT id FROM migrations WHERE id = '045_rebuild_logs_topic_event_index.js'").get()
+	assert.equal(applied045?.id, "045_rebuild_logs_topic_event_index.js")
 	const rebuilt = db.sqlite.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_logs_topic_event'").get()
 	assert.ok(rebuilt?.sql && /\bid\s+desc\b/i.test(rebuilt.sql), `Expected id DESC in rebuilt index, got: ${rebuilt?.sql}`)
 	const latestSynthPlan = db.sqlite.prepare("EXPLAIN QUERY PLAN SELECT * FROM logs WHERE owner_id = ? AND topic_id = ? AND event = 'synthesized' ORDER BY created_at DESC, id DESC LIMIT 1").all("", "T").map(function (r) { return r.detail }).join(" ")

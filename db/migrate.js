@@ -45,6 +45,7 @@ import * as m041 from "./migrations/041_repair_synthesized_leaf_decay.js"
 import * as m042 from "./migrations/042_invert_energy_polarity.js"
 import * as m043 from "./migrations/043_add_logs_article_topic_event_index.js"
 import * as m044 from "./migrations/044_drop_sources_table.js"
+import * as m045 from "./migrations/045_rebuild_logs_topic_event_index.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_MIGRATIONS_DIR = join(__dirname, "migrations")
@@ -93,7 +94,8 @@ const BUILTIN_MIGRATIONS = [
 	["041_repair_synthesized_leaf_decay.js", m041],
 	["042_invert_energy_polarity.js", m042],
 	["043_add_logs_article_topic_event_index.js", m043],
-	["044_drop_sources_table.js", m044]
+	["044_drop_sources_table.js", m044],
+	["045_rebuild_logs_topic_event_index.js", m045]
 ]
 const BUILTIN_MAP = new Map(BUILTIN_MIGRATIONS)
 
