@@ -52,12 +52,7 @@ test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dy
 
 	globalThis.fetch = async function(url) {
 		if (String(url).includes("company_tickers.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() { return { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } } }
-			}
+			return new Response(JSON.stringify({ "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } }), { status: 200 })
 		}
 		if (String(url).includes("CIK0000320193.json")) {
 			return new Response(JSON.stringify({
@@ -83,12 +78,7 @@ test("RssSource: handles Atom entry feeds and SecSource pulls SEC submissions dy
 				text: async function() { return "<html><body>Item 2.02 Results of Operations</body></html>" }
 			}
 		}
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			text: async function() { return atomXml }
-		}
+		return new Response(atomXml, { status: 200 })
 	}
 
 	try {
@@ -128,12 +118,7 @@ test("RssSource: parses RSS channels", async function() {
 	`
 
 	globalThis.fetch = async function() {
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			text: async function() { return rssXml }
-		}
+		return new Response(rssXml, { status: 200 })
 	}
 
 	try {
@@ -181,7 +166,7 @@ test("RssSource logs HTTP errors and records error status to db.feeds", async fu
 	db.close()
 })
 
-test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and sends conditional headers", async function () {
+test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and hashes unchanged 200 bodies", async function () {
 	const source = new BaseSource("TestSource")
 	const originalFetch = globalThis.fetch
 	let fetchCallCount = 0
@@ -190,28 +175,18 @@ test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and sends c
 		fetchCallCount++
 		lastHeaders = options.headers || {}
 		if (lastHeaders["If-None-Match"] === '"etag-123"' && lastHeaders["If-Modified-Since"] === "Wed, 21 Aug 2026 12:00:00 GMT") {
-			return {
+			return new Response(null, {
 				status: 304,
-				ok: false,
-				headers: new Map([
-					["etag", '"etag-123"'],
-					["last-modified", "Wed, 21 Aug 2026 12:00:00 GMT"]
-				])
-			}
+				headers: { etag: '"etag-123"', "last-modified": "Wed, 21 Aug 2026 12:00:00 GMT" }
+			})
 		}
-		return {
+		if (String(url).includes("no-validators")) {
+			return new Response("<rss>same</rss>", { status: 200 })
+		}
+		return new Response("<xml>sample</xml>", {
 			status: 200,
-			ok: true,
-			headers: {
-				get: function (name) {
-					if (name.toLowerCase() === "etag") return '"etag-123"'
-					if (name.toLowerCase() === "last-modified") return "Wed, 21 Aug 2026 12:00:00 GMT"
-					return null
-				}
-			},
-			json: async function () { return { data: "sample" } },
-			text: async function () { return "<xml>sample</xml>" }
-		}
+			headers: { etag: '"etag-123"', "last-modified": "Wed, 21 Aug 2026 12:00:00 GMT" }
+		})
 	}
 	try {
 		const res1 = await source.fetchWithConditionalCache("https://api.example.com/data")
@@ -224,6 +199,16 @@ test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and sends c
 		assert.equal(fetchCallCount, 2)
 		assert.equal(lastHeaders["If-None-Match"], '"etag-123"')
 		assert.equal(lastHeaders["If-Modified-Since"], "Wed, 21 Aug 2026 12:00:00 GMT")
+		const hb1 = await source.fetchWithConditionalCache("https://no-validators.example.com/data", { hashBody: true, cutoff: 100 })
+		assert.equal(hb1.notModified, false)
+		assert.equal(hb1.body.toString("utf8"), "<rss>same</rss>")
+		const hb2 = await source.fetchWithConditionalCache("https://no-validators.example.com/data", { hashBody: true, cutoff: 200 })
+		assert.equal(hb2.notModified, true)
+		assert.equal(hb2.status, 200)
+		assert.equal(hb2.body, null)
+		const hb3 = await source.fetchWithConditionalCache("https://no-validators.example.com/data", { hashBody: true, cutoff: 50 })
+		assert.equal(hb3.notModified, false)
+		assert.equal(hb3.status, 200)
 	} finally {
 		globalThis.fetch = originalFetch
 	}
@@ -235,12 +220,7 @@ test("RssSource: deduplicates feed URLs across topics in the same cycle", async 
 	const requestedUrls = []
 	globalThis.fetch = async function (url) {
 		requestedUrls.push(url)
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function () { return null } },
-			text: async function () { return "<rss><channel></channel></rss>" }
-		}
+		return new Response("<rss><channel></channel></rss>", { status: 200 })
 	}
 	try {
 		const leafTopics = [
@@ -269,12 +249,7 @@ test("BaseSource fetchWithConditionalCache attaches default AbortSignal timeout 
 			}
 			const nowIso = new Date().toISOString()
 			if (String(url).includes("company_tickers.json")) {
-				return {
-					ok: true,
-					status: 200,
-					headers: { get: function () { return null } },
-					json: async function () { return { "0": { cik_str: 1045810, ticker: "NVDA", title: "NVIDIA CORP" } } }
-				}
+				return new Response(JSON.stringify({ "0": { cik_str: 1045810, ticker: "NVDA", title: "NVIDIA CORP" } }), { status: 200 })
 			}
 			if (String(url).includes("CIK0001045810.json")) {
 				return new Response(JSON.stringify({
@@ -350,12 +325,7 @@ test("RssSource resolves relative item links against feedUrl", async function ()
 	const originalFetch = globalThis.fetch
 	const nowUtc = new Date().toUTCString()
 	globalThis.fetch = async function () {
-		return {
-			ok: true,
-			status: 200,
-			headers: { get: function () { return null } },
-			text: async function () {
-				return `<?xml version="1.0" encoding="UTF-8"?>
+		return new Response(`<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>EIA Press Releases</title>
 	<item>
 		<title>EIA raises November natural gas storage forecast after warm start</title>
@@ -363,9 +333,7 @@ test("RssSource resolves relative item links against feedUrl", async function ()
 		<description>EIA expects 70 Bcf more natural gas in storage.</description>
 		<pubDate>${nowUtc}</pubDate>
 	</item>
-</channel></rss>`
-			}
-		}
+</channel></rss>`, { status: 200 })
 	}
 	try {
 		const rss = new RssSource()
@@ -387,12 +355,7 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 		const u = String(url)
 		fetchedUrls.push(u)
 		if (u === "https://www.federalreserve.gov/feeds/press_all.xml") {
-			return {
-				ok: true,
-				status: 200,
-				headers: { get: function () { return null } },
-				text: async function () {
-					return `<?xml version="1.0" encoding="UTF-8"?>
+			return new Response(`<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>FRB: Press Release - All Releases</title>
 	<item>
 		<title>Minutes of the Federal Open Market Committee, October 27-28, 2026</title>
@@ -400,9 +363,7 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 		<description>Minutes of the Federal Open Market Committee, October 27-28, 2026</description>
 		<pubDate>${nowUtc}</pubDate>
 	</item>
-</channel></rss>`
-				}
-			}
+</channel></rss>`, { status: 200 })
 		}
 		if (u === "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261118a.htm") {
 			return {
@@ -425,12 +386,7 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 			}
 		}
 		if (u === "https://secondary.example.com/rss.xml") {
-			return {
-				ok: true,
-				status: 200,
-				headers: { get: function () { return null } },
-				text: async function () {
-					return `<?xml version="1.0" encoding="UTF-8"?>
+			return new Response(`<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>Secondary Wire</title>
 	<item>
 		<title>Secondary headline repeating description stub</title>
@@ -438,9 +394,7 @@ test("RssSource hydrates linked release body text and FOMC minutes hop for stub 
 		<description>Secondary headline repeating description stub</description>
 		<pubDate>${nowUtc}</pubDate>
 	</item>
-</channel></rss>`
-				}
-			}
+</channel></rss>`, { status: 200 })
 		}
 		return { ok: false, status: 404, headers: { get: function () { return null } } }
 	}
@@ -694,17 +648,10 @@ test("SecSource keeps distinct filings unique across issuers, periods, and share
 		globalThis.fetch = async function (url) {
 			const u = String(url)
 			if (u.includes("company_tickers.json")) {
-				return {
-					status: 200,
-					ok: true,
-					headers: { get: function () { return null } },
-					json: async function () {
-						return {
-							"0": { cik_str: 104169, ticker: "WMT", title: "Walmart" },
-							"1": { cik_str: 909832, ticker: "COST", title: "Costco" }
-						}
-					}
-				}
+				return new Response(JSON.stringify({
+					"0": { cik_str: 104169, ticker: "WMT", title: "Walmart" },
+					"1": { cik_str: 909832, ticker: "COST", title: "Costco" }
+				}), { status: 200 })
 			}
 			for (const [key, data] of Object.entries(payloads)) {
 				if (u.includes(`${key}.json`)) {
@@ -748,14 +695,12 @@ test("SecSource: ensureTickerMap uses conditional caching across restarts and by
 	globalThis.fetch = async function (_url, opts) {
 		seenHeaders.push(opts?.headers || {})
 		if (opts?.headers?.["If-Modified-Since"] === lastModified) {
-			return { status: 304, ok: false, headers: { get: function () { return lastModified } } }
+			return new Response(null, { status: 304, headers: { "last-modified": lastModified } })
 		}
-		return {
+		return new Response(JSON.stringify({ "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } }), {
 			status: 200,
-			ok: true,
-			headers: { get: function (h) { return h.toLowerCase() === "last-modified" ? lastModified : null } },
-			json: async function () { return { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } } }
-		}
+			headers: { "last-modified": lastModified }
+		})
 	}
 	try {
 		await new SecSource().ensureTickerMap(db)

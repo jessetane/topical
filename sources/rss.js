@@ -196,16 +196,25 @@ export class RssSource extends BaseSource {
 						: { "User-Agent": userAgent }
 					const effectiveWatermarkAt = spec.watermarkAt || 0
 					const watermarkOpt = effectiveWatermarkAt > 0 ? effectiveWatermarkAt : undefined
+					const feedCutoff = effectiveWatermarkAt > 0 ? Math.max(cutoff, effectiveWatermarkAt) : cutoff
 					try {
-						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers, bypassCache: forceFetch })
+						const { notModified, status, body, response: res } = await this.fetchWithConditionalCache(feedUrl, {
+							headers,
+							bypassCache: forceFetch,
+							hashBody: true,
+							cutoff: feedCutoff
+						})
 						if (notModified) {
 							if (db?.feeds) {
+								const cachedEntry = this.httpCache.get(feedUrl)
 								db.feeds.recordFetchResult(feedUrl, {
 									now,
 									source_id: this.sourceId,
-									status: 304,
+									status,
 									newItems: 0,
 									watermark_at: watermarkOpt,
+									etag: cachedEntry?.etag || res?.headers?.get?.("etag") || null,
+									last_modified: cachedEntry?.lastModified || res?.headers?.get?.("last-modified") || null,
 									cache_control: res?.headers?.get?.("cache-control") || null
 								})
 							}
@@ -221,14 +230,13 @@ export class RssSource extends BaseSource {
 							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: this.sourceId, status: httpStatus, watermark_at: watermarkOpt, error: recordErrMsg })
 							return
 						}
-						const rawText = await res.text()
-						const xmlText = (rawText && rawText.length > maxResponseBytes) ? rawText.slice(0, maxResponseBytes) : rawText
+						const rawText = body.toString("utf8")
+						const xmlText = rawText.length > maxResponseBytes ? rawText.slice(0, maxResponseBytes) : rawText
 						const parsed = parseXml(xmlText)
 						if (!Array.isArray(parsed) || parsed.length === 0) {
 							console.warn(`[RssSource] RSS feed [${feedUrl}] returned 0 parseable items (response size: ${xmlText ? xmlText.length : 0} bytes).`)
 						}
 						let newItemCount = 0
-						const feedCutoff = effectiveWatermarkAt > 0 ? Math.max(cutoff, effectiveWatermarkAt) : cutoff
 						const templates = Array.from(spec.templates)
 						const primaryTemplate = spec.primaryTemplate || feedUrl
 						for (const item of parsed) {

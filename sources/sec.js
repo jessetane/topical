@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { BaseSource, BoundedCache } from "./base.js"
+import { BaseSource } from "./base.js"
 import { loadSourceConfig, resolveUserAgent } from "../config.js"
 import { decodeHtmlEntities, cleanHtmlText } from "./article_text.js"
 import Queue from "queue"
@@ -125,7 +125,6 @@ export class SecSource extends BaseSource {
 		this.concurrency = 6
 		this.tickerToCik = new Map()
 		this.cikMapLoadedAt = 0
-		this.submissionsCache = new BoundedCache(1000)
 	}
 
 	hashId(input) {
@@ -157,9 +156,10 @@ export class SecSource extends BaseSource {
 			}
 		}
 		try {
-			const { notModified, response: res } = await this.fetchWithConditionalCache(this.tickersUrl, {
+			const { notModified, body, response: res } = await this.fetchWithConditionalCache(this.tickersUrl, {
 				headers: { "User-Agent": this.userAgent, "Accept": "application/json" },
 				bypassCache: force,
+				hashBody: true,
 				signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000)
 			})
 			if (notModified) {
@@ -167,7 +167,7 @@ export class SecSource extends BaseSource {
 				return this.tickerToCik
 			}
 			if (res && res.ok) {
-				const raw = await res.json()
+				const raw = JSON.parse(body.toString("utf8"))
 				const entries = Array.isArray(raw) ? raw : Object.values(raw || {})
 				const plainObj = {}
 				for (const entry of entries) {
@@ -390,12 +390,25 @@ export class SecSource extends BaseSource {
 					this.httpCache.set(submissionsUrl, this.httpCache.get(primarySpec.instanceUrl))
 				}
 				const headers = { "User-Agent": this.userAgent, "Accept": "application/json" }
+				const hasUnwatermarkedEstablishedSpec = specs.some(function(s) { return !s.watermarkAt && Boolean(s.lastFetchedAt) })
+				const minWatermarkAt = (!isLiveScheduledPoll || hasUnwatermarkedEstablishedSpec)
+					? 0
+					: Math.min(...specs.map(function(s) { return s.watermarkAt || 0 }))
+				const specCutoff = minWatermarkAt > 0 ? Math.max(cutoff, minWatermarkAt) : cutoff
 				try {
-					const { notModified, status, response: res } = await this.fetchWithConditionalCache(submissionsUrl, { headers, bypassCache: forceFetch })
+					const { notModified, status, body, response: res } = await this.fetchWithConditionalCache(submissionsUrl, {
+						headers,
+						bypassCache: forceFetch,
+						hashBody: true,
+						cutoff: specCutoff
+					})
 					if (notModified) {
+						const cachedEntry = this.httpCache.get(submissionsUrl)
+						const etag = cachedEntry?.etag || res?.headers?.get?.("etag") || null
+						const lastModified = cachedEntry?.lastModified || res?.headers?.get?.("last-modified") || null
 						const cc = res?.headers?.get?.("cache-control") || null
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: 304, newItems: 0, watermark_at: sp.watermarkAt || undefined, cache_control: cc })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status, newItems: 0, watermark_at: sp.watermarkAt || undefined, etag, last_modified: lastModified, cache_control: cc })
 						}
 						return
 					}
@@ -408,20 +421,8 @@ export class SecSource extends BaseSource {
 						}
 						return
 					}
-					const rawBuf = Buffer.from(await res.arrayBuffer())
-					const bodyHash = createHash("sha256").update(rawBuf).digest("hex")
-					const hasUnwatermarkedEstablishedSpec = specs.some(function(s) { return !s.watermarkAt && Boolean(s.lastFetchedAt) })
-					const minWatermarkAt = (!isLiveScheduledPoll || hasUnwatermarkedEstablishedSpec)
-						? 0
-						: Math.min(...specs.map(function(s) { return s.watermarkAt || 0 }))
-					const specCutoff = minWatermarkAt > 0 ? Math.max(cutoff, minWatermarkAt) : cutoff
-					const prevBody = this.submissionsCache.get(submissionsUrl)
-					let parsedFilings = []
-					if (forceFetch || !prevBody || prevBody.hash !== bodyHash || specCutoff < prevBody.cutoff) {
-						const payload = JSON.parse(rawBuf.toString("utf8"))
-						parsedFilings = this.parseSubmissionsJson(payload, primarySpec.symbol, specCutoff)
-						this.submissionsCache.set(submissionsUrl, { hash: bodyHash, cutoff: specCutoff })
-					}
+					const payload = JSON.parse(body.toString("utf8"))
+					const parsedFilings = this.parseSubmissionsJson(payload, primarySpec.symbol, specCutoff)
 					const allTemplates = new Set()
 					const allInstances = []
 					for (const sp of specs) {

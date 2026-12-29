@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { DEFAULT_MAX_INTERVAL_MS } from "../db/feeds.js"
 
 export function matchSource(url, sources) {
@@ -108,8 +109,9 @@ export class BaseSource {
 	}
 
 	// Conditional HTTP Fetch Helper
-	// Injects If-None-Match (ETag) and If-Modified-Since (Last-Modified) headers
-	// and cleanly short-circuits on HTTP 304 Not Modified without downloading or parsing payloads
+	// Injects If-None-Match (ETag) and If-Modified-Since (Last-Modified) headers,
+	// short-circuits on HTTP 304 Not Modified, and when hashBody is set also skips
+	// unchanged 200 responses via SHA-256 while preserving the real HTTP status
 	async fetchWithConditionalCache(url, options = {}) {
 		const cached = this.httpCache.get(url)
 		const headers = { ...(options.headers || {}) }
@@ -121,7 +123,7 @@ export class BaseSource {
 				headers["If-Modified-Since"] = cached.lastModified
 			}
 		}
-		const { bypassCache: _bypassCache, ...fetchOpts } = options
+		const { bypassCache = false, hashBody = false, cutoff = 0, ...fetchOpts } = options
 		const signal = fetchOpts.signal || AbortSignal.timeout(this.fetchTimeoutMs || 15000)
 		const fetchStart = Date.now()
 		const res = await fetch(url, { ...fetchOpts, headers, signal })
@@ -131,22 +133,37 @@ export class BaseSource {
 		}
 		if (res.status === 304) {
 			if (res.body) await res.arrayBuffer().catch(function () {})
-			return { notModified: true, status: 304, response: res }
+			return { notModified: true, status: 304, body: null, response: res }
 		}
 		if (res.ok) {
 			const etag = res.headers?.get?.("etag") || null
 			const lastModified = res.headers?.get?.("last-modified") || null
+			const nextEntry = {
+				etag: etag || (cached ? cached.etag : null),
+				lastModified: lastModified || (cached ? cached.lastModified : null),
+				bodyHash: cached?.bodyHash || null,
+				bodyCutoff: cached?.bodyCutoff ?? Infinity,
+				lastFetchedAt: Date.now()
+			}
+			if (hashBody) {
+				const body = Buffer.from(await res.arrayBuffer())
+				const bodyHash = createHash("sha256").update(body).digest("hex")
+				const unchanged = !bypassCache && nextEntry.bodyHash === bodyHash && cutoff >= nextEntry.bodyCutoff
+				nextEntry.bodyHash = bodyHash
+				if (!unchanged) nextEntry.bodyCutoff = cutoff
+				this.httpCache.set(url, nextEntry)
+				if (unchanged) {
+					return { notModified: true, status: res.status, body: null, response: res }
+				}
+				return { notModified: false, status: res.status, body, response: res }
+			}
 			if (etag || lastModified) {
-				this.httpCache.set(url, {
-					etag: etag || (cached ? cached.etag : null),
-					lastModified: lastModified || (cached ? cached.lastModified : null),
-					lastFetchedAt: Date.now()
-				})
+				this.httpCache.set(url, nextEntry)
 			}
 		} else {
 			if (res.body) await res.arrayBuffer().catch(function () {})
 		}
-		return { notModified: false, status: res.status, response: res }
+		return { notModified: false, status: res.status, body: null, response: res }
 	}
 
 	// Pre-filter check: returns true if the store already contains this article

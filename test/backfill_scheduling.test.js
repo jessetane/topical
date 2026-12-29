@@ -608,30 +608,16 @@ test("reloadWatchlists batches newly activated cold leaves over 24h once (notify
 	globalThis.fetch = async function(url) {
 		const u = String(url)
 		if (u === liveFeedUrl) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				text: async function() {
-					return `<rss version="2.0"><channel><title>Live Civic</title>
+			return new Response(`<rss version="2.0"><channel><title>Live Civic</title>
 						<item><title>Fresh Municipal Budget Vote Minutes Ago</title><link>https://example.com/civic-1m</link><description>Fresh civic item</description><pubDate>${oneMinAgoIso}</pubDate></item>
-					</channel></rss>`
-				}
-			}
+					</channel></rss>`, { status: 200 })
 		}
 		coldFetchCount++
 		const slug = u === coldFeedA ? "design" : "transit"
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			text: async function() {
-				return `<rss version="2.0"><channel><title>${slug}</title>
+		return new Response(`<rss version="2.0"><channel><title>${slug}</title>
 					<item><title>City Council Approves Waterfront ${slug} Corridor</title><link>https://example.com/${slug}-8h</link><description>Eight-hour-old ${slug} approval</description><pubDate>${eightHoursAgoIso}</pubDate></item>
 					<item><title>Older Hearing Recap ${slug} Two Days Ago</title><link>https://example.com/${slug}-36h</link><description>Thirty-six-hour-old ${slug} item</description><pubDate>${thirtySixHoursAgoIso}</pubDate></item>
-				</channel></rss>`
-			}
-		}
+				</channel></rss>`, { status: 200 })
 	}
 	try {
 		const coldAnalyzedEvents = []

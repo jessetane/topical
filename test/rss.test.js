@@ -163,12 +163,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 	`
 
 	globalThis.fetch = async function() {
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			text: async function() { return xmlContent }
-		}
+		return new Response(xmlContent, { status: 200 })
 	}
 
 	try {
@@ -201,12 +196,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 			</rss>
 		`
 		globalThis.fetch = async function() {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				text: async function() { return channelTitleXml }
-			}
+			return new Response(channelTitleXml, { status: 200 })
 		}
 		const channelTitleArticles = await source.fetchArticles({
 			specs: partitionTopicSources([{ id: "CUSTOM2", sources: ["https://newyorkyimby.com/feed"] }], [source]).get(source)
@@ -228,12 +218,7 @@ test("RssSource formats source attribution for Google News vs standard RSS feeds
 			</rss>
 		`
 		globalThis.fetch = async function() {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				text: async function() { return noTitleXml }
-			}
+			return new Response(noTitleXml, { status: 200 })
 		}
 		const domainArticles = await source.fetchArticles({
 			specs: partitionTopicSources([{ id: "CUSTOM3", sources: ["https://newyorkyimby.com/category/real-estate/feed"] }], [source]).get(source)
@@ -278,14 +263,7 @@ test("SecSource resolves registered pull source sec from database and pulls comp
 	globalThis.fetch = async function(url) {
 		fetchedUrls.push(String(url))
 		if (String(url).includes("company_tickers.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } }
-				}
-			}
+			return new Response(JSON.stringify({ "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } }), { status: 200 })
 		}
 		if (String(url).includes("submissions/CIK0000320193.json")) {
 			return new Response(JSON.stringify({
@@ -340,17 +318,10 @@ test("SecSource resolves sec source from store and fetches filings for ACI and A
 	globalThis.fetch = async function(url) {
 		fetchedUrls.push(String(url))
 		if (String(url).includes("company_tickers.json")) {
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						"0": { cik_str: 1646972, ticker: "ACI", title: "Albertsons Companies" },
-						"1": { cik_str: 1559720, ticker: "ABNB", title: "Airbnb Inc" }
-					}
-				}
-			}
+			return new Response(JSON.stringify({
+				"0": { cik_str: 1646972, ticker: "ACI", title: "Albertsons Companies" },
+				"1": { cik_str: 1559720, ticker: "ABNB", title: "Airbnb Inc" }
+			}), { status: 200 })
 		}
 		if (String(url).includes("CIK0001646972.json")) {
 			return new Response(JSON.stringify({
@@ -419,12 +390,7 @@ test("RssSource live scheduled polling retains articles within maxAgeMs even if 
 	const originalFetch = globalThis.fetch
 	const twoHoursAgoIso = new Date(Date.now() - 2 * 3600000).toISOString()
 	globalThis.fetch = async function(url) {
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function() { return null } },
-			text: async function() {
-				return `<?xml version="1.0" encoding="UTF-8" ?>
+		return new Response(`<?xml version="1.0" encoding="UTF-8" ?>
 <rss version="2.0">
   <channel>
     <item>
@@ -434,9 +400,7 @@ test("RssSource live scheduled polling retains articles within maxAgeMs even if 
       <pubDate>${twoHoursAgoIso}</pubDate>
     </item>
   </channel>
-</rss>`
-			}
-		}
+</rss>`, { status: 200 })
 	}
 	try {
 		bundle.feeds.recordFetchResult("https://example.com/rss.xml", { now: Date.now() - 360000, status: 200, newItems: 0 })
@@ -477,17 +441,10 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 			if (flakyRssCalls === 1) {
 				return { status: 503, statusText: "Service Unavailable", ok: false, headers: { get: function() { return null } }, text: async function() { return "overload" } }
 			}
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				text: async function() {
-					return `<rss version="2.0"><channel><title>Flaky Feed</title>
+			return new Response(`<rss version="2.0"><channel><title>Flaky Feed</title>
 						<item><title>Fresh Post Outage Feed Item</title><link>https://example.com/flaky-fresh</link><description>Published within watermark window</description><pubDate>${threeMinAgoIso}</pubDate></item>
 						<item><title>Old Pre-Deploy Flaky Item</title><link>https://example.com/flaky-old</link><description>Published 18h ago</description><pubDate>${eighteenHoursAgoIso}</pubDate></item>
-					</channel></rss>`
-				}
-			}
+					</channel></rss>`, { status: 200 })
 		}
 		const currentFedEtag = `"fed-etag-${fedPollVersion}"`
 		if (opts?.headers?.["If-None-Match"] === currentFedEtag) {
@@ -495,17 +452,10 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 		}
 		if (u.includes("company_tickers.json")) {
 			tickerFetches++
-			return {
-				status: 200,
-				ok: true,
-				headers: { get: function() { return null } },
-				json: async function() {
-					return {
-						"0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." },
-						"1": { cik_str: 2130357, ticker: "ANT", title: "Anthropic, PBC" }
-					}
-				}
-			}
+			return new Response(JSON.stringify({
+				"0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." },
+				"1": { cik_str: 2130357, ticker: "ANT", title: "Anthropic, PBC" }
+			}), { status: 200 })
 		}
 		if (u.includes("CIK0002130357.json")) {
 			return new Response(JSON.stringify({
@@ -529,18 +479,11 @@ test("Cold-start feed watermarking persists watermark_at across subsequent HTTP 
 		const delayedSyndicationItem = fedPollVersion >= 2
 			? `<item><title>Delayed Syndication Speech Post Watermark</title><link>https://example.com/fed-delayed</link><description>Published 3m before cold-start, syndicated on Poll 2</description><pubDate>${threeMinAgoIso}</pubDate></item>`
 			: ""
-		return {
-			status: 200,
-			ok: true,
-			headers: { get: function(h) { return h.toLowerCase() === "etag" ? currentFedEtag : null } },
-			text: async function() {
-				return `<rss version="2.0"><channel><title>Fed Speeches</title>
+		return new Response(`<rss version="2.0"><channel><title>Fed Speeches</title>
 					${delayedSyndicationItem}
 					<item><title>Fresh Fed Speech Today</title><link>https://example.com/fed-fresh</link><description>Fresh remarks delivered minutes ago</description><pubDate>${fiveMinAgoIso}</pubDate></item>
 					<item><title>Yesterday Afternoon Fed Speech</title><link>https://example.com/fed-yesterday</link><description>Yesterday afternoon remarks</description><pubDate>${eighteenHoursAgoIso}</pubDate></item>
-				</channel></rss>`
-			}
-		}
+				</channel></rss>`, { status: 200, headers: { etag: currentFedEtag } })
 	}
 	try {
 		const feedUrl = "https://www.federalreserve.gov/feeds/speeches_and_testimony.xml"
