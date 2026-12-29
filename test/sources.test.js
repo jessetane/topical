@@ -758,3 +758,37 @@ test("SecSource keeps distinct filings unique across issuers, periods, and share
 		db.close()
 	}
 })
+
+test("SecSource: ensureTickerMap uses conditional caching across restarts and bypasses on force", async function () {
+	const db = createDb(":memory:")
+	const originalFetch = globalThis.fetch
+	const seenHeaders = []
+	const lastModified = "Mon, 28 Dec 2026 22:29:10 GMT"
+	globalThis.fetch = async function (_url, opts) {
+		seenHeaders.push(opts?.headers || {})
+		if (opts?.headers?.["If-Modified-Since"] === lastModified) {
+			return { status: 304, ok: false, headers: { get: function () { return lastModified } } }
+		}
+		return {
+			status: 200,
+			ok: true,
+			headers: { get: function (h) { return h.toLowerCase() === "last-modified" ? lastModified : null } },
+			json: async function () { return { "0": { cik_str: 320193, ticker: "AAPL", title: "Apple Inc." } } }
+		}
+	}
+	try {
+		await new SecSource().ensureTickerMap(db)
+		const stored = db.kv.get("sec_ticker_cik_map", null)
+		const staleAt = Date.now() - 2 * 60 * 60 * 1000
+		db.kv.set("sec_ticker_cik_map", { ...stored, updatedAt: staleAt })
+		const reloaded = new SecSource()
+		assert.equal((await reloaded.ensureTickerMap(db)).get("AAPL"), "0000320193")
+		assert.equal(seenHeaders[1]["If-Modified-Since"], lastModified)
+		assert.equal(db.kv.get("sec_ticker_cik_map", null).updatedAt, staleAt)
+		await reloaded.ensureTickerMap(db, true)
+		assert.equal(seenHeaders[2]["If-Modified-Since"], undefined)
+	} finally {
+		globalThis.fetch = originalFetch
+		db.close()
+	}
+})

@@ -143,16 +143,28 @@ export class SecSource extends BaseSource {
 					this.tickerToCik.set(k, v)
 				}
 			}
+			if (!this.httpCache.has(this.tickersUrl) && (cached.etag || cached.lastModified)) {
+				this.httpCache.set(this.tickersUrl, {
+					etag: cached.etag || null,
+					lastModified: cached.lastModified || null,
+					lastFetchedAt: cached.updatedAt || now
+				})
+			}
 			if (cached.updatedAt && (now - cached.updatedAt) < CIK_MAP_TTL_MS) {
 				this.cikMapLoadedAt = cached.updatedAt
 				return this.tickerToCik
 			}
 		}
 		try {
-			const res = await fetch(this.tickersUrl, {
+			const { notModified, response: res } = await this.fetchWithConditionalCache(this.tickersUrl, {
 				headers: { "User-Agent": this.userAgent, "Accept": "application/json" },
+				bypassCache: force,
 				signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000)
 			})
+			if (notModified) {
+				if (this.tickerToCik.size > 0) this.cikMapLoadedAt = now
+				return this.tickerToCik
+			}
 			if (res && res.ok) {
 				const raw = await res.json()
 				const entries = Array.isArray(raw) ? raw : Object.values(raw || {})
@@ -174,8 +186,11 @@ export class SecSource extends BaseSource {
 				}
 				if (this.tickerToCik.size > 0) {
 					this.cikMapLoadedAt = now
+					const cachedEntry = this.httpCache.get(this.tickersUrl)
+					const etag = cachedEntry?.etag || res.headers?.get?.("etag") || null
+					const lastModified = cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null
 					if (db?.kv && typeof db.kv.set === "function") {
-						db.kv.set("sec_ticker_cik_map", { updatedAt: now, map: plainObj })
+						db.kv.set("sec_ticker_cik_map", { updatedAt: now, etag, lastModified, map: plainObj })
 					}
 				}
 			}
