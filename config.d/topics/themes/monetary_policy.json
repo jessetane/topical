@@ -12,7 +12,9 @@
 		"https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness",
 		"https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml",
 		"https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258",
-		"https://bsky.app/profile/federalreserve.gov"
+		"https://bsky.app/profile/federalreserve.gov",
+		"https://bsky.app/profile/stlouisfed.bsky.social",
+		"https://bsky.app/profile/kansascityfed.bsky.social"
 	],
 	"match": "Focus on major central bank monetary policy decisions, FOMC/ECB/BOJ/BOE minutes and rate-policy speeches, sovereign bond yield shifts, banking system liquidity/QT/QE operations, and market-implied policy rate expectations. Reject speeches or events by central bank officials whose primary subject is non-monetary (even if containing a brief introductory economic-outlook boilerplate paragraph), as well as generic commentary lacking concrete rate, yield, or policy signals.",
 	"score": "Score intrinsically for major central bank monetary policy (Fed, ECB, BOJ, BOE, PBOC) and benchmark interest rate trajectory (localized non-G7/non-systemic central bank actions, and speeches by central bank officials whose primary subject is non-monetary—even if containing brief introductory economic boilerplate—must be scored as neutral Bucket 2 / 0.0): +1.0 indicates hawkish policy surprises, rate hikes, rising market-implied rate-hike odds, rising sovereign yields, or liquidity tightening; -1.0 indicates dovish policy surprises, rate cuts, rising market-implied rate-cut odds, falling yields, or liquidity easing.",
