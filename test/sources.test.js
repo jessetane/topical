@@ -166,12 +166,12 @@ test("RssSource logs HTTP errors and records error status to db.feeds", async fu
 	db.close()
 })
 
-test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and hashes unchanged 200 bodies", async function () {
+test("BaseSource: fetchWithConditionalCache sends conditional headers and isUnchangedBody tracks body hashes", async function () {
 	const source = new BaseSource("TestSource")
 	const originalFetch = globalThis.fetch
 	let fetchCallCount = 0
 	let lastHeaders = {}
-	globalThis.fetch = async function (url, options = {}) {
+	globalThis.fetch = async function (_url, options = {}) {
 		fetchCallCount++
 		lastHeaders = options.headers || {}
 		if (lastHeaders["If-None-Match"] === '"etag-123"' && lastHeaders["If-Modified-Since"] === "Wed, 21 Aug 2026 12:00:00 GMT") {
@@ -179,9 +179,6 @@ test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and hashes 
 				status: 304,
 				headers: { etag: '"etag-123"', "last-modified": "Wed, 21 Aug 2026 12:00:00 GMT" }
 			})
-		}
-		if (String(url).includes("no-validators")) {
-			return new Response("<rss>same</rss>", { status: 200 })
 		}
 		return new Response("<xml>sample</xml>", {
 			status: 200,
@@ -199,16 +196,11 @@ test("BaseSource: fetchWithConditionalCache saves ETag/Last-Modified and hashes 
 		assert.equal(fetchCallCount, 2)
 		assert.equal(lastHeaders["If-None-Match"], '"etag-123"')
 		assert.equal(lastHeaders["If-Modified-Since"], "Wed, 21 Aug 2026 12:00:00 GMT")
-		const hb1 = await source.fetchWithConditionalCache("https://no-validators.example.com/data", { hashBody: true, cutoff: 100 })
-		assert.equal(hb1.notModified, false)
-		assert.equal(hb1.body.toString("utf8"), "<rss>same</rss>")
-		const hb2 = await source.fetchWithConditionalCache("https://no-validators.example.com/data", { hashBody: true, cutoff: 200 })
-		assert.equal(hb2.notModified, true)
-		assert.equal(hb2.status, 200)
-		assert.equal(hb2.body, null)
-		const hb3 = await source.fetchWithConditionalCache("https://no-validators.example.com/data", { hashBody: true, cutoff: 50 })
-		assert.equal(hb3.notModified, false)
-		assert.equal(hb3.status, 200)
+		const sample = Buffer.from("<rss>same</rss>")
+		assert.equal(source.isUnchangedBody("https://no-validators.example.com/data", sample, { cutoff: 100 }), false)
+		assert.equal(source.isUnchangedBody("https://no-validators.example.com/data", sample, { cutoff: 200 }), true)
+		assert.equal(source.isUnchangedBody("https://no-validators.example.com/data", sample, { cutoff: 50 }), false)
+		assert.equal(source.isUnchangedBody("https://no-validators.example.com/data", sample, { cutoff: 200, force: true }), false)
 	} finally {
 		globalThis.fetch = originalFetch
 	}

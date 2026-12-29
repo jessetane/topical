@@ -156,10 +156,9 @@ export class SecSource extends BaseSource {
 			}
 		}
 		try {
-			const { notModified, body, response: res } = await this.fetchWithConditionalCache(this.tickersUrl, {
+			const { notModified, response: res } = await this.fetchWithConditionalCache(this.tickersUrl, {
 				headers: { "User-Agent": this.userAgent, "Accept": "application/json" },
 				bypassCache: force,
-				hashBody: true,
 				signal: AbortSignal.timeout(this.fetchTimeoutMs || 10000)
 			})
 			if (notModified) {
@@ -167,6 +166,11 @@ export class SecSource extends BaseSource {
 				return this.tickerToCik
 			}
 			if (res && res.ok) {
+				const body = Buffer.from(await res.arrayBuffer())
+				if (this.isUnchangedBody(this.tickersUrl, body, { force })) {
+					if (this.tickerToCik.size > 0) this.cikMapLoadedAt = now
+					return this.tickerToCik
+				}
 				const raw = JSON.parse(body.toString("utf8"))
 				const entries = Array.isArray(raw) ? raw : Object.values(raw || {})
 				const plainObj = {}
@@ -396,19 +400,11 @@ export class SecSource extends BaseSource {
 					: Math.min(...specs.map(function(s) { return s.watermarkAt || 0 }))
 				const specCutoff = minWatermarkAt > 0 ? Math.max(cutoff, minWatermarkAt) : cutoff
 				try {
-					const { notModified, status, body, response: res } = await this.fetchWithConditionalCache(submissionsUrl, {
-						headers,
-						bypassCache: forceFetch,
-						hashBody: true,
-						cutoff: specCutoff
-					})
+					const { notModified, status, response: res } = await this.fetchWithConditionalCache(submissionsUrl, { headers, bypassCache: forceFetch })
 					if (notModified) {
-						const cachedEntry = this.httpCache.get(submissionsUrl)
-						const etag = cachedEntry?.etag || res?.headers?.get?.("etag") || null
-						const lastModified = cachedEntry?.lastModified || res?.headers?.get?.("last-modified") || null
 						const cc = res?.headers?.get?.("cache-control") || null
 						for (const sp of specs) {
-							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status, newItems: 0, watermark_at: sp.watermarkAt || undefined, etag, last_modified: lastModified, cache_control: cc })
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: 304, newItems: 0, watermark_at: sp.watermarkAt || undefined, cache_control: cc })
 						}
 						return
 					}
@@ -418,6 +414,17 @@ export class SecSource extends BaseSource {
 						console.error(`[SecSource] Error fetching [${submissionsUrl}]: ${recordErrMsg}`)
 						for (const sp of specs) {
 							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: httpStatus, watermark_at: sp.watermarkAt || undefined, error: recordErrMsg })
+						}
+						return
+					}
+					const body = Buffer.from(await res.arrayBuffer())
+					const cachedEntry = this.httpCache.get(submissionsUrl)
+					const etag = cachedEntry?.etag || res.headers?.get?.("etag") || null
+					const lastModified = cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null
+					const cacheControl = res.headers?.get?.("cache-control") || null
+					if (this.isUnchangedBody(submissionsUrl, body, { cutoff: specCutoff, force: forceFetch })) {
+						for (const sp of specs) {
+							if (db?.feeds) db.feeds.recordFetchResult(sp.instanceUrl, { now, source_id: this.sourceId, status: res.status, newItems: 0, watermark_at: sp.watermarkAt || undefined, etag, last_modified: lastModified, cache_control: cacheControl })
 						}
 						return
 					}
@@ -438,7 +445,6 @@ export class SecSource extends BaseSource {
 					]))
 					let newItemCount = 0
 					for (const item of parsedFilings) {
-						if (item.publishedAt < specCutoff) continue
 						const art = {
 							id: this.hashId(item.url),
 							url: item.url,
@@ -461,10 +467,6 @@ export class SecSource extends BaseSource {
 						newItemCount++
 						articles.push(art)
 					}
-					const cachedEntry = this.httpCache.get(submissionsUrl)
-					const etag = cachedEntry?.etag || res.headers?.get?.("etag") || null
-					const lastModified = cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null
-					const cacheControl = res.headers?.get?.("cache-control") || null
 					for (const sp of specs) {
 						if (etag || lastModified) {
 							this.httpCache.set(sp.instanceUrl, { etag, lastModified, lastFetchedAt: now })

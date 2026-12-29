@@ -198,23 +198,15 @@ export class RssSource extends BaseSource {
 					const watermarkOpt = effectiveWatermarkAt > 0 ? effectiveWatermarkAt : undefined
 					const feedCutoff = effectiveWatermarkAt > 0 ? Math.max(cutoff, effectiveWatermarkAt) : cutoff
 					try {
-						const { notModified, status, body, response: res } = await this.fetchWithConditionalCache(feedUrl, {
-							headers,
-							bypassCache: forceFetch,
-							hashBody: true,
-							cutoff: feedCutoff
-						})
+						const { notModified, status, response: res } = await this.fetchWithConditionalCache(feedUrl, { headers, bypassCache: forceFetch })
 						if (notModified) {
 							if (db?.feeds) {
-								const cachedEntry = this.httpCache.get(feedUrl)
 								db.feeds.recordFetchResult(feedUrl, {
 									now,
 									source_id: this.sourceId,
-									status,
+									status: 304,
 									newItems: 0,
 									watermark_at: watermarkOpt,
-									etag: cachedEntry?.etag || res?.headers?.get?.("etag") || null,
-									last_modified: cachedEntry?.lastModified || res?.headers?.get?.("last-modified") || null,
 									cache_control: res?.headers?.get?.("cache-control") || null
 								})
 							}
@@ -228,6 +220,23 @@ export class RssSource extends BaseSource {
 							const fullErrMsg = `${recordErrMsg}${errBody ? ` - ${errBody.slice(0, 300)}` : ""}`
 							console.error(`[RssSource] Error fetching RSS feed [${feedUrl}]: ${fullErrMsg}`)
 							if (db?.feeds) db.feeds.recordFetchResult(feedUrl, { now, source_id: this.sourceId, status: httpStatus, watermark_at: watermarkOpt, error: recordErrMsg })
+							return
+						}
+						const body = Buffer.from(await res.arrayBuffer())
+						if (this.isUnchangedBody(feedUrl, body, { cutoff: feedCutoff, force: forceFetch })) {
+							if (db?.feeds) {
+								const cachedEntry = this.httpCache.get(feedUrl)
+								db.feeds.recordFetchResult(feedUrl, {
+									now,
+									source_id: this.sourceId,
+									status: res.status,
+									newItems: 0,
+									watermark_at: watermarkOpt,
+									etag: cachedEntry?.etag || res.headers?.get?.("etag") || null,
+									last_modified: cachedEntry?.lastModified || res.headers?.get?.("last-modified") || null,
+									cache_control: res.headers?.get?.("cache-control") || null
+								})
+							}
 							return
 						}
 						const rawText = body.toString("utf8")
